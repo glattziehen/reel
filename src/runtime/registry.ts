@@ -24,3 +24,16 @@ export function mountOf(node: Node): string | undefined {
   const root = node.getRootNode();
   return root instanceof ShadowRoot ? ids.get(root.host) : undefined;
 }
+
+/**
+ * The elements a `(module, selector)` pair names, as `inspect`, findings and
+ * `expect` write it: `:host` is the module's host element; any other selector
+ * is matched inside the module's shadow root, where `:host > p` matches the
+ * root's top-level paragraphs. Empty for an unknown module.
+ */
+export function resolve(id: string, selector: string): Element[] {
+  const host = hosts.get(id);
+  if (host === undefined) return [];
+  if (selector === ":host") return [host];
+  return host.shadowRoot === null ? [] : [...host.shadowRoot.querySelectorAll(selector)];
+}

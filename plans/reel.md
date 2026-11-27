@@ -217,7 +217,7 @@ How it works (slice 2):
 
 `reel.json` records `"reel": "<version>"`, the version that last ran `reel init`. `reel init` updates only that field in `reel.json`. When the CLI is newer, `reel check` reports an `info` finding suggesting `reel init`.
 
-`.reel/` also holds `.reel/cache/` (extracted video frames, frames rendered at git revisions), which the `.gitignore` block excludes.
+`.reel/` also holds `.reel/cache/` (extracted video frames, frames rendered at git revisions) and `.reel/snapshots/` (what `reel snapshot` writes by default), which the `.gitignore` block excludes (slice 9 writes it: both paths).
 
 **Rejected:** a three-way merge on every file: could update scaffolding the user changed, but produces conflicts an agent must resolve.
 
@@ -625,11 +625,11 @@ Every command takes an optional module directory (default: the current directory
 | Command | Purpose | Key flags | `--json` output |
 |---|---|---|---|
 | `reel init [dir]` | Scaffold or refresh a project | | `{ changes: { path, action }[] }` |
-| `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`), each re-reads the parent inside it, and writes it through a temporary file and a rename. The lock is created atomically with its owner's host, pid and a token, and released only by that owner; it is stale when the owner's process has died, or, when the owner is on another host, after 30 s. Contenders break a stale lock one at a time, under `scene.html.reel-lock.break`, rechecking it there. Before writing, the command parses the new markup and refuses (exit 2) unless the new scene sits in the intended sequence and every other scene is as before; an unclosed `<template>` before it, for example, would leave it inert. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `""` for the root |
+| `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`), each re-reads the parent inside it, and writes it through a temporary file and a rename. The lock is created atomically with its owner's host, pid and a token, and released only by that owner; it is stale when the owner's process has died, or, when the owner is on another host, after 30 s. Contenders break a stale lock one at a time, under `scene.html.reel-lock.break`, rechecking it there. Before writing, the command parses the new markup and refuses (exit 2) unless the new scene sits in the intended sequence and every other scene is as before; an unclosed `<template>` before it, for example, would leave it inert. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `.` for the root |
 | `reel lint [dir]` | Static rules | | `{ findings: Finding[] }` |
 | `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>` | `{ findings: Finding[], sampled: number[] }` |
-| `reel inspect [dir]` | Text dump of frame *t* | `--at <t>` (required) | `FrameDump` |
-| `reel snapshot [dir]` | Stills and contact sheets | `--at <t,…>`, `--range <a,b> --frames <n>`, `--review`, `--in-parent` | `{ stills: { t, path }[], sheets: string[] }` |
+| `reel inspect [dir]` | Text dump of frame *t*; text mode prints one aligned line per element, like siblings collapsed | `--at <t>` (required) | `FrameDump` |
+| `reel snapshot [dir]` | Stills and contact sheets. At least one of `--at`, `--range`, `--review`; they combine | `--at <t,…>`, `--range <a,b> --frames <n>` (default 5, at *a* + *i*(*b* − *a*)/*n*), `--review`, `--in-parent`, `-o <dir>` (default `.reel/snapshots/<module path>/` in the project), `--workers <n>` | `{ stills: { t, path }[], sheets: string[], findings: Finding[] }`; paths absolute; `t` in the module's local seconds, moved to the frame the render shows |
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>` | `{ findings: Finding[] }` |
 | `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer | | one `{ phase, findings }` JSON line per batch |
 | `reel render [dir]` | Encode MP4 (root or module) | `-o <file>` (default `render.mp4` in the current directory), `--range <a,b>` (seconds, frames with *t* in [a, b)), `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds, findings }`; `seconds` is the video's length |
@@ -637,7 +637,16 @@ Every command takes an optional module directory (default: the current directory
 | `reel guide <topic>` | Print a brief for an agent (v1: `review`) | | Markdown on stdout; `--json` is a usage error (exit 2) |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp; text mode says how to install what is missing | | `{ tools: { name, found, version?, required }[] }` for `ffmpeg`, `chromium` (the build Playwright launches), `whisper-cli`, `whisper-model` (`REEL_WHISPER_MODEL` names a file). Exit 1 when a required tool (FFmpeg, Chromium) is missing |
 
-`--review` sheets: each module just after it starts and at its midpoint; a strip across every cut (−0.2 s to +0.2 s); the same beat frames at 360 px wide. Every frame is labelled with its time and its module's path from the project root (the root is `.`); the reviewer brief relies on these labels.
+`--review` sheets: each module just after it starts and at its midpoint; a strip across every cut (−0.2 s to +0.2 s); the same beat frames at 360 px wide. Every frame is labelled with its time and the paths, from the project root (the root is `.`), of the modules showing in it; the reviewer brief relies on these labels.
+
+How `snapshot` works (slice 3):
+- **Times.** `inspect` and `snapshot` move every requested time to the nearest frame (*n* = round(*t* × fps)), so what they show is a frame `reel render` encodes, and report that frame's time. Two times on one frame give one still. A time outside the frames the page can show is exit 2.
+- **`--in-parent`** loads the project root and seeks the first mount of the module (a module mounted twice is shown at its first mount). Times stay local to the module, so `--at 0` is its first frame. Any time the root shows is allowed: before the module starts, down to the root's 0 (`--at=-0.2`; `parseArgs` reads a bare `-0.2` as a flag), and after it ends, up to the root's end, which shows what follows it. On the root it is exit 2.
+- **Which frames.** A module's frames are at its start + min(0.5 s, a quarter of its length), so an entrance has mostly played, and at its midpoint, each within its window cut by its ancestors'. A parent's frames are kept only where no child of it shows, since they would repeat the child's and a parent's midpoint often lands on a cut. A frame two modules share is shown once. A cut is any frame inside the reviewed module's window where some mount starts or ends, other than the page's first and last. Its strip has the frames at −0.2 s and +0.2 s (rounded to whole frames, at least one frame), the last frame before the cut, the cut and the frame after; frames that coincide (at 10 fps or less) are shown once, and frames before the video's start or after its end are left out, so a strip has two to five frames. Cut rows are headed by the modules that end and start there. A module without cuts gets no cut strip.
+- **Labels.** A tile's label is its time and every module showing in that frame: each active mount none of whose children is active, so both sides of an overlap are named whatever their opacity or `z-index`. On the module sheet the modules the frame was taken for come first; the rest follow in tree order.
+- **Limits.** Vision models shrink a large image (Claude: beyond about 1.15 megapixels or 1568 px on the long side), so every sheet fits 1.8 megapixels for any frame shape, and a long video gets more sheets, never smaller tiles. Tiles have a fixed area: 360 000 px² on the module sheet (800 × 450 at 16:9, 450 × 800 at 9:16), so the smallest text the checks allow (0.026 *S*, 28 px at 1080p) is about 12 px on the sheet; 57 600 px² on the cut strip (320 × 180); exactly 360 px wide on the phone sheet. Each sheet takes the grid of at most 8 × 8 with the most tiles that fits, the squarest of those; a cut strip is always one row of five per cut. Every height on a sheet is fixed (a title line, two label lines per tile, two heading lines per cut), so `sheetSize` in `src/snapshot/sheets.ts` is exact and longer labels are cut. At 16:9 that is 2 × 2 module tiles, 3 cuts and 4 × 4 phone tiles per sheet; at 9:16, 2 × 2, 3 and 3 × 2. Tiles never upscale except on the phone sheet. Frames are captured at tile size (CDP `clip.scale`), so text is rastered sharp rather than resampled. Forty three-second chapters at 1920×1080 give 20 module sheets, 13 cut strips and 5 phone sheets.
+- **Files.** Names carry the module and the frame, so two modules, or two frames, never share a file in one directory: stills are `still-<module>-f<frame>.png`, with the module's path percent-encoded (`.` for the root, which no encoded path can be) and the frame counted from the module's start (`f-2` before it with `--in-parent`); sheets are `review-<module>-modules-N.png`, `-cuts-N`, `-phone-N`, numbered from 1 and zero-padded to the count; `--in-parent` adds `-in-parent` before `.png`. A run writes into a staging directory inside the output directory as captures finish (stills straight from the worker; sheet tiles stay in memory until their sheet is screenshotted), then moves every file into place; if one move fails, the ones before it are removed, so a failed run leaves nothing. A `--review` run first deletes that module's sheets an earlier run left, and nothing else. The default directory is per module.
+- **Speed.** Every capture, stills and tiles, is one item on the pool, and every sheet is screenshotted on the pool too (`Session.screenshotHtml`, a second page in the worker's browser). Measured on the 16-core machine of the Rendering section at the default 8 workers, 1920×1080: 12 chapters (14 sheets) take 1.5 s wall; 40 chapters (38 sheets) take 3.0 s wall, of which 0.8 s is boot and 1.2 s the 275 tile captures.
 
 ### Module (`scene.js`)
 
@@ -687,6 +696,8 @@ window.__reel = {
   modules: ModuleInfo[];                   // every mount: parents before children, siblings in document order
   host(id: string): HTMLElement | undefined;   // the element whose shadow root holds mount `id`
   mountOf(node: Node): string | undefined;     // the mount whose shadow tree holds `node`; a host belongs to its parent
+  probe(): ProbedElement[];                    // the current frame's rendered elements (src/runtime/probe.ts)
+  resolve(id: string, selector: string): Element[];  // the elements a (module, selector) pair names
 };
 
 type ModuleInfo = {
@@ -700,20 +711,36 @@ type ModuleInfo = {
 };
 ```
 
-A mount is visible in `[start, end)`, cut by its ancestors' windows. Ids are unambiguous for any legal path: an escaped path has no `#`, so `box#2` (the second mount of `box`) and `box%232` (a directory named `box#2`) differ. They are the same on every page load and pool worker, and adding a mount of another module does not change them. Findings may store them. In-page code imports `hostOf` and `mountOf` from `src/runtime/registry.ts`; `page.evaluate` callers use `window.__reel.host` and `window.__reel.mountOf`. When the tree cannot mount, the runtime sets `window.__reelFindings: Finding[]` instead, and the session reports them. `Pool` and `Session` carry `modules` for the CLI side.
+A mount is visible in `[start, end)`, cut by its ancestors' windows. Ids are unambiguous for any legal path: an escaped path has no `#`, so `box#2` (the second mount of `box`) and `box%232` (a directory named `box#2`) differ. They are the same on every page load and pool worker, and adding a mount of another module does not change them. Findings may store them. In-page code imports `hostOf` and `mountOf` from `src/runtime/registry.ts`; `page.evaluate` callers use `window.__reel.host` and `window.__reel.mountOf`. `Session.probe(t)` seeks like `capture` and returns `probe()`; the layout and timing checks extend `ProbedElement` and that walk rather than writing their own. `resolve` (`src/runtime/registry.ts`) is the one way back from a `(module, selector)` pair, as `inspect`, findings, `expect` and the viewer write it, to elements: `:host` is the module's host element, any other selector is matched in the module's shadow root. When the tree cannot mount, the runtime sets `window.__reelFindings: Finding[]` instead, and the session reports them. `Pool` and `Session` carry `modules` for the CLI side.
 
 ### `FrameDump` (`reel inspect`)
 
 ```ts
 type FrameDump = {
-  t: number;
+  t: number;                            // the frame nearest the requested time
   elements: {
-    module: string; selector: string; text?: string;
-    rect: { x: number; y: number; w: number; h: number };
-    opacity: number; z: number;
-  }[];                                  // visible elements only, paint order
+    module: string;                     // mount id (`card`, `card#2`); `.` for the project root
+    selector: string;                   // resolve(module, selector) names exactly this element
+    text?: string;
+    rect: { x: number; y: number; w: number; h: number };  // whole canvas pixels
+    opacity: number;
+    z: number;                          // paint order among the rows, 0 at the back
+  }[];                                  // one per element that paints something visible, in paint order
+  findings: Finding[];                  // from the page: blocked requests, errors
 };
 ```
+
+`module` is the mount id, not the path, so two mounts of one module are told apart; the id is the path, `%` and `#` escaped, for a module's first mount.
+
+The probe (`src/runtime/probe.ts`) records the frame; `inspect` derives rows from it (`frameDump` in `src/snapshot/inspect.ts`), and the layout and timing checks reuse the same walk. Decided in slice 3:
+- **The walk** follows the flat tree from the stage: into every module's shadow root, and through slots to their assigned nodes (or fallback content). It skips subtrees under `display: none`, which covers inactive modules, and under a composited opacity below 0.01, its own times every ancestor's across shadow boundaries. It records every other element with a box: its own text nodes and child elements in order (`content`), whether it is inline and adds only text to its parent's line (inline, not replaced, not positioned, no stacking context, own opacity 1, no box paint), its box paint (image, background, border), its `visibility`, `rect`, the part of `rect` inside the canvas and every clipping ancestor (`visible`), composited `opacity`, `z`, `selector`, and its sibling group with that group's size. Elements inside an authored shadow root that is not a module's are not recorded, since no module selector reaches them; their text and children count for the nearest recorded ancestor, which is where slotted light content lives.
+- **Clipping** is to the padding box of an ancestor whose `overflow` is not `visible`, inset by its borders, and follows containing blocks: it clips in-flow descendants, absolutely positioned ones only when it is positioned or contains fixed descendants, fixed ones only when it contains fixed descendants (see the stacking list below).
+- **A row** is an element that is not folded into its parent, is `visibility: visible`, has a border box of non-zero size with some part visible, and paints text or a box. An inline element is folded into its parent, text and all, when both have the same `visibility`, so `<p>a <b>b</b></p>` is one row with text "a b"; a visible child of a `visibility: hidden` parent is its own row. Images are `img`, `svg` (as a whole), `canvas`, `video`, `iframe`, `object`, `embed`; backgrounds are a non-transparent colour or any image; borders count when they have width, a style and a colour. Wrappers that paint nothing and pseudo-elements are not rows. A module's host is a row of the module it hosts, selector `:host`, when its `:host` rules paint (a chapter's background).
+- **`rect`** is the border box's axis-aligned bounds after transforms, unclipped, in canvas pixels; `opacity` is the composited opacity to two decimals.
+- **`selector`** names exactly one element through `resolve`: a unique `#id`, else a unique single class, else unique tag plus all classes, else the parent's selector, ` > `, and tag plus classes (or `tag:nth-of-type(k)` when siblings share them), anchored at `:host` at the top (`:host > div:nth-of-type(2)`; Chromium's `shadowRoot.querySelectorAll` accepts `:host` there, checked in slice 3). JSON has one row per element; nothing is merged.
+- **`z`** follows CSS 2.1 Appendix E: a stacking context paints as a unit at its `z-index`; within one, in-flow content first, then positioned elements and `z-index: 0` contexts in tree order, then positive `z-index`. A positioned element with `z-index: auto` paints as a unit but leaves its positioned descendants to the enclosing context, so `z-index` inside a module that is not a stacking context competes with other modules' elements, as it does in the browser. Stacking contexts: fixed or sticky position; `z-index` on a positioned element or a flex or grid item; opacity below 1; `mix-blend-mode`; `isolation: isolate`; `clip-path`; `mask-image`; `will-change` naming any of these properties; and everything that contains fixed descendants: `transform`, `translate`, `rotate`, `scale`, `perspective`, `filter`, `backdrop-filter`, `offset-path`, `contain` with layout or paint, and `will-change` naming one of those. `container-type` is neither, despite the layout containment the spec gives it (checked in Chromium in slice 3). Floats and inline content are not told apart from blocks. `test/probe.test.ts` checks the order against Chromium's hit testing (`elementsFromPoint`) for every overlapping pair of rows on `test/fixtures/probe`, which holds each of these properties.
+- **Text** is whitespace-collapsed and cut to 80 graphemes (`Intl.Segmenter`), the last being `…`, so no emoji or accent is split.
+- **Text view.** One aligned line per row. Consecutive rows without text, in one module, with the same size and opacity, whose sibling selector (`.row > i.dot`) names exactly them and no other element, collapse into one line with that selector, `×n`, their bounds and the range of `z`: particles, chart bars, grid cells. Columns pad to at most 40 characters; a longer cell widens only its own line.
 
 ## Files
 
@@ -742,10 +769,10 @@ src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations()
 src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup attributes and style attributes against the module directory
 src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, module `<style>`s by hash) and module paths from `<reel-scene src>`; no imports
 src/abort.ts                                NEW  untilAborted: race a promise with an AbortSignal without retaining results
-src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
+src/runtime/probe.ts                        NEW  in-page walk of the visible tree (shadow roots included): elements, rects, opacity, paint order; extended by layout and assertion checks
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
 src/browser/network.ts                      NEW  request and WebSocket interception, service-worker block, proxy backstop; blocked requests become findings
-src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot
+src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot (optionally scaled), probe, HTML sheet screenshots
 src/browser/pool.ts                         NEW  worker pool of Chromium processes; distributes frames and sample times
 src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys
 src/runtime/media.ts                        NEW  in-page image decoding, <video> → frame <img> swap
@@ -759,7 +786,10 @@ src/checks/layout.ts                        NEW  overflow, clipping, overlap, oc
 src/checks/contrast.ts                      NEW  text contrast from captured pixels
 src/checks/timing.ts                        NEW  read time, dead stretches, empty first frame, silent film
 src/checks/assertions.ts                    NEW  evaluate expect
-src/snapshot/sheets.ts                      NEW  stills; contact sheets, cut strips, phone sheet as HTML grids screenshotted in the session
+src/snapshot/sheets.ts                      NEW  contact sheets, cut strips, phone sheet as HTML grids screenshotted in the session; tile sizes and sheet limits
+src/snapshot/snapshot.ts                    NEW  `reel snapshot`: times on the frame grid, --in-parent placement, captures on the pool, output files
+src/snapshot/review.ts                      NEW  which frames the --review sheets show and how each is labelled
+src/snapshot/inspect.ts                     NEW  `reel inspect`: FrameDump from a probe, text table
 src/diff/diff.ts                            NEW  git worktree base capture, edited-module mapping, changed regions
 src/watch/watch.ts                          NEW  file watcher on a warm session; changed-module re-checks
 src/viewer/app.ts                           NEW  viewer UI: player, scrubber, timeline, findings panel, module picker, copy-reference
