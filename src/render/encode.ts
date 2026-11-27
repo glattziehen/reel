@@ -5,9 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { Session } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
+import { audioTracks } from "../media/clips.ts";
 import { untilAborted } from "../abort.ts";
 import type { ModuleRef } from "../project/config.ts";
 import { firstFrameAtOrAfter, framesOf } from "../runtime/frames.ts";
+import { planMix, type MixPlan } from "./audio.ts";
 
 export type RenderOptions = {
   output: string;
@@ -80,8 +82,22 @@ export async function renderVideo(ref: ModuleRef, options: RenderOptions): Promi
   const output = resolve(options.output);
   const work = await mkdtemp(join(tmpdir(), "reel-render-"));
   try {
-    return await withPool(ref, { workers: options.workers, scale }, async (pool) => {
+    const poolOptions = {
+      workers: options.workers,
+      scale,
+      ...(options.range === undefined ? {} : { range: options.range }),
+    };
+    return await withPool(ref, poolOptions, async (pool) => {
       const span = frameSpan(pool.duration, pool.fps, options.range);
+      const frames = span.end - span.first;
+      // Files are checked while frames are captured.
+      const mix = planMix(
+        ref.projectRoot,
+        audioTracks(pool.media, pool.modules, pool.fps, options.range),
+        frames / pool.fps,
+        1,
+      );
+      mix.catch(() => {});
       const encoding: Encoding = {
         fps: pool.fps,
         crf: options.crf ?? (options.draft ? 28 : 18),
@@ -94,10 +110,15 @@ export async function renderVideo(ref: ModuleRef, options: RenderOptions): Promi
       await pool.map(segments, (session, segment, signal) =>
         encodeChunk(session, segment, encoding, signal),
       );
+      const { plan, findings } = await mix;
       await mkdir(dirname(output), { recursive: true });
-      await concatSegments(segments, pool.fps, output);
-      const frames = span.end - span.first;
-      return { path: output, frames, seconds: frames / pool.fps, findings: pool.findings() };
+      await concatSegments(segments, pool.fps, output, plan);
+      return {
+        path: output,
+        frames,
+        seconds: frames / pool.fps,
+        findings: [...pool.findings(), ...findings],
+      };
     });
   } finally {
     await rm(work, { recursive: true, force: true });
@@ -160,14 +181,16 @@ async function encodeChunk(
 }
 
 /**
- * Joins segments by stream copy. Each segment's duration in the list is the
- * difference of its rounded start and end times, so rounding to the concat
- * demuxer's microseconds never accumulates across segments.
+ * Joins segments by stream copy and muxes in the mixed soundtrack, if any,
+ * as AAC. Each segment's duration in the list is the difference of its
+ * rounded start and end times, so rounding to the concat demuxer's
+ * microseconds never accumulates across segments.
  */
 export async function concatSegments(
   segments: Segment[],
   fps: number,
   output: string,
+  mix?: MixPlan,
 ): Promise<void> {
   const microseconds = (frame: number) => Math.round((frame * 1_000_000) / fps);
   const list = segments.map(
@@ -184,8 +207,23 @@ export async function concatSegments(
       "0",
       "-i",
       listPath,
-      "-c",
-      "copy",
+      ...(mix === undefined
+        ? ["-c", "copy"]
+        : [
+            ...mix.inputs,
+            "-filter_complex",
+            mix.filter,
+            "-map",
+            "0:v",
+            "-map",
+            "[mix]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+          ]),
       "-movflags",
       "+faststart",
       output,

@@ -47,8 +47,12 @@ const contentTypes: Record<string, string> = {
  * and the page that boots the runtime on the module at `/__reel/page`.
  * Listens on a free loopback port.
  */
-export async function startServer(ref: ModuleRef): Promise<Server> {
+export async function startServer(
+  ref: ModuleRef,
+  options: { capture?: boolean } = {},
+): Promise<Server> {
   const page = pageHtml({
+    capture: options.capture ?? false,
     width: ref.config.width,
     height: ref.config.height,
     fps: ref.config.fps,

@@ -23,3 +23,45 @@ export function firstFrameAtOrAfter(t: number, fps: number): number {
 export function framesOf(duration: number, fps: number): number {
   return Math.max(1, firstFrameAtOrAfter(duration, fps));
 }
+
+/**
+ * Seconds closer than this count as equal when a frame time meets a source
+ * timestamp: `n / fps` and a container's rational timestamps differ by float
+ * error only.
+ */
+const TIME_EPSILON = 1e-6;
+
+/**
+ * Index of the source frame a player shows at source time `s`: the last one
+ * whose timestamp is at or before `s`. `pts` are the source's frame times in
+ * seconds from its start, ascending; `end` is when its last frame stops. -1
+ * before the first frame and from `end` on.
+ */
+export function sourceFrameAt(pts: readonly number[], end: number, s: number): number {
+  if (s + TIME_EPSILON >= end) return -1;
+  let low = 0;
+  let high = pts.length;
+  // First index whose timestamp lies after s.
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (pts[mid]! <= s + TIME_EPSILON) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
+}
+
+/**
+ * Source time a clip shows on module frame `n`: the clip's first frame is
+ * the first module frame at or after `start`, and shows the source at
+ * `offset`; each later frame advances one frame interval. `undefined` before
+ * the clip starts.
+ */
+export function clipSourceTime(
+  n: number,
+  start: number,
+  offset: number,
+  fps: number,
+): number | undefined {
+  const first = firstFrameAtOrAfter(start, fps);
+  return n < first ? undefined : offset + (n - first) / fps;
+}

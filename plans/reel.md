@@ -258,6 +258,20 @@ Music, voice and effects are `<audio>` tags with start times, mixed by FFmpeg at
 
 **Cost:** rougher beat detection than dedicated libraries.
 
+### The mix: placed by mount, summed, AAC in the MP4
+
+**Chosen** (slice 6, `src/render/audio.ts`, `src/media/clips.ts`):
+- **Placement.** Every `<audio src data-start data-volume>` and `<video data-audio>` of every mount, from `window.__reel.media`. An `<audio>` starts at its mount's `start` plus `data-start`, exactly, from the start of its file. A video's sound starts with its first frame (the first module frame at or after `data-start`), from `data-offset` into the source, so sound and picture agree. Each track is cut where its mount stops being visible: its own end, cut by its ancestors'. A module mounted twice plays its audio twice. `data-volume` is a linear gain, default 1.
+- **`--range a,b`** moves the mix's origin to the range's first frame: a track that started earlier starts at 0 from the matching point of its file, and everything ends with the last frame. The soundtrack is padded or trimmed to exactly the video's length.
+- **A module rendered alone** plays its own and its descendants' audio from its own time 0, as its pictures do; music placed by a parent is not part of it. The same rule as pixels: a module alone renders what it contains.
+- **Mixing.** One FFmpeg pass with the concat of the video segments: each track is read with an input seek and duration; `aresample=async=1:first_pts=0` turns its timestamps into samples, so a sound stream that starts after its container's start (the origin the video frames use) or has gaps gets silence there; then it is converted to 48 kHz stereo, scaled by its volume and delayed to its start in samples; `amix` sums them with `normalize=0`, so a voice keeps its level when music joins it, and `alimiter` (limit 0.98, latency compensated, no auto level) catches only the peaks where the sum would clip. AAC-LC at 192 kb/s, muxed with the video stream copied. A render with no tracks has no audio stream.
+- **Findings.** A missing file is `missing_file`; one FFmpeg cannot read, one whose audio stream holds no samples (a header-only WAV: ffprobe reads its first packet), or a `<video data-audio>` whose source has no sound, is `media_unreadable`, in the module's `scene.html`. The track is left out and the render finishes with exit code 1. Files are checked while frames are captured.
+
+**Rejected:**
+- `amix`'s default normalisation: it divides by the number of inputs, so every track gets quieter when another starts.
+- A plain sum without a limiter: overlapping loud tracks clip harshly.
+- Capturing audio from the browser: not deterministic, and the clock is frozen.
+
 ## Rendering
 
 The renderer splits the frame range across parallel workers. Each worker loads the root in its own headless Chromium, and for each of its frames seeks to *t*, waits until the page has settled, and screenshots it into its own FFmpeg segment. The segments are concatenated, and audio, mixed separately from `<audio>` and `<video>` tags, is muxed in at the end. Every command that captures frames (`check`, `snapshot`, `diff`, `render`) uses the same worker pool.
@@ -314,7 +328,7 @@ Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the lay
 
 ### Freeze time with Playwright's clock and paused animations
 
-**Chosen:** install Playwright's `page.clock` and pause it, so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. It keeps every animation it has seen until the animation is cancelled or its element leaves the tree, because `getAnimations()` drops a finished animation without fill once *t* passes its end, and seeking back must find it again. Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` finding at its *t*. When one worker fails, the pool aborts the others through an `AbortSignal`: an in-flight capture closes its browser at once, its FFmpeg is killed and reaped, and the command reports the first failure. Before each capture, wait for `document.fonts.ready` and, from slice 6, image decoding (`src/runtime/media.ts`). No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
+**Chosen:** install Playwright's `page.clock` a minute before 0 and pause it at 0, before the page loads (an installed clock runs until paused, and `pauseAt` only moves forward: installed at 0, it had already passed 0 under load and failed with "Cannot fast-forward to the past"; installed on the context instead, CSS animations no longer seeked back correctly), so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. It keeps every animation it has seen until the animation is cancelled or its element leaves the tree, because `getAnimations()` drops a finished animation without fill once *t* passes its end, and seeking back must find it again. Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` finding at its *t*. When one worker fails, the pool aborts the others through an `AbortSignal`: an in-flight capture closes its browser at once, its FFmpeg is killed and reaped, and the command reports the first failure. Before each capture, `window.__reel.settle()` waits for `document.fonts.ready` and the images of the visible modules (see Media: Images); a video's frame is loaded and decoded inside the seek. No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
 
 Two settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels on the scaffold. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (slice 4) still has to verify:
 - Chromium runs with `--disable-partial-raster`, so a tile is rastered whole rather than only its invalidated part. No measured cost.
@@ -354,12 +368,15 @@ With the determinism settings and network isolation above, the chosen method mea
 
 ### Only the project and the runtime are reachable
 
-**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle, and only files whose real path (after symlinks) lies inside them. Playwright request interception blocks every other request, and each blocked URL is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle, and only files whose real path (after symlinks) lies inside them. Chromium can reach nothing else, and each request to another host is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
 
-Interception does not see everything (checked in slice 1), so there are three layers:
-- `context.route` blocks HTTP requests from the page and its workers; `context.routeWebSocket` blocks the page's WebSockets. Both report findings.
+Two layers block, and Playwright's events report (slice 6; slices 1 and 2 routed every request through Node):
+- Chromium runs behind a proxy address that refuses connections, bypassed only for the server's host and port, with `<-loopback>` removing the implicit loopback bypass and WebRTC limited to proxied UDP. Every request to another host, from the page, a worker or anything else, fails at once.
 - Service workers are blocked in the context, so none can answer requests.
-- Chromium runs behind a proxy address that refuses connections, bypassed only for the server's host and port, and with WebRTC limited to proxied UDP. This catches what interception misses, such as a dedicated worker's WebSocket. Such attempts fail without a finding.
+- Reporting: `requestfailed` on the context and `websocket` on the page, for `http(s)` and `ws(s)` URLs whose host is not the server's. Reported: HTTP requests from the page and its dedicated workers (scripts, stylesheets and their `@import`s, images, fonts, `fetch`, XHR), and WebSockets from the page and its dedicated workers. Only blocked, without a finding: requests and WebSockets from a shared worker, which Playwright does not report, and anything else the proxy refuses (WebRTC, preconnects).
+- Where the page knows the requester, it reports the blocked request itself with the module's `scene.html` as `file`, and that copy replaces the one without a file: images (see Media: Images). A blocked module stylesheet stops the mount; the blocked request's finding is reported with the mount error, which names the module.
+
+Routing every request through Node with `context.route` cost more than it bought: with 111 modules, Node spent about 1.6 s of CPU during a 0.9 s boot across 8 workers (slice 2), and every extracted video frame is a request. Measured in slice 6, a one-frame render (boot, one capture, encode) of a 111-module project at 8 workers takes 1.10 s against 1.57 s with routing (best of 4, interleaved, on a shared machine at load 10–35). A warm 300-frame render with a full-frame video, about 600 frame requests per worker, measured the same either way (8.7 s against 8.4 s, within noise). Lost: a request's finding now arrives as an event after it failed, not before; findings are read when the command ends, long after.
 
 **Rejected:** allowing the network: more forgiving, but frames can differ between runs and CDN fonts or images fail late.
 
@@ -374,19 +391,70 @@ Images and footage are ordinary `<img>` and `<video>` tags inside modules, with 
 
 **Chosen:** `<img>`, SVG and CSS `background-image` from project files. Before each capture the runtime awaits `img.decode()` for every image in the visible tree, and preloads and decodes CSS background images found in computed styles.
 
+How it works (slice 6, `src/runtime/media.ts`), so the settle step costs almost nothing per frame:
+- Capture calls `window.__reel.settle()` after each seek. It walks the modules the seek left visible (a hidden module and its subtree are skipped) and waits for `document.fonts.ready` and each module's images.
+- Discovery runs once per module, on its first settle: its `<img>` and SVG `<image>` elements, and every `url()` in an image property (`background`, `mask`, `border-image`, `list-style`, `content`, and custom properties) of its stylesheets (linked, imported and adopted) and of its `style` attributes. A stylesheet that appears later, linked or adopted, is read on the next settle; rules inserted into a sheet already read are not. Each stylesheet URL is loaded and decoded through a detached `Image` that stays referenced, so a rule that applies later (a class toggled at *t*, a module shown after a seek) paints it on its first frame. Chromium serves the second request from the document's memory cache even under the server's `no-store` (checked in slice 6).
+- Later frames look only at what changed: a `MutationObserver` per module root reports added elements (rescan) and `style` attribute writes (check that element's URLs). Its callback keeps every record it is handed, and settle adds `takeRecords()`, so a change made during an async seek is not lost. An image already decoded for its current `currentSrc` is skipped. A `loading="lazy"` image is switched to eager, since decode() would otherwise wait for it forever. A `<picture>`'s `<img>` is decoded even without its own `src`.
+- A broken image is a finding, not a hang: `missing_file` when the server answers 404 or 403, `media_unreadable` when the file exists but does not decode, once per URL, naming the candidate the browser selected (`currentSrc`), not the fallback `src`, with the module's `scene.html` as `file`. The capture goes on without the image. An image from another host is `network_request_blocked` with the module's file.
+- **Animated images are rejected** (`animated_image`, error). GIF, APNG, animated WebP and AVIF, and SVG with SMIL or CSS animation, play on the browser's own clock, so the same *t* captured twice gave different pixels. The page reads each image file once: its first bytes give the format whatever its name; the browser's `ImageDecoder` counts the frames; an SVG's text shows `<animate…>`, `<set>` or `@keyframes`. The fix converts it to a video, which reel shows frame by frame, or to a still. Pinning the first frame was rejected: no API stops a decoded animation for an image in the tree.
+- **An SVG shown as an image never loads other files**: browsers block an SVG image's external references (`<image href="photo.png">`, a `url()` to a file). The SVG's text is scanned for `href` and `url()` targets that are neither fragments nor `data:` URLs; each such SVG is `image_external_resource` (error). The fix inlines the files as `data:` URLs, or puts the SVG markup in `scene.html`.
+- Not covered: an image URL that appears only in a computed value, never in a stylesheet or `style` attribute (a URL built in a custom property by script at seek time).
+
 **Rejected:** a special image element: plain HTML is what agents write correctly.
 
 ### Video: extract frames up front, swap them in by time
 
 **Chosen:**
 - `<video src data-start data-offset data-audio>` inside a module. `data-start`: module-local second the clip starts (default 0). `data-offset`: in-point in the source (default 0). The clip shows until the source ends or its module ends. `data-audio` includes its sound in the mix; otherwise it is silent.
-- Before capture, FFmpeg extracts the clip's frames at the project fps into `.reel/cache/video/<content-hash>-<fps>/`, once per source file and reused across runs.
-- During `check`, `snapshot`, `diff` and `render`, the runtime hides the `<video>` and shows an `<img>` with the same box and styles, pointed at the frame for the current *t*.
+- Before capture, FFmpeg extracts the frames the clips show into `.reel/cache/video/<content-hash>/<index>.jpg`, files in parallel, reused across runs.
+- During `check`, `snapshot`, `diff` and `render`, the `<video>` element shows the frame for the current *t* as its content; nothing is copied to another element.
 - Lint flags `autoplay`, `.play()`, `.pause()` and `currentTime` writes (see Checks: Ban animation not driven by `seek`).
 
-**Rejected:** seeking the `<video>` element itself (`currentTime` + `seeked` / `requestVideoFrameCallback`): no extraction step, but headless Chromium does not seek frame-accurately and frames differ between runs.
+**Frame mapping** (`clipSourceTime` and `sourceFrameAt` in `src/runtime/frames.ts`, shared by the page and the extractor):
+- The clip's first frame is the first module frame at or after `data-start` (every boundary is a whole frame), and shows the source at `data-offset`. Module frame *n* shows source time *s* = `data-offset` + (*n* − first) / fps.
+- At *s* the clip shows what a player shows: the last source frame whose timestamp is at or before *s* (with 1 µs tolerance for float error). Timestamps count from the container's start time, as FFmpeg's `-ss` does, so a source whose first timestamp is not 0 starts at 0 and its sound stays in sync; they come from the packets ffprobe lists (sorted into presentation order, edit-list-discarded packets dropped), so variable frame rates and any source fps map exactly.
+- Before the clip's first frame, before the source's first timestamp, and from the end of the source's last frame on, the element is `visibility: hidden`: it paints nothing, its box included. It keeps its intrinsic size (a transparent SVG of the frame's display size), so layout does not jump when the clip starts. Every source is probed, also one no clip shows in the rendered range, so a range render lays out the same.
+- FFmpeg's `-ss t` returns the first frame at or after *t*, not the one showing at *t*; the two agree whenever *t* falls on a frame. The test compares against FFmpeg's decoded frames and their timestamps.
 
-**Cost:** disk space in `.reel/cache/video/`, and an extraction pass the first time a file is used.
+**The swap** keeps the `<video>` element's box and styles authoritative. A capturing page boots with `capture: true` in its boot JSON: before a module's markup enters the page, each `<video>` and `<audio>` gets `preload="none"` and loses `autoplay` (lint flags it; it would override `preload`), so the browser never fetches the file, not even its metadata; `src` stays, so selectors on it still match. `window.__reel.useFrames(sources)` turns the swap on, for every capture, also when no clip is in the rendered range; the live viewer does neither, so `<video>` plays natively there. Each `<video>` gets a `data-reel-video` id and a rule in a stylesheet adopted into its module's shadow root, `video[data-reel-video="3"] { content: url(".../17.jpg") !important }`. CSS `content: <image>` makes Chromium paint the element as that image (checked in slice 6), so `object-fit`, `object-position`, border radius, filters, transforms, and CSS or GSAP animations on the `<video>` all apply unchanged. The module's seek sets the rule from *t* alone, after loading and decoding the frame through a detached `Image`, so the frame is a pure function of *t* on every seek path; the next frame starts loading while the current one is captured. An author's `visibility: … !important` in a cascade layer beats the swap's unlayered `!important`; the first time a video is hidden, its computed visibility is checked once, and a video that stays visible is a `runtime_error` naming it. Only `src` is read: a `<video>` or `<audio>` with `<source>` children and no `src` is `module_markup_invalid`.
+
+**Discovery.** After building, each module reads its `<video>` and `<audio>` elements (`ModuleMedia`), and the page lists them with their mount as `window.__reel.media`. The pool reads that from the first booted session, so a tree of modules and a submodule rendered alone both know their clips before any capture, and places each on the rendered frames with `src/media/clips.ts` (its mount's window cut by its ancestors' and by `--range`). A `data-start`, `data-offset` or `data-volume` that is not a number ≥ 0 is `module_markup_invalid`.
+
+**Extraction** (`src/media/video.ts`):
+- Only the source frames the clips show inside the rendered range are extracted: per file, the first and last frame each clip shows, merged into ranges, minus frames already in the cache. Each run of missing frames is split into chunks of at least 48 frames, one FFmpeg process each, at most one per CPU over all files. A chunk seeks halfway between the frame before its first and its first, so FFmpeg's accurate seek makes that frame the first out, and writes every decoded frame with `-fps_mode passthrough`, named by source index. Frames are therefore independent of the project fps and shared by every fps, range and clip.
+- FFmpeg writes the images on the source's own clock (`-enc_time_base demux`): the default encoder time base is coarser, and a seek can shift two timestamps onto one tick, which drops frames (reported for a 30 fps VP9 WebM with a non-zero in-point; not reproduced with FFmpeg 9.0.2 here, where the test covers a 29.97 fps WebM).
+- Frames are JPEG, `-q:v 2`, scaled to square pixels at the display size and converted to BT.601 full range, which browsers assume for JPEG (without it a BT.709 source shifts colour by up to 15 levels). Measured in slice 6 on a 1080p30 source with grain, 300 frames:
+
+| Format | Extract (one FFmpeg) | Disk per frame | Chromium decode per frame |
+|---|---|---|---|
+| JPEG `-q:v 2` | 1.7 s | 0.73 MB | 16 ms |
+| PNG, compression 1 | 4.6 s | 3.7 MB | 44 ms |
+| WebP q90 | 21.6 s | 0.71 MB | 49 ms |
+
+  JPEG is lossy, but at `-q:v 2` well under the x264 CRF 18 that encodes the output.
+- **Cache key:** the SHA-256 of the file's content, so a renamed file or a `reel diff` worktree reuses the frames. The hash is remembered in `.reel/cache/video/keys/<sha1 of real path, size, mtime and ctime in ns, inode, device>`, so a warm run costs a `stat` and a small read per file and hashes nothing. Any write changes the change time, even when the mtime is restored afterwards, so the key cannot go stale. Nothing read from a file is published (key, `index.json`, frames) unless its identity is unchanged since it was hashed; otherwise the command stops (exit 2) and asks to run again. `<content-hash>/index.json` holds the probed timestamps and display size.
+- **Concurrent runs** take `<content-hash>/lock` around probing and extraction, with the same lock as `reel add` (`src/project/lock.ts`, see the CLI table); a second run waits up to 10 minutes, then finds the frames, or stops with an error naming the lock. The lock is held until every chunk has stopped, also when one fails. Each chunk writes into its own `tmp-<pid>-<random>/` and renames finished frames into place, so the cache never holds a partial frame; temporary directories left by a crash are removed under the lock.
+- **Errors.** A missing file is `missing_file`; one FFmpeg cannot read, or that ends before a needed frame, is `media_unreadable`. Either way its clip stays hidden and the render goes on. A failure of the cache itself (a directory that cannot be created, a frame FFmpeg cannot write: its error names the output path) stops the command with exit 2 and the failing path, since re-encoding the source would not help. A tool that dies without a message reports its exit signal.
+
+**Rejected:**
+- Seeking the `<video>` element itself (`currentTime` + `seeked` / `requestVideoFrameCallback`): no extraction step, but headless Chromium does not seek frame-accurately and frames differ between runs.
+- A separate `<img>` over the video with copied styles: every property, animation and selector aimed at the `<video>` would have to be mirrored, and transforms or animations on it would drift.
+- The `poster` attribute: it also respects `object-fit`, but the page cannot tell when a new poster has loaded.
+- Extracting at the project fps with FFmpeg's `fps` filter: its rounding decides the mapping, frames depend on fps and offset phase, and slow sources store duplicates.
+
+**Measured** in slice 6: 300 frames at 1920×1080, 30 fps, 8 workers, best of 4 interleaved runs on a 16-core machine shared with other test runs (load 10–35), so absolute numbers are pessimistic:
+
+| Project | Render | Capture alone, 1 worker |
+|---|---|---|
+| Solid background, one moving box | 3.5 s (87 fps) | 36 ms/frame |
+| Six 640×360 JPEG `<img>`s and a CSS background, moving | 4.6 s (66 fps); 4.4 s with image settling turned off | 54 ms/frame |
+| One full-frame still of the footage below | 6.2 s (49 fps) | 91 ms/frame |
+| Full-frame 1080p30 footage with grain, warm cache | 8.7 s (34 fps) | 92 ms/frame |
+| The same, cold cache (300 frames extracted, 71 MB) | 11.2 s (27 fps) | |
+
+The swap costs about 1 ms per frame over a still of the same content: the next frame decodes while the current one is captured. Detailed full-frame content is what costs, in PNG capture and in x264. Image settling costs within noise.
+
+**Cost:** disk space in `.reel/cache/video/`, and an extraction pass the first time a frame is needed. A source faster than the project fps extracts frames no clip shows (a 60 fps source at 30 fps extracts twice the frames); a source larger than the stage is extracted at full size.
 
 ## Checks
 
@@ -480,14 +548,17 @@ Selectors resolve inside the module's shadow root. A selector matching no elemen
 | `media_playback_call` | lint | error | `autoplay`, `.play()`, `.pause()`, `currentTime` writes | – |
 | `gsap_loaded_by_module` | lint | error | a module loads GSAP itself | – |
 | `external_url` | lint | error | `http(s):` in `src`, `href`, `url()`, `@import`, `import` | – |
-| `missing_file` | lint | error | a referenced project path does not exist | – |
+| `missing_file` | lint, runtime | error | a referenced project path does not exist; at runtime an image, video or audio file the page or the mix cannot find | – |
 | `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to derive it from | – |
 | `module_cycle` | lint | error | a module mounts itself through its children | – |
-| `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project (lexically or through a symlink), inside another `<reel-scene>`, inside `<svg>`/`<math>` or inside `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child | – |
+| `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project (lexically or through a symlink), inside another `<reel-scene>`, inside `<svg>`/`<math>` or inside `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child; a `<video>` or `<audio>` whose `data-start`, `data-offset` or `data-volume` is not a number ≥ 0, or that has `<source>` children but no `src` | – |
 | `host_animation` | lint | warning | a module's own `:host` rule sets `animation`; it would run on the parent's clock (see Authoring model: Children play back to back) | – |
 | `font_not_declared` | lint | warning | `font-family` with no `@font-face` and not a generic family | – |
 | `layout_property_tween` | lint | warning | tween of `top`, `left`, `width`, `height`, `margin` | – |
 | `runtime_error` | runtime | error | uncaught exception or rejected promise in the page | – |
+| `media_unreadable` | runtime | error | an image, video or audio file exists but does not decode, an audio stream has no samples, a video ends before a frame it must show, or a `<video data-audio>` has no sound | – |
+| `animated_image` | runtime | error | an image (GIF, APNG, animated WebP or AVIF, animated SVG) has more than one frame; it would play on the browser's clock | – |
+| `image_external_resource` | runtime | error | an SVG shown as an image references another file, which browsers never load for it | – |
 | `network_request_blocked` | runtime | error | see Rendering: Only the project and the runtime are reachable | – |
 | `nondeterministic_frame` | determinism | error | two seek paths to *t* give different pixels | – |
 | `text_overflow` | layout | error | text element's scroll size exceeds its box | 0.2 s |
@@ -626,6 +697,7 @@ Every command takes an optional module directory (default: the current directory
 |---|---|---|---|
 | `reel init [dir]` | Scaffold or refresh a project | | `{ changes: { path, action }[] }` |
 | `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`), each re-reads the parent inside it, and writes it through a temporary file and a rename. The lock is created atomically with its owner's host, pid and a token, and released only by that owner; it is stale when the owner's process has died, or, when the owner is on another host, after 30 s. Contenders break a stale lock one at a time, under `scene.html.reel-lock.break`, rechecking it there. Before writing, the command parses the new markup and refuses (exit 2) unless the new scene sits in the intended sequence and every other scene is as before; an unclosed `<template>` before it, for example, would leave it inert. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `.` for the root |
+| `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`), each re-reads the parent inside it, and writes it through a temporary file and a rename. The lock (`src/project/lock.ts`, shared with video extraction) is created atomically with its owner's host, pid and a token, refreshed by its holder every 7.5 s, and released only by that owner; it is stale when the owner's process on this host has died, or when it has not been refreshed for 30 s (an empty file, another host's lock, a pid now used by an unrelated process). A caller waits 10 s, then exits 2 with an error naming the lock. Contenders break a stale lock one at a time, under `scene.html.reel-lock.break`, rechecking it there. Before writing, the command parses the new markup and refuses (exit 2) unless the new scene sits in the intended sequence and every other scene is as before; an unclosed `<template>` before it, for example, would leave it inert. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `""` for the root |
 | `reel lint [dir]` | Static rules | | `{ findings: Finding[] }` |
 | `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>` | `{ findings: Finding[], sampled: number[] }` |
 | `reel inspect [dir]` | Text dump of frame *t*; text mode prints one aligned line per element, like siblings collapsed | `--at <t>` (required) | `FrameDump` |
@@ -698,6 +770,19 @@ window.__reel = {
   mountOf(node: Node): string | undefined;     // the mount whose shadow tree holds `node`; a host belongs to its parent
   probe(): ProbedElement[];                    // the current frame's rendered elements (src/runtime/probe.ts)
   resolve(id: string, selector: string): Element[];  // the elements a (module, selector) pair names
+  media: MediaInfo[];                          // every <video> and <audio> once its module is built, in mount order
+  useFrames(sources: FrameSources): void;      // capture only: each <video> shows extracted frames by time
+  settle(): Promise<Finding[]>;                // after a seek: fonts and visible images ready; new media findings
+};
+
+type MediaInfo = {
+  mount: string;           // ModuleInfo.id
+  kind: "video" | "audio";
+  src: string;             // project-relative file
+  start: number;           // data-start, module-local seconds
+  offset: number;          // data-offset; 0 for <audio>
+  volume: number;          // data-volume, default 1
+  audio: boolean;          // in the mix: every <audio>, a <video data-audio>
 };
 
 type ModuleInfo = {
@@ -765,6 +850,7 @@ src/runtime/frames.ts                       NEW  frame arithmetic shared by the 
 src/runtime/scenes.ts                       NEW  <reel-scene> rules shared by the runtime and the static tree
 src/runtime/registry.ts                     NEW  mount ids ↔ host elements, for in-page code and window.__reel
 src/project/paths.ts                        NEW  real-path containment shared by the server, the static tree and `reel add`
+src/project/lock.ts                         NEW  lock file with owner token, heartbeat, stale breaking and a bounded wait, for `reel add` and video extraction
 src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek, sequence placement
 src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup attributes and style attributes against the module directory
 src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, module `<style>`s by hash) and module paths from `<reel-scene src>`; no imports
@@ -773,11 +859,15 @@ src/runtime/probe.ts                        NEW  in-page walk of the visible tre
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
 src/browser/network.ts                      NEW  request and WebSocket interception, service-worker block, proxy backstop; blocked requests become findings
 src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot (optionally scaled), probe, HTML sheet screenshots
+src/browser/network.ts                      NEW  proxy that refuses other hosts, service-worker block; failed external requests and WebSockets become findings
+src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot
 src/browser/pool.ts                         NEW  worker pool of Chromium processes; distributes frames and sample times
-src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys
-src/runtime/media.ts                        NEW  in-page image decoding, <video> → frame <img> swap
+src/media/clips.ts                          NEW  places <video> clips and sounds on the rendered frames and seconds: mount windows, --range
+src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys, lock
+src/runtime/media.ts                        NEW  <video>/<audio> discovery and hold in capture pages, <video> frames shown by time through CSS content
+src/runtime/images.ts                       NEW  in-page image settling: discovery, decoding, animated and SVG-reference checks, image findings
 src/render/encode.ts                        NEW  per-chunk FFmpeg segments, concat, audio mux
-src/render/audio.ts                         NEW  collect <audio> across the tree; FFmpeg mix
+src/render/audio.ts                         NEW  checks each track's file; FFmpeg mix graph
 src/checks/findings.ts                      NEW  Finding type, span merging, persistence thresholds
 src/checks/sample.ts                        NEW  sampling grid: uniform + module boundaries + tween edges
 src/checks/lint/*.ts                        NEW  static rules (non-determinism, contract, markup)
@@ -805,6 +895,7 @@ templates/guides/review.md                  NEW  reviewer brief
 test/fixtures/                              NEW  small projects that exercise each finding code
 test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds dist/; helpers that run the built CLI and ffprobe
 test/audio.ts                               NEW  click tracks with exact beat times, WAV writer, PATH with chosen tools and fake scripts
+test/media.ts                               NEW  videos with a distinct colour per frame and variable timing, FFmpeg's decoded reference frames, click onsets
 test/fixtures/whisper/                      NEW  whisper.cpp -ojf output recorded from real runs (speech, music, silence)
 ```
 

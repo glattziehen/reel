@@ -8,6 +8,7 @@ import {
   stylesheetLink,
   type Mounted,
 } from "./mount.ts";
+import { useFrames, type FrameSources, type MediaTag } from "./media.ts";
 import { probe, type ProbedElement } from "./probe.ts";
 import { hostOf, mountOf, register, resolve } from "./registry.ts";
 
@@ -20,6 +21,8 @@ export type Boot = {
   shared: string[];
   /** Project-relative module directory; `""` for the root. */
   module: string;
+  /** Pages that capture frames never load `<video>` files; see `src/runtime/media.ts`. */
+  capture: boolean;
 };
 
 /** One mount of a module, placed in the time of the module the page renders. */
@@ -44,6 +47,12 @@ export type ModuleInfo = {
   overlap: number;
 };
 
+/** A `<video>` or `<audio>` of one mount. */
+export type MediaInfo = MediaTag & {
+  /** The mount it belongs to; see `ModuleInfo.id`. */
+  mount: string;
+};
+
 /** The page contract the renderer drives. */
 export type ReelPage = {
   duration: number;
@@ -60,6 +69,12 @@ export type ReelPage = {
   probe(): ProbedElement[];
   /** The elements a `(module, selector)` pair names; see `resolve` in `src/runtime/registry.ts`. */
   resolve(id: string, selector: string): Element[];
+  /** Every `<video>` and `<audio>` found once each module was built, in mount order. */
+  media: MediaInfo[];
+  /** Turns on capture's frame swap: each `<video>` shows extracted frames by time. */
+  useFrames(sources: FrameSources): void;
+  /** Waits until what the last seek shows can be painted: fonts and images. Returns new problems. */
+  settle(): Promise<Finding[]>;
 };
 
 declare global {
@@ -84,15 +99,19 @@ async function boot(): Promise<void> {
   stage.append(host);
   try {
     const root = await mountModule(host, boot.module, boot);
+    const media: MediaInfo[] = [];
     window.__reel = {
       duration: root.duration,
       fps: boot.fps,
       seek: root.seek,
-      modules: describe(root, boot.fps),
+      modules: describe(root, boot.fps, media),
       host: hostOf,
       mountOf,
       probe: () => probe(stage, boot.width, boot.height),
       resolve,
+      media,
+      useFrames,
+      settle: () => settle(root),
     };
   } catch (error) {
     window.__reelFindings = [
@@ -101,8 +120,24 @@ async function boot(): Promise<void> {
   }
 }
 
-/** Lists every mount in document order, assigning and registering its id. */
-function describe(root: Mounted, fps: number): ModuleInfo[] {
+/** Fonts, and the images of every module the last seek left visible. */
+async function settle(root: Mounted): Promise<Finding[]> {
+  const visible: Mounted[] = [];
+  const visit = (module: Mounted) => {
+    if (module.isHidden()) return;
+    visible.push(module);
+    for (const child of module.children) visit(child.module);
+  };
+  visit(root);
+  const [, ...problems] = await Promise.all([
+    document.fonts.ready,
+    ...visible.map((module) => module.media.settle()),
+  ]);
+  return problems.flat();
+}
+
+/** Lists every mount in document order, assigning and registering its id, and collects its media. */
+function describe(root: Mounted, fps: number, media: MediaInfo[]): ModuleInfo[] {
   const seen = new Map<string, number>();
   const modules: ModuleInfo[] = [];
   const visit = (
@@ -117,6 +152,7 @@ function describe(root: Mounted, fps: number): ModuleInfo[] {
     const escaped = module.path.replaceAll("%", "%25").replaceAll("#", "%23");
     const id = count === 1 ? escaped : `${escaped}#${count}`;
     register(id, module.host);
+    for (const tag of module.media.tags) media.push({ ...tag, mount: id });
     modules.push({
       id,
       parentId,
