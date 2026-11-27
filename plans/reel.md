@@ -219,7 +219,7 @@ The block is loaded into the agent's context in every session, so reference mate
 
 `reel.json` records `"reel": "<version>"`, the version that last ran `reel init`. `reel init` updates only that field in `reel.json`. When the CLI is newer, `reel check` reports an `info` finding suggesting `reel init`.
 
-`.reel/` also holds `.reel/cache/` (extracted video frames; `reel diff`'s base trees and their frames in `.reel/cache/rev/`) and `.reel/snapshots/` (what `reel snapshot` writes by default, and `reel diff`'s before/after images). The `.gitignore` block ignores `.reel/*` except `.reel/types.d.ts`, so whatever a later slice writes there at run time is covered too, plus the lock and temporary files an interrupted `reel add` or `reel init` can leave next to a file (`*.reel-lock`, `*.reel-lock.*`, `*.reel-*.tmp`).
+`.reel/` also holds `.reel/cache/` (extracted video frames; `reel diff`'s base trees and their frames in `.reel/cache/rev/`; the viewer's draft renders in `.reel/cache/drafts/`) and `.reel/snapshots/` (what `reel snapshot` writes by default, and `reel diff`'s before/after images). The `.gitignore` block ignores `.reel/*` except `.reel/types.d.ts`, so whatever a later slice writes there at run time is covered too, plus the lock and temporary files an interrupted `reel add` or `reel init` can leave next to a file (`*.reel-lock`, `*.reel-lock.*`, `*.reel-*.tmp`).
 
 How a refresh behaves (slice 9; `src/project/init.ts`):
 - **Every check runs before the first write.** A run that refuses for any file changes nothing and lists every problem (exit 2). Files are written atomically (a temporary file, then a rename, or a hard link for a new file, so a file that appeared meanwhile is never overwritten), and `reel.json`'s version is written last, so a project whose `reel.json` names a version was refreshed by it in full. An interrupted run is finished by running again.
@@ -397,6 +397,8 @@ Two layers block, and Playwright's events report (slice 6; slices 1 and 2 routed
 - Service workers are blocked in the context, so none can answer requests.
 - Reporting: `requestfailed` on the context and `websocket` on the page, for `http(s)` and `ws(s)` URLs whose host is not the server's. Reported: HTTP requests from the page and its dedicated workers (scripts, stylesheets and their `@import`s, images, fonts, `fetch`, XHR), and WebSockets from the page and its dedicated workers. Only blocked, without a finding: requests and WebSockets from a shared worker, which Playwright does not report, and anything else the proxy refuses (WebRTC, preconnects).
 - Where the page knows the requester, it reports the blocked request itself with the module's `scene.html` as `file`, and that copy replaces the one without a file: images (see Media: Images). A blocked module stylesheet stops the mount; the blocked request's finding is reported with the mount error, which names the module.
+
+The server binds to loopback only and answers only requests whose `Host` is its own address (`127.0.0.1:<port>` or `localhost:<port>`), so a site that rebinds its DNS name to 127.0.0.1 cannot read the project through the user's browser (slice 8, for `reel watch`, whose server lives as long as the user lets it). It answers a single `Range` per request, which the viewer's `<video>`, `<audio>` and draft player need to seek.
 
 Routing every request through Node with `context.route` cost more than it bought: with 111 modules, Node spent about 1.6 s of CPU during a 0.9 s boot across 8 workers (slice 2), and every extracted video frame is a request. Measured in slice 6, a one-frame render (boot, one capture, encode) of a 111-module project at 8 workers takes 1.10 s against 1.57 s with routing (best of 4, interleaved, on a shared machine at load 10–35). A warm 300-frame render with a full-frame video, about 600 frame requests per worker, measured the same either way (8.7 s against 8.4 s, within noise). Lost: a request's finding now arrives as an event after it failed, not before; findings are read when the command ends, long after.
 
@@ -729,6 +731,18 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 **Why:**
 - Keeps the sub-second target as the project grows; cross-module effects are caught by `reel check` on the root.
 
+How it works (slice 8, `src/watch/`):
+- **Output.** The first line is `{ "viewer": "<url>" }`. Then one `{ module, phase, findings }` line per batch, `module` being the checked module's path (`""` for the root) and times in its own seconds. A save that cannot be used prints `{ error }` and changes nothing: an invalid `reel.json` keeps the last valid settings until the next save.
+- **What is checked.** On start, the watched module as a whole. On a save, each module whose files changed, alone, as `reel check <module>` would. A change to `reel.json` or to a shared stylesheet (or a file it imports) checks the watched module as a whole again and reloads every viewer.
+- **Phases.** `fast` is `reel lint` on the module (milliseconds); `pixels` is `reel check`'s sweep (`sweepModule` in `src/checks/check.ts`) and what its pages report, with lint's boot failures not repeated. Checks that measure only geometry belong in `fast`; they need a sweep without captures, which comes when the first such check does. The seam is `Checker` in `src/watch/check.ts`: check one module, report each phase once.
+- **Warm browsers.** `--workers` Chromium processes (default: 4, or half the CPUs if fewer) stay open for the whole watch; each sweep opens its sessions as contexts in them (`openSession` with a shared browser, `withPool` with `warm`), so a check pays for page loads, not for starting Chromium. A browser that crashed is replaced before the next check.
+- **Which modules a file touches** (`src/watch/deps.ts`), read without a browser from the watched tree: each module's `scene.html` and `scene.js`; what its markup references (attributes, `url()` and `@import` in styles); what its scripts import, statically or dynamically, and `new URL("…", import.meta.url)`; and the same, transitively, for imported scripts and stylesheets. A file several modules use touches each. A `<reel-scene>` whose module does not exist yet makes its parent the user of that module's `scene.html` and `scene.js`, so creating the module re-mounts and re-checks the parent. A file no module references but whose extension is an asset's (a URL built at run time) touches the deepest module directory holding it, other than the root; anything else (editor swap files, notes) touches nothing. `.reel/`, `.git/` and `node_modules/` are not watched. The index is read again after every batch, after the viewer has been told.
+- **Saves.** `fs.watch` with `recursive: true` (Node 24 on Linux and macOS), which follows new and deleted directories; an editor's atomic rename reports the final name. Changes with less than 30 ms between them are one batch.
+- **One run per module.** A save during a module's check aborts it (`PoolOptions.signal` stops the sweep's work) and starts the next once it has stopped, so batches of one module never interleave. Checks of different modules run at once, in the same browsers.
+- **Shutdown.** SIGINT, SIGTERM and SIGHUP (the terminal closing) stop the watcher, abort the checks, close the browsers and the viewers' sockets, end a running draft render, and close the server before the process exits.
+
+Measured in slice 8 on the multi-chapter fixture (`test/fixtures/viewer`, 640×360 at 30 fps, three chapters and a nested module, 2 workers): the `fast` batch for a saved chapter is printed 41 ms after the save; its `pixels` batch about 0.7 s after it.
+
 ### A live browser viewer for the user, served by `reel watch`
 
 **Chosen:** `reel watch` serves a read-only viewer at a local URL (printed on start, and in its first JSON line as `{ "viewer": "<url>" }`) alongside the findings it prints for the agent. The user starts it once, or the agent starts it in the background and passes on the URL. No editing.
@@ -737,6 +751,12 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 **Why:**
 - User requirement: feedback without waiting for a render speeds up iteration.
+
+The viewer is served at `/` (it redirects to `/__reel/viewer/`) by the same server as the pages, on a free loopback port unless `--port` names one. Security, since the server runs as long as the user leaves it (slice 8):
+- Loopback only, and only requests addressed to the server by its own `Host` (see Rendering: Only the project and the runtime are reachable).
+- The WebSocket accepts only an upgrade whose `Origin` is the server's own: a page on another site may open a WebSocket to localhost, and browsers send no preflight for it.
+- The draft-render endpoint takes only a `POST` of JSON from the server's own `Origin`, and only a module path of the watched tree; it runs the built CLI as `reel render <module dir> --draft -o .reel/cache/drafts/<module>.mp4` without a shell, one render at a time. Nothing else runs.
+- Path containment is the server's, unchanged.
 
 ### Viewer features
 
@@ -750,6 +770,13 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 - Audio: `<audio>` and `<video data-audio>` play in sync with playback and resync on every scrub.
 
 **Rejected:** a bare player without findings or copy-reference: the user's feedback would be less precise than the agent's own checks.
+
+How they work (slice 8, `src/viewer/`):
+- **Transport.** Space plays and pauses; ←/→ step one frame, with Shift one second; Home and End. The timeline under the stage is the scrubber: dragging anywhere on it seeks. It shows a ruler with a mark per finding that has a time, and a block per mount below the shown module, one row per nesting depth, named by the last part of its path. A paused viewer shows a frame the render encodes (`floor(t × fps) / fps`).
+- **Findings** are the latest batch of every checked module, kept by the server so a viewer opened later has them, and what the viewer itself sees: a module that does not mount, a page error, a seek that throws, a blocked request. A batch's times move by the start of the checked module's first mount in the shown tree; a finding of a module that is not in it lists without a time. A `fast` batch of a module drops the findings that earlier batches of other modules (the first check of the whole tree) reported in its own `scene.html` and `scene.js`. Clicking a finding seeks to its start and outlines the elements `resolve(module, selector)` names in the module that owns its `file`, else that module's host, and its `rect`; outlines follow the elements on every seek.
+- **Module picker:** every module of the watched tree; the shown module loads alone, in a fresh page. The module and time are kept in the URL's fragment, so a reload, or a `reel.json` change, comes back to the same frame.
+- **Copy reference** copies `t=<s>s · <module>`: the paused frame's time in the shown module's seconds, as `reel snapshot <shown module> --at` reads it, and the deepest module showing then (`.` for the root).
+- **Audio** plays in the viewer's own document, from one element per track, placed by `audioTracks` (`src/media/clips.ts`) exactly as the render's mix places it; each is started at its point and corrected when it drifts more than 80 ms from the transport, so a scrub resyncs it. The page's `<audio>` elements never play, and its `<video>` elements stay muted. `data-volume` above 1 plays at 1. Frame-exact playback is silent: it does not keep real time.
 
 ### The viewer is snappy: live DOM, real-time playback
 
@@ -766,6 +793,16 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 - User requirement: the viewer must be snappy and fast; resolution may be compromised for speed.
 
 **Constraint:** targets: viewer update under 200 ms after a save to one module; scrub shows the new frame within one display frame on a typical scene.
+
+How it works (slice 8):
+- **The composition runs in a same-origin iframe** that loads the page capture loads, as `/__reel/page?live=1&module=<path>`: `capture: false` and `live: true` in its boot JSON. Its document is capture's: the runtime links shared stylesheets into it for `:root` tokens and hoists `@font-face` rules into it, and none of the viewer's styles or key handlers reach it (the iframe takes no pointer events or focus). Same origin, so `seek` is a direct call on the iframe's `window.__reel`, not a message: a seek's DOM changes are done before the next paint. Rejected: the composition in the viewer's own document, which would put the viewer's CSS in its cascade and its `:root` beside the project's tokens, for no gain in latency.
+- **Seeks** coalesce: while one runs, later requests replace each other and only the latest runs next, so a slow frame drops the ones in between. Real-time playback seeks the wall-clock time on every display frame; frame-exact playback seeks each frame in turn once the previous one is drawn and its time is up.
+- **What the page does differently** (`src/runtime/live.ts`, imported before anything else, acting only in a `live` page): time stands still as Playwright's clock holds it in capture. `Date` is 0, `performance.now()` is 0, and `setTimeout`, `setInterval`, `requestAnimationFrame` and `requestIdleCallback` never call back. A module that breaks the lint rules therefore shows in the viewer what the render will show, not motion the render would lack. The network: the server sends the page a content security policy that allows only its own origin (plus `data:` and `blob:`, inline styles and `eval`, as capture allows); each URL it blocks is listed in the viewer as `network_request_blocked`, as capture reports it. A page error after the build is a `runtime_error` in the panel.
+- **Video:** each `<video>` (`LiveVideo` in `src/runtime/media.ts`) is hidden outside its clip as in capture, plays natively while the viewer plays (`ReelPage.setPlaying`), is corrected when it drifts more than 0.25 s, and otherwise is paused and set by `currentTime` on every seek; a hidden module pauses its videos.
+- **Hot update** (`ReelPage.update`, `remount` in `src/runtime/mount.ts`, `src/viewer/hot.ts`): `reel watch` pushes the modules a save touched and a new version number over the WebSocket; the viewer re-mounts every mount of them, a changed module with its subtree. Each re-mounts into the same host element, so the parent's tweens and selectors still reach it, with a fresh shadow tree whose URLs carry the version (`/__reel/v/<n>/<path>/`, served as `/<path>/`): `scene.js`, every script it imports, its stylesheets and images are new to the browser, which otherwise hands back the cached ES module. Then every ancestor is placed again, children before parents, so a new duration moves every later sibling and changes a derived parent duration and the root's. Updates run one at a time; saves that arrive meanwhile merge into one. A module that fails to mount leaves its host empty, and the viewer shows its finding over the stage; the next save that touches it mounts it again. A page whose boot failed has nothing to re-mount into, so any update loads it again. A shared helper imported by a re-mounted module and an untouched one is two module instances from then on; a full reload makes it one again.
+- **Draft render** shows the MP4 over the stage with the browser's own controls, until closed.
+
+Measured in slice 8 in headless Chromium through Playwright on the multi-chapter fixture (`test/viewer.test.ts`, on a 16-core machine while the suite ran): a save to one chapter is on screen 44–50 ms after the file is written (30 ms of it the save debounce), with the time kept and no page reload; a duration change that moves the later chapters takes the same. During a drag across the timeline, seeks take 0.3 ms median, 0.6 ms at the 95th percentile and 1.4 ms at most, so each new frame is drawn before the next display frame. A draft render of a 2 s chapter plays 1.3 s after the click.
 
 ## Implementation
 
@@ -803,7 +840,7 @@ Every command takes an optional module directory (default: the current directory
 | `reel inspect [dir]` | Text dump of frame *t*; text mode prints one aligned line per element, like siblings collapsed | `--at <t>` (required) | `FrameDump` |
 | `reel snapshot [dir]` | Stills and contact sheets. At least one of `--at`, `--range`, `--review`; they combine | `--at <t,…>`, `--range <a,b> --frames <n>` (default 5, at *a* + *i*(*b* − *a*)/*n*), `--review`, `--in-parent`, `-o <dir>` (default `.reel/snapshots/<module path>/` in the project), `--workers <n>` | `{ stills: { t, path }[], sheets: string[], findings: Finding[] }`; paths absolute; `t` in the module's local seconds, moved to the frame the render shows |
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>`, `--workers <n>` | `{ findings: Finding[], images: { finding, t, path }[] }`; `finding` indexes `findings`, paths absolute |
-| `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer | | one `{ phase, findings }` JSON line per batch |
+| `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer. Runs until interrupted | `--port <n>`, `--workers <n>` (browsers kept warm; default 4, or half the CPUs if fewer) | `{ viewer }` first, then one `{ module, phase, findings }` JSON line per batch; `{ error }` for a save it cannot use |
 | `reel render [dir]` | Encode MP4 (root or module) | `-o <file>` (default `render.mp4` in the current directory), `--range <a,b>` (seconds, frames with *t* in [a, b)), `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds, findings }`; `seconds` is the video's length |
 | `reel audio <file>` | Beats and word timestamps | `--model <path>` (whisper.cpp model; default `$REEL_WHISPER_MODEL`) | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
 | `reel guide <topic>` | Print a brief for an agent (v1: `review`, `findings`) | | Markdown on stdout; `--json` is a usage error (exit 2) |
@@ -873,6 +910,8 @@ window.__reel = {
   media: MediaInfo[];                          // every <video> and <audio> once its module is built, in mount order
   useFrames(sources: FrameSources): void;      // capture only: each <video> shows extracted frames by time
   settle(): Promise<Finding[]>;                // after a seek: fonts and visible images ready; new media findings
+  update(paths: string[], version: number): Promise<void>;  // viewer: re-mount these modules' mounts in place; see Agent surface
+  setPlaying(playing: boolean): void;          // viewer: <video> plays natively between seeks
 };
 
 type MediaInfo = {
@@ -931,7 +970,7 @@ The probe (`src/runtime/probe.ts`) records the frame; `inspect` derives rows fro
 
 ```
 package.json, tsconfig.json                 NEW  single package, bin "reel" (dist/cli/reel.js)
-vite.config.ts                              NEW  bundles the CLI (dist/cli), src/runtime (dist/runtime) and src/viewer
+vite.config.ts                              NEW  bundles the CLI (dist/cli), src/runtime (dist/runtime) and src/viewer (dist/viewer)
 vitest.config.ts, .oxfmtrc.json             NEW  test and format settings; Markdown and recorded tool output are not auto-formatted
 .github/workflows/ci.yml                    NEW  lint, types, tests
 src/assets.ts                               NEW  locates the package's templates/ and built runtime, and its version
@@ -1000,10 +1039,20 @@ src/diff/git.ts                             NEW  read-only git queries; base tre
 src/diff/base.ts                            NEW  base tree cache under .reel/cache/rev/<tree>/: export, borrowed ignored files, cached base frames, lock
 src/diff/edits.ts                           NEW  changed files → edited modules by reference scan
 src/diff/pair.ts                            NEW  pairs each working frame with a base frame through mounts shown in both
-src/watch/watch.ts                          NEW  file watcher on a warm session; changed-module re-checks
-src/viewer/app.ts                           NEW  viewer UI: player, scrubber, timeline, findings panel, module picker, copy-reference
-src/viewer/hot.ts                           NEW  push changed modules over a websocket; re-mount without full reload
+src/watch/watch.ts                          NEW  file watcher, debounce, one check run per module, shutdown
+src/watch/deps.ts                           NEW  which modules a changed file touches, read from source
+src/watch/check.ts                          NEW  the Checker seam: lint as `fast`, the sweep in warm browsers as `pixels`
+src/watch/viewer.ts                         NEW  the viewer's page, WebSocket and draft-render endpoint; findings kept for new viewers
+src/watch/socket.ts                         NEW  minimal WebSocket server (handshake, text frames out, ping and close in)
+src/runtime/live.ts                         NEW  the viewer's page (`live`): frozen clock, blocked URLs collected
+src/viewer/app.ts                           NEW  viewer UI: layout, picker, findings selection, copy-reference, draft render, hot updates
+src/viewer/stage.ts                         NEW  the composition's iframe, scaling, coalesced seeks, outlines
+src/viewer/player.ts                        NEW  transport: real-time and frame-exact playback, stepping
+src/viewer/timeline.ts                      NEW  ruler, finding marks and module blocks; scrubbing
+src/viewer/findings.ts                      NEW  findings panel
+src/viewer/hot.ts                           NEW  the WebSocket client; updates applied one at a time, merged
 src/viewer/audio.ts                         NEW  audio playback synced to the transport
+src/viewer/viewer.css, css.d.ts             NEW  the viewer's styles, light and dark, inlined into its bundle
 src/audio/decode.ts                         NEW  FFmpeg decode of a file's first audio stream (PCM on a pipe, or a WAV for whisper)
 src/audio/fft.ts                            NEW  radix-2 FFT
 src/audio/beats.ts                          NEW  onset detection, tempo
@@ -1016,6 +1065,7 @@ test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds
 test/audio.ts                               NEW  click tracks with exact beat times, WAV writer, PATH with chosen tools and fake scripts
 test/media.ts                               NEW  videos with a distinct colour per frame and variable timing, FFmpeg's decoded reference frames, click onsets
 test/fixtures/whisper/                      NEW  whisper.cpp -ojf output recorded from real runs (speech, music, silence)
+test/watch.ts                               NEW  runs `reel watch --json` on a copy of a fixture; its lines as they arrive; child processes
 ```
 
 ## Delivery

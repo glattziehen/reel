@@ -4,7 +4,8 @@ import type { ModuleRef } from "../project/config.ts";
 import { videoClips, videoSources } from "../media/clips.ts";
 import { prepareVideos } from "../media/video.ts";
 import type { MediaInfo, ModuleInfo } from "../runtime/index.ts";
-import { startServer } from "./server.ts";
+import type { Browser } from "playwright";
+import { startServer, type Server } from "./server.ts";
 import { openSession, type Session, type SessionOptions } from "./session.ts";
 
 /** Parallel browser workers, each a separate Chromium process with one page. */
@@ -36,6 +37,8 @@ export type PoolOptions = SessionOptions & {
   range?: [number, number];
   /** Project root whose `.reel/cache/video/` holds extracted frames; default the module's own. */
   cacheRoot?: string;
+  /** Stops `map` early, as a failure would, rejecting with its reason: `reel watch` superseding a check. */
+  signal?: AbortSignal;
 };
 
 /** Half the logical CPUs, at least 1. */
@@ -43,17 +46,27 @@ export function defaultWorkers(): number {
   return Math.max(1, Math.floor(availableParallelism() / 2));
 }
 
-/** Serves the module, opens `workers` sessions on it, runs `use`, and closes everything. */
+/** Browsers kept open across pools, launched with `chromiumArgs` for `server`: `reel watch`'s. */
+export type Warm = { server: Server; browsers: Browser[] };
+
+/**
+ * Serves the module, opens `workers` sessions on it, runs `use`, and closes
+ * everything. With `warm`, it uses that server and one session in each of
+ * its browsers instead, and leaves them open.
+ */
 export async function withPool<T>(
   ref: ModuleRef,
   options: PoolOptions,
   use: (pool: Pool) => Promise<T>,
+  warm?: Warm,
 ): Promise<T> {
   const cacheRoot = options.cacheRoot ?? ref.projectRoot;
-  const server = await startServer(ref, { capture: true, cacheRoot });
+  const server = warm?.server ?? (await startServer(ref, { capture: true, cacheRoot }));
   try {
     const opened = await Promise.allSettled(
-      Array.from({ length: options.workers }, () => openSession(server, ref, options)),
+      warm === undefined
+        ? Array.from({ length: options.workers }, () => openSession(server, ref, options))
+        : warm.browsers.map((browser) => openSession(server, ref, options, browser)),
     );
     const sessions = opened.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
@@ -79,7 +92,7 @@ export async function withPool<T>(
         fps: first.fps,
         modules: first.modules,
         media: first.media,
-        map: (items, work) => distribute(sessions, items, work),
+        map: (items, work) => distribute(sessions, items, work, options.signal),
         findings: () =>
           dedupe([...videos.findings, ...sessions.flatMap((session) => session.findings)]),
       });
@@ -87,7 +100,7 @@ export async function withPool<T>(
       await Promise.all(sessions.map((session) => session.close()));
     }
   } finally {
-    await server.close();
+    if (warm === undefined) await server.close();
   }
 }
 
@@ -95,11 +108,18 @@ async function distribute<I, O>(
   sessions: Session[],
   items: I[],
   work: (session: Session, item: I, signal: AbortSignal) => Promise<O>,
+  stop?: AbortSignal,
 ): Promise<O[]> {
   const results: O[] = [];
   const abort = new AbortController();
   let failure: { error: unknown } | undefined;
   let next = 0;
+  const stopped = () => {
+    failure ??= { error: stop!.reason };
+    abort.abort();
+  };
+  if (stop?.aborted) stopped();
+  stop?.addEventListener("abort", stopped, { once: true });
   const worker = async (session: Session) => {
     while (failure === undefined && next < items.length) {
       const index = next++;
@@ -113,6 +133,7 @@ async function distribute<I, O>(
     }
   };
   await Promise.all(sessions.map(worker));
+  stop?.removeEventListener("abort", stopped);
   if (failure !== undefined) throw failure.error;
   return results;
 }

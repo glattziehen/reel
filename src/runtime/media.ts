@@ -2,7 +2,7 @@
 // time, and each module's images (src/runtime/images.ts). The frame swap runs
 // only once the capturing session asks for it, so a live viewer keeps native
 // playback.
-import { clipSourceTime, sourceFrameAt } from "./frames.ts";
+import { clipSourceTime, firstFrameAtOrAfter, sourceFrameAt } from "./frames.ts";
 import {
   load,
   ModuleImages,
@@ -48,6 +48,8 @@ export class MediaMarkupError extends Error {}
 
 let frameSources: FrameSources | undefined;
 let nextVideoId = 1;
+/** Whether the viewer is playing; see `setPlaying`. */
+let playing = false;
 
 /**
  * Keeps capture pages from loading `<video>` and `<audio>` files, which
@@ -69,6 +71,8 @@ export class ModuleMedia {
   private readonly file: string;
   private readonly fps: number;
   private readonly videos: { element: HTMLVideoElement; tag: MediaTag }[];
+  /** In the viewer, each `<video>` plays natively; see `LiveVideo`. */
+  private readonly live: LiveVideo[] = [];
   private readonly images: ModuleImages;
   private swaps: VideoSwap[] | undefined;
   /** Problems found while seeking, returned by the next settle. */
@@ -87,6 +91,7 @@ export class ModuleMedia {
     this.tags = [];
     // Elements build() added were not in the markup holdVideos saw.
     if (capture) holdVideos(root);
+    else liveMedia(root);
     for (const element of root.querySelectorAll<HTMLMediaElement>("video, audio")) {
       const video = element instanceof HTMLVideoElement;
       if (element.getAttribute("src") === null) {
@@ -108,6 +113,22 @@ export class ModuleMedia {
       this.tags.push(tag);
       if (video) this.videos.push({ element, tag });
     }
+    if (!capture) {
+      const sheet = new CSSStyleSheet();
+      reelSheets.add(sheet);
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+      for (const { element, tag } of this.videos) {
+        const id = String(nextVideoId++);
+        element.setAttribute("data-reel-video", id);
+        const index = sheet.insertRule(`video[data-reel-video="${id}"] {}`, sheet.cssRules.length);
+        this.live.push(new LiveVideo(element, sheet.cssRules[index] as CSSStyleRule, tag, fps));
+      }
+    }
+  }
+
+  /** The module was hidden or shown; a hidden module's videos stop playing. */
+  hide(hidden: boolean): void {
+    if (hidden) for (const video of this.live) video.stop();
   }
 
   /**
@@ -115,6 +136,7 @@ export class ModuleMedia {
    * `useFrames` has been called; otherwise does nothing.
    */
   async seek(t: number): Promise<void> {
+    for (const video of this.live) video.seek(t);
     if (frameSources === undefined || this.videos.length === 0) return;
     this.swaps ??= this.startSwaps(frameSources);
     // Capture seeks on the frame grid, where this is exact.
@@ -233,6 +255,66 @@ class VideoSwap {
   private frameUrl(index: number): string {
     return `${this.source!.dir}${index}.jpg`;
   }
+}
+
+/**
+ * A `<video>` in the viewer: it plays natively while the viewer plays and is
+ * seeked by `currentTime` otherwise. It stays muted; the viewer plays every
+ * sound itself, placed as the mix places it. Hidden outside its clip, as in
+ * capture, except past the source's end before its duration is known.
+ */
+class LiveVideo {
+  // Playback drifts from the viewer's clock by a few frames; correcting each
+  // frame would stutter, so only a larger gap is corrected.
+  private static readonly DRIFT = 0.25;
+
+  constructor(
+    private readonly element: HTMLVideoElement,
+    private readonly rule: CSSStyleRule,
+    private readonly tag: MediaTag,
+    private readonly fps: number,
+  ) {}
+
+  seek(t: number): void {
+    const video = this.element;
+    const start = firstFrameAtOrAfter(this.tag.start, this.fps) / this.fps;
+    const s = this.tag.offset + (t - start);
+    const showing = t >= start && !(s >= video.duration);
+    if (showing) this.rule.style.removeProperty("visibility");
+    else this.rule.style.setProperty("visibility", "hidden", "important");
+    if (!showing) return this.stop();
+    if (!playing) {
+      this.stop();
+      if (Math.abs(video.currentTime - s) > 1e-3) video.currentTime = s;
+    } else if (video.paused) {
+      video.currentTime = s;
+      // Rejected when the browser blocks playback; the frame still follows seeks.
+      video.play().catch(() => {});
+    } else if (Math.abs(video.currentTime - s) > LiveVideo.DRIFT) {
+      video.currentTime = s;
+    }
+  }
+
+  stop(): void {
+    if (!this.element.paused) this.element.pause();
+  }
+}
+
+/**
+ * Viewer markup: `<video>` plays only under `LiveVideo`'s control and makes
+ * no sound; `<audio>` never plays in the page, so it loads nothing.
+ */
+function liveMedia(root: ShadowRoot): void {
+  for (const element of root.querySelectorAll<HTMLMediaElement>("video, audio")) {
+    element.removeAttribute("autoplay");
+    element.muted = true;
+    if (element instanceof HTMLAudioElement) element.preload = "none";
+  }
+}
+
+/** Viewer: whether `<video>` elements play natively between seeks. */
+export function setPlaying(value: boolean): void {
+  playing = value;
 }
 
 /** Switches every module's `<video>` elements to extracted frames for capture. */

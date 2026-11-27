@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { withPool, type Pool } from "../browser/pool.ts";
+import { withPool, type Pool, type Warm } from "../browser/pool.ts";
 import type { Session, View } from "../browser/session.ts";
 import type { ModuleRef } from "../project/config.ts";
 import { framesOf } from "../runtime/frames.ts";
@@ -62,7 +62,21 @@ export async function checkModule(
   options: SampleOptions & { workers: number },
   checks: FrameCheck[] = [],
 ): Promise<CheckResult> {
-  const lint = await lintModule(ref);
+  return sweepModule(ref, options, checks, await lintModule(ref));
+}
+
+/**
+ * `checkModule` after lint: the sweep and the pages' findings, with `lint`
+ * first. `reel watch` reports `lint` on its own first, and sweeps in its
+ * `warm` browsers.
+ */
+export async function sweepModule(
+  ref: ModuleRef,
+  options: SampleOptions & { workers: number; signal?: AbortSignal },
+  checks: FrameCheck[],
+  lint: Finding[],
+  warm?: Warm,
+): Promise<CheckResult> {
   try {
     return await withPool(
       ref,
@@ -70,6 +84,7 @@ export async function checkModule(
         workers: options.workers,
         scale: 1,
         ...(options.range === undefined ? {} : { range: options.range }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
       async (pool) => {
         const { sampled, observations } = await sweep(pool, options, checks);
@@ -82,6 +97,7 @@ export async function checkModule(
           sampled,
         };
       },
+      warm,
     );
   } catch (error) {
     if (!(error instanceof FindingsError)) throw error;

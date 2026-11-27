@@ -12,6 +12,7 @@ import { inspect } from "./commands/inspect.ts";
 import { lint } from "./commands/lint.ts";
 import { render } from "./commands/render.ts";
 import { snapshot } from "./commands/snapshot.ts";
+import { watch } from "./commands/watch.ts";
 
 const commands: Command[] = [
   init,
@@ -22,6 +23,7 @@ const commands: Command[] = [
   snapshot,
   diff,
   render,
+  watch,
   audio,
   guide,
   doctor,
@@ -58,10 +60,12 @@ async function main(argv: string[]): Promise<number> {
     return fail(json, new UsageError(`reel ${command.name} prints Markdown and has no --json`));
   }
   try {
-    const result = await command.run(rest);
-    console.log(
-      json ? JSON.stringify(result.json, null, 2) : withFindings(result.text, result.findings),
-    );
+    const result = await command.run(rest, json);
+    if (!result.streamed) {
+      console.log(
+        json ? JSON.stringify(result.json, null, 2) : withFindings(result.text, result.findings),
+      );
+    }
     return result.failed || hasErrors(result.findings) ? EXIT_FINDINGS : EXIT_OK;
   } catch (error) {
     if (error instanceof FindingsError) {

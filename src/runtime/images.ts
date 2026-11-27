@@ -1,6 +1,7 @@
 // In-page image settling for capture: every image a frame shows is loaded,
 // decoded and still before the frame is captured. See plan: Media: Images.
 import type { Finding } from "../checks/findings.ts";
+import { VERSION_PREFIX } from "./protocol.ts";
 import { canonicalUrls } from "./resolve.ts";
 
 export type Problem = Omit<Finding, "severity"> & { severity: "error" };
@@ -338,7 +339,7 @@ export function projectPath(url: string): string | undefined {
   const parsed = URL.parse(url, location.href);
   if (parsed === null || parsed.origin !== location.origin) return undefined;
   try {
-    return decodeURIComponent(parsed.pathname).replace(/^\//, "");
+    return decodeURIComponent(parsed.pathname.replace(VERSION_PREFIX, "")).replace(/^\//, "");
   } catch {
     return undefined;
   }

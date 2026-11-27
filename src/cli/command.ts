@@ -10,6 +10,8 @@ export type CommandResult = {
   findings: Finding[];
   /** Sets exit code 1 without a finding (`doctor`: a required tool is missing). */
   failed?: boolean;
+  /** The command printed its output as it ran (`watch`); nothing is printed at the end. */
+  streamed?: boolean;
 };
 
 export type Command = {
@@ -18,7 +20,8 @@ export type Command = {
   summary: string;
   /** Prints only text; `--json` is a usage error. */
   noJson?: boolean;
-  run(argv: string[]): Promise<CommandResult>;
+  /** `json`: whether `--json` was given, for a command that prints as it goes. */
+  run(argv: string[], json: boolean): Promise<CommandResult>;
 };
 
 /** Bad command-line input; exits with code 2. */
@@ -39,14 +42,14 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
   noJson?: boolean;
   options: O;
   maxPositionals: number;
-  run(args: Parsed<O>): Promise<CommandResult>;
+  run(args: Parsed<O>, json: boolean): Promise<CommandResult>;
 }): Command {
   return {
     name: spec.name,
     usage: spec.usage,
     summary: spec.summary,
     ...(spec.noJson === undefined ? {} : { noJson: spec.noJson }),
-    async run(argv) {
+    async run(argv, json) {
       let args: Parsed<O>;
       try {
         args = parseArgs({
@@ -61,7 +64,7 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
       if (args.positionals.length > spec.maxPositionals) {
         throw new UsageError(`too many arguments: ${args.positionals.join(" ")}`);
       }
-      return spec.run(args);
+      return spec.run(args, json);
     },
   };
 }

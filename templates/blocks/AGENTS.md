@@ -150,7 +150,7 @@ Every command takes a module directory (default: the current one), finds the pro
 |---|---|---|
 | `reel lint [dir]` | check source statically, in well under a second | `{ findings }` |
 | `reel check [dir]` | lint, then render sample frames (4 per second and every module's start, middle and end) and check determinism, layout, contrast, timing and `expect`. `--range <a,b>` keeps the samples in [a, b); `--samples <per-second>` (up to the fps) sets the rate; `--at <t,…>` checks exactly those times and excludes the other two; `--workers <n>` | `{ findings, sampled: number[] }`; `sampled` lists the frame times checked |
-| `reel watch [dir]` | keep a browser warm and re-check each module you save; prints a viewer URL the user can open | one `{ phase: "fast" \| "pixels", findings }` line per batch |
+| `reel watch [dir]` | keep browsers warm and re-check each module you save; prints a viewer URL the user can open; runs until interrupted | `{ viewer }` first, then one `{ module, phase: "fast" \| "pixels", findings }` line per batch |
 | `reel inspect [dir] --at <t>` | read frame *t* as text: each visible element's module, selector, box, opacity, paint order and text | `{ t, elements: [{ module, selector, text?, rect: {x,y,w,h}, opacity, z }], findings }` |
 | `reel snapshot [dir]` | see frames as PNGs. `--at <t,…>` for stills, `--range <a,b> --frames <n>`, `--review` for contact sheets, `--in-parent` to show a module inside its parent, `-o <dir>` (default `.reel/snapshots/<module>/`) | `{ stills: [{ t, path }], sheets: [path], findings }` |
 | `reel diff [dir]` | compare frames with a git revision (`--base <rev>`, default `HEAD`) | `{ findings }` |

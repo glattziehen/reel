@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { createServer, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { extname } from "node:path";
 import { runtimeDir } from "../assets.ts";
 import type { ModuleRef } from "../project/config.ts";
@@ -10,14 +10,35 @@ import { VIDEO_CACHE } from "../media/video.ts";
 import { locateInside, rootAt, type Root } from "../project/paths.ts";
 import { inlineStyles } from "../project/tree.ts";
 import type { Boot } from "../runtime/index.ts";
-import { PAGE_PATH, RUNTIME_PREFIX, STYLE_FILE } from "../runtime/protocol.ts";
+import {
+  modulePath,
+  PAGE_PATH,
+  RUNTIME_PREFIX,
+  STYLE_FILE,
+  VERSION_PREFIX,
+} from "../runtime/protocol.ts";
 
 export type Server = {
   /** Origin the page is served from, e.g. `http://127.0.0.1:41234`. */
   origin: string;
   /** URL of the page that mounts the module. */
   pageUrl: string;
+  /** Whether a request's `Origin` header names this server. */
+  isOwnOrigin(origin: string | undefined): boolean;
   close(): Promise<void>;
+};
+
+export type ServerOptions = {
+  /** Whether the page captures frames; `?capture=1` on the page URL also asks for it. */
+  capture?: boolean;
+  /** Answers a request first; returns false to leave it to the server. */
+  handle?(request: IncomingMessage, response: ServerResponse, path: string): boolean;
+  /** Takes over an HTTP upgrade whose `Host` is the server's own. */
+  upgrade?(request: IncomingMessage, socket: Socket, head: Buffer): void;
+  /** Loopback port to listen on; default a free one. */
+  port?: number;
+  /** Project root whose `.reel/cache/video/` serves extracted frames; default the project's. */
+  cacheRoot?: string;
 };
 
 const contentTypes: Record<string, string> = {
@@ -45,37 +66,63 @@ const contentTypes: Record<string, string> = {
 
 /**
  * Serves the project directory, the runtime bundle under `/__reel/runtime/`,
- * and the page that boots the runtime on the module at `/__reel/page`.
- * Extracted video frames come from `cacheRoot`'s `.reel/cache/video/`
- * (default the project's), so a `reel diff` base tree shares the working
- * project's frames. Listens on a free loopback port.
+ * and the page that boots the runtime on the module at `/__reel/page`
+ * (another module of the project with `?module=<path>`; `?capture=1` for a
+ * capture page, `?live=1` for the viewer's). Extracted video frames come
+ * from `cacheRoot`'s `.reel/cache/video/` (default the project's), so a
+ * `reel diff` base tree shares the working project's frames. Listens on a free
+ * loopback port and answers only requests addressed to it by name, so a
+ * page on another site cannot reach it through a rebound DNS name.
+ * `ref.config` is read on every page request, so a caller may replace it.
  */
-export async function startServer(
-  ref: ModuleRef,
-  options: { capture?: boolean; cacheRoot?: string } = {},
-): Promise<Server> {
-  const page = pageHtml({
-    capture: options.capture ?? false,
-    width: ref.config.width,
-    height: ref.config.height,
-    fps: ref.config.fps,
-    shared: ref.config.shared.map(urlPath),
-    module: ref.module,
-  });
+export async function startServer(ref: ModuleRef, options: ServerOptions = {}): Promise<Server> {
   const project = await rootAt(ref.projectRoot);
   const cache = await rootAt(options.cacheRoot ?? ref.projectRoot);
   const runtime = await rootAt(runtimeDir);
   const styles = new ModuleStyles();
+  let hosts = new Set<string>();
   const server = createServer((request, response) => {
+    if (!hosts.has(request.headers.host ?? "")) {
+      response.writeHead(403).end();
+      return;
+    }
+    let url: URL;
     let path: string;
     try {
-      path = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname);
+      url = new URL(request.url ?? "/", "http://localhost");
+      path = decodeURIComponent(url.pathname.replace(VERSION_PREFIX, ""));
     } catch {
       response.writeHead(400).end();
       return;
     }
+    if (options.handle?.(request, response, path)) return;
     if (path === PAGE_PATH) {
-      response.writeHead(200, { "content-type": contentTypes[".html"] }).end(page);
+      const asked = url.searchParams.get("module") ?? ref.module;
+      const module = asked === "" ? "" : modulePath("", asked);
+      if (module === undefined) {
+        response.writeHead(400).end();
+        return;
+      }
+      const capture = url.searchParams.get("capture") === "1" || (options.capture ?? false);
+      const live = !capture && url.searchParams.get("live") === "1";
+      const html = pageHtml({
+        capture,
+        live,
+        width: ref.config.width,
+        height: ref.config.height,
+        fps: ref.config.fps,
+        shared: ref.config.shared.map(urlPath),
+        module,
+      });
+      response
+        .writeHead(200, {
+          "content-type": contentTypes[".html"],
+          "cache-control": "no-store",
+          // The user's browser has no proxy that blocks the network, as
+          // capture's Chromium has; this keeps the viewer's page off it too.
+          ...(live ? { "content-security-policy": VIEWER_CSP } : {}),
+        })
+        .end(html);
       return;
     }
     const styleId = STYLE_FILE.exec(path)?.[1];
@@ -84,20 +131,34 @@ export async function startServer(
       return;
     }
     void (path.startsWith(RUNTIME_PREFIX)
-      ? sendFile(response, runtime, path.slice(RUNTIME_PREFIX.length))
-      : sendFile(response, path.startsWith(`/${VIDEO_CACHE}/`) ? cache : project, path));
+      ? sendFile(request, response, runtime, path.slice(RUNTIME_PREFIX.length))
+      : sendFile(request, response, path.startsWith(`/${VIDEO_CACHE}/`) ? cache : project, path));
+  });
+  server.on("upgrade", (request: IncomingMessage, socket: Socket, head: Buffer) => {
+    if (options.upgrade === undefined || !hosts.has(request.headers.host ?? "")) {
+      socket.destroy();
+      return;
+    }
+    options.upgrade(request, socket, head);
   });
   await new Promise<void>((done, fail) => {
     server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(options.port ?? 0, "127.0.0.1", () => {
       server.off("error", fail);
       done();
     });
   });
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const port = (server.address() as AddressInfo).port;
+  hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  const origin = `http://127.0.0.1:${port}`;
   return {
     origin,
     pageUrl: `${origin}${PAGE_PATH}`,
+    isOwnOrigin: (value) =>
+      value !== undefined &&
+      URL.canParse(value) &&
+      hosts.has(new URL(value).host) &&
+      value.startsWith("http://"),
     close: () =>
       new Promise((done) => {
         server.close(() => done());
@@ -167,7 +228,27 @@ function urlPath(path: string): string {
   return `/${path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-async function sendFile(response: ServerResponse, root: Root, path: string): Promise<void> {
+/**
+ * What the viewer's page may load: files from the server itself. Inline
+ * styles and `eval` stay allowed, as capture allows them; `data:` and
+ * `blob:` URLs never leave the page.
+ */
+const VIEWER_CSP = [
+  "default-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-eval' blob:",
+  "style-src 'self' 'unsafe-inline' data: blob:",
+].join("; ");
+
+/**
+ * Sends a file, or the one byte range a `Range` header asks for: the
+ * viewer's `<video>`, `<audio>` and draft player seek by range requests.
+ */
+export async function sendFile(
+  request: IncomingMessage,
+  response: ServerResponse,
+  root: Root,
+  path: string,
+): Promise<void> {
   const located = await locateInside(root, path);
   // 403 tells the page a module exists but lies outside the project.
   if (located === "outside") {
@@ -180,14 +261,39 @@ async function sendFile(response: ServerResponse, root: Root, path: string): Pro
     response.writeHead(404).end();
     return;
   }
-  response.writeHead(200, {
+  const headers = {
     "content-type": contentTypes[extname(file).toLowerCase()] ?? "application/octet-stream",
-    "content-length": info.size,
     "cache-control": "no-store",
-  });
-  createReadStream(file)
+    "accept-ranges": "bytes",
+  };
+  const range = byteRange(request.headers.range, info.size);
+  if (range === "unsatisfiable") {
+    response.writeHead(416, { "content-range": `bytes */${info.size}` }).end();
+    return;
+  }
+  if (range !== undefined) {
+    response.writeHead(206, {
+      ...headers,
+      "content-length": range.end - range.start + 1,
+      "content-range": `bytes ${range.start}-${range.end}/${info.size}`,
+    });
+  } else response.writeHead(200, { ...headers, "content-length": info.size });
+  createReadStream(file, range)
     .on("error", () => response.destroy())
     .pipe(response);
+}
+
+/** The single range of `bytes=a-b`, `bytes=a-` or `bytes=-n`; `undefined` for none or several. */
+function byteRange(
+  header: string | undefined,
+  size: number,
+): { start: number; end: number } | "unsatisfiable" | undefined {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
+  if (match === null || (match[1] === "" && match[2] === "")) return undefined;
+  const [first, last] = [match[1]!, match[2]!];
+  const start = first === "" ? Math.max(0, size - Number(last)) : Number(first);
+  const end = first === "" || last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  return start > end || start >= size ? "unsatisfiable" : { start, end };
 }
 
 function pageHtml(boot: Boot): string {
