@@ -1,7 +1,7 @@
 import { chromium, type Browser } from "playwright";
 import type { Server } from "../browser/server.ts";
 import { chromiumArgs } from "../browser/session.ts";
-import { sweepModule, type FrameCheck } from "../checks/check.ts";
+import { sweepModule } from "../checks/check.ts";
 import type { Finding } from "../checks/findings.ts";
 import { lintModule } from "../checks/lint/index.ts";
 import type { ModuleRef } from "../project/config.ts";
@@ -27,28 +27,20 @@ export type Checker = {
   close(): Promise<void>;
 };
 
-/** A sweep check as watch runs it. */
-export type WatchCheck = {
-  check: FrameCheck;
-  /**
-   * Whether it reads the frame's pixels (`Frame.png`). One that only probes
-   * geometry belongs in `fast`. Until the sweep can run without captures,
-   * every check runs in the `pixels` sweep and reports there.
-   */
-  needsCapture: boolean;
-};
-
 /**
- * `reel check` split in its two phases. `fast` is `reel lint`: no browser,
- * milliseconds. `pixels` is the sweep with `checks` (determinism always) and
- * what the pages report, in `workers` Chromium processes that stay open
- * between checks, so a check pays for page loads, not browser start-up.
- * Checks that only measure geometry belong in `fast` (see `WatchCheck`).
+ * `reel check` split in its two phases, in `workers` Chromium processes that
+ * stay open between checks, so a check pays for page loads, not browser
+ * start-up. `fast` is `reel lint` (no browser, milliseconds) and then a
+ * geometry sweep: the sample grid seeked and probed without captures or
+ * the determinism pass, for the checks that read no pixels (layout,
+ * `expect`, read time). `pixels` is the capture sweep with the rest
+ * (determinism, contrast and occlusion, dead stretches) and what the pages
+ * report.
  */
 export async function projectChecker(
   server: Server,
   ref: () => ModuleRef,
-  options: { workers: number; checks: WatchCheck[] },
+  options: { workers: number },
 ): Promise<Checker> {
   const launch = () => chromium.launch({ args: chromiumArgs(server, 1) });
   const browsers: Browser[] = await Promise.all(Array.from({ length: options.workers }, launch));
@@ -57,23 +49,34 @@ export async function projectChecker(
       const moduleRef = { ...ref(), module };
       const lint = await lintModule(moduleRef);
       if (signal.aborted) return;
-      report("fast", lint);
       // A browser that crashed is replaced rather than failing every later check.
       await Promise.all(
         browsers.map(async (browser, i) => {
           if (!browser.isConnected()) browsers[i] = await launch();
         }),
       );
-      try {
+      const sweepPhase = async (phase: "geometry" | "pixels") => {
         const result = await sweepModule(
           moduleRef,
-          { workers: browsers.length, signal },
-          options.checks.map((one) => one.check),
+          { workers: browsers.length, signal, phase },
           lint,
           { server, browsers },
         );
         // The sweep repeats lint first, and drops boot failures lint already has.
-        if (!signal.aborted) report("pixels", result.findings.slice(lint.length));
+        return result.findings.slice(lint.length);
+      };
+      try {
+        const geometry = await sweepPhase("geometry");
+        if (signal.aborted) return;
+        report("fast", [...lint, ...geometry]);
+        const pixels = await sweepPhase("pixels");
+        // A boot failure is reported by both sweeps; the fast batch has it.
+        const seen = new Set(geometry.map((one) => JSON.stringify(one)));
+        if (!signal.aborted)
+          report(
+            "pixels",
+            pixels.filter((one) => !seen.has(JSON.stringify(one))),
+          );
       } catch (error) {
         if (!signal.aborted) throw error;
       }

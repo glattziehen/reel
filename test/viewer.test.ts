@@ -103,8 +103,10 @@ describe("the live viewer", () => {
     await save("scene.html", (source) =>
       source.replace('  <reel-scene src="chapters/03-outro"></reel-scene>\n', ""),
     );
-    expect(await page.locator(".stage-error").isVisible()).toBe(false);
-    expect(await page.locator(".finding", { hasText: "03-outro" }).count()).toBe(0);
+    // `save` returns on any update after the write, which can be the rename's
+    // own; the root's update and its next batch follow.
+    await expect.poll(() => page.locator(".stage-error").isVisible()).toBe(false);
+    await expect.poll(() => page.locator(".finding", { hasText: "03-outro" }).count()).toBe(0);
     await rename(`${chapter}.away`, chapter);
     await save("scene.html", () => markup);
   });

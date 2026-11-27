@@ -89,7 +89,11 @@ describe("reel watch", () => {
       join(dir, "chapters/04-extra/scene.js"),
       "export default { duration: 1, build() {} };",
     );
-    await writeFile(join(dir, "chapters/04-extra/scene.html"), "<p>extra</p>");
+    // Inside the safe zone, so the layout checks in the fast batch have nothing to say.
+    await writeFile(
+      join(dir, "chapters/04-extra/scene.html"),
+      '<p style="position: absolute; left: 200px; top: 150px; margin: 0">extra</p>',
+    );
     const found = (await watching.next(
       (line) => isBatch("", "fast")(line) && (line as Batch).findings.length === 0,
       from,

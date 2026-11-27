@@ -40,6 +40,9 @@ export const catalog = {
   font_not_declared: { severity: "warning" },
   layout_property_tween: { severity: "warning" },
   runtime_error: { severity: "error" },
+  media_unreadable: { severity: "error" },
+  animated_image: { severity: "error" },
+  image_external_resource: { severity: "error" },
   network_request_blocked: { severity: "error" },
   nondeterministic_frame: { severity: "error" },
   text_overflow: { severity: "error", persist: 0.2 },
@@ -71,8 +74,13 @@ export function finding(code: Code, fields: Omit<Finding, "code" | "severity">):
   return { code, severity: catalog[code].severity, ...fields };
 }
 
-/** A finding seen at one sampled time, before samples merge into spans. */
-export type Observation = Omit<Finding, "time"> & { t: number };
+/**
+ * A finding seen at one sampled time, before samples merge into spans.
+ * `place` tells apart findings that would otherwise share a code, file and
+ * selector: two mounts of one module, two assertions on one selector. It
+ * never reaches the output.
+ */
+export type Observation = Omit<Finding, "time"> & { t: number; place?: string };
 
 /**
  * Merges per-sample observations into findings with time spans. Observations
@@ -92,7 +100,7 @@ export function mergeSamples(sampled: number[], observations: Observation[]): Fi
     if (!index.has(observation.t)) {
       throw new Error(`observation at t=${observation.t}, which was not sampled`);
     }
-    const key = placeKey(observation);
+    const key = `${placeKey(observation)} ${observation.place ?? ""}`;
     const byTime = groups.get(key) ?? new Map<number, Observation[]>();
     byTime.set(observation.t, [...(byTime.get(observation.t) ?? []), observation]);
     groups.set(key, byTime);
@@ -118,7 +126,7 @@ export function mergeSamples(sampled: number[], observations: Observation[]): Fi
       const persist = (catalog as Record<string, Entry>)[first.code]?.persist ?? 0;
       // Sampled times are frame times; the tolerance only absorbs float error.
       if (t1 - t0 >= persist - 1e-9) {
-        const { t: _, rect: __, ...rest } = first;
+        const { t: _, rect: __, place: ___, ...rest } = first;
         const rect = unionRects(run.flatMap((one) => one.rects));
         spans.push({
           key,

@@ -27,8 +27,8 @@ export type Renderer = {
 export type View = {
   /** Seeks to `t`; fails with a `FindingsError` carrying the module's finding, at `t`. */
   seek(t: number, signal?: AbortSignal): Promise<void>;
-  /** Screenshots what the page shows now, without seeking. */
-  screenshot(signal?: AbortSignal): Promise<Buffer>;
+  /** Screenshots what the page shows now, without seeking; only `clip` (canvas pixels) when given. */
+  screenshot(signal?: AbortSignal, clip?: Rect): Promise<Buffer>;
   /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
   probe(signal?: AbortSignal): Promise<ProbedElement[]>;
   /** Runs `fn` in the page, for in-page measurements such as hiding text before a second screenshot. */
@@ -103,7 +103,7 @@ type Booted = {
   modules: ModuleInfo[];
   media: MediaInfo[];
   seek(t: number): Promise<void>;
-  screenshot(scale: number): Promise<Buffer>;
+  screenshot(scale: number, clip?: Rect): Promise<Buffer>;
 };
 
 /**
@@ -201,16 +201,20 @@ async function boot(
         }
         if (failed !== undefined) throw new FindingsError([{ ...failed, time: [t, t] }]);
       },
-      async screenshot(scale) {
+      async screenshot(scale, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
         // faster zlib level; it measured fastest end to end (see plan: Rendering).
         const { data } = await cdp.send("Page.captureScreenshot", {
           format: "png",
           optimizeForSpeed: true,
-          ...(scale === 1
-            ? {}
-            : { clip: { x: 0, y: 0, width: ref.config.width, height: ref.config.height, scale } }),
+          ...(clip !== undefined
+            ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
+            : scale === 1
+              ? {}
+              : {
+                  clip: { x: 0, y: 0, width: ref.config.width, height: ref.config.height, scale },
+                }),
         });
         return Buffer.from(data, "base64");
       },
@@ -317,7 +321,7 @@ export async function openSession(
           timeoutMs,
           `seek(${t})`,
           t,
-          main.seek(t).then(() => main.page.evaluate(() => window.__reel!.probe())),
+          main.seek(t).then(() => probeOf(main.page)),
           closeBrowser,
           signal,
         ),
@@ -373,14 +377,8 @@ export async function openSession(
           guarded(timeoutMs, what, t, work, close, s);
         return {
           seek: (t, s) => step(`seek(${t})`, t, booted.seek(t), s),
-          screenshot: (s) => step("a screenshot", undefined, booted.screenshot(1), s),
-          probe: (s) =>
-            step(
-              "probing the page",
-              undefined,
-              booted.page.evaluate(() => window.__reel!.probe()),
-              s,
-            ),
+          screenshot: (s, clip) => step("a screenshot", undefined, booted.screenshot(1, clip), s),
+          probe: (s) => step("probing the page", undefined, probeOf(booted.page), s),
           evaluate: (fn, arg, s) =>
             step(
               "an in-page measurement",
@@ -397,6 +395,17 @@ export async function openSession(
     await shutdown();
     throw error;
   }
+}
+
+/**
+ * The probe of what `page` shows now. Sent as one JSON string: Playwright's
+ * value serializer took ten times longer than the walk on a frame of a
+ * thousand elements.
+ */
+async function probeOf(page: Page): Promise<ProbedElement[]> {
+  return JSON.parse(
+    await page.evaluate(() => JSON.stringify(window.__reel!.probe())),
+  ) as ProbedElement[];
 }
 
 function runtimeError(message: string): Finding {

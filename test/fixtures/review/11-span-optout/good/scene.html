@@ -1,0 +1,43 @@
+<style>
+  :host {
+    background: #0f172a;
+    color: #f8fafc;
+    font-family: sans-serif;
+  }
+  .wrap {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+  }
+  h1,
+  p {
+    margin: 0;
+  }
+  .box {
+    position: absolute;
+    left: 300px;
+    top: 300px;
+    width: 180px;
+    font-size: 64px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .a {
+    position: absolute;
+    left: 300px;
+    top: 600px;
+    font-size: 64px;
+  }
+  .b {
+    position: absolute;
+    left: 330px;
+    top: 610px;
+    font-size: 64px;
+    color: #f97316;
+  }
+</style>
+<p class="box">NEXT <span data-allow-overflow>STEPS</span></p>
+<p class="a">Under</p>
+<p class="b"><span data-allow-overlap>Over</span></p>
