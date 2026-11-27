@@ -1,0 +1,10 @@
+<style>
+  .a { background: url(images/nope.png); } /* expect */
+</style>
+<link rel="stylesheet" href="extra.css"> <!-- expect -->
+<img class="a" src="missing.png"> <!-- expect -->
+<img src="images"> <!-- expect -->
+<reel-sequence>
+  <reel-scene src="chapters/a"></reel-scene>
+  <reel-scene src="chapters/ghost"></reel-scene> <!-- expect -->
+</reel-sequence>

@@ -1,4 +1,4 @@
-import { chromium, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
 import type { MediaInfo, ModuleInfo } from "../runtime/index.ts";
@@ -18,6 +18,24 @@ export type Renderer = {
   capture(t: number, signal?: AbortSignal, scale?: number): Promise<Buffer>;
 };
 
+/**
+ * A page of its own: a fresh browser context (so no storage, cache or
+ * window state from another page) that has loaded and built the module.
+ * Each call works on the frame the page shows now. A step that overruns the
+ * capture timeout, or whose `signal` aborts, closes the view and rejects.
+ */
+export type View = {
+  /** Seeks to `t`; fails with a `FindingsError` carrying the module's finding, at `t`. */
+  seek(t: number, signal?: AbortSignal): Promise<void>;
+  /** Screenshots what the page shows now, without seeking. */
+  screenshot(signal?: AbortSignal): Promise<Buffer>;
+  /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
+  probe(signal?: AbortSignal): Promise<ProbedElement[]>;
+  /** Runs `fn` in the page, for in-page measurements such as hiding text before a second screenshot. */
+  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A, signal?: AbortSignal): Promise<R>;
+  close(): Promise<void>;
+};
+
 /** One Chromium process with one page that has booted the module. */
 export type Session = Renderer & {
   duration: number;
@@ -26,9 +44,9 @@ export type Session = Renderer & {
   modules: ModuleInfo[];
   /** Every `<video>` and `<audio>` of the mounted modules; see `ReelPage.media`. */
   media: MediaInfo[];
-  /** Makes each `<video>` show extracted frames by time; see `src/media/video.ts`. */
+  /** Makes each `<video>` show extracted frames by time, in this page and every view opened after; see `src/media/video.ts`. */
   useFrames(sources: FrameSources): Promise<void>;
-  /** Problems seen after boot (blocked requests, page errors); boot problems throw instead. */
+  /** Problems seen after boot (blocked requests, page errors), from every page; boot problems throw instead. */
   findings: Finding[];
   /** Seeks to `t` like `capture` and walks the rendered tree; see `src/runtime/probe.ts`. */
   probe(t: number, signal?: AbortSignal): Promise<ProbedElement[]>;
@@ -38,6 +56,12 @@ export type Session = Renderer & {
    * it; images must be inline `data:` URLs, since the network is blocked.
    */
   screenshotHtml(html: string, width: number): Promise<Buffer>;
+  /**
+   * Opens a fresh view in this browser: a new context, page load and build,
+   * so nothing a seek left behind in another page reaches it. Throws
+   * `FindingsError` when the module does not boot.
+   */
+  open(signal?: AbortSignal): Promise<View>;
   close(): Promise<void>;
 };
 
@@ -65,22 +89,34 @@ function chromiumArgs(server: Server, scale: number): string[] {
   ];
 }
 
+/** A page that has built the module, with unguarded steps on it. */
+type Booted = {
+  context: BrowserContext;
+  page: Page;
+  duration: number;
+  fps: number;
+  modules: ModuleInfo[];
+  media: MediaInfo[];
+  seek(t: number): Promise<void>;
+  screenshot(scale: number): Promise<Buffer>;
+};
+
 /**
- * Launches Chromium, freezes its clock, loads the module page and waits until
- * the module is built. Throws `FindingsError` when the page fails to boot.
+ * Opens a context, freezes its clock, loads the module page and waits until
+ * the module is built. Problems after boot go to `findings`. Throws
+ * `FindingsError` when the page fails to boot, after closing the context.
  */
-export async function openSession(
+async function boot(
+  browser: Browser,
   server: Server,
   ref: ModuleRef,
-  options: SessionOptions,
-): Promise<Session> {
-  const browser = await chromium.launch({ args: chromiumArgs(server, options.scale) });
+  findings: Finding[],
+): Promise<Booted> {
+  const context = await browser.newContext({
+    ...networkContextOptions,
+    viewport: { width: ref.config.width, height: ref.config.height },
+  });
   try {
-    const context = await browser.newContext({
-      ...networkContextOptions,
-      viewport: { width: ref.config.width, height: ref.config.height },
-    });
-    const findings: Finding[] = [];
     blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
     const page = await context.newPage();
     // Date, timers and requestAnimationFrame stand still: only seek(t) changes
@@ -91,9 +127,12 @@ export async function openSession(
     // time. (On the context instead, CSS animations no longer seek back.)
     await page.clock.install({ time: -60_000 });
     await page.clock.pauseAt(0);
+    // Boot problems are thrown, not left in the shared findings.
+    const bootFindings: Finding[] = [];
+    let booting = true;
     const pageError = new Promise<never>((_, reject) => {
       page.on("pageerror", (error) => {
-        findings.push(runtimeError(error.message));
+        (booting ? bootFindings : findings).push(runtimeError(error.message));
         reject(error);
       });
     });
@@ -110,13 +149,14 @@ export async function openSession(
         pageError,
       ]);
     } catch {
-      if (findings.length === 0) {
-        findings.push(
+      if (bootFindings.length === 0) {
+        bootFindings.push(
           runtimeError(`the module did not finish building within ${BOOT_TIMEOUT_MS / 1000} s`),
         );
       }
-      throw new FindingsError(findings.splice(0));
+      throw new FindingsError(bootFindings);
     }
+    booting = false;
     const booted = await page.evaluate(() =>
       window.__reel === undefined
         ? { findings: window.__reelFindings! }
@@ -129,98 +169,189 @@ export async function openSession(
     );
     // A blocked stylesheet stops the mount; its request's finding says why.
     if ("findings" in booted) throw new FindingsError([...findings, ...booted.findings]);
-    const { duration, fps, modules, media } = booted;
     const cdp = await context.newCDPSession(page);
-
-    const seek = async (t: number): Promise<void> => {
-      let failed: Finding | undefined;
-      try {
-        // A module's seek rejects with an error carrying its finding, which
-        // names the module's file; page.evaluate would keep only the message.
-        const seeked = await page.evaluate(async (time) => {
-          try {
-            await window.__reel!.seek(time);
-          } catch (error) {
-            const finding = (error as { finding?: Finding }).finding;
-            if (finding !== undefined) return { failed: finding };
-            throw error;
-          }
-          return { problems: await window.__reel!.settle() };
-        }, t);
-        if ("failed" in seeked) failed = seeked.failed;
-        else findings.push(...seeked.problems);
-      } catch (error) {
-        failed = runtimeError(error instanceof Error ? error.message : String(error));
-      }
-      if (failed !== undefined) throw new FindingsError([{ ...failed, time: [t, t] }]);
+    return {
+      context,
+      page,
+      ...booted,
+      async seek(t) {
+        let failed: Finding | undefined;
+        try {
+          // A module's seek rejects with an error carrying its finding, which
+          // names the module's file; page.evaluate would keep only the message.
+          const seeked = await page.evaluate(async (time) => {
+            try {
+              await window.__reel!.seek(time);
+            } catch (error) {
+              const finding = (error as { finding?: Finding }).finding;
+              if (finding !== undefined) return { failed: finding };
+              throw error;
+            }
+            return { problems: await window.__reel!.settle() };
+          }, t);
+          if ("failed" in seeked) failed = seeked.failed;
+          else findings.push(...seeked.problems);
+        } catch (error) {
+          failed = runtimeError(error instanceof Error ? error.message : String(error));
+        }
+        if (failed !== undefined) throw new FindingsError([{ ...failed, time: [t, t] }]);
+      },
+      async screenshot(scale) {
+        // CDP directly: Playwright's page.screenshot adds work per call that a
+        // fixed viewport does not need. optimizeForSpeed trades PNG size for a
+        // faster zlib level; it measured fastest end to end (see plan: Rendering).
+        const { data } = await cdp.send("Page.captureScreenshot", {
+          format: "png",
+          optimizeForSpeed: true,
+          ...(scale === 1
+            ? {}
+            : { clip: { x: 0, y: 0, width: ref.config.width, height: ref.config.height, scale } }),
+        });
+        return Buffer.from(data, "base64");
+      },
     };
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
 
-    const captureFrame = async (t: number, scale: number): Promise<Buffer> => {
-      await seek(t);
-      // CDP directly: Playwright's page.screenshot adds work per call that a
-      // fixed viewport does not need. optimizeForSpeed trades PNG size for a
-      // faster zlib level; it measured fastest end to end (see plan: Rendering).
-      const { data } = await cdp.send("Page.captureScreenshot", {
-        format: "png",
-        optimizeForSpeed: true,
-        ...(scale === 1
-          ? {}
-          : { clip: { x: 0, y: 0, width: ref.config.width, height: ref.config.height, scale } }),
-      });
-      return Buffer.from(data, "base64");
-    };
+/**
+ * Runs one step with the capture timeout. When it overruns or `signal`
+ * aborts, `stop` ends the stuck page and the step rejects: with
+ * `signal.reason`, or with a `runtime_error` naming `what`, at `t` if given.
+ */
+async function guarded<T>(
+  timeoutMs: number,
+  what: string,
+  t: number | undefined,
+  step: Promise<T>,
+  stop: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<T> {
+  // One controller per step, fed by the timeout and by `signal`, with
+  // both detached afterwards so the long-lived `signal` retains nothing.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  const forward = () => abort.abort();
+  signal?.addEventListener("abort", forward, { once: true });
+  if (signal?.aborted) forward();
+  try {
+    return await untilAborted(step, abort.signal);
+  } catch (error) {
+    if (!abort.signal.aborted) throw error;
+    await stop();
+    if (signal?.aborted) throw signal.reason;
+    throw new FindingsError([
+      {
+        ...runtimeError(`${what} did not settle within ${timeoutMs / 1000} s`),
+        ...(t === undefined ? {} : { time: [t, t] as [number, number] }),
+      },
+    ]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", forward);
+  }
+}
 
+/**
+ * Launches Chromium, freezes its clock, loads the module page and waits until
+ * the module is built. Throws `FindingsError` when the page fails to boot.
+ */
+export async function openSession(
+  server: Server,
+  ref: ModuleRef,
+  options: SessionOptions,
+): Promise<Session> {
+  const browser = await chromium.launch({ args: chromiumArgs(server, options.scale) });
+  try {
+    const findings: Finding[] = [];
+    const main = await boot(browser, server, ref, findings);
     const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
-    /** Runs one seek-based step with the capture timeout, closing the browser when it overruns or `signal` aborts. */
-    const guarded = async <T>(t: number, step: Promise<T>, signal?: AbortSignal): Promise<T> => {
-      // One controller per step, fed by the timeout and by `signal`, with
-      // both detached afterwards so the long-lived `signal` retains nothing.
-      const stop = new AbortController();
-      const timer = setTimeout(() => stop.abort(), timeoutMs);
-      const forward = () => stop.abort();
-      signal?.addEventListener("abort", forward, { once: true });
-      if (signal?.aborted) forward();
-      try {
-        return await untilAborted(step, stop.signal);
-      } catch (error) {
-        if (!stop.signal.aborted) throw error;
-        // The page is stuck or no longer wanted; closing it ends the step.
-        await browser.close();
-        if (signal?.aborted) throw signal.reason;
-        throw new FindingsError([
-          {
-            ...runtimeError(`seek(${t}) did not settle within ${timeoutMs / 1000} s`),
-            time: [t, t],
-          },
-        ]);
-      } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", forward);
-      }
-    };
+    // A stuck main page takes the whole session down, as render expects.
+    const closeBrowser = () => browser.close();
     let sheetPage: Page | undefined;
+    let frames: FrameSources | undefined;
+    const showFrames = (page: Page, sources: FrameSources) =>
+      page.evaluate((one) => window.__reel!.useFrames(one), sources);
 
     return {
-      duration,
-      fps,
-      modules,
-      media,
+      duration: main.duration,
+      fps: main.fps,
+      modules: main.modules,
+      media: main.media,
       findings,
       async useFrames(sources) {
-        await page.evaluate((frames) => window.__reel!.useFrames(frames), sources);
+        frames = sources;
+        await showFrames(main.page, sources);
       },
-      capture: (t, signal, scale = 1) => guarded(t, captureFrame(t, scale), signal),
+      capture: (t, signal, scale = 1) =>
+        guarded(
+          timeoutMs,
+          `seek(${t})`,
+          t,
+          main.seek(t).then(() => main.screenshot(scale)),
+          closeBrowser,
+          signal,
+        ),
       probe: (t, signal) =>
         guarded(
+          timeoutMs,
+          `seek(${t})`,
           t,
-          seek(t).then(() => page.evaluate(() => window.__reel!.probe())),
+          main.seek(t).then(() => main.page.evaluate(() => window.__reel!.probe())),
+          closeBrowser,
           signal,
         ),
       async screenshotHtml(html, width) {
-        sheetPage ??= await context.newPage();
+        sheetPage ??= await main.context.newPage();
         await sheetPage.setViewportSize({ width, height: 1 });
         await sheetPage.setContent(html);
         return sheetPage.screenshot({ fullPage: true });
+      },
+      async open(signal) {
+        let opened: Booted | undefined;
+        const view = boot(browser, server, ref, findings).then(async (booted) => {
+          opened = booted;
+          if (frames !== undefined) await showFrames(booted.page, frames);
+          return booted;
+        });
+        // A boot that overruns closes only its own context, once it exists.
+        await guarded(
+          timeoutMs,
+          "loading the page",
+          undefined,
+          view,
+          async () => {
+            await view.then((booted) => booted.context.close()).catch(() => {});
+          },
+          signal,
+        );
+        const booted = opened!;
+        const close = async () => {
+          await booted.context.close().catch(() => {});
+        };
+        const step = <T>(what: string, t: number | undefined, work: Promise<T>, s?: AbortSignal) =>
+          guarded(timeoutMs, what, t, work, close, s);
+        return {
+          seek: (t, s) => step(`seek(${t})`, t, booted.seek(t), s),
+          screenshot: (s) => step("a screenshot", undefined, booted.screenshot(1), s),
+          probe: (s) =>
+            step(
+              "probing the page",
+              undefined,
+              booted.page.evaluate(() => window.__reel!.probe()),
+              s,
+            ),
+          evaluate: (fn, arg, s) =>
+            step(
+              "an in-page measurement",
+              undefined,
+              booted.page.evaluate(fn as (arg: unknown) => unknown, arg) as Promise<never>,
+              s,
+            ),
+          close,
+        };
       },
       close: () => browser.close(),
     };

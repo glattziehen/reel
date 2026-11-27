@@ -477,7 +477,7 @@ type Finding = {
 };
 ```
 
-Findings from a time sweep merge into spans and are reported only if they persist past a per-code minimum duration.
+Findings from a time sweep merge into spans and are reported only if they persist past a per-code minimum duration. A check reports an observation per sampled time; observations of one code at one place (file, line, selector) on consecutive sampled times form one span `[first, last]`, and a sampled time without it ends the span. A span is reported when `last − first` reaches the code's persistence, so a code with persistence 0 reports a single sample, and one with 0.5 s needs samples at least 0.5 s apart. The merged finding keeps the first sample's message and the union of the samples' rects. The catalog's severities and persistences are one table in `src/checks/findings.ts`, which every check reads.
 
 - `error`: must be fixed before render.
 - `warning`: probably wrong; fix it or keep it deliberately and say why.
@@ -491,12 +491,44 @@ Findings from a time sweep merge into spans and are reported only if they persis
 - Static lint flags known patterns: `setInterval`/`setTimeout`, `requestAnimationFrame`, `Date.now`/`performance.now`, `Math.random`, CSS `transition`, `<video autoplay>`, calls to `.play()`. CSS `@keyframes`, including infinite ones, stay allowed because the seek wrapper positions them.
 - A runtime determinism check renders each sampled frame twice: once by seeking straight to *t*, once arriving at *t* after visiting other times. Any pixel difference is an error: the frame is not a function of *t*.
 
+**Lint reads source, never greps it** (slice 4). JavaScript is parsed with `oxc-parser`, CSS with `css-tree`, markup with parse5, so comments and strings never match. A light scope analysis (`src/checks/lint/scope.ts`) follows names: a local named `performance` is not the global; `const p = performance; p.now()`, `const { now } = performance` and `window["Math"]["random"]` are. It knows what `build`'s `ctx` holds (`ctx.tl`, `ctx.gsap`, `ctx.q`, also destructured) and what GSAP calls return. Lint covers the module subtree from `readTree`, the stylesheets its markup links and `@import`s, the shared stylesheets, and every project script `scene.js` imports by relative path; files under `vendor/` are not linted. Each file is read and parsed once; rules whose answer depends on the module using a file (its fonts, the custom properties it sees, its media elements, whether a script is its `scene.js`) run once per module that uses it, and equal findings are reported once. Lint sees files as the server does (`locateFile` in `src/project/paths.ts`): a directory or a symlink out of the project is not a file.
+
+Static lint is best-effort; the runtime checks (determinism, blocked requests) are the backstop. A false positive sends an agent to fix code that is fine, so every known false positive is a bug. A false negative is fixed only when a simple, local analysis catches it: a name bound to a literal, a `const` in the same scope, nested destructuring, a `var()` with a declared value or fallback. Lint does no general data flow; what needs evaluation is left to the browser.
+
+Decisions where a rule could go either way:
+- `new Date(…)` with arguments is a fixed date, a function of its arguments, and allowed; `new Date()`, `Date()` and `Date.now` read the clock.
+- A CSS transition only animates with a duration or delay other than zero, so `css_transition` fires on `transition`, `transition-duration` and `transition-delay` declarations (and `el.style` writes of them) that have one; `transition: none`, `transition-property` and `transition-timing-function` alone never animate. A value that is exactly `var(--x)` is judged by every value declared for `--x`.
+- `media_playback_call` fires only where the receiver is known to be a media element: from `querySelector`/`querySelectorAll`/`ctx.q` with a selector whose last compound names `video` or `audio` or the `id` of one in the module's markup, `getElementById` of such an id, `createElement("video")`, `new Audio()`, and elements of those lists. `timeline.play()` and `animation.currentTime = …` are not media; a media element reached some other way is left to the determinism check.
+- `layout_property_tween` fires on `to`/`from`/`fromTo` called on GSAP (`ctx.gsap`) or a timeline (`ctx.tl`, `gsap.timeline()`, a chain of either), for `top`, `left`, `width`, `height` and `margin` (and its longhands) in the vars, in `css`, `startAt` and `keyframes`. A plain object target (`tl.to(state, { width })`) animates a number, and `set` and `attr: { width }` are not layout tweens.
+- `font_not_declared` judges the families before the first generic or declared family; later ones only fill in missing glyphs. A family counts as declared by an `@font-face` in a shared stylesheet or in the module or a module it mounts, since those are the fonts that load when the module runs alone. A font declared only in a sibling therefore is flagged: alone, the module would render in a fallback.
+- `host_animation` fires on `animation` or `animation-name` (other than `none`) in a rule whose selector is `:host` or `:host(…)`, with no combinator, in a module's styles or a shared stylesheet (which is linked into every shadow root).
+- `bare_import` fires on any import specifier that does not start with `./` or `../`, including a root-relative `/x.js`; one naming GSAP is `gsap_loaded_by_module` instead.
+- `module_markup_invalid` for an `overlap` longer than the scene before it is reported statically when that scene's `duration` is a number literal; otherwise the runtime reports it.
+- A script that does not parse is `runtime_error` at the parser's line: loading it would fail the same way.
+- `var(--x)` is judged by the values the module sees for `--x`: its own declarations, else its nearest declaring ancestor's, else the shared stylesheets', else the `var()`'s fallback; a sibling's value never counts. Any `var()` in a value is expanded this way (at most 16 combinations).
+- `external_url` also covers `image-set("…")` strings, the absolute URLs in a custom property's value (its relative URLs resolve where it is used, so they are not checked), and `import()` of a template literal without substitutions.
+- `scene_export_invalid` follows `export { scene as default }` and a top-level `const`; a later duplicate key wins, and a spread, getter or computed key after a property leaves it undecided.
+- Any `on*` attribute in module markup is `inline_event_handler`: the browser runs it outside `build` and `seek`. Its code is not linted.
+- A GSAP vendored under a name other than `gsap…` is not detected.
+
+Lint over 200 modules takes about 60 ms warm (measured in slice 4), so watch mode can run it on every save.
+
+**How the determinism check visits times** (slice 4, `src/checks/determinism.ts` and the sweep in `src/checks/check.ts`). The samples are cut into chunks of eight by index, whatever the worker count, and each chunk is one unit of work with two fresh views (`Session.open`: a new browser context in the worker's Chromium, so empty storage, its own page load and its own `build`):
+- the forward view seeks the chunk's samples in ascending order, as `render` seeks its chunk; its capture is the frame every check measures;
+- the alternate view, before each capture of *t*, seeks the frame just before *t*, *t* itself, a frame before the module on screen at *t* (or frame 0), and a frame after it (the next module's first frame, or the last frame), then comes back to *t*.
+
+Any pixel difference is `nondeterministic_frame`, with the time span and the bounding rect of the differing pixels. Frames are compared byte for byte and decoded (`src/checks/png.ts`) only when the bytes differ. The finding names a module's `scene.js` only when that module's elements alone paint inside the rect in either view (from the probe); otherwise the message lists the modules painted there and `file` is absent.
+
+What it guarantees: every sampled frame is compared between two independent builds; between arriving forward and arriving backwards (from inside another module where there is one); and between a first and a second visit, after its unsampled neighbour frame was visited. Frame-path state, build-time randomness, state kept across seeks or hides, and render-order differences between overlapping tweens all show. The result depends only on the sample list: the same for any worker count, byte for byte. What it does not guarantee: frames between samples are not compared; a frame that differs only when it is the very first frame a fresh page seeks is caught at each chunk's first sample, not at every sample; a difference that needs a visiting order other than these paths (a third visit, or one module's history combined with another's) can pass. The plan's own example, a GSAP `.from()` entrance overlapping a tween of the same property, fails: GSAP renders overlapping tweens in time order moving forward and in reverse order moving back. (A `.from()` with `immediateRender: false` alone does not: GSAP 3.15 reverts it when the playhead rewinds past its start.)
+
+Measured on an eleven-module project at 1920×1080: a fresh view opens and closes in 90 ms (a new page about 25 ms, the navigation and build the rest; it was 155 ms before slice 6 dropped request interception), against 1 ms per seek, 35 ms per capture and 7 ms per probe. Serving project files from memory would save at most a few milliseconds per load (the server answers 14 parallel requests in about 2 ms), so files are read per request. Chunks of 1, 4, 8 and 16 samples took 49.3, 19.7, 14.7 and 13.7 s on one worker for 130 samples; eight keeps a cold first seek every eight samples at about the cost of sixteen.
+
 **Rejected:** static lint only, or a large rule list like HyperFrames' ~130 rules: neither catches library internals or cold-seek bugs such as GSAP `.from()` differing by seek path.
 
 **Why:**
 - One mechanism covers a class of bugs no rule list enumerates; static rules stay few and give early, located fixes.
 
-**Cost:** one extra capture per sampled frame.
+**Cost:** one extra capture and four seeks per sampled frame, plus two page loads per eight samples. On a 30 s, eleven-module project at 1920×1080 (130 samples), `reel check` takes 14.3 s on one worker, 4.3 s on four and 3.7–4.3 s on eight (30–35 samples/s, browser launch and lint included), against 8.9 s to render its 900 frames on eight, measured together on the 16-core machine of slice 1. The previous version (one reload and a warm path per sample, on the page the reload left) took 20.1, 5.9 and 4.2–5.4 s there.
 
 ### `reel diff` compares against a git revision
 
@@ -537,7 +569,35 @@ Selectors resolve inside the module's shadow root. A selector matching no elemen
 
 **Chosen:** the v1 codes. Thresholds scale with the frame's short side *S* (1080 at 1920×1080). "Persist" is the minimum span a sampled finding must last to be reported.
 
-**Sampling:** 4 samples per second, plus each module's start, midpoint and last frame. `--samples <per-second>` and `--at` override. The determinism check runs on every sampled time.
+**Sampling:** 4 samples per second, plus each module's start, midpoint and last frame. `--samples <per-second>` and `--at` override. The determinism check runs on every sampled time. Every sample is a frame time *n* / fps, the frame on screen at the requested time, so it shows exactly a frame `render` produces. A module's frames are its window cut by its ancestors' windows. `--samples` must be more than 0 and at most the fps (every frame); the grid is built from frame indices, so its cost is bounded by the frames in the range. `--range a,b` keeps the grid (rate and module frames) to [a, b) and adds the range's first frame. `--at` gives exactly those times and cannot be combined with `--samples` or `--range` (exit 2). A seek that throws is a `runtime_error` at that sample, and the other samples are still checked.
+
+**The sweep is the interface for measured checks** (`src/checks/check.ts`; slice 5 adds layout, contrast, timing and `expect` checks as `FrameCheck`s, without a second pass over the frames):
+
+```ts
+type FrameCheck<D> = {
+  name: string;
+  // On the worker, once per sampled frame, while the forward view shows it.
+  frame?(frame: Frame): Promise<{ observations?: Observation[]; data?: D }>;
+  // After the sweep, once, over every sampled frame in time order (dead stretches, read time).
+  sequence?(frames: { t: number; hash: string; data?: D }[]): Observation[];
+};
+type Frame = {
+  t: number;
+  png: Buffer;                          // the forward view's capture of t
+  view: View;                           // the forward view; a check that changes the page restores it
+  probe(): Promise<ProbedElement[]>;    // src/runtime/probe.ts, walked once per frame however many checks ask
+  signal: AbortSignal;
+};
+type View = {                           // src/browser/session.ts
+  seek(t): Promise<void>;
+  screenshot(): Promise<Buffer>;        // the page as it is now, no seek: contrast hides text and captures again
+  probe(): Promise<ProbedElement[]>;
+  evaluate<R, A>(fn: (arg: A) => R, arg: A): Promise<R>;
+  close(): Promise<void>;
+};
+```
+
+`hash` is the SHA-1 of the forward capture: equal hashes are equal pixels. A check whose `frame` or `sequence` throws is a `runtime_error` naming the check, at that time, and the other checks and samples go on. Observations merge into spans with `mergeSamples`; the catalog's persistence applies.
 
 | Code | Source | Severity | Rule | Persist |
 |---|---|---|---|---|
@@ -552,6 +612,7 @@ Selectors resolve inside the module's shadow root. A selector matching no elemen
 | `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to derive it from | – |
 | `module_cycle` | lint | error | a module mounts itself through its children | – |
 | `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project (lexically or through a symlink), inside another `<reel-scene>`, inside `<svg>`/`<math>` or inside `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child; a `<video>` or `<audio>` whose `data-start`, `data-offset` or `data-volume` is not a number ≥ 0, or that has `<source>` children but no `src` | – |
+| `inline_event_handler` | lint | error | an `on*` event attribute in module markup; it runs outside `build` and `seek` | – |
 | `host_animation` | lint | warning | a module's own `:host` rule sets `animation`; it would run on the parent's clock (see Authoring model: Children play back to back) | – |
 | `font_not_declared` | lint | warning | `font-family` with no `@font-face` and not a generic family | – |
 | `layout_property_tween` | lint | warning | tween of `top`, `left`, `width`, `height`, `margin` | – |
@@ -677,7 +738,7 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 ### One npm package; FFmpeg and Chromium from the system
 
-**Chosen:** a single npm package. The in-page runtime and the viewer are bundled with Vite and served to the page. FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp. Runtime dependencies: Playwright, and parse5, the HTML standard's parser, so markup read without a browser parses as Chromium parses it (a hand-written scanner diverged in slice 2's review).
+**Chosen:** a single npm package. The in-page runtime and the viewer are bundled with Vite and served to the page. FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp. Runtime dependencies: Playwright, and parse5, the HTML standard's parser, so markup read without a browser parses as Chromium parses it (a hand-written scanner diverged in slice 2's review). Lint adds `oxc-parser` (JavaScript AST, the Oxc parser the toolchain already uses) and `css-tree` (a fast, tolerant CSS parser with source positions).
 
 **Rejected:** a monorepo of runtime, checks and CLI packages: pays off only if someone consumes the runtime without the CLI.
 
@@ -699,7 +760,7 @@ Every command takes an optional module directory (default: the current directory
 | `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`), each re-reads the parent inside it, and writes it through a temporary file and a rename. The lock is created atomically with its owner's host, pid and a token, and released only by that owner; it is stale when the owner's process has died, or, when the owner is on another host, after 30 s. Contenders break a stale lock one at a time, under `scene.html.reel-lock.break`, rechecking it there. Before writing, the command parses the new markup and refuses (exit 2) unless the new scene sits in the intended sequence and every other scene is as before; an unclosed `<template>` before it, for example, would leave it inert. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `.` for the root |
 | `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`), each re-reads the parent inside it, and writes it through a temporary file and a rename. The lock (`src/project/lock.ts`, shared with video extraction) is created atomically with its owner's host, pid and a token, refreshed by its holder every 7.5 s, and released only by that owner; it is stale when the owner's process on this host has died, or when it has not been refreshed for 30 s (an empty file, another host's lock, a pid now used by an unrelated process). A caller waits 10 s, then exits 2 with an error naming the lock. Contenders break a stale lock one at a time, under `scene.html.reel-lock.break`, rechecking it there. Before writing, the command parses the new markup and refuses (exit 2) unless the new scene sits in the intended sequence and every other scene is as before; an unclosed `<template>` before it, for example, would leave it inert. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `""` for the root |
 | `reel lint [dir]` | Static rules | | `{ findings: Finding[] }` |
-| `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>` | `{ findings: Finding[], sampled: number[] }` |
+| `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>`, `--workers <n>` | `{ findings: Finding[], sampled: number[] }` |
 | `reel inspect [dir]` | Text dump of frame *t*; text mode prints one aligned line per element, like siblings collapsed | `--at <t>` (required) | `FrameDump` |
 | `reel snapshot [dir]` | Stills and contact sheets. At least one of `--at`, `--range`, `--review`; they combine | `--at <t,…>`, `--range <a,b> --frames <n>` (default 5, at *a* + *i*(*b* − *a*)/*n*), `--review`, `--in-parent`, `-o <dir>` (default `.reel/snapshots/<module path>/` in the project), `--workers <n>` | `{ stills: { t, path }[], sheets: string[], findings: Finding[] }`; paths absolute; `t` in the module's local seconds, moved to the frame the render shows |
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>` | `{ findings: Finding[] }` |
@@ -849,7 +910,7 @@ src/runtime/fonts.ts                        NEW  hoists modules' @font-face rule
 src/runtime/frames.ts                       NEW  frame arithmetic shared by the CLI and the page (frame at or after t, frames of a duration)
 src/runtime/scenes.ts                       NEW  <reel-scene> rules shared by the runtime and the static tree
 src/runtime/registry.ts                     NEW  mount ids ↔ host elements, for in-page code and window.__reel
-src/project/paths.ts                        NEW  real-path containment shared by the server, the static tree and `reel add`
+src/project/paths.ts                        NEW  real-path containment and regular-file lookup shared by the server, the static tree, lint and `reel add`
 src/project/lock.ts                         NEW  lock file with owner token, heartbeat, stale breaking and a bounded wait, for `reel add` and video extraction
 src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek, sequence placement
 src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup attributes and style attributes against the module directory
@@ -857,10 +918,8 @@ src/runtime/protocol.ts                     NEW  URL paths the server and the pa
 src/abort.ts                                NEW  untilAborted: race a promise with an AbortSignal without retaining results
 src/runtime/probe.ts                        NEW  in-page walk of the visible tree (shadow roots included): elements, rects, opacity, paint order; extended by layout and assertion checks
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
-src/browser/network.ts                      NEW  request and WebSocket interception, service-worker block, proxy backstop; blocked requests become findings
-src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot (optionally scaled), probe, HTML sheet screenshots
 src/browser/network.ts                      NEW  proxy that refuses other hosts, service-worker block; failed external requests and WebSockets become findings
-src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot
+src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot (optionally scaled), probe, HTML sheet screenshots; fresh views with their own context for checks
 src/browser/pool.ts                         NEW  worker pool of Chromium processes; distributes frames and sample times
 src/media/clips.ts                          NEW  places <video> clips and sounds on the rendered frames and seconds: mount windows, --range
 src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys, lock
@@ -868,10 +927,18 @@ src/runtime/media.ts                        NEW  <video>/<audio> discovery and h
 src/runtime/images.ts                       NEW  in-page image settling: discovery, decoding, animated and SVG-reference checks, image findings
 src/render/encode.ts                        NEW  per-chunk FFmpeg segments, concat, audio mux
 src/render/audio.ts                         NEW  checks each track's file; FFmpeg mix graph
-src/checks/findings.ts                      NEW  Finding type, span merging, persistence thresholds
-src/checks/sample.ts                        NEW  sampling grid: uniform + module boundaries + tween edges
-src/checks/lint/*.ts                        NEW  static rules (non-determinism, contract, markup)
-src/checks/determinism.ts                   NEW  two-path seek pixel comparison
+src/checks/findings.ts                      NEW  Finding type, catalog table (severity, persistence), span merging
+src/checks/sample.ts                        NEW  sampling grid: uniform + each module's first, middle and last frame
+src/checks/check.ts                         NEW  `reel check`: lint, then one sweep over the sample grid (chunks of fresh views) that every FrameCheck consumes
+src/checks/lint/index.ts                    NEW  `reel lint`: reads the module subtree, shared styles and imported scripts; runs the rules
+src/checks/lint/markup.ts                   NEW  scene.html via parse5: embedded CSS, URLs, media ids, autoplay, GSAP <script>
+src/checks/lint/style.ts                    NEW  CSS via css-tree: transitions, :host animations, undeclared fonts, url()/@import
+src/checks/lint/script.ts                   NEW  JavaScript via oxc-parser: non-determinism, timers, media playback, imports, layout tweens, scene export
+src/checks/lint/scope.ts                    NEW  scope analysis and value tracking for script rules
+src/checks/lint/refs.ts                     NEW  URL classification: missing project files, network URLs
+src/checks/lint/lines.ts                    NEW  line numbers from source offsets (CR LF is one break)
+src/checks/png.ts                           NEW  PNG decoding and the rect of differing pixels
+src/checks/determinism.ts                   NEW  two-path seek pixel comparison: arrival path, finding
 src/checks/layout.ts                        NEW  overflow, clipping, overlap, occlusion, safe zones, text size
 src/checks/contrast.ts                      NEW  text contrast from captured pixels
 src/checks/timing.ts                        NEW  read time, dead stretches, empty first frame, silent film
@@ -892,7 +959,7 @@ src/audio/words.ts                          NEW  whisper-cli invocation and JSON
 src/tools.ts                                NEW  runs an external tool for its version line; tells "not on PATH" apart (doctor, audio)
 src/guide/guide.ts                          NEW  `reel guide <topic>`
 templates/guides/review.md                  NEW  reviewer brief
-test/fixtures/                              NEW  small projects that exercise each finding code
+test/fixtures/                              NEW  small projects that exercise each finding code; test/fixtures/lint/<code>/{bad,clean}, with `expect` comments on the lines the bad one must flag (not auto-formatted)
 test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds dist/; helpers that run the built CLI and ffprobe
 test/audio.ts                               NEW  click tracks with exact beat times, WAV writer, PATH with chosen tools and fake scripts
 test/media.ts                               NEW  videos with a distinct colour per frame and variable timing, FFmpeg's decoded reference frames, click onsets

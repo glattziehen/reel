@@ -3,14 +3,27 @@ import { FindingsError, formatFinding, hasErrors, type Finding } from "../checks
 import { UsageError, type Command } from "./command.ts";
 import { add } from "./commands/add.ts";
 import { audio } from "./commands/audio.ts";
+import { check } from "./commands/check.ts";
 import { doctor } from "./commands/doctor.ts";
 import { guide } from "./commands/guide.ts";
 import { init } from "./commands/init.ts";
 import { inspect } from "./commands/inspect.ts";
+import { lint } from "./commands/lint.ts";
 import { render } from "./commands/render.ts";
 import { snapshot } from "./commands/snapshot.ts";
 
-const commands: Command[] = [init, add, inspect, snapshot, render, audio, guide, doctor];
+const commands: Command[] = [
+  init,
+  add,
+  lint,
+  check,
+  inspect,
+  snapshot,
+  render,
+  audio,
+  guide,
+  doctor,
+];
 
 const EXIT_OK = 0;
 /** At least one `error` finding. */

@@ -85,3 +85,14 @@ export function parseNumber(
   }
   return number;
 }
+
+/** Parses `--range <from,to>` in seconds, `to` after `from`. */
+export function parseRange(value: string): [number, number] {
+  const parts = value.split(",");
+  if (parts.length !== 2)
+    throw new UsageError(`--range must be <from,to> in seconds, got "${value}"`);
+  const from = parseNumber("range", parts[0]!, { min: 0 });
+  const to = parseNumber("range", parts[1]!, { min: 0 });
+  if (to <= from) throw new UsageError(`--range end must be after its start, got "${value}"`);
+  return [from, to];
+}

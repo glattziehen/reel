@@ -1,4 +1,9 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["**/*.md", "package-lock.json", "test/fixtures/whisper/**"]
+  "ignorePatterns": [
+    "**/*.md",
+    "package-lock.json",
+    "test/fixtures/whisper/**",
+    "test/fixtures/lint/**"
+  ]
 }
