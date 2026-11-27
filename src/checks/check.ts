@@ -64,17 +64,25 @@ export async function checkModule(
 ): Promise<CheckResult> {
   const lint = await lintModule(ref);
   try {
-    return await withPool(ref, { workers: options.workers, scale: 1 }, async (pool) => {
-      const { sampled, observations } = await sweep(pool, options, checks);
-      return {
-        findings: [
-          ...lint,
-          ...sortFindings(pool.findings()),
-          ...mergeSamples(sampled, observations),
-        ],
-        sampled,
-      };
-    });
+    return await withPool(
+      ref,
+      {
+        workers: options.workers,
+        scale: 1,
+        ...(options.range === undefined ? {} : { range: options.range }),
+      },
+      async (pool) => {
+        const { sampled, observations } = await sweep(pool, options, checks);
+        return {
+          findings: [
+            ...lint,
+            ...sortFindings(pool.findings()),
+            ...mergeSamples(sampled, observations),
+          ],
+          sampled,
+        };
+      },
+    );
   } catch (error) {
     if (!(error instanceof FindingsError)) throw error;
     // The static tree reports most boot failures too, at their line; keep one of each.
