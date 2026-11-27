@@ -34,6 +34,8 @@ export type PoolOptions = SessionOptions & {
   workers: number;
   /** Seconds `[from, to)` the work will capture; video frames are extracted only for these. */
   range?: [number, number];
+  /** Project root whose `.reel/cache/video/` holds extracted frames; default the module's own. */
+  cacheRoot?: string;
 };
 
 /** Half the logical CPUs, at least 1. */
@@ -47,7 +49,8 @@ export async function withPool<T>(
   options: PoolOptions,
   use: (pool: Pool) => Promise<T>,
 ): Promise<T> {
-  const server = await startServer(ref, { capture: true });
+  const cacheRoot = options.cacheRoot ?? ref.projectRoot;
+  const server = await startServer(ref, { capture: true, cacheRoot });
   try {
     const opened = await Promise.allSettled(
       Array.from({ length: options.workers }, () => openSession(server, ref, options)),
@@ -62,6 +65,7 @@ export async function withPool<T>(
       // Every worker mounts the same tree, so one session's media stands for all.
       const videos = await prepareVideos(
         ref.projectRoot,
+        cacheRoot,
         videoSources(first.media, first.modules),
         videoClips(first.media, first.modules, first.fps, options.range),
         first.fps,

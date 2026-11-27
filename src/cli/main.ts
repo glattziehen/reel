@@ -4,6 +4,7 @@ import { UsageError, type Command } from "./command.ts";
 import { add } from "./commands/add.ts";
 import { audio } from "./commands/audio.ts";
 import { check } from "./commands/check.ts";
+import { diff } from "./commands/diff.ts";
 import { doctor } from "./commands/doctor.ts";
 import { guide } from "./commands/guide.ts";
 import { init } from "./commands/init.ts";
@@ -19,6 +20,7 @@ const commands: Command[] = [
   check,
   inspect,
   snapshot,
+  diff,
   render,
   audio,
   guide,
