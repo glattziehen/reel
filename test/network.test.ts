@@ -1,13 +1,13 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { runtimeDir } from "../src/assets.ts";
 import { startServer } from "../src/browser/server.ts";
 import { locateModule } from "../src/project/config.ts";
 import { project, reel } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const noBuild = "export default { duration: 1, build() {} };";
 
@@ -165,7 +165,7 @@ describe("network blocking", () => {
 
 describe("server", () => {
   test("serves project files but not files a symlink points to outside the project", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "reel-outside-"));
+    const outside = await tempDir("outside");
     await writeFile(join(outside, "secret.txt"), "secret");
     const dir = await project({ "scene.html": "", "scene.js": noBuild, "inside.txt": "inside" });
     await symlink(join(outside, "secret.txt"), join(dir, "leak.txt"));
@@ -180,7 +180,7 @@ describe("server", () => {
   });
 
   test("does not serve files a symlink in the runtime bundle points to", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "reel-outside-"));
+    const outside = await tempDir("outside");
     await writeFile(join(outside, "secret.txt"), "secret");
     await mkdir(runtimeDir, { recursive: true });
     const link = join(runtimeDir, "leak-test.txt");

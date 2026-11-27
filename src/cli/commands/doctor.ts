@@ -1,10 +1,15 @@
-import { stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { chromium } from "playwright";
 import { MODEL_ENV } from "../../audio/words.ts";
+import { locateProject } from "../../project/config.ts";
 import { firstLine } from "../../tools.ts";
 import { defineCommand } from "../command.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
+
+/** The project's `.reel/cache/`: extracted video frames, `reel diff` bases, draft renders. */
+type Cache = { path: string; bytes: number };
 
 const INSTALL: Record<string, string> = {
   ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
@@ -16,13 +21,16 @@ const INSTALL: Record<string, string> = {
 
 export const doctor = defineCommand({
   name: "doctor",
-  usage: "reel doctor [--json]",
+  usage: "reel doctor [dir] [--json]",
   summary:
-    "Report the external tools reel uses and how to install missing ones. Exits 1 when FFmpeg or Chromium is missing.",
+    "Report the external tools reel uses and how to install missing ones, and the size of the project's cache. Exits 1 when FFmpeg or Chromium is missing.",
   options: {},
-  maxPositionals: 0,
-  async run() {
-    const tools = await Promise.all([ffmpeg(), browser(), whisper(), whisperModel()]);
+  maxPositionals: 1,
+  async run({ positionals }) {
+    const [tools, cache] = await Promise.all([
+      Promise.all([ffmpeg(), browser(), whisper(), whisperModel()]),
+      projectCache(positionals[0] ?? "."),
+    ]);
     const width = Math.max(...tools.map((tool) => tool.name.length));
     const text = tools
       .map((tool) => {
@@ -30,9 +38,15 @@ export const doctor = defineCommand({
         return `${tool.name.padEnd(width)}  ${tool.found ? status : `${status}: ${INSTALL[tool.name]}`}`;
       })
       .join("\n");
+    const cacheLine =
+      cache === undefined
+        ? []
+        : [
+            `${"cache".padEnd(width)}  ${megabytes(cache.bytes)} in ${cache.path}; delete it to free the space, reel recreates what it needs`,
+          ];
     return {
-      json: { tools },
-      text,
+      json: cache === undefined ? { tools } : { tools, cache },
+      text: [text, ...cacheLine].join("\n"),
       findings: [],
       failed: tools.some((tool) => tool.required && !tool.found),
     };
@@ -76,4 +90,30 @@ function tool(name: string, required: boolean, line: string | undefined, pattern
   return version === undefined
     ? { name, found: true, required }
     : { name, found: true, version, required };
+}
+
+/**
+ * The cache of the project around `dir`, if any. Video frames are kept
+ * without a bound (a minute of 1080p footage is about 200 MB), so doctor
+ * reports what they take; deleting the directory is always safe.
+ */
+async function projectCache(dir: string): Promise<Cache | undefined> {
+  const project = await locateProject(dir).catch(() => undefined);
+  if (project === undefined) return undefined;
+  const path = join(project.projectRoot, ".reel", "cache");
+  return { path, bytes: await sizeOf(path) };
+}
+
+/** Bytes of the regular files under `path`; links are not followed. */
+async function sizeOf(path: string): Promise<number> {
+  const info = await lstat(path).catch(() => undefined);
+  if (info === undefined) return 0;
+  if (!info.isDirectory()) return info.isFile() ? info.size : 0;
+  const names = await readdir(path).catch(() => []);
+  const sizes = await Promise.all(names.map((name) => sizeOf(join(path, name))));
+  return sizes.reduce((sum, size) => sum + size, 0);
+}
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 }

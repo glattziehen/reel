@@ -16,7 +16,8 @@ export default defineConfig({
         minify: false,
         rolldownOptions: {
           input: { reel: "src/cli/main.ts" },
-          output: { entryFileNames: "[name].js" },
+          // Each command is its own chunk, loaded when it runs.
+          output: { entryFileNames: "[name].js", chunkFileNames: "chunks/[name]-[hash].js" },
         },
       },
     },

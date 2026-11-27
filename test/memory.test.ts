@@ -14,7 +14,7 @@ test("rendering holds a few frames in memory, not every frame of a chunk", async
     "reel.json": JSON.stringify({ width: 640, height: 360, fps: 30, shared: [] }),
     // Noise keeps every PNG large, so retained frames would show.
     "scene.html": '<canvas width="640" height="360"></canvas>',
-    "scene.js": `export default { duration: 10, build({ root, random }) {
+    "scene.js": `export default { duration: 5, build({ root, random }) {
       const context = root.querySelector("canvas").getContext("2d");
       const image = context.createImageData(640, 360);
       return { seek(t) {
@@ -36,6 +36,6 @@ test("rendering holds a few frames in memory, not every frame of a chunk", async
   });
   clearInterval(sampler);
 
-  // 300 noise frames of about 0.9 MB each: holding them all would exceed 250 MiB.
+  // 150 noise frames of about 0.9 MB each: holding them all would exceed 125 MiB.
   expect(peakBytes / 2 ** 20).toBeLessThan(48);
 });

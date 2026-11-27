@@ -137,7 +137,7 @@ describe("decodeRegion", () => {
       "scene.html": `<style>:host { background: linear-gradient(90deg, #123, #fa0); }</style><p style="position: absolute; left: 50px; top: 60px; margin: 0; color: #fff">Region</p>`,
       "scene.js": "export default { duration: 0.1, build() {} };",
     });
-    const out = await reel("snapshot", dir, "--at", "0", "--json");
+    const out = await reel("snapshot", dir, "--at", "0", "--workers", "2", "--json");
     const png = await readFile(JSON.parse(out.stdout).stills[0].path);
     const full = decodePng(png);
     const rect = { x: 40, y: 50, w: 120, h: 40 };

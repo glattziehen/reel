@@ -1,9 +1,9 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { pathWith } from "./audio.ts";
-import { reelWith } from "./reel.ts";
+import { project, reelWith } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
 
@@ -32,7 +32,7 @@ describe("reel doctor", () => {
   });
 
   test("without FFmpeg, exits 1 and says how to install it", async () => {
-    const path = await mkdtemp(join(tmpdir(), "reel-path-"));
+    const path = await tempDir("path");
 
     const json = await doctor({ PATH: path }, "--json");
     const text = await doctor({ PATH: path });
@@ -62,5 +62,24 @@ describe("reel doctor", () => {
       { name: "whisper-cli", found: true, version: "1.9.6", required: false },
       { name: "whisper-model", found: true, required: false },
     ]);
+  });
+
+  test("reports the size of the project's cache, and none outside a project", async () => {
+    const dir = await project({ "scene.html": "", "scene.js": "" });
+    await mkdir(join(dir, ".reel/cache/video/abc"), { recursive: true });
+    await writeFile(join(dir, ".reel/cache/video/abc/0.jpg"), Buffer.alloc(1500));
+    await writeFile(join(dir, ".reel/cache/video/abc/1.jpg"), Buffer.alloc(500));
+    const path = await pathWith(["ffmpeg"]);
+
+    const inside = await doctor({ PATH: path }, dir, "--json");
+    const text = await doctor({ PATH: path }, dir);
+    const outside = await doctor({ PATH: path }, path, "--json");
+
+    expect(JSON.parse(inside.stdout).cache).toEqual({
+      path: join(dir, ".reel/cache"),
+      bytes: 2000,
+    });
+    expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel\/cache; delete it/m);
+    expect(JSON.parse(outside.stdout)).not.toHaveProperty("cache");
   });
 });

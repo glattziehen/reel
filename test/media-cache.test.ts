@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { appendFile, chmod, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { appendFile, chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
@@ -9,6 +9,7 @@ import { withLock } from "../src/project/lock.ts";
 import { colourVideo } from "./media.ts";
 import { renderJson } from "./capture.ts";
 import { project } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
@@ -89,21 +90,21 @@ describe("lock", () => {
   const options = { timeoutMs: 2_000, staleMs: 200, holder: "a test" };
 
   test("an empty lock file is stale once it is not refreshed", async () => {
-    const lock = join(await mkdtemp(join(tmpdir(), "reel-lock-")), "lock");
+    const lock = join(await tempDir("lock"), "lock");
     await writeFile(lock, "");
 
     expect(await withLock(lock, options, async () => "ran")).toBe("ran");
   });
 
   test("a lock naming a live but unrelated process is stale once it is not refreshed", async () => {
-    const lock = join(await mkdtemp(join(tmpdir(), "reel-lock-")), "lock");
+    const lock = join(await tempDir("lock"), "lock");
     await writeFile(lock, JSON.stringify({ host: hostname(), pid: process.ppid, token: "old" }));
 
     expect(await withLock(lock, options, async () => "ran")).toBe("ran");
   });
 
   test("a live holder refreshes its lock, and a waiter gives up with an error naming it", async () => {
-    const lock = join(await mkdtemp(join(tmpdir(), "reel-lock-")), "lock");
+    const lock = join(await tempDir("lock"), "lock");
     // A separate process, so its heartbeat runs while this one waits.
     const holder = spawn(
       process.execPath,

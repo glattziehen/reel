@@ -95,8 +95,16 @@ describe("a two-chapter project", () => {
     const whole = join(dir, "whole.mp4");
     const chapter = join(dir, "chapter.mp4");
 
-    const a = await reel("render", twoChapters, "-o", whole, "--json");
-    const b = await reel("render", join(twoChapters, "chapters/02-outro"), "-o", chapter, "--json");
+    const a = await reel("render", twoChapters, "-o", whole, "--workers", "2", "--json");
+    const b = await reel(
+      "render",
+      join(twoChapters, "chapters/02-outro"),
+      "-o",
+      chapter,
+      "--workers",
+      "2",
+      "--json",
+    );
 
     expect(JSON.parse(a.stdout)).toMatchObject({ frames: 40, seconds: 4, findings: [] });
     expect(JSON.parse(b.stdout)).toMatchObject({ frames: 25, seconds: 2.5, findings: [] });

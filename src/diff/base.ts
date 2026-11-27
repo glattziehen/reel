@@ -48,6 +48,12 @@ const REV_CACHE = ".reel/cache/rev";
 /** A base capture of a long video takes minutes; waiting longer means something is wrong. */
 const LOCK_TIMEOUT_MS = 10 * 60_000;
 
+/** Exported trees kept, the one in use included: the most recently used. */
+const KEEP_TREES = 3;
+
+/** The file in a tree's cache directory whose mtime is its last use. */
+const USED = "used";
+
 /** A Git LFS pointer file starts with this line; real content does not. */
 const LFS_POINTER = "version https://git-lfs.github.com/spec/";
 
@@ -71,9 +77,14 @@ export async function prepareBase(
   if (tree === undefined) {
     return absent(`the project does not exist at ${short}`);
   }
-  const dir = join(ref.projectRoot, REV_CACHE, tree);
+  const cache = join(ref.projectRoot, REV_CACHE);
+  const dir = join(cache, tree);
   const treeDir = join(dir, "tree");
   await mkdir(dir, { recursive: true });
+  // Its own file's mtime records the last use: the directory's changes with
+  // every lock taken in it, also by another run's pruning.
+  await writeFile(join(dir, USED), "");
+  await pruneTrees(cache, tree);
   const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel diff on this base" };
   const { framesDir, info } = await withLock(join(dir, "lock"), lock, async () => {
     await removeTemporary(dir);
@@ -95,6 +106,32 @@ export async function prepareBase(
       return { image, hosts: JSON.parse(hosts) as Record<string, Rect> };
     },
   };
+}
+
+/**
+ * Removes exported trees beyond the `KEEP_TREES` most recently used. A run
+ * reads its tree's frames after releasing the tree's lock, so a tree used
+ * within the lock timeout stays even when it is not among the newest, and
+ * a tree another run holds the lock on is skipped.
+ */
+async function pruneTrees(cache: string, current: string): Promise<void> {
+  const names = (await readdir(cache)).filter((name) => name !== current);
+  const trees = await Promise.all(
+    names.map(async (name) => {
+      const info = await stat(join(cache, name, USED)).catch(() => undefined);
+      return { name, used: info?.mtimeMs ?? 0 };
+    }),
+  );
+  const old = trees
+    .sort((a, b) => b.used - a.used)
+    .slice(KEEP_TREES - 1)
+    .filter((tree) => Date.now() - tree.used > LOCK_TIMEOUT_MS);
+  for (const { name } of old) {
+    const lock = { timeoutMs: 0, holder: "another reel diff on this base" };
+    await withLock(join(cache, name, "lock"), lock, () =>
+      rm(join(cache, name), { recursive: true, force: true }),
+    ).catch(() => {});
+  }
 }
 
 function absent(reason: string): Base {

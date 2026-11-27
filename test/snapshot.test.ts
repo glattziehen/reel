@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { ModuleInfo } from "../src/runtime/index.ts";
@@ -13,7 +12,8 @@ import {
   type SheetKind,
   type Tile,
 } from "../src/snapshot/sheets.ts";
-import { fixture, pixel, probe, project, reel } from "./reel.ts";
+import { fixture, pixel, probe, project, reel, withWorkers } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const twoChapters = fixture("two-chapters");
 const outro = "chapters/02-outro";
@@ -26,11 +26,9 @@ type Snapshot = {
 };
 
 async function snapshot(...args: string[]): Promise<{ code: number; json: Snapshot }> {
-  const result = await reel("snapshot", ...args, "--json");
+  const result = await reel("snapshot", ...withWorkers(args), "--json");
   return { code: result.code, json: JSON.parse(result.stdout) };
 }
-
-const tempDir = () => mkdtemp(join(tmpdir(), "reel-snapshot-"));
 
 /** The size `sheetSize` gives a sheet of `tiles` tiles, or of `rows` cut rows. */
 function expectedSize(kind: SheetKind, count: number) {
@@ -120,7 +118,17 @@ describe("reel snapshot", () => {
     // A directory where the second still belongs makes its write fail.
     await mkdir(join(out, "still-.-f5.png"));
 
-    const result = await reel("snapshot", twoChapters, "--at", "0,0.5", "-o", out, "--json");
+    const result = await reel(
+      "snapshot",
+      twoChapters,
+      "--at",
+      "0,0.5",
+      "-o",
+      out,
+      "--workers",
+      "2",
+      "--json",
+    );
 
     expect(result.code).toBe(2);
     expect(await readdir(out)).toEqual(["still-.-f5.png"]);
@@ -164,7 +172,9 @@ describe("reel snapshot", () => {
     [["--review", "--frames", "3"], "--frames needs --range"],
     [["--in-parent", "--at", "0"], "the root module has no parent"],
   ])("%j is exit 2", async (args, message) => {
-    const result = await reel("snapshot", twoChapters, ...args, "--json");
+    // A directory of its own: the output directory is made before times are checked.
+    const out = await tempDir();
+    const result = await reel("snapshot", twoChapters, ...withWorkers(args), "-o", out, "--json");
 
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stdout).error).toContain(message);

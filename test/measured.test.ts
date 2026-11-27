@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { CheckContext } from "../src/checks/layout.ts";
@@ -7,6 +6,7 @@ import { countWords } from "../src/checks/text.ts";
 import { readTimeCheck, type ReadData } from "../src/checks/timing.ts";
 import { initProject } from "../src/project/init.ts";
 import { fixture, project, reel } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 type Finding = {
   code: string;
@@ -210,7 +210,7 @@ describe.concurrent("reel check: realistic scenes at 1920×1080", () => {
 
 describe("reel check: the scaffold", () => {
   test("reel init in portrait, 1080×1920, passes with no findings", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "reel-test-"));
+    const dir = await tempDir();
     await initProject(dir);
     const config = join(dir, "reel.json");
     const json = JSON.parse(await readFile(config, "utf8"));

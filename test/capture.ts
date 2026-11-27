@@ -4,7 +4,7 @@ import { withPool, type Pool } from "../src/browser/pool.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { locateModule } from "../src/project/config.ts";
 import { chunks, frameSpan } from "../src/render/encode.ts";
-import { reel } from "./reel.ts";
+import { reel, withWorkers } from "./reel.ts";
 
 /** Every frame of the module in `dir`, captured as `reel render` does. */
 export async function captureAll(
@@ -48,7 +48,14 @@ export async function renderJson(
   dir: string,
   ...args: string[]
 ): Promise<{ code: number; json: { findings: Finding[] } }> {
-  const result = await reel("render", dir, "-o", join(dir, "out.mp4"), "--json", ...args);
+  const result = await reel(
+    "render",
+    dir,
+    "-o",
+    join(dir, "out.mp4"),
+    "--json",
+    ...withWorkers(args),
+  );
   return { code: result.code, json: JSON.parse(result.stdout) };
 }
 
