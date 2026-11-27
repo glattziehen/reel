@@ -256,7 +256,7 @@ How a refresh behaves (slice 9; `src/project/init.ts`):
 
 ## Audio
 
-Music, voice and effects are `<audio>` tags with start times, mixed by FFmpeg at render. `reel audio` gives the agent timing data to align with.
+Music, voice and effects are `<audio>` tags with start times, mixed by FFmpeg at render. `reel audio` gives the agent timing data to align with, and a file's duration, peak (time and dBFS of its loudest sample, which is where a one-shot effect hits) and integrated loudness in LUFS, so the agent places and levels an effect without hand-written FFmpeg filters. `peak` and `loudness` are absent for silence; a clip shorter than the loudness meter's windows is measured over several plays.
 
 ### Beats in-house, word timestamps via optional whisper.cpp
 
@@ -933,7 +933,7 @@ Every command takes an optional module directory (default: the current directory
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>`, `--workers <n>` | `{ findings: Finding[], images: { finding, t, path }[] }`; `finding` indexes `findings`, paths absolute |
 | `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer. Runs until interrupted | `--port <n>`, `--workers <n>` (browsers kept warm; default 4, or half the CPUs if fewer) | `{ viewer }` first, then one `{ module, phase, findings }` JSON line per batch; `{ error }` for a save it cannot use |
 | `reel render [dir]` | Encode MP4 (root or module) | `-o <file>` (default `render.mp4` in the current directory), `--range <a,b>` (seconds, frames with *t* in [a, b)), `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds, findings }`; `seconds` is the video's length |
-| `reel audio <file>` | Beats and word timestamps | `--model <path>` (whisper.cpp model; default `$REEL_WHISPER_MODEL`) | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
+| `reel audio <file>` | Duration, peak, loudness, beats and word timestamps | `--model <path>` (whisper.cpp model; default `$REEL_WHISPER_MODEL`) | `{ duration, peak?: { t, db }, loudness?, tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
 | `reel guide [topic]` | Print a brief for an agent (v1: `review`, `findings`, `sound-effects`, `voiceover`, `icons`, `fonts`); with no topic, an index of topics with one line each on when to read it | | Markdown on stdout; `--json` is a usage error (exit 2) |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp; text mode says how to install what is missing | | `{ tools: { name, found, version?, required }[] }` for `ffmpeg`, `chromium` (the build Playwright launches), `whisper-cli`, `whisper-model` (`REEL_WHISPER_MODEL` names a file). Exit 1 when a required tool (FFmpeg, Chromium) is missing |
 
@@ -1152,6 +1152,7 @@ src/viewer/viewer.css, css.d.ts             NEW  the viewer's styles, light and 
 src/audio/decode.ts                         NEW  FFmpeg decode of a file's first audio stream (PCM on a pipe, or a WAV for whisper)
 src/audio/fft.ts                            NEW  radix-2 FFT
 src/audio/beats.ts                          NEW  onset detection, tempo
+src/audio/level.ts                          NEW  duration, peak and integrated loudness of a file
 src/audio/words.ts                          NEW  whisper-cli invocation and JSON parsing
 src/tools.ts                                NEW  runs an external tool for its version line; tells "not on PATH" apart (doctor, audio)
 src/guide/guide.ts                          NEW  `reel guide <topic>`
