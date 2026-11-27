@@ -1,0 +1,6 @@
+<style>
+  :host { animation: pulse 1s infinite; } /* expect */
+  :host(.big) { animation-name: pulse; } /* expect */
+  @keyframes pulse { to { opacity: 0.5; } }
+</style>
+<p>hello</p>

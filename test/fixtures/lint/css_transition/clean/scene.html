@@ -1,0 +1,9 @@
+<style>
+  /* .a { transition: opacity 0.3s; } */
+  .a { transition: none; }
+  .b { transition-property: opacity; transition-timing-function: ease-in; }
+  .c { transition: opacity 0s; }
+  .d::after { content: "transition: opacity 1s"; }
+</style>
+
+<p class="a b c d">hello</p>

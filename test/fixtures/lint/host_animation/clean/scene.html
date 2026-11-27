@@ -1,0 +1,8 @@
+<style>
+  /* :host { animation: pulse 1s; } */
+  :host { animation: none; --animation: pulse 1s; }
+  :host .scene { animation: pulse 1s infinite; }
+  .scene { animation: pulse 1s infinite; }
+  @keyframes pulse { to { opacity: 0.5; } }
+</style>
+<div class="scene"><p>hello</p></div>

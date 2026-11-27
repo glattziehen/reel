@@ -1,0 +1,8 @@
+@font-face {
+  font-family: "Loma";
+  src: url("fonts/loma.otf");
+}
+
+:root {
+  --font-display: Loma, sans-serif;
+}
