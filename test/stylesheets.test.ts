@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { startServer } from "../src/browser/server.ts";
+import { locateModule } from "../src/project/config.ts";
 import { pixel, project, reel, reelWith, solidPng, videoFrame } from "./reel.ts";
 
 const blackHost = ":host { display: block; width: 100%; height: 100%; background: #000; }";
@@ -109,5 +112,31 @@ describe("module stylesheets", () => {
 
     expect(JSON.parse(result.stdout).findings).toEqual([]);
     expect(result.code).toBe(0);
+  });
+});
+
+describe("module style URLs", () => {
+  test("serve a style only from a directory whose scene.html has it, cold or warm", async () => {
+    const css = ":host { background: #f00; }";
+    const dir = await project({
+      "scene.html": "<p></p>",
+      "scene.js": "export default { duration: 1, build() {} };",
+      "a/scene.html": `<style>${css}</style>`,
+      "b/scene.html": "<p>no styles</p>",
+    });
+    const id = createHash("sha1").update(css).digest("hex");
+    const server = await startServer(await locateModule(dir));
+    const status = async (module: string) =>
+      (await fetch(`${server.origin}/${module}/.reel-style-${id}.css`)).status;
+
+    try {
+      const cold = await status("b");
+      const owner = await status("a");
+      const warm = await status("b");
+
+      expect([cold, owner, warm]).toEqual([404, 200, 404]);
+    } finally {
+      await server.close();
+    }
   });
 });

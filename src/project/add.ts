@@ -1,12 +1,14 @@
 import { constants } from "node:fs";
-import { access, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, join, posix, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { templatesDir } from "../assets.ts";
 import { modulePath } from "../runtime/protocol.ts";
 import { locateProject } from "./config.ts";
 import { locateInside, rootAt, wouldBeInside } from "./paths.ts";
-import { parseMarkup, type SceneTag } from "./tree.ts";
+import { parseMarkup, type ModuleMarkup, type SceneTag } from "./tree.ts";
 
 export type AddOptions = {
   /** Directory of the sibling to insert after, as given on the command line. */
@@ -24,7 +26,7 @@ export type AddResult = {
 
 const moduleTemplateDir = join(templatesDir, "module");
 const LOCK_TIMEOUT_MS = 10_000;
-/** A lock older than this was left by a process that died. */
+/** A lock whose owner cannot be checked was left by a process that died once it is this old. */
 const STALE_LOCK_MS = 30_000;
 
 /**
@@ -86,28 +88,87 @@ export async function addModule(dir: string, options: AddOptions): Promise<AddRe
   });
 }
 
-/** Runs `work` while holding `lock`, a file created exclusively; waits for another holder. */
+/**
+ * Runs `work` while holding `lock`, a file that names its owner; waits for
+ * another holder. A lock is stale when its owner's process has died, or,
+ * where that cannot be checked (another host), after `STALE_LOCK_MS`.
+ */
 async function withLock<T>(lock: string, work: () => Promise<T>): Promise<T> {
+  const owner = JSON.stringify({ host: hostname(), pid: process.pid, token: randomUUID() });
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  for (;;) {
-    try {
-      await (await open(lock, "wx")).close();
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const age = await stat(lock).then(
-        (info) => Date.now() - info.mtimeMs,
-        () => 0,
-      );
-      if (age > STALE_LOCK_MS) await rm(lock, { force: true });
-      else if (Date.now() > deadline) throw new Error(`${lock} is held by another reel add`);
-      else await sleep(10 + Math.random() * 20);
-    }
+  while (!(await take(lock, owner))) {
+    if (await isStale(lock)) await breakStale(lock);
+    else if (Date.now() > deadline) throw new Error(`${lock} is held by another reel add`);
+    else await sleep(10 + Math.random() * 20);
   }
   try {
     return await work();
   } finally {
-    await rm(lock, { force: true });
+    // Only this owner's lock: a stale one is never removed while its owner lives.
+    if ((await readFile(lock, "utf8").catch(() => undefined)) === owner) await rm(lock);
+  }
+}
+
+/**
+ * Creates `lock` holding `owner`, unless it exists. A link is created
+ * atomically with its content, so no reader sees an empty lock.
+ */
+async function take(lock: string, owner: string): Promise<boolean> {
+  const temporary = `${lock}.${randomUUID()}.tmp`;
+  await writeFile(temporary, owner);
+  try {
+    await link(temporary, lock);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+async function isStale(lock: string): Promise<boolean> {
+  const [text, info] = await Promise.all([
+    readFile(lock, "utf8").catch(() => undefined),
+    stat(lock).catch(() => undefined),
+  ]);
+  // Gone since: not stale, just free.
+  if (text === undefined || info === undefined) return false;
+  let owner: { host?: unknown; pid?: unknown } = {};
+  try {
+    owner = JSON.parse(text) as typeof owner;
+  } catch {}
+  if (owner.host === hostname() && typeof owner.pid === "number") return !isAlive(owner.pid);
+  return Date.now() - info.mtimeMs > STALE_LOCK_MS;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Removes the stale `lock`. Contenders take turns on a second lock to break
+ * it, and each checks again inside: without that, one could see the stale
+ * lock, another remove it and take a fresh one, and the first remove that.
+ * The second lock is held for microseconds; one left by a process that died
+ * holding it is removed when it is stale in turn.
+ */
+async function breakStale(lock: string): Promise<void> {
+  const breaker = `${lock}.break`;
+  const owner = JSON.stringify({ host: hostname(), pid: process.pid, token: randomUUID() });
+  if (!(await take(breaker, owner))) {
+    if (await isStale(breaker)) await rm(breaker, { force: true });
+    return;
+  }
+  try {
+    if (await isStale(lock)) await rm(lock, { force: true });
+  } finally {
+    await rm(breaker, { force: true });
   }
 }
 
@@ -146,7 +207,8 @@ const exists = (file: string): Promise<boolean> =>
  * `after`, which must be a child of a `<reel-sequence>`, or after the last
  * scene of the parent's only sequence. A module without a sequence gains
  * one at its end; one with several needs `after`. New lines use the file's
- * own line ending and indentation.
+ * own line ending and indentation. Throws unless the result, parsed again,
+ * has the new scene in that sequence and every other scene as before.
  */
 export function insertScene(
   markup: string,
@@ -155,6 +217,35 @@ export function insertScene(
   after: string | undefined,
 ): string {
   const tree = parseMarkup(markup);
+  const [updated, sequence] = insert(markup, tree, parent, src, after);
+  const scenes = (markup: ModuleMarkup) =>
+    markup.scenes.map((scene) =>
+      JSON.stringify([scene.src, scene.sequence, scene.nested, scene.foreign, scene.inSelect]),
+    );
+  const before = scenes(tree);
+  const now = scenes(parseMarkup(updated));
+  const at = now.findIndex((scene, i) => scene !== before[i]);
+  const expected = JSON.stringify([src, sequence, false, false, false]);
+  if (
+    now.length !== before.length + 1 ||
+    now[at] !== expected ||
+    now.slice(at + 1).join() !== before.slice(at).join()
+  ) {
+    throw new Error(
+      `${where(parent)}: the new <reel-scene> would not mount where intended; look for an unclosed element before it, such as <template>`,
+    );
+  }
+  return updated;
+}
+
+/** `markup` with the scene inserted, and the index of the sequence it is meant to join. */
+function insert(
+  markup: string,
+  tree: ModuleMarkup,
+  parent: string,
+  src: string,
+  after: string | undefined,
+): [string, number] {
   const broken = tree.scenes.find((scene) => !scene.closed || scene.nested);
   if (broken !== undefined) {
     throw new Error(
@@ -174,11 +265,11 @@ export function insertScene(
     if (sibling === undefined) {
       throw new Error(`${where(parent)} has no <reel-scene> for ${after} inside a <reel-sequence>`);
     }
-    return insertAfter(sibling);
+    return [insertAfter(sibling), sibling.sequence!];
   }
   if (tree.sequences.length === 0) {
     const gap = markup === "" || markup.endsWith("\n") ? "" : eol;
-    return `${markup}${gap}<reel-sequence>${eol}${unit}${element}${eol}</reel-sequence>${eol}`;
+    return [`${markup}${gap}<reel-sequence>${eol}${unit}${element}${eol}</reel-sequence>${eol}`, 0];
   }
   if (tree.sequences.length > 1) {
     throw new Error(
@@ -186,7 +277,7 @@ export function insertScene(
     );
   }
   const last = tree.scenes.filter((scene) => scene.sequence === 0).at(-1);
-  if (last !== undefined) return insertAfter(last);
+  if (last !== undefined) return [insertAfter(last), 0];
   const sequence = tree.sequences[0]!;
   if (sequence.close === undefined) {
     throw new Error(
@@ -197,9 +288,9 @@ export function insertScene(
   const lineStart = markup.lastIndexOf("\n", sequence.close - 1) + 1;
   // An end tag on its own line keeps it; one after other content moves to a new line.
   if (lineStart > sequence.from && markup.slice(lineStart, sequence.close).trim() === "") {
-    return insertAt(markup, lineStart, `${indent}${unit}${element}${eol}`);
+    return [insertAt(markup, lineStart, `${indent}${unit}${element}${eol}`), 0];
   }
-  return insertAt(markup, sequence.close, `${eol}${indent}${unit}${element}${eol}${indent}`);
+  return [insertAt(markup, sequence.close, `${eol}${indent}${unit}${element}${eol}${indent}`), 0];
 }
 
 function insertAt(text: string, at: number, insert: string): string {
