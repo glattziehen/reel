@@ -106,7 +106,7 @@ describe("server", () => {
     await server.close();
 
     expect(inside.status).toBe(200);
-    expect(leak.status).toBe(404);
+    expect(leak.status).toBe(403);
   });
 
   test("does not serve files a symlink in the runtime bundle points to", async () => {
@@ -124,6 +124,6 @@ describe("server", () => {
     await rm(link);
 
     expect(runtime.status).toBe(200);
-    expect(leak.status).toBe(404);
+    expect(leak.status).toBe(403);
   });
 });

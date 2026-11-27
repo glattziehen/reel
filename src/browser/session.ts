@@ -109,16 +109,25 @@ export async function openSession(
     const cdp = await context.newCDPSession(page);
 
     const captureFrame = async (t: number): Promise<Buffer> => {
+      let failed: Finding | undefined;
       try {
-        await page.evaluate(async (time) => {
-          await window.__reel!.seek(time);
+        // A module's seek rejects with an error carrying its finding, which
+        // names the module's file; page.evaluate would keep only the message.
+        failed = await page.evaluate(async (time) => {
+          try {
+            await window.__reel!.seek(time);
+          } catch (error) {
+            const finding = (error as { finding?: Finding }).finding;
+            if (finding !== undefined) return finding;
+            throw error;
+          }
           await document.fonts.ready;
+          return undefined;
         }, t);
       } catch (error) {
-        throw new FindingsError([
-          { ...runtimeError(error instanceof Error ? error.message : String(error)), time: [t, t] },
-        ]);
+        failed = runtimeError(error instanceof Error ? error.message : String(error));
       }
+      if (failed !== undefined) throw new FindingsError([{ ...failed, time: [t, t] }]);
       // CDP directly: Playwright's page.screenshot adds work per call that a
       // fixed viewport does not need. optimizeForSpeed trades PNG size for a
       // faster zlib level; it measured fastest end to end (see plan: Rendering).

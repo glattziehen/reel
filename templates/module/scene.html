@@ -5,6 +5,12 @@
     font-family: var(--font-display);
   }
 
+  /* Animate this wrapper, not :host: an animation on :host runs on the parent's clock. */
+  .scene {
+    position: absolute;
+    inset: 0;
+  }
+
   .title {
     position: absolute;
     inset: 0;
@@ -15,4 +21,6 @@
   }
 </style>
 
-<h1 class="title">__title__</h1>
+<div class="scene">
+  <h1 class="title">__title__</h1>
+</div>

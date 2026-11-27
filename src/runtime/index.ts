@@ -8,6 +8,7 @@ import {
   stylesheetLink,
   type Mounted,
 } from "./mount.ts";
+import { hostOf, mountOf, register } from "./registry.ts";
 
 /** Written into the page by the server as JSON in `#reel-boot`. */
 export type Boot = {
@@ -20,17 +21,24 @@ export type Boot = {
   module: string;
 };
 
-/** One mounted module, placed in the time of the module the page renders. */
+/** One mount of a module, placed in the time of the module the page renders. */
 export type ModuleInfo = {
+  /**
+   * Stable mount id: the module's path, with `#2`, `#3`… appended for its
+   * second and later mounts in document order. `""` for the project root.
+   */
+  id: string;
+  /** The parent mount's id; `null` for the module the page renders. */
+  parentId: string | null;
   /** Project-relative directory; `""` for the project root. */
   path: string;
-  /** The parent's `path`; `null` for the module the page renders. */
-  parent: string | null;
-  /** Second of the rendered module's time at which this module's time 0 falls. */
+  /** Second of the rendered module's time on which this mount's frame 0 falls; a whole frame. */
   start: number;
+  /** End of the frames it shows: `start` plus its frame count / fps. */
+  end: number;
   /** The module's own duration, declared or derived. */
   duration: number;
-  /** Seconds shared with the previous child of the same sequence. */
+  /** Seconds its window shares with the previous sibling's; whole frames, 0 if none. */
   overlap: number;
 };
 
@@ -38,9 +46,14 @@ export type ModuleInfo = {
 export type ReelPage = {
   duration: number;
   fps: number;
+  /** Rejects with an error carrying `finding` when a module's seek throws. */
   seek(t: number): Promise<void>;
-  /** Every mounted module, parents before children, siblings in document order. */
+  /** Every mount: parents before children, siblings in document order. */
   modules: ModuleInfo[];
+  /** The element whose shadow root holds mount `id`. */
+  host(id: string): HTMLElement | undefined;
+  /** The mount id of the module whose shadow tree holds `node`; a host belongs to its parent. */
+  mountOf(node: Node): string | undefined;
 };
 
 declare global {
@@ -59,13 +72,19 @@ async function boot(): Promise<void> {
   const links = boot.shared.map((path) => stylesheetLink(path));
   document.head.append(...links);
   await Promise.all(links.map(loaded));
+  // The module mounts on a scene host in the stage, as it would in a parent,
+  // so its :host rules size it the same alone and mounted.
+  const host = document.createElement("reel-scene");
+  stage.append(host);
   try {
-    const root = await mountModule(stage, boot.module, boot);
+    const root = await mountModule(host, boot.module, boot);
     window.__reel = {
       duration: root.duration,
       fps: boot.fps,
       seek: root.seek,
-      modules: describe(root, null, 0),
+      modules: describe(root, boot.fps),
+      host: hostOf,
+      mountOf,
     };
   } catch (error) {
     window.__reelFindings = [
@@ -74,18 +93,35 @@ async function boot(): Promise<void> {
   }
 }
 
-function describe(
-  module: Mounted,
-  parent: string | null,
-  start: number,
-  overlap = 0,
-): ModuleInfo[] {
-  return [
-    { path: module.path, parent, start, duration: module.duration, overlap },
-    ...module.children.flatMap((child) =>
-      describe(child.module, module.path, start + child.start, child.overlap),
-    ),
-  ];
+/** Lists every mount in document order, assigning and registering its id. */
+function describe(root: Mounted, fps: number): ModuleInfo[] {
+  const seen = new Map<string, number>();
+  const modules: ModuleInfo[] = [];
+  const visit = (
+    module: Mounted,
+    parentId: string | null,
+    startFrame: number,
+    overlapFrames: number,
+  ) => {
+    const count = (seen.get(module.path) ?? 0) + 1;
+    seen.set(module.path, count);
+    const id = count === 1 ? module.path : `${module.path}#${count}`;
+    register(id, module.host);
+    modules.push({
+      id,
+      parentId,
+      path: module.path,
+      start: startFrame / fps,
+      end: (startFrame + module.frames) / fps,
+      duration: module.duration,
+      overlap: overlapFrames / fps,
+    });
+    for (const child of module.children) {
+      visit(child.module, id, startFrame + child.startFrame, child.overlapFrames);
+    }
+  };
+  visit(root, null, 0, 0);
+  return modules;
 }
 
 await boot();

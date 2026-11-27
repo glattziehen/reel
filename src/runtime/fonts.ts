@@ -32,15 +32,38 @@ export function hoistFontFaces(path: string, sheets: CSSStyleSheet[]): void {
   });
 }
 
+/**
+ * Collects `@font-face` rules, each wrapped in the conditions that enclose it
+ * (`@media` and `@supports` blocks, and the media and supports conditions of
+ * the `@import` that brought its sheet in), so a hoisted font applies exactly
+ * when it would have in its own sheet. `@layer` blocks are entered without
+ * wrapping: in the document they would only order fonts among themselves.
+ */
 function collect(sheets: CSSStyleSheet[], rules: string[]): void {
   for (const sheet of sheets) {
-    for (const rule of sheet.cssRules) {
-      if (rule instanceof CSSImportRule && rule.styleSheet !== null) {
-        collect([rule.styleSheet], rules);
-      } else if (rule instanceof CSSFontFaceRule && sheet.href !== null) {
-        // cssText serializes every URL as url("…"), which resolveCanonicalUrls expects.
-        rules.push(resolveCanonicalUrls(rule.cssText, new URL(sheet.href)));
-      }
+    if (sheet.href === null) continue;
+    collectRules(sheet.cssRules, new URL(sheet.href), [], rules);
+  }
+}
+
+function collectRules(list: CSSRuleList, base: URL, conditions: string[], rules: string[]): void {
+  for (const rule of list) {
+    if (rule instanceof CSSImportRule) {
+      if (rule.styleSheet === null || rule.styleSheet.href === null) continue;
+      const wrap = [...conditions];
+      if (rule.supportsText) wrap.push(`@supports ${rule.supportsText}`);
+      if (rule.media.mediaText !== "") wrap.push(`@media ${rule.media.mediaText}`);
+      collectRules(rule.styleSheet.cssRules, new URL(rule.styleSheet.href), wrap, rules);
+    } else if (rule instanceof CSSMediaRule) {
+      collectRules(rule.cssRules, base, [...conditions, `@media ${rule.conditionText}`], rules);
+    } else if (rule instanceof CSSSupportsRule) {
+      collectRules(rule.cssRules, base, [...conditions, `@supports ${rule.conditionText}`], rules);
+    } else if (rule instanceof CSSLayerBlockRule) {
+      collectRules(rule.cssRules, base, conditions, rules);
+    } else if (rule instanceof CSSFontFaceRule) {
+      // cssText serializes every URL as url("…"), which resolveCanonicalUrls expects.
+      const text = resolveCanonicalUrls(rule.cssText, base);
+      rules.push(conditions.reduceRight((inner, condition) => `${condition} { ${inner} }`, text));
     }
   }
 }

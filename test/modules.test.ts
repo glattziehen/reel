@@ -1,54 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { withPool, type Pool } from "../src/browser/pool.ts";
-import { locateModule } from "../src/project/config.ts";
-import { chunks, frameSpan } from "../src/render/encode.ts";
+import { captureAll, captureSequence, mismatches, renderJson } from "./capture.ts";
 import { fixture, pixel, probe, project, reel, solidPng } from "./reel.ts";
 
 const twoChapters = fixture("two-chapters");
-
-/** Every frame of the module in `dir`, captured as `reel render` does. */
-async function captureAll(dir: string, workers = 2): Promise<{ frames: Buffer[]; pool: Pool }> {
-  const ref = await locateModule(dir);
-  return withPool(ref, { workers, scale: 1 }, async (pool) => {
-    const span = frameSpan(pool.duration, pool.fps);
-    const perChunk = await pool.map(chunks(span, pool.size), async (session, chunk) => {
-      const images: Buffer[] = [];
-      for (let frame = chunk.first; frame < chunk.end; frame++) {
-        images.push(await session.capture(frame / pool.fps));
-      }
-      return images;
-    });
-    return { frames: perChunk.flat(), pool };
-  });
-}
-
-/** Captures the module in `dir` at each time in order, in one session. */
-async function captureSequence(dir: string, times: number[]): Promise<Buffer[]> {
-  const ref = await locateModule(dir);
-  const [images] = await withPool(ref, { workers: 1, scale: 1 }, (pool) =>
-    pool.map([times], async (session, sequence) => {
-      const captured: Buffer[] = [];
-      for (const t of sequence) captured.push(await session.capture(t));
-      return captured;
-    }),
-  );
-  return images!;
-}
-
-/** Indexes of frames in `a` that differ from the frame at the same index in `b`. */
-function mismatches(a: Buffer[], b: Buffer[]): number[] {
-  return a.flatMap((frame, i) => (frame.equals(b[i]!) ? [] : [i]));
-}
-
-async function renderJson(
-  dir: string,
-  ...args: string[]
-): Promise<{ code: number; json: { findings: unknown[] } }> {
-  const result = await reel("render", dir, "-o", join(dir, "out.mp4"), "--json", ...args);
-  return { code: result.code, json: JSON.parse(result.stdout) };
-}
 
 describe("a two-chapter project", () => {
   // Root: intro (2 s), then outro (2.5 s: title 1 s + logo 1.5 s) overlapping it by 0.5 s.
@@ -82,34 +38,55 @@ describe("a two-chapter project", () => {
     expect(mismatches(warm, cold)).toEqual([]);
   });
 
-  test("the page describes every module with its absolute start, duration and overlap", async () => {
+  test("the page describes every mount with its id, absolute start and end, duration and overlap", async () => {
     const whole = await captureAll(twoChapters, 1);
     const outro = await captureAll(join(twoChapters, "chapters/02-outro"), 1);
 
     expect(whole.pool.duration).toBe(4);
+    const outroPath = "chapters/02-outro";
     expect(whole.pool.modules).toEqual([
-      { path: "", parent: null, start: 0, duration: 4, overlap: 0 },
-      { path: "chapters/01-intro", parent: "", start: 0, duration: 2, overlap: 0 },
-      { path: "chapters/02-outro", parent: "", start: 1.5, duration: 2.5, overlap: 0.5 },
+      { id: "", parentId: null, path: "", start: 0, end: 4, duration: 4, overlap: 0 },
       {
-        path: "chapters/02-outro/parts/title",
-        parent: "chapters/02-outro",
+        id: "chapters/01-intro",
+        parentId: "",
+        path: "chapters/01-intro",
+        start: 0,
+        end: 2,
+        duration: 2,
+        overlap: 0,
+      },
+      {
+        id: outroPath,
+        parentId: "",
+        path: outroPath,
         start: 1.5,
+        end: 4,
+        duration: 2.5,
+        overlap: 0.5,
+      },
+      {
+        id: `${outroPath}/parts/title`,
+        parentId: outroPath,
+        path: `${outroPath}/parts/title`,
+        start: 1.5,
+        end: 2.5,
         duration: 1,
         overlap: 0,
       },
       {
-        path: "chapters/02-outro/parts/logo",
-        parent: "chapters/02-outro",
+        id: `${outroPath}/parts/logo`,
+        parentId: outroPath,
+        path: `${outroPath}/parts/logo`,
         start: 2.5,
+        end: 4,
         duration: 1.5,
         overlap: 0,
       },
     ]);
-    expect(outro.pool.modules.map(({ path, parent, start }) => ({ path, parent, start }))).toEqual([
-      { path: "chapters/02-outro", parent: null, start: 0 },
-      { path: "chapters/02-outro/parts/title", parent: "chapters/02-outro", start: 0 },
-      { path: "chapters/02-outro/parts/logo", parent: "chapters/02-outro", start: 1 },
+    expect(outro.pool.modules.map(({ id, parentId, start }) => ({ id, parentId, start }))).toEqual([
+      { id: outroPath, parentId: null, start: 0 },
+      { id: `${outroPath}/parts/title`, parentId: outroPath, start: 0 },
+      { id: `${outroPath}/parts/logo`, parentId: outroPath, start: 1 },
     ]);
   });
 
@@ -159,13 +136,11 @@ describe("placement", () => {
     const { pool } = await captureAll(dir, 1);
 
     expect(pool.duration).toBe(5);
-    expect(pool.modules.slice(1).map(({ path, start, overlap }) => [path, start, overlap])).toEqual(
-      [
-        ["a", 0, 0],
-        ["b", 3, 0],
-        ["a", 0.5, 0],
-      ],
-    );
+    expect(pool.modules.slice(1).map(({ id, path, start }) => [id, path, start])).toEqual([
+      ["a", "a", 0],
+      ["b", "b", 3],
+      ["a#2", "a", 0.5],
+    ]);
   });
 
   test("a module outside its window is hidden and not seeked", async () => {

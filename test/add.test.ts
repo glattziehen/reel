@@ -1,8 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { chmod, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { insertScene } from "../src/project/add.ts";
-import { project, reel } from "./reel.ts";
+import { probe, project, reel } from "./reel.ts";
+import { readTree } from "../src/project/tree.ts";
 
 const root = "export default { build() {} };";
 
@@ -84,7 +85,9 @@ describe("reel add", () => {
     expect(exists.code).toBe(2);
     expect(JSON.parse(exists.stdout)).toEqual({ error: "a/scene.html already exists" });
     expect(unknown.code).toBe(2);
-    expect(JSON.parse(unknown.stdout)).toEqual({ error: "scene.html has no <reel-scene> for zzz" });
+    expect(JSON.parse(unknown.stdout)).toEqual({
+      error: "scene.html has no <reel-scene> for zzz inside a <reel-sequence>",
+    });
     expect(duration.code).toBe(2);
     expect(await readFile(join(dir, "scene.html"), "utf8")).toBe(markup);
     expect((await reel("render", join(dir, "b"))).code).toBe(2);
@@ -126,5 +129,83 @@ describe("insertScene", () => {
         undefined,
       ),
     ).toThrow('scene.html line 2: <reel-scene src="a"> is not closed; add </reel-scene>');
+  });
+});
+
+describe("insertScene keeps the file's own formatting", () => {
+  const element = `<reel-scene src="new"></reel-scene>`;
+
+  test("CRLF: an empty sequence and one with scenes gain CRLF lines only", () => {
+    expect(insertScene(`<reel-sequence>\r\n</reel-sequence>\r\n`, "", "new", undefined)).toBe(
+      `<reel-sequence>\r\n  ${element}\r\n</reel-sequence>\r\n`,
+    );
+    expect(
+      insertScene(
+        `<reel-sequence>\r\n\t<reel-scene src="a"></reel-scene>\r\n</reel-sequence>\r\n`,
+        "",
+        "new",
+        undefined,
+      ),
+    ).toBe(
+      `<reel-sequence>\r\n\t<reel-scene src="a"></reel-scene>\r\n\t${element}\r\n</reel-sequence>\r\n`,
+    );
+  });
+
+  test("--after must name a child of a sequence, which chooses among several sequences", () => {
+    const markup = `<reel-scene src="solo"></reel-scene>\n<reel-sequence>\n  <reel-scene src="a"></reel-scene>\n</reel-sequence>\n<reel-sequence>\n  <reel-scene src="b"></reel-scene>\n</reel-sequence>\n`;
+
+    expect(() => insertScene(markup, "", "new", "solo")).toThrow(
+      "scene.html has no <reel-scene> for solo inside a <reel-sequence>",
+    );
+    expect(insertScene(markup, "", "new", "a")).toBe(
+      markup.replace(`"a"></reel-scene>\n`, `"a"></reel-scene>\n  ${element}\n`),
+    );
+  });
+});
+
+describe("reel add under contention and failure", () => {
+  test("parallel adds to one parent all land, each once", async () => {
+    const dir = await project({
+      "scene.html": "<reel-sequence>\n</reel-sequence>\n",
+      "scene.js": root,
+    });
+    const names = Array.from({ length: 8 }, (_, i) => `chapters/${i}`);
+
+    const results = await Promise.all(names.map((name) => reel("add", join(dir, name), "--json")));
+
+    expect(results.map((result) => result.code)).toEqual(names.map(() => 0));
+    const { root: tree, findings } = await readTree(dir);
+    expect(findings).toEqual([]);
+    expect(tree!.children.map((child) => child.path).sort()).toEqual(names);
+    expect((await readdir(dir)).filter((name) => name.includes("reel-"))).toEqual([]);
+  });
+
+  test("a parent that cannot be written leaves no scaffold, so a retry succeeds", async () => {
+    const markup = "<reel-sequence>\n</reel-sequence>\n";
+    const dir = await project({ "scene.html": markup, "scene.js": root });
+    await chmod(join(dir, "scene.html"), 0o444);
+
+    const failed = await reel("add", join(dir, "chapters/one"), "--json");
+    await chmod(join(dir, "scene.html"), 0o644);
+    const retried = await reel("add", join(dir, "chapters/one"), "--json");
+
+    expect(failed.code).toBe(2);
+    expect(JSON.parse(failed.stdout)).toEqual({ error: "cannot write scene.html" });
+    expect(retried.code).toBe(0);
+  });
+});
+
+describe("the scaffold", () => {
+  test("reel init, then reel add, renders both chapters", async () => {
+    const dir = join(await project({}), "video");
+    await reel("init", dir);
+
+    const added = await reel("add", join(dir, "chapters/02-next"), "--json");
+    const output = join(dir, "out.mp4");
+    const render = await reel("render", dir, "-o", output, "--draft", "--json");
+
+    expect(added.code).toBe(0);
+    expect(JSON.parse(render.stdout)).toMatchObject({ frames: 180, seconds: 6, findings: [] });
+    expect((await probe(output)).frames).toBe(180);
   });
 });

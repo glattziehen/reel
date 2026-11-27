@@ -7,6 +7,7 @@ import type { Session } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
 import { untilAborted } from "../abort.ts";
 import type { ModuleRef } from "../project/config.ts";
+import { firstFrameAtOrAfter, framesOf } from "../runtime/frames.ts";
 
 export type RenderOptions = {
   output: string;
@@ -44,8 +45,7 @@ export function frameSpan(duration: number, fps: number, range?: [number, number
       `the module's duration must be a finite number of seconds > 0, got ${duration}`,
     );
   }
-  if (range === undefined)
-    return { first: 0, end: Math.max(1, firstFrameAtOrAfter(duration, fps)) };
+  if (range === undefined) return { first: 0, end: framesOf(duration, fps) };
   const [from, to] = range;
   // Only frames before `to` matter, so a huge duration needs no huge arithmetic.
   const span = {
@@ -58,22 +58,6 @@ export function frameSpan(duration: number, fps: number, range?: [number, number
     );
   }
   return span;
-}
-
-/**
- * The smallest frame `n` with `n / fps >= t`. Multiplication only estimates
- * it; comparing the same `n / fps` the capture uses decides it exactly.
- */
-function firstFrameAtOrAfter(t: number, fps: number): number {
-  const estimate = Math.floor(t * fps);
-  // Beyond 2^53, n - 1 === n and the search below would not end.
-  if (!Number.isSafeInteger(estimate + 1)) {
-    throw new Error(`${t} s at ${fps} fps is more frames than reel can count`);
-  }
-  let frame = Math.max(0, estimate);
-  while (frame / fps < t) frame++;
-  while (frame > 0 && (frame - 1) / fps >= t) frame--;
-  return frame;
 }
 
 /** Splits a span into at most `count` contiguous chunks of near-equal length. */

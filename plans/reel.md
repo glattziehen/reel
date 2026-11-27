@@ -96,7 +96,7 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 A shadow root has no base URL of its own, and Chromium ignores the `baseURL` option of a constructed `CSSStyleSheet` (checked in slice 1: its `url()`s resolved against the page). So `mountModule` parses `scene.html` into an inert `<template>` and, before inserting it:
 - rewrites the `src`, `href`, `poster`, `data` and `xlink:href` attributes against the module's directory, and `srcset` by the HTML standard's candidate grammar;
 - rewrites `url()` in `style` attributes from the browser's canonical serialization of each declaration, so case, quoting, escapes and strings are the browser's to parse; custom properties keep their raw text and are not rewritten;
-- replaces each `<style>` with a `<link>` to the same CSS, which the server stores (`POST /__reel/style`) and serves as `.reel-style-<sha1>.css` from the module's directory. The browser resolves its `url()` and `@import` natively, and the cascade order is unchanged.
+- replaces each `<style>` with a `<link>` to `.reel-style-<sha1>.css` in the module's directory, where the SHA-1 of the style's text is computed in the page. The server finds that text by parsing the directory's `scene.html` with parse5 on the first request for it, once per server, and serves it; slice 2 replaced a `POST` per style per worker with this. The browser resolves its `url()` and `@import` natively, and the cascade order is unchanged.
 
 Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for every stylesheet in the shadow root, imports included, before `build()` runs. The page has no `<base>`. URLs that `scene.js` builds at run time must be resolved explicitly, with `new URL(path, import.meta.url)`; a bare relative path resolves against the page and fails the same way in every module.
 
@@ -117,6 +117,8 @@ Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for
 
 `shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document). The runtime adds each one as a `<link rel="stylesheet">` to the document (for `@font-face` and `:root` tokens) and to every module's shadow root, ahead of the module's own styles, so `url()` and `@import` resolve against the stylesheet. The browser requests each file once for the document and once per shadow root.
 
+`reel init` scaffolds the root as a `<reel-sequence>` holding one chapter, `chapters/01-intro`, with no declared `duration`, so chapters added with `reel add` lengthen the video.
+
 **Rejected:** a separate `index.html` entry page: the root would differ from other modules, and commands would behave differently at the top level.
 
 **Why:**
@@ -133,7 +135,7 @@ Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for
 
 ### Isolate modules with Shadow DOM
 
-**Chosen:** each mounted module lives in its own shadow root, so two modules can both style `.title` without collision. `@font-face` rules are hoisted to the document: Chromium ignores them inside a shadow root (checked in slice 2). Shared stylesheets are already linked into the document. For a module's own stylesheets and their `@import`s, `src/runtime/fonts.ts` copies each `@font-face` rule, with its URLs made absolute against the stylesheet, into one document-level adopted stylesheet. Modules mount in parallel, so the copies are kept sorted by module path: when two modules declare the same family, the same one wins on every load. Font family names are therefore global to the project. `build(ctx)` receives `ctx.root` (the shadow root) and `ctx.q`, a selector scoped to it (`gsap.utils.selector(shadowRoot)`).
+**Chosen:** each mounted module lives in its own shadow root, so two modules can both style `.title` without collision. `@font-face` rules are hoisted to the document: Chromium ignores them inside a shadow root (checked in slice 2). Shared stylesheets are already linked into the document. For a module's own stylesheets and their `@import`s, `src/runtime/fonts.ts` copies each `@font-face` rule, with its URLs made absolute against the stylesheet, into one document-level adopted stylesheet. Each copy keeps the conditions around it: enclosing `@media` and `@supports` blocks, and the media and supports conditions of the `@import` that brought its sheet in. Modules mount in parallel, so the copies are kept sorted by module path: when two modules declare the same family, the same one wins on every load. Font family names are therefore global to the project. `build(ctx)` receives `ctx.root` (the shadow root) and `ctx.q`, a selector scoped to it (`gsap.utils.selector(shadowRoot)`).
 
 **Rejected:**
 - CSS `@scope`: isolation depends on every module wrapping its styles correctly.
@@ -153,15 +155,17 @@ Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for
 
 How it works (slice 2):
 - A `<reel-scene>` belongs to its nearest `<reel-sequence>` ancestor in the same module. One outside any sequence starts at its `start`, or 0. A module may hold several sequences; each times its children from 0.
-- A child without `start` starts where the previous child of its sequence ends, minus its `overlap`. `overlap` on the first child, or longer than the previous child, is `module_markup_invalid`. The overlap a module reports (see Page contract) is the time its window actually shares with the previous sibling's, so it is also right for a child placed by `start`.
-- A parent that omits `duration` in `scene.js` lasts until its last child ends, over all its sequences. A declared `duration` wins, even if it cuts a child short. A module with neither is `scene_export_invalid`.
-- A child shows in `[start, start + duration)` of its parent's time. Outside it, its host is `display: none` and it is not seeked, so a hidden module costs neither layout, paint nor seek time; when it shows again its `seek` draws the state for *t* from scratch. The parent seeks its own timeline first, then its active children, so a parent may tween the `<reel-scene>` hosts (for example to cross-fade in an overlap).
-- A child's local time is `t − start`, snapped to the frame grid when it lies on it, so a chapter seeks to exactly the times it gets when rendered alone and the two render alike pixel for pixel.
-- Every module's shadow root starts with defaults it can override with its own rules: `:host { display: block; position: absolute; inset: 0 }` and the same for `reel-sequence`. Children therefore stack on the parent's whole box, later ones on top, and a chapter has the same box alone and mounted. Defaults are set from inside the child, not by the parent: rules from the parent's tree on the host would beat the child's own `:host` rules.
-- Children mount in parallel, to any depth, and each builds before its parent, so the parent's `build` sees its children mounted. A module's `build` waits for its own and every ancestor's stylesheets, because styles inherited through the host change its layout.
-- `<reel-scene>` and `<reel-sequence>` are not registered with `customElements`: `mountModule` finds and mounts them, so mount order and errors stay under the runtime's control. HTML has no self-closing custom elements; `<reel-scene src="a" />` swallows the next scene, which is `module_markup_invalid`.
-- `src` is a directory relative to the parent module, or to the project root when it starts with `/`. It may not leave the project. A module that mounts itself through its children is `module_cycle`. Errors name the module: `missing_file` for a child without `scene.html` (reported in the parent's `scene.html`) or without `scene.js` (reported as that `scene.js`), `scene_export_invalid` and `runtime_error` (a `build` or `seek` that throws) in the module's `scene.js`.
-- `src/project/tree.ts` reads the same tree from markup without a browser, with the same paths and the same `missing_file`, `module_cycle` and `module_markup_invalid` findings, located at the `<reel-scene>` line; it cannot check durations.
+- **Every boundary is a whole frame.** A module occupies exactly the frames it renders alone: those with *n* / fps in [0, `duration`), at least one (`framesOf` in `src/runtime/frames.ts`, which `reel render` also uses). A duration that is not a whole number of frames therefore rounds up to whole frames: the module keeps its last, partial frame. Placement is in integer frames, computed once at mount: a child without `start` starts on the frame where the previous child of its sequence ends, minus `overlap` converted to frames the same way (the first frame at or after it); `start` becomes the first frame at or after it. A child is active on parent frames `startFrame ≤ n < startFrame + frames`, so at a cut exactly one neighbour shows, and the next child's first frame is the previous child's end frame. A parent that omits `duration` lasts until its last child's end frame, over all its sequences; a declared `duration` wins, even if it cuts a child short. A module with neither is `scene_export_invalid`.
+- **Local time.** On the frame grid, parent frame *m* is child frame *m* − `startFrame`, and the child seeks to exactly (*m* − `startFrame`) / fps, the time it gets when rendered alone; a subtraction of seconds would round differently. Off the grid (a viewer playing in real time), local time is *t* − `startFrame` / fps, active while it lies in [0, frames / fps).
+- `overlap` on the first child of a sequence, or one longer than the previous child's frames, is `module_markup_invalid`. The overlap a module reports (see Page contract) is the frames its window actually shares with the previous sibling's, so it is also right for a child placed by `start`.
+- **Hiding.** An inactive child is not seeked, and the runtime enables a constructed stylesheet adopted into the child's own shadow root: `:host(:is(*, #r#e#e#l#h#i#d#d#e#n)) { display: none !important }`. Important declarations from the inner tree beat any rule or inline style from the parent's tree, and ten ids of specificity beat the module's own `:host` rules, so authored styles cannot keep an inactive module visible; the authored `display` is never written, so it applies again when the sheet is disabled. A hidden module costs no layout, paint or seek time; when it shows again its `seek` draws the state for *t* from scratch. The parent seeks its own timeline first, then its active children, so a parent may tween the `<reel-scene>` hosts (for example to cross-fade in an overlap).
+- **Animations on a host run on the parent's clock.** Chromium reports a CSS animation on a module's host element from the parent's shadow root, whichever tree declared it. So a module must not animate its own `:host`; it animates a wrapper element inside it, as `templates/module/` shows. Animations a parent puts on a child's host belong to the parent and run on parent time, which is what a parent-authored transition wants. Lint flags `:host` animations (`host_animation`, slice 4).
+- Every module's shadow root starts with defaults it can override with its own rules: `:host { display: block; position: absolute; inset: 0 }` and the same for `reel-sequence`. Children therefore stack on the parent's whole box, later ones on top. Defaults are set from inside the child, not by the parent: rules from the parent's tree on the host would beat the child's own `:host` rules.
+- **A module alone mounts as in a parent.** The page mounts the rendered module on a `<reel-scene>` host inside the fixed-size `#reel-stage`, exactly as a parent with default styles would. The promise is: a module rendered alone gives the same pixels as in its parent, given the same composition context. A transparent module shows its parent's background when mounted and the page's default background alone; parent rules on its host (size, transform, opacity, inherited font and colour) apply only when mounted.
+- Children start loading as soon as the parent's markup is parsed, in parallel and to any depth, without waiting for the parent's styles. Each builds before its parent, so the parent's `build` sees its children mounted. A module's `build` waits for its own and every ancestor's stylesheets, because styles inherited through the host change its layout.
+- `<reel-scene>` and `<reel-sequence>` are not registered with `customElements`: `mountModule` finds and mounts them, so mount order and errors stay under the runtime's control.
+- **One set of markup rules.** The runtime reads `<reel-scene>`s from the DOM; `src/project/tree.ts` reads them with parse5, which implements the same HTML standard parser, as a `<template>` fragment with scripting disabled, as Chromium parses a template's markup. Both describe each scene the same way and check it with `checkScenes` in `src/runtime/scenes.ts`, so they report the same codes, and a test runs awkward markup through both. A `<reel-scene>` must not sit inside another `<reel-scene>` (what `<reel-scene src="a" />` does to the next scene; a lone self-closed scene is harmless and accepted), nor inside `<svg>` or `<math>`. `src` is a directory relative to the parent module, or to the project root when it starts with `/`; it may not be empty or leave the project, lexically or through a symlink (one real-path check, `src/project/paths.ts`, serves the server, the static tree and `reel add`; the server answers 403 for a path that leaves the project). A module that mounts itself or an ancestor, the root included, is `module_cycle`.
+- **Errors name the module.** Every finding from a module failure carries the module's file: `missing_file` for a child without `scene.html` (in the parent's `scene.html`) or without `scene.js` (as that `scene.js`); `module_markup_invalid` and `module_cycle` in the parent's `scene.html`; `scene_export_invalid` in the module's `scene.js`; `runtime_error` in the module's `scene.js` when its `build` or `seek` throws (with the time, for a seek), and in its `scene.html` for anything else that stops it mounting. The static tree also gives the `<reel-scene>` line; it cannot check durations.
 
 **Rejected:** explicit start times on every child: one agent lengthening chapter 2 would force edits to every later chapter.
 
@@ -479,7 +483,8 @@ Selectors resolve inside the module's shadow root. A selector matching no elemen
 | `missing_file` | lint | error | a referenced project path does not exist | – |
 | `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to derive it from | – |
 | `module_cycle` | lint | error | a module mounts itself through its children | – |
-| `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project, without its end tag, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child | – |
+| `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project (lexically or through a symlink), inside another `<reel-scene>` or inside `<svg>`/`<math>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child | – |
+| `host_animation` | lint | warning | a module's own `:host` rule sets `animation`; it would run on the parent's clock (see Authoring model: Children play back to back) | – |
 | `font_not_declared` | lint | warning | `font-family` with no `@font-face` and not a generic family | – |
 | `layout_property_tween` | lint | warning | tween of `top`, `left`, `width`, `height`, `margin` | – |
 | `runtime_error` | runtime | error | uncaught exception or rejected promise in the page | – |
@@ -601,7 +606,7 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 ### One npm package; FFmpeg and Chromium from the system
 
-**Chosen:** a single npm package. The in-page runtime and the viewer are bundled with Vite and served to the page. FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp.
+**Chosen:** a single npm package. The in-page runtime and the viewer are bundled with Vite and served to the page. FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp. Runtime dependencies: Playwright, and parse5, the HTML standard's parser, so markup read without a browser parses as Chromium parses it (a hand-written scanner diverged in slice 2's review).
 
 **Rejected:** a monorepo of runtime, checks and CLI packages: pays off only if someone consumes the runtime without the CLI.
 
@@ -620,7 +625,7 @@ Every command takes an optional module directory (default: the current directory
 | Command | Purpose | Key flags | `--json` output |
 |---|---|---|---|
 | `reel init [dir]` | Scaffold or refresh a project | | `{ changes: { path, action }[] }` |
-| `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup. Several sequences need `--after`. The parent's markup is otherwise unchanged byte for byte; nothing is written when any step fails (exit 2) | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `""` for the root |
+| `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`, which must be a child of a `<reel-sequence>`; with several sequences it picks the sequence), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup, and one with several needs `--after`. Insertion is at parse5 source offsets, with the file's own line ending and indentation; the parent's markup is otherwise unchanged byte for byte. Concurrent calls on one parent take turns on a lock file (`scene.html.reel-lock`, stale after 30 s), each re-reads the parent inside it, and writes it through a temporary file and a rename. Nothing is left behind when any step fails (exit 2); a destination outside the project through a symlink is refused | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `""` for the root |
 | `reel lint [dir]` | Static rules | | `{ findings: Finding[] }` |
 | `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>` | `{ findings: Finding[], sampled: number[] }` |
 | `reel inspect [dir]` | Text dump of frame *t* | `--at <t>` (required) | `FrameDump` |
@@ -672,26 +677,30 @@ export const expect: Assertion[] | undefined;   // see Checks: Motion assertions
 
 ### Page contract (root, for the renderer)
 
-Set by the runtime once the module tree is mounted and built:
+Set by the runtime once the module tree is mounted and built (types in `src/runtime/index.ts`):
 
 ```ts
 window.__reel = {
   duration: number;
   fps: number;
-  seek(t: number): Promise<void>;
-  modules: ModuleInfo[];   // every mounted module: parents before children, siblings in document order
+  seek(t: number): Promise<void>;          // a module's failure rejects with an error carrying `finding`
+  modules: ModuleInfo[];                   // every mount: parents before children, siblings in document order
+  host(id: string): HTMLElement | undefined;   // the element whose shadow root holds mount `id`
+  mountOf(node: Node): string | undefined;     // the mount whose shadow tree holds `node`; a host belongs to its parent
 };
 
 type ModuleInfo = {
+  id: string;              // stable mount id: the path, with #2, #3… for later mounts of the same module in document order
+  parentId: string | null; // the parent mount's id; null for the module the page renders
   path: string;            // project-relative directory; "" for the project root
-  parent: string | null;   // the parent's path; null for the module the page renders
-  start: number;           // second of the rendered module's time at which this module's time 0 falls
+  start: number;           // second of the rendered module's time on which this mount's frame 0 falls; a whole frame
+  end: number;             // start + its frame count / fps
   duration: number;        // its own duration, declared or derived
-  overlap: number;         // seconds its window shares with the previous sibling's; 0 if none
+  overlap: number;         // seconds (whole frames) its window shares with the previous sibling's; 0 if none
 };
 ```
 
-A module is visible in `[start, start + duration)`, cut by its ancestors' windows. A module mounted twice appears twice. When the tree cannot mount, the runtime sets `window.__reelFindings: Finding[]` instead (a missing module, an invalid export, a `build` that throws), and the session reports them. `Pool` and `Session` carry `modules` for the CLI side.
+A mount is visible in `[start, end)`, cut by its ancestors' windows. In-page code imports `hostOf` and `mountOf` from `src/runtime/registry.ts`; `page.evaluate` callers use `window.__reel.host` and `window.__reel.mountOf`. When the tree cannot mount, the runtime sets `window.__reelFindings: Finding[]` instead, and the session reports them. `Pool` and `Session` carry `modules` for the CLI side.
 
 ### `FrameDump` (`reel inspect`)
 
@@ -718,16 +727,20 @@ src/cli/main.ts                             NEW  dispatch, --json output, exit c
 src/cli/command.ts                          NEW  Command type, defineCommand (typed parseArgs), UsageError; `noJson` commands and `failed` results (exit 1 without a finding)
 src/cli/commands/*.ts                       NEW  one file per command in the CLI table
 src/project/config.ts                       NEW  find and parse reel.json; module path resolution
-src/project/tree.ts                         NEW  static module tree from <reel-scene> markup (for lint, add, watch)
+src/project/tree.ts                         NEW  static module tree from <reel-scene> markup via parse5 (for lint, add, watch); module <style> texts for the server
 src/project/init.ts                         NEW  scaffold and refresh; ownership tiers; marked-block upsert
 src/project/add.ts                          NEW  module scaffold + insertion into parent <reel-sequence>
 templates/                                  NEW  AGENTS.md block, scene.html/js, tokens.css, .gitignore block, types.d.ts; templates/module/ for `reel add`
 src/runtime/index.ts                        NEW  boots the page; exposes window.__reel
 src/runtime/mount.ts                        NEW  mountModule (shadow root, scene.html, scene.js, build, ctx); mounts and places <reel-scene>/<reel-sequence>; module errors as findings
-src/runtime/fonts.ts                        NEW  hoists modules' @font-face rules into the document
+src/runtime/fonts.ts                        NEW  hoists modules' @font-face rules into the document, with their conditions
+src/runtime/frames.ts                       NEW  frame arithmetic shared by the CLI and the page (frame at or after t, frames of a duration)
+src/runtime/scenes.ts                       NEW  <reel-scene> rules shared by the runtime and the static tree
+src/runtime/registry.ts                     NEW  mount ids ↔ host elements, for in-page code and window.__reel
+src/project/paths.ts                        NEW  real-path containment shared by the server, the static tree and `reel add`
 src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek, sequence placement
 src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup attributes and style attributes against the module directory
-src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, stored inline styles) and module paths from `<reel-scene src>`; no imports
+src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, module `<style>`s by hash) and module paths from `<reel-scene src>`; no imports
 src/abort.ts                                NEW  untilAborted: race a promise with an AbortSignal without retaining results
 src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
 src/browser/server.ts                       NEW  local static server for project + runtime bundle

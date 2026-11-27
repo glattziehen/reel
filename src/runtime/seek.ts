@@ -1,3 +1,5 @@
+import { firstFrameAtOrAfter } from "./frames.ts";
+
 /** What every module resolves to: its length and a function from time to visible state. */
 export type Seekable = { duration: number; seek(t: number): Promise<void> };
 
@@ -39,29 +41,32 @@ function isLive(animation: Animation): boolean {
   return animation.playState !== "idle" && target !== null && target.isConnected;
 }
 
-/** A mounted child module and where it sits in its parent's local time. */
+/** A mounted child module and where it sits in its parent's frames. */
 export type Placed = {
-  host: HTMLElement;
-  module: Seekable;
-  /** Parent-local second the child's time 0 falls on. */
-  start: number;
+  module: Seekable & {
+    /** Frames the module renders alone; see `framesOf`. */
+    frames: number;
+    /** Shows or hides the module's host; see `mountModule`. */
+    hide(hidden: boolean): void;
+  };
+  /** Parent frame on which the child's frame 0 falls. */
+  startFrame: number;
 };
 
 /**
  * Seeks every child active at parent-local `t` to its own local time and hides
- * the others. A hidden child is `display: none`: it costs no layout or paint,
- * and is not seeked until it shows again, when its seek draws its state from
- * scratch.
+ * the others. A hidden child costs no layout or paint and is not seeked; when
+ * it shows again, its seek draws its state from scratch.
  */
 export function seekChildren(children: Placed[], fps: number): Drive {
   const shown = children.map(() => true);
   return async (t) => {
     const seeks: Promise<void>[] = [];
     children.forEach((child, i) => {
-      const local = localTime(t, child.start, fps);
-      const active = local >= 0 && local < child.module.duration;
+      const local = localTime(t, child.startFrame, fps);
+      const active = local >= 0 && local < child.module.frames / fps;
       if (active !== shown[i]) {
-        child.host.style.display = active ? "" : "none";
+        child.module.hide(!active);
         shown[i] = active;
       }
       if (active) seeks.push(child.module.seek(local));
@@ -71,35 +76,46 @@ export function seekChildren(children: Placed[], fps: number): Drive {
 }
 
 /**
- * `t − start`, snapped to the frame grid when it lies on it. Frame `n` of a
- * module rendered alone shows `n / fps`; in its parent the same frame would be
- * `(start·fps + n) / fps − start`, which floating point rounds differently. The
- * snap gives the child the exact time it gets alone, so the two render alike.
+ * The child's local time at parent time `t`. On the frame grid, parent frame
+ * `m` is child frame `m − startFrame`, and the child gets exactly the time
+ * `(m − startFrame) / fps` it gets when rendered alone, so it draws the same
+ * pixels; a subtraction of seconds would round differently. Off the grid (a
+ * viewer playing in real time) it is `t − startFrame / fps`. Either way the
+ * child is active while its local time lies in `[0, frames / fps)`, which on
+ * the grid is exactly frames `startFrame` to `startFrame + frames − 1`.
  */
-export function localTime(t: number, start: number, fps: number): number {
-  const local = t - start;
-  const frame = Math.round(local * fps);
-  return Math.abs(local * fps - frame) < 1e-6 ? frame / fps : local;
+export function localTime(t: number, startFrame: number, fps: number): number {
+  const frame = Math.round(t * fps);
+  if (Math.abs(t * fps - frame) < 1e-6) return (frame - startFrame) / fps;
+  return t - startFrame / fps;
 }
 
 /** A child's declared timing in its sequence, before placement. */
-export type Slot = { duration: number; start?: number; overlap?: number };
+export type Slot = { frames: number; start?: number; overlap?: number };
 
 /**
- * Each child's start in a sequence: back to back by duration, `overlap`
- * seconds earlier than the previous child's end, or at its explicit `start`.
- * Returns how many seconds each child shares with the one before it.
+ * Each child's first frame in a sequence: back to back by frame count,
+ * `overlap` seconds (as whole frames) earlier than the previous child's end,
+ * or at its explicit `start` (the first frame at or after it). Every boundary
+ * is a whole frame, so a cut shows exactly one of its neighbours. Returns
+ * how many frames each child shares with the one before it.
  */
-export function placeSequence(slots: Slot[]): { start: number; overlap: number }[] {
+export function placeSequence(
+  slots: Slot[],
+  fps: number,
+): { startFrame: number; overlapFrames: number }[] {
   let previous: { start: number; end: number } | undefined;
   return slots.map((slot) => {
-    const start = slot.start ?? (previous?.end ?? 0) - (slot.overlap ?? 0);
-    const end = start + slot.duration;
-    const overlap =
+    const start =
+      slot.start === undefined
+        ? (previous?.end ?? 0) - firstFrameAtOrAfter(slot.overlap ?? 0, fps)
+        : firstFrameAtOrAfter(slot.start, fps);
+    const end = start + slot.frames;
+    const overlapFrames =
       previous === undefined
         ? 0
         : Math.max(0, Math.min(previous.end, end) - Math.max(previous.start, start));
     previous = { start, end };
-    return { start, overlap };
+    return { startFrame: start, overlapFrames };
   });
 }
