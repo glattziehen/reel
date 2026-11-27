@@ -1,0 +1,705 @@
+# reel: an agent video harness
+
+A minimal framework for coding agents to make videos from HTML. HyperFrames (heygen-com/hyperframes) proved the approach: a page whose visible state is a pure function of time *t*, captured frame by frame and encoded to MP4. But it bundles a human editor, telemetry, style presets, a block registry and paid media services. `reel` keeps only what makes an agent produce good video: a strict seekable contract, composable modules that several agents can build in parallel, fast deterministic rendering, and machine-readable checks and snapshots that let the agent see and fix its own mistakes. We reimplement from first principles and do not copy HyperFrames code; it is a reference for which problems are real, not for how to solve them. Out of scope: visual editors, style guidance, asset catalogs, hosted rendering. The repository is private for now.
+
+## Scope
+
+`reel` is a set of components around one contract. The core eight are what HyperFrames shows an agent needs; the five extra services go beyond it to tighten the agent's feedback loop.
+
+### Ship eight core components
+
+**Chosen:** the first version includes:
+
+| # | Component | Purpose |
+|---|---|---|
+| 1 | Contract | Every module exposes `seek(t)` and `duration`; everything visible is a function of *t*. See Authoring model. |
+| 2 | Renderer | Headless browser seeks each frame, screenshots it, pipes frames to FFmpeg. See Rendering. |
+| 3 | Audio | `<audio>` tags with start times, mixed by FFmpeg, not captured from the browser. |
+| 4 | Static lint | Rules against non-determinism and known authoring mistakes, each with a fix hint. See Checks. |
+| 5 | Layout check | Seeks a sample grid and measures geometry in the page: overflow, clipping, overlap, occlusion, safe zones, minimum text size, contrast. |
+| 6 | Timing check | Read time per text line, dead stretches, empty first frame. |
+| 7 | Snapshot | Frames at chosen times, ranges, and contact sheets including strips across cuts. The agent's eyes. |
+| 8 | Agent instructions | A generated `AGENTS.md` in each project. See Project lifecycle. |
+
+**Rejected:** HyperFrames' visual editor, telemetry, style presets, block registry, media generation, cloud rendering, and the editability rules that exist only for the editor.
+
+**Why:**
+- These close the agent's feedback loop; the rest serves humans or HeyGen's business.
+
+### Add five services beyond HyperFrames
+
+**Chosen:**
+
+| Service | Command (provisional) | What it gives the agent |
+|---|---|---|
+| Text frame dump | `reel inspect --at <t>` | A compact text description of frame *t*: each visible element's id, text, rect, opacity, stacking order. Cheaper and more exact than reading a screenshot. |
+| Watch mode and live viewer | `reel watch` | Keeps a warm browser, re-checks changed modules on every save in under a second, and serves a live browser viewer of the current state for the user. See Agent surface. |
+| Visual diff between edits | `reel diff` | Compares current frames with those at a git revision; flags changes outside the modules being edited. See Checks: `reel diff` compares against a git revision. |
+| Audio timing data | `reel audio` | Beat times and word timestamps as JSON, from local tools only, so the agent aligns cuts and captions to sound. See Audio. |
+| Fresh-eyes review | `reel guide review` | Prints a reviewer brief the authoring agent hands to a subagent of its own, with the `snapshot --review` sheets, so a separate agent critiques the video without the author's bias. |
+
+**Rejected:** storyboard-as-tests and reference matching for v1 (see Follow-ups).
+
+**Why:**
+- User's selection. Text dump and diff give exact, cheap signals; watch mode shortens the loop; audio timing and fresh-eyes review cover sound sync and self-review bias.
+
+### Reimplement, do not copy
+
+**Chosen:** write all code from scratch. Read HyperFrames to learn which failure modes matter (its lint rules in `packages/lint/src/rules`, layout finding codes in `packages/cli/src/commands/layout-audit.browser.js`), then design simpler mechanisms.
+
+**Rejected:** forking or vendoring HyperFrames packages.
+
+**Why:**
+- The user wants a simpler, cleaner design; HyperFrames' code is shaped by its editor and by edge cases we may not need.
+
+## Authoring model
+
+A video is a tree of modules. Each module is a directory with markup, styles and a timeline; it declares its own duration and exposes `seek(t)` in its own local time. A parent mounts children, places them in time with a sequence, and its own `seek(t)` forwards `t − start` to whichever children are active. The root module is the video. Because every node has the same shape, any module can be checked, snapshotted and rendered on its own, and agents can build sibling modules in parallel without touching each other's files.
+
+### The contract is `seek(t)`, with a helper for GSAP and CSS animations
+
+**Chosen:** every module resolves to a seekable `{ duration: number, seek(t: number): Promise<void> }`. A module's `scene.js` exports `{ duration, build(ctx) }`. `build` either adds tweens to a paused GSAP timeline (`ctx.tl`, created with `ctx.gsap`) that `reel` wraps into `seek`, or returns `{ seek }`, which replaces the timeline (canvas, Three.js, hand-written code). Either way the module gets `ctx.root`. The wrapper also seeks all CSS and Web Animations inside the module (`shadowRoot.getAnimations()` per module, paused, `currentTime` set). A custom `seek` must draw the final state for *t* before it resolves and must not wait for `requestAnimationFrame`: the clock is frozen, and only the harness advances frames. The root page exposes the root module as `window.__reel = { duration, fps, seek }` for the renderer.
+
+**Rejected:**
+- A pure `render(t)` function: transparent and simple, but the agent hand-writes easing and the motion looks mechanical.
+- Requiring GSAP: needless lock-in; canvas, Three.js and hand-written code return their own `seek` from `build`.
+- A bare top-level seekable export: it would get no shadow root, so it could not find its own DOM.
+
+**Why:**
+- Agents know GSAP well; the tween vocabulary produces better motion.
+- One async function is the smallest contract that covers every runtime, including ones that load assets or compile shaders before drawing.
+
+### GSAP is bundled into the runtime
+
+**Chosen:** the runtime bundles one pinned GSAP version and hands it to modules as `ctx.gsap`. Modules never load GSAP themselves; lint flags any `<script>` or import that does.
+
+**Rejected:** each module loads GSAP from a CDN or a vendored file: authors could pick versions and plugins, but it brings back "loaded twice", "plugin missing" and network-at-render mistakes.
+
+**Why:**
+- No network at render, one version across all modules, nothing for the agent to get wrong.
+
+**Revisit when:** a module needs a GSAP plugin the bundle lacks; add it to the bundle rather than per module.
+
+### Imports are relative ESM; libraries are vendored
+
+**Chosen:** `scene.js` is a browser ES module loaded without a bundler. It may import project files by relative path only. Third-party libraries are vendored as ESM files under `vendor/` at the project root (user-owned). Lint skips `vendor/`. A bare specifier (`import "three"`) is a lint error (`bare_import`). Randomness comes from `ctx.random`, a generator seeded by the module's path; `Math.random` is banned outright.
+
+**Rejected:** bundling each module's imports from `node_modules`: convenient, but adds a build step and a second place for versions to drift.
+
+**Why:**
+- No network and no build between a save and a frame.
+
+### A module is a directory with `scene.html` and `scene.js`
+
+**Chosen:** a module directory holds `scene.html` (markup and `<style>`) and `scene.js` (the seekable or `{ duration, build }`). Asset paths resolve relative to the module directory. A module may mount child modules, so chapters can contain scenes.
+
+**Rejected:**
+- A single `index.html` with ordinary JS and CSS files: no isolation or standalone checking; does not scale to large projects or parallel agents.
+- Each module a complete HTML page embedded in an iframe: perfect isolation and free standalone pages, but transitions across modules, layout checks across frames and shared fonts get hard, and many iframes are slow.
+
+**Why:**
+- User requirement: large projects and parallel work by several agents, each owning a directory.
+
+### `reel.json` marks the project root; the root is an ordinary module
+
+**Chosen:** the project root holds `reel.json` next to the root module's `scene.html` and `scene.js`; that root module is the video. Parents mount children with `<reel-scene src="chapters/01-hook">` and order them inside `<reel-sequence>`.
+
+```json
+{ "width": 1920, "height": 1080, "fps": 30, "shared": ["shared/tokens.css"] }
+```
+
+`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document).
+
+**Rejected:** a separate `index.html` entry page: the root would differ from other modules, and commands would behave differently at the top level.
+
+**Why:**
+- Every command works the same at every level of the tree.
+
+### A module run alone uses the project's settings
+
+**Chosen:** every command run on a submodule walks up to the nearest `reel.json` and uses its viewport, fps and `shared` styles, with the module's local time starting at 0. `reel snapshot <module> --in-parent` instead renders the module where it sits in its parent, so transition seams are visible.
+
+**Rejected:** fully self-contained modules that declare their own viewport and styles: portable, but settings duplicate and drift apart when agents work in parallel.
+
+**Why:**
+- A chapter looks the same alone as in the full video. CSS custom properties inherit across shadow boundaries, so shared tokens on `:root` reach every module without extra plumbing.
+
+### Isolate modules with Shadow DOM
+
+**Chosen:** each mounted module lives in its own shadow root, so two modules can both style `.title` without collision. `@font-face` rules are hoisted to the document. `build(ctx)` receives `ctx.root` (the shadow root) and `ctx.q`, a selector scoped to it (`gsap.utils.selector(shadowRoot)`).
+
+**Rejected:**
+- CSS `@scope`: isolation depends on every module wrapping its styles correctly.
+- A naming convention: relies on agent discipline; collisions show up only at render.
+
+**Why:**
+- The browser enforces isolation, which parallel agents cannot break.
+
+**Constraint:**
+- `gsap.utils.selector` accepts any object with `querySelectorAll`, so a `ShadowRoot` works as scope (verified by reading `gsap` 3.15.1 `dist/gsap.js`, `selector`; not yet run).
+- Document-level DOM queries stop at shadow hosts. The layout audit and `inspect` must walk shadow roots and use `shadowRoot.elementFromPoint` for occlusion.
+
+### Children play back to back in a sequence
+
+**Chosen:** a parent places children in a sequence element that plays them back to back by their declared `duration`. A child may set `overlap` (seconds shared with the previous child, for transitions) or an explicit `start` that overrides its slot. The parent's duration defaults to the sequence's end.
+
+**Rejected:** explicit start times on every child: one agent lengthening chapter 2 would force edits to every later chapter.
+
+**Why:**
+- Keeps parallel agents independent: a module's length is its own business.
+
+## Project lifecycle
+
+`reel init` creates a project; refreshing an existing project with a newer `reel` must be safe to repeat and must never overwrite the user's own work. The agent instructions ship inside the project, not as an installed skill.
+
+### Agent instructions are a generated `AGENTS.md`, not a skill
+
+**Chosen:** `reel init` writes the agent instructions into the marked block of the project's `AGENTS.md` (see Project lifecycle: Files have one of three owners). Nothing is installed into the user's coding agent.
+
+**Rejected:**
+- A skill installed into the agent, or printed by `reel skill`: it stays in the user's agent setup between the rare occasions they make a video, and must be installed per agent.
+
+**Why:**
+- User requirement: the user's agent setup stays untouched; any agent opening the project finds the instructions.
+
+### Instructions teach only verifiable rules
+
+**Chosen:** `AGENTS.md` covers the contract, every command, the work loop, how to read findings, patterns for modules and parallel work, and only those craft rules that a check enforces or that follow from how rendering works (animate transforms, not `top`/`left`; read time ≥ 0.5 s + 0.3 s per word; stay inside safe zones).
+
+**Rejected:** motion-craft guidance on easing, pacing and avoiding generic motion: better films out of the box, but it is the taste layer this project drops.
+
+**Why:**
+- Every rule the agent reads, it can verify with a command.
+
+### `reel init` is idempotent and is also the refresh command
+
+**Chosen:** `reel init [dir]` scaffolds a project in an empty directory. In an existing project it refreshes what `reel` ships and creates whatever is missing. It always prints what it changed (`--json`: a list of `{ path, action: "created" | "updated" | "unchanged" }`). After upgrading `reel`, the user or agent runs `reel init` again.
+
+**Rejected:** a separate `reel update`: makes intent explicit, but duplicates most of the logic and lets the agent pick the wrong command.
+
+**Why:**
+- User requirement: projects outlive `reel` versions; refreshing must be safe to repeat.
+- One rule to learn: "run `reel init` after upgrading".
+
+### Files have one of three owners
+
+**Chosen:**
+
+| Tier | Files | On refresh |
+|---|---|---|
+| reel-owned | everything under `.reel/` that `reel` ships, e.g. `.reel/types.d.ts` (types for `scene.js` and `expect`) | Replaced. Each file starts with a "generated by reel, do not edit" header. |
+| Shared | `AGENTS.md`, `.gitignore` | Only the marked block is rewritten: `<!-- reel:begin vX.Y.Z -->` … `<!-- reel:end -->` (`# reel:begin` / `# reel:end` in `.gitignore`). Content outside it is preserved; an existing file without a block gains one at the end. |
+| User-owned | `reel.json`, every `scene.html` and `scene.js`, `shared/tokens.css`, `shared/fonts/`, `assets/`, `vendor/` | Created once if missing; never modified. |
+
+`reel.json` records `"reel": "<version>"`, the version that last ran `reel init`. `reel init` updates only that field in `reel.json`. When the CLI is newer, `reel check` reports an `info` finding suggesting `reel init`.
+
+`.reel/` also holds `.reel/cache/` (extracted video frames, frames rendered at git revisions), which the `.gitignore` block excludes.
+
+**Rejected:** a three-way merge on every file: could update scaffolding the user changed, but produces conflicts an agent must resolve.
+
+**Why:**
+- No conflicts by construction: `reel` never edits content it does not own.
+
+### Only `AGENTS.md`
+
+**Chosen:** `reel init` maintains `AGENTS.md` only.
+
+**Rejected:** also writing a `CLAUDE.md` that imports `AGENTS.md`: user decision; keep the footprint to one instructions file.
+
+**Constraint:** agents that read only their own file (Claude Code reads `CLAUDE.md`) need the user to point them at `AGENTS.md`.
+
+## Audio
+
+Music, voice and effects are `<audio>` tags with start times, mixed by FFmpeg at render. `reel audio` gives the agent timing data to align with.
+
+### Beats in-house, word timestamps via optional whisper.cpp
+
+**Chosen:**
+- Beats: FFmpeg decodes to raw PCM; `reel` detects onsets and estimates tempo itself. No extra dependency.
+- Video sound: a `<video data-audio>` contributes its audio track, trimmed by `data-offset`, to the mix.
+- Word timestamps: whisper.cpp's `whisper-cli` when on `PATH`, using `-ojf` (`--output-json-full`, token-level timestamps) with `-ml 1 -sow` (one word per segment). Flags verified against `examples/cli/cli.cpp` in `ggml-org/whisper.cpp` (latest release v1.9.6). When it is missing, `reel audio` returns an `info` finding saying word timestamps are unavailable.
+
+**Rejected:** requiring Python tools such as aubio or faster-whisper: better beat detection, but a second runtime.
+
+**Cost:** rougher beat detection than dedicated libraries.
+
+## Rendering
+
+The renderer splits the frame range across parallel workers. Each worker loads the root in its own headless Chromium, and for each of its frames seeks to *t*, waits until the page has settled, and screenshots it into its own FFmpeg segment. The segments are concatenated, and audio, mixed separately from `<audio>` and `<video>` tags, is muxed in at the end. Every command that captures frames (`check`, `snapshot`, `diff`, `render`) uses the same worker pool.
+
+### Speed is a requirement
+
+**Chosen:** every frame-capturing command parallelises across a pool of browser workers from v1. Slow paths are bugs.
+
+**Why:**
+- User requirement: no slow software.
+
+### Render in parallel chunks, then concatenate
+
+**Chosen:**
+- `src/browser/pool.ts` runs N workers, each a separate Chromium process with one page (default N = half the logical CPUs, at least 1; `--workers <n>` overrides).
+- `render` splits `[0, frames)` into N contiguous chunks. Each worker encodes its chunk into its own segment with identical encoder settings; FFmpeg's concat demuxer joins the segments with stream copy, then the mixed audio is muxed in.
+- `check`, `snapshot` and `diff` distribute their sample times across the same pool.
+- Video frame extraction (see Media) runs in parallel per file before capture starts.
+
+**Rejected:**
+- A single page: simplest, but roughly 1–3 minutes for a one-minute 30 fps video.
+- Several pages in one browser process: they share one renderer and GPU process and scale worse than separate processes.
+
+**Why:**
+- Chunks are independent because every frame is a pure function of *t*; the determinism check guarantees it.
+
+**Constraint:** each chunk must start on a keyframe so stream-copy concat is exact; a fresh encoder per chunk does this by default.
+
+### Encoder defaults, plus a draft mode
+
+**Chosen:**
+- Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires.
+- `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (Playwright `deviceScaleFactor: 0.5` with the same CSS viewport), so capture time also drops, not just disk.
+
+**Rejected:** only one quality level: wastes render time and disk on intermediate renders.
+
+**Why:**
+- The defaults play everywhere and look clean; draft serves the user's speed requirement.
+
+**Constraint:** fractional `deviceScaleFactor` is unverified in headless Chromium; verify in slice 1. If it fails, capture at full size and scale in FFmpeg (saves disk, not capture time).
+
+### Freeze time with Playwright's clock and paused animations
+
+**Chosen:** install Playwright's `page.clock` so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses and positions all `getAnimations()`. Before each capture, wait for `document.fonts.ready`, image decoding and two animation frames. Keep capture behind a renderer interface so the method can change.
+
+**Rejected:** Chrome's `HeadlessExperimental.beginFrame` on a pinned chrome-headless-shell, as HyperFrames does. It guarantees the screenshot matches the seek and is faster, but it is Chromium-only, needs a pinned browser build and was a large source of complexity in HyperFrames.
+
+**Why:**
+- Portable and simple; lint and the determinism check cover animations nothing controls.
+
+**Revisit when:** frames mismatch their seek in practice, or render speed matters more than simplicity.
+
+### Only the project and the runtime are reachable
+
+**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle. Playwright request interception blocks every other request, and each blocked URL is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+
+**Rejected:** allowing the network: more forgiving, but frames can differ between runs and CDN fonts or images fail late.
+
+**Why:**
+- Reproducible renders; external assets are caught at the first check.
+
+## Media
+
+Images and footage are ordinary `<img>` and `<video>` tags inside modules, with paths relative to the module directory. Images work as in any page; the runtime waits for them to decode. Video cannot be seeked frame-accurately in a headless browser, so `reel` extracts frames up front and shows the right frame for each *t*.
+
+### Images: plain tags, decoded before capture
+
+**Chosen:** `<img>`, SVG and CSS `background-image` from project files. Before each capture the runtime awaits `img.decode()` for every image in the visible tree, and preloads and decodes CSS background images found in computed styles.
+
+**Rejected:** a special image element: plain HTML is what agents write correctly.
+
+### Video: extract frames up front, swap them in by time
+
+**Chosen:**
+- `<video src data-start data-offset data-audio>` inside a module. `data-start`: module-local second the clip starts (default 0). `data-offset`: in-point in the source (default 0). The clip shows until the source ends or its module ends. `data-audio` includes its sound in the mix; otherwise it is silent.
+- Before capture, FFmpeg extracts the clip's frames at the project fps into `.reel/cache/video/<content-hash>-<fps>/`, once per source file and reused across runs.
+- During `check`, `snapshot`, `diff` and `render`, the runtime hides the `<video>` and shows an `<img>` with the same box and styles, pointed at the frame for the current *t*.
+- Lint flags `autoplay`, `.play()`, `.pause()` and `currentTime` writes (see Checks: Ban animation not driven by `seek`).
+
+**Rejected:** seeking the `<video>` element itself (`currentTime` + `seeked` / `requestVideoFrameCallback`): no extraction step, but headless Chromium does not seek frame-accurately and frames differ between runs.
+
+**Cost:** disk space in `.reel/cache/video/`, and an extraction pass the first time a file is used.
+
+## Checks
+
+All checks report the same finding shape. Static lint reads source; the browser checks (determinism, layout, timing) seek a sample grid of times and measure the page.
+
+### One finding schema for every check
+
+**Chosen:** lint, check, timing, diff and watch mode all report findings as:
+
+```ts
+type Finding = {
+  code: string;                       // stable snake_case id, e.g. "text_box_overflow"
+  severity: "error" | "warning" | "info";
+  time?: [t0: number, t1: number];    // span in seconds; absent for static findings
+  file?: string; line?: number;       // source location when known
+  selector?: string;
+  rect?: { x: number; y: number; w: number; h: number };
+  message: string;
+  fix?: string;                       // concrete change; absent on info
+};
+```
+
+Findings from a time sweep merge into spans and are reported only if they persist past a per-code minimum duration.
+
+- `error`: must be fixed before render.
+- `warning`: probably wrong; fix it or keep it deliberately and say why.
+- `info`: tells the agent something without implying a fix (for example "chapter 3 has no audio").
+
+**Rejected:** a separate output shape per command: the agent and watch mode would need to handle each source differently, and the agent instructions would grow.
+
+### Ban animation not driven by `seek`, statically and at runtime
+
+**Chosen:** animation is allowed; animation that runs outside `seek(t)` is not. Two layers:
+- Static lint flags known patterns: `setInterval`/`setTimeout`, `requestAnimationFrame`, `Date.now`/`performance.now`, `Math.random`, CSS `transition`, `<video autoplay>`, calls to `.play()`. CSS `@keyframes`, including infinite ones, stay allowed because the seek wrapper positions them.
+- A runtime determinism check renders each sampled frame twice: once by seeking straight to *t*, once arriving at *t* after visiting other times. Any pixel difference is an error: the frame is not a function of *t*.
+
+**Rejected:** static lint only, or a large rule list like HyperFrames' ~130 rules: neither catches library internals or cold-seek bugs such as GSAP `.from()` differing by seek path.
+
+**Why:**
+- One mechanism covers a class of bugs no rule list enumerates; static rules stay few and give early, located fixes.
+
+**Cost:** one extra capture per sampled frame.
+
+### `reel diff` compares against a git revision
+
+**Chosen:** `reel diff [dir] [--base <rev>]` (default `HEAD`) compares the working tree with a git revision.
+- Base frames: `git worktree add` the revision into `.reel/cache/rev/<sha>/` and capture the same sample times there; cached by commit sha. The base capture reuses the project's `.reel/cache/video/`.
+- Edited modules: modules with files changed in `git diff <rev>` (working tree included).
+- Findings: pixel changes outside the edited modules' time windows, or outside their shadow hosts' boxes, are `warning` (`unexpected_change`). Changes inside are `info` (`expected_change`) with their rects, so the agent sees what its edit did.
+- Not a git repository: `error` (`diff_needs_git`). `reel init` never runs `git init`; version control stays the user's choice.
+
+**Rejected:**
+- `reel init` running `git init` and committing the scaffold when no repository exists: user decision; `reel` does not touch version control.
+- Baselines stored with `reel diff --accept`: extra state the agent must remember to update.
+- The agent names its edit target (`--expect <module|selector>`): more precise inside one module, but needs input on every call.
+
+**Why:**
+- User direction: git already records what changed and what the last good state was.
+
+### Motion assertions live in `scene.js`
+
+**Chosen:** a module may export `expect`, evaluated by `reel check` on the same sampling grid:
+
+```ts
+export const expect: Assertion[] = [
+  { appearsBy: "#logo", at: 1.2 },          // visible (opacity ≥ 0.5) by t
+  { before: ["#title", "#subtitle"] },      // a appears before b
+  { staysInFrame: "#card" },                // never leaves the canvas
+  { keepsMoving: "#bg", maxStatic: 2 },     // never static longer than maxStatic s
+];
+```
+
+Selectors resolve inside the module's shadow root. A selector matching no element or several elements is an error.
+
+**Rejected:**
+- A JSON sidecar file: a second file per module, separated from the tweens it constrains.
+- Deferring: they are cheap, since they reuse the check's sampling, and let the agent state intent next to its tweens.
+
+### Finding catalog
+
+**Chosen:** the v1 codes. Thresholds scale with the frame's short side *S* (1080 at 1920×1080). "Persist" is the minimum span a sampled finding must last to be reported.
+
+**Sampling:** 4 samples per second, plus each module's start, midpoint and last frame. `--samples <per-second>` and `--at` override. The determinism check runs on every sampled time.
+
+| Code | Source | Severity | Rule | Persist |
+|---|---|---|---|---|
+| `nondeterministic_api` | lint | error | `Date.now`, `new Date()`, `performance.now`, `Math.random` (use `ctx.random`) | – |
+| `bare_import` | lint | error | an import specifier that is not a relative path | – |
+| `timer_or_raf` | lint | error | `setTimeout`, `setInterval`, `requestAnimationFrame` | – |
+| `css_transition` | lint | error | any CSS `transition` | – |
+| `media_playback_call` | lint | error | `autoplay`, `.play()`, `.pause()`, `currentTime` writes | – |
+| `gsap_loaded_by_module` | lint | error | a module loads GSAP itself | – |
+| `external_url` | lint | error | `http(s):` in `src`, `href`, `url()`, `@import`, `import` | – |
+| `missing_file` | lint | error | a referenced project path does not exist | – |
+| `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, or `duration` ≤ 0 | – |
+| `font_not_declared` | lint | warning | `font-family` with no `@font-face` and not a generic family | – |
+| `layout_property_tween` | lint | warning | tween of `top`, `left`, `width`, `height`, `margin` | – |
+| `runtime_error` | runtime | error | uncaught exception or rejected promise in the page | – |
+| `network_request_blocked` | runtime | error | see Rendering: Only the project and the runtime are reachable | – |
+| `nondeterministic_frame` | determinism | error | two seek paths to *t* give different pixels | – |
+| `text_overflow` | layout | error | text element's scroll size exceeds its box | 0.2 s |
+| `text_overlap` | layout | error | text boxes of two different elements intersect | 0.5 s |
+| `text_occluded` | layout | error | another element paints over part of a text box | 0.5 s |
+| `clipped_by_ancestor` | layout | warning | content cut by an `overflow: hidden` ancestor | 0.5 s |
+| `out_of_canvas` | layout | warning | visible content partly outside the canvas | 0.5 s |
+| `outside_safe_zone` | layout | warning | text outside the centred 80% box, other content outside 90% | 0.5 s |
+| `text_too_small` | layout | warning | font size < 0.026 *S* | – |
+| `low_contrast` | contrast | warning | WCAG ratio < 4.5 (< 3 for text ≥ 0.04 *S*); background measured from a capture with the text hidden | 0.5 s |
+| `line_too_brief` | timing | warning | text visible < 0.75 × (0.5 s + 0.3 s per word) | – |
+| `dead_stretch` | timing | warning | no pixel change for > 3 s | – |
+| `first_frame_empty` | timing | warning | frame 0 is a single colour | – |
+| `silent_film` | timing | info | longer than 15 s with no audio | – |
+| `expect_failed` | assertions | error | an `expect` assertion fails | – |
+| `expect_selector_invalid` | assertions | error | an `expect` selector matches zero or several elements | – |
+| `unexpected_change` / `expected_change` | diff | warning / info | see Checks: `reel diff` compares against a git revision | – |
+| `diff_needs_git` | diff | error | not in a git repository | – |
+| `reel_outdated` | lifecycle | info | CLI newer than `reel.json`'s `"reel"` | – |
+| `word_timestamps_unavailable` | audio | info | `whisper-cli` not on `PATH` | – |
+
+Text pairs from two different modules are not compared for `text_overlap` or `text_occluded` inside a declared `overlap` window; a transition is meant to show both.
+
+Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas`, `outside_safe_zone`; `data-allow-overlap` silences `text_overlap`, `text_occluded`; `data-hold` on a module or element silences `dead_stretch` within it.
+
+**Rejected:** leaving codes and thresholds to the implementer: the catalog is the agent's whole vocabulary and must be stable.
+
+**Why:**
+- Thresholds follow broadcast safe areas (90/80), WCAG AA, and the read-time rule in Project lifecycle: Instructions teach only verifiable rules.
+- Static rules stay few; the determinism check covers the rest.
+
+## Agent surface
+
+### CLI with JSON output
+
+**Chosen:** a `reel` CLI. Every command supports `--json`; every finding carries a `fix` field where one applies.
+
+**Rejected:** an MCP server, alone or alongside the CLI.
+
+**Why:**
+- Works with every agent and in scripts with no setup.
+- Watch mode covers the warm-browser benefit an MCP server would bring.
+
+### `reel` ships instructions, never runs agents
+
+**Chosen:** anything that needs an agent is a printed brief, not a CLI feature. `reel guide <topic>` prints Markdown to stdout; v1 topics: `review`. The authoring agent starts its own subagent with that brief.
+
+**Rejected:** a `reel review` command that bundles and drives a reviewer: users run different coding agents, and `reel` should not build its own.
+
+**Why:**
+- User requirement: `reel` is tooling for whatever agent the user has.
+
+### The reviewer returns ranked, actionable notes
+
+**Chosen:** `reel guide review` tells the reviewer to read the `snapshot --review` sheets and return one line per problem, `t=4.2s · <module> · <problem> → <exact change>`, ranked P0 (breaks the video: unreadable, wrong, broken), P1 (weakens it), P2 (polish). No scores.
+
+**Rejected:** free-form prose: easier to write, harder for the authoring agent to act on.
+
+**Why:**
+- The authoring agent can work through the list line by line.
+
+### `reel watch` re-checks only what changed
+
+**Chosen:** on a save, `reel watch` re-runs lint and check for the modules whose files changed, each on its own. A change to `reel.json` or `shared/` re-checks everything. Each run reports in two batches: lint and geometry findings (no pixel capture) first, within a second; then the pixel-based findings (determinism, contrast, dead stretches) as they finish. Each JSON line carries `"phase": "fast" | "pixels"`.
+
+**Rejected:** re-checking the whole video on every save: catches cross-module effects, but slows down as chapters are added.
+
+**Why:**
+- Keeps the sub-second target as the project grows; cross-module effects are caught by `reel check` on the root.
+
+### A live browser viewer for the user, served by `reel watch`
+
+**Chosen:** `reel watch` serves a read-only viewer at a local URL (printed on start, and in its first JSON line as `{ "viewer": "<url>" }`) alongside the findings it prints for the agent. The user starts it once, or the agent starts it in the background and passes on the URL. No editing.
+
+**Rejected:** a separate `reel preview` command: two processes, two warm browsers, and the viewer could not show the agent's findings.
+
+**Why:**
+- User requirement: feedback without waiting for a render speeds up iteration.
+
+### Viewer features
+
+**Chosen (v1):**
+- Play/pause, scrubber, frame-step with ←/→.
+- Timeline bar with module blocks by name.
+- Findings panel; clicking a finding seeks to its time and outlines the element.
+- Module picker to preview one module alone.
+- Reload on save, keeping the current time.
+- Copy-reference button: copies `t=4.2s · chapters/02-problem` for pasting into feedback to the agent.
+- Audio: `<audio>` and `<video data-audio>` play in sync with playback and resync on every scrub.
+
+**Rejected:** a bare player without findings or copy-reference: the user's feedback would be less precise than the agent's own checks.
+
+### The viewer is snappy: live DOM, real-time playback
+
+**Chosen:**
+- The viewer runs the composition live in the user's browser (same runtime, same `seek`); nothing is screenshotted or encoded for preview. The stage is CSS-scaled to fit the window.
+- Playback is real time and drops frames when a frame takes too long; a "frame-exact" toggle steps every frame instead.
+- On save, only changed modules are re-mounted and rebuilt, not the whole page; a change to `reel.json` or `shared/` reloads everything.
+- `<video>` plays natively during playback and seeks by `currentTime` when scrubbing; the extracted-frame swap (see Media: Video) is used only for capture, where determinism matters.
+- A "draft render" button runs `reel render --draft` on the selected module and plays the MP4 in the viewer, for scenes too heavy to play live.
+
+**Rejected:** frame-exact playback only: looks sluggish on heavy scenes. Streaming captured frames from the headless browser: slower and lower fidelity than running the page locally.
+
+**Why:**
+- User requirement: the viewer must be snappy and fast; resolution may be compromised for speed.
+
+**Constraint:** targets: viewer update under 200 ms after a save to one module; scrub shows the new frame within one display frame on a typical scene.
+
+## Implementation
+
+### TypeScript on Node with Playwright
+
+**Chosen:** TypeScript, Node 24 (ESM only), Playwright (Chromium). Tooling: Vite for bundling, Vitest for tests, Oxlint for linting, Oxfmt for formatting, `tsc --noEmit` for types, npm as package manager. GitHub Actions runs lint, types and tests on every pull request.
+
+**Rejected:** Python with Playwright: the in-page helper, layout audit and lint parser must be JavaScript anyway, so Python would split the codebase in two.
+
+### One npm package; FFmpeg and Chromium from the system
+
+**Chosen:** a single npm package. The in-page runtime and the viewer are bundled with Vite and served to the page. FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp.
+
+**Rejected:** a monorepo of runtime, checks and CLI packages: pays off only if someone consumes the runtime without the CLI.
+
+## Naming
+
+### Name the project `reel`
+
+**Chosen:** `reel`; CLI binary `reel`; repository `glattziehen/reel` (private), cloned at `~/code/reel`.
+
+## Interfaces
+
+### CLI
+
+Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. Exit code 1 when any `error` finding exists, else 0.
+
+| Command | Purpose | Key flags | `--json` output |
+|---|---|---|---|
+| `reel init [dir]` | Scaffold or refresh a project | | `{ changes: { path, action }[] }` |
+| `reel add <dir>` | Scaffold a module, insert it into the parent sequence | `--after <sibling>`, `--duration <s>` | `{ created: string[], parent: string }` |
+| `reel lint [dir]` | Static rules | | `{ findings: Finding[] }` |
+| `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>` | `{ findings: Finding[], sampled: number[] }` |
+| `reel inspect [dir]` | Text dump of frame *t* | `--at <t>` (required) | `FrameDump` |
+| `reel snapshot [dir]` | Stills and contact sheets | `--at <t,…>`, `--range <a,b> --frames <n>`, `--review`, `--in-parent` | `{ stills: { t, path }[], sheets: string[] }` |
+| `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>` | `{ findings: Finding[] }` |
+| `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer | | one `{ phase, findings }` JSON line per batch |
+| `reel render [dir]` | Encode MP4 (root or module) | `-o <file>`, `--range <a,b>`, `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds }` |
+| `reel audio <file>` | Beats and word timestamps | | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
+| `reel guide <topic>` | Print a brief for an agent (v1: `review`) | | Markdown on stdout; no `--json` |
+| `reel doctor` | Report FFmpeg, Chromium, whisper.cpp | | `{ tools: { name, found, version? }[] }` |
+
+`--review` sheets: each module just after it starts and at its midpoint; a strip across every cut (−0.2 s to +0.2 s); the same beat frames at 360 px wide.
+
+### Module (`scene.js`)
+
+```ts
+type Seekable = { duration: number; seek(t: number): void | Promise<void> };  // what every module resolves to
+
+type SceneContext = {
+  root: ShadowRoot;                   // the module's shadow root
+  q: (selector: string) => Element[]; // gsap.utils.selector(root)
+  gsap: typeof gsap;                  // the runtime's bundled GSAP
+  tl: gsap.core.Timeline;             // paused; reel wraps it into seek
+  random: () => number;               // seeded by the module path; same sequence every load
+  width: number; height: number; fps: number;
+};
+
+type CustomSeek = { seek(t: number): void | Promise<void> };  // replaces ctx.tl
+type Scene = { duration: number; build(ctx: SceneContext): void | CustomSeek | Promise<void | CustomSeek> };
+
+// scene.js
+export default Scene;
+export const expect: Assertion[] | undefined;   // see Checks: Motion assertions live in scene.js
+```
+
+### Markup
+
+| Element / attribute | Meaning |
+|---|---|
+| `<reel-sequence>` | Plays child `<reel-scene>`s back to back. |
+| `<reel-scene src="dir" overlap="s" start="s">` | Mounts the module in `dir` (relative to the parent) in a shadow root. `overlap` and `start` are optional. |
+| `<audio src data-start data-volume>` | Placed audio, mixed at render; `data-start` in the module's local seconds. Cut at the module's end. |
+| `<video src data-start data-offset data-audio>` | Footage; see Media: Video. |
+| `<img src>`, CSS `background-image` | Stills; see Media: Images. |
+| `data-allow-overflow`, `data-allow-overlap`, `data-hold` | Opt out of findings; see Checks: Finding catalog. |
+
+### Page contract (root, for the renderer)
+
+`window.__reel = { duration: number, fps: number, seek(t: number): Promise<void> }`, set by the runtime once the module tree is mounted and built.
+
+### `FrameDump` (`reel inspect`)
+
+```ts
+type FrameDump = {
+  t: number;
+  elements: {
+    module: string; selector: string; text?: string;
+    rect: { x: number; y: number; w: number; h: number };
+    opacity: number; z: number;
+  }[];                                  // visible elements only, paint order
+};
+```
+
+## Files
+
+```
+package.json, tsconfig.json                 NEW  single package, bin "reel"
+vite.config.ts                              NEW  bundles the CLI, src/runtime and src/viewer
+.github/workflows/ci.yml                    NEW  lint, types, tests
+src/cli/main.ts                             NEW  arg parsing, dispatch, --json output, exit codes
+src/cli/commands/*.ts                       NEW  one file per command in the CLI table
+src/project/config.ts                       NEW  find and parse reel.json; module path resolution
+src/project/tree.ts                         NEW  static module tree from <reel-scene> markup (for lint, add, watch)
+src/project/init.ts                         NEW  scaffold and refresh; ownership tiers; marked-block upsert
+src/project/add.ts                          NEW  module scaffold + insertion into parent <reel-sequence>
+templates/                                  NEW  AGENTS.md block, scene.html/js, tokens.css, .gitignore block, types.d.ts
+src/runtime/index.ts                        NEW  boots the page; exposes window.__reel
+src/runtime/mount.ts                        NEW  <reel-scene>/<reel-sequence> custom elements, shadow roots, font hoisting
+src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek
+src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
+src/browser/server.ts                       NEW  local static server for project + runtime bundle
+src/browser/network.ts                      NEW  request interception; blocked requests become findings
+src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot
+src/browser/pool.ts                         NEW  worker pool of Chromium processes; distributes frames and sample times
+src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys
+src/runtime/media.ts                        NEW  in-page image decoding, <video> → frame <img> swap
+src/render/encode.ts                        NEW  per-chunk FFmpeg segments, concat, audio mux
+src/render/audio.ts                         NEW  collect <audio> across the tree; FFmpeg mix
+src/checks/findings.ts                      NEW  Finding type, span merging, persistence thresholds
+src/checks/sample.ts                        NEW  sampling grid: uniform + module boundaries + tween edges
+src/checks/lint/*.ts                        NEW  static rules (non-determinism, contract, markup)
+src/checks/determinism.ts                   NEW  two-path seek pixel comparison
+src/checks/layout.ts                        NEW  overflow, clipping, overlap, occlusion, safe zones, text size
+src/checks/contrast.ts                      NEW  text contrast from captured pixels
+src/checks/timing.ts                        NEW  read time, dead stretches, empty first frame, silent film
+src/checks/assertions.ts                    NEW  evaluate expect
+src/snapshot/sheets.ts                      NEW  stills; contact sheets, cut strips, phone sheet as HTML grids screenshotted in the session
+src/diff/diff.ts                            NEW  git worktree base capture, edited-module mapping, changed regions
+src/watch/watch.ts                          NEW  file watcher on a warm session; changed-module re-checks
+src/viewer/app.ts                           NEW  viewer UI: player, scrubber, timeline, findings panel, module picker, copy-reference
+src/viewer/hot.ts                           NEW  push changed modules over a websocket; re-mount without full reload
+src/viewer/audio.ts                         NEW  audio playback synced to the transport
+src/audio/beats.ts                          NEW  onset detection, tempo
+src/audio/words.ts                          NEW  whisper-cli invocation and JSON parsing
+src/guide/guide.ts                          NEW  `reel guide <topic>`
+templates/guides/review.md                  NEW  reviewer brief
+test/fixtures/                              NEW  small projects that exercise each finding code
+```
+
+## Delivery
+
+Each slice ends with its tests passing (`npm test`) and the stated command working on a fixture.
+
+| # | Slice | Verify |
+|---|---|---|
+| 1 | Single-module render: `init` (scaffold only), runtime boot, seek wrapper, worker pool, chunked FFmpeg encode | `reel init /tmp/p && reel render /tmp/p -o /tmp/p.mp4`; `ffprobe` shows the expected frame count; `--workers 1` and `--workers 4` capture byte-identical PNG frames (the encoded MP4s are compared by frame count only, since chunk boundaries move keyframes) |
+| 2 | Modules: `<reel-scene>`, `<reel-sequence>`, shadow roots, font hoisting, `add`, standalone module commands | two-chapter fixture renders whole and per chapter at the same pixels |
+| 3 | Eyes: `snapshot` (all modes), `inspect` | `reel snapshot --review` writes three sheets; `inspect` matches fixture expectations |
+| 4 | Findings core: schema, spans, lint rules, determinism check | each lint fixture yields exactly its code; a `.from()` cold-seek fixture fails determinism |
+| 5 | Measured checks: layout, contrast, timing, `expect` | each fixture yields its code with a correct time span; `data-allow-*` silences it |
+| 6 | Media and audio: images, video extraction and swap, mix at render, `reel audio` | a video fixture's frame at *t* matches FFmpeg's frame at *t*; rendered MP4 has audio at the right offsets; beat fixture within tolerance |
+| 7 | Loop services: `diff`, `watch`, `guide`, `doctor` | in a git fixture, editing one chapter yields only `expected_change` in it; watch re-reports its fast batch in under 1 s |
+| 8 | Live viewer | editing one module updates the open viewer in under 200 ms at the same time; findings panel seeks on click; draft render plays in the viewer |
+| 9 | Lifecycle: full `AGENTS.md` content, refresh with ownership tiers | running `reel init` twice is a no-op; user edits outside marked blocks survive |
+
+## Context for the implementer
+
+The agent writes ordinary HTML, CSS and a JavaScript timeline; there is no scenario language. It uses the CLI as its eyes and test suite. Illustrative project:
+
+```
+my-video/
+  reel.json                 viewport, fps, shared styles
+  scene.html, scene.js      root module: a <reel-sequence> of chapters, plus music
+  shared/tokens.css         colours, type scale
+  shared/fonts/
+  chapters/
+    01-hook/
+      scene.html            markup + styles for this chapter
+      scene.js              { duration, build({ root, tl, q }) }
+    02-problem/ ...
+```
+
+Loop for one module:
+
+1. Write `scene.html` and `scene.js`.
+2. `reel watch chapters/01-hook`: lint and check findings within a second of each save; the user follows along in the live viewer.
+3. `reel inspect --at 2.4`: exact text view of a frame.
+4. `reel snapshot --review`: contact sheets; look and fix what reads badly.
+5. `reel diff`: confirm only the intended frames changed since the last commit.
+6. `reel guide review`: hand the brief and the sheets to a fresh subagent; fix its P0s and worthwhile P1s.
+7. `reel render` on the root once everything passes.
+
+For a five-chapter video, an orchestrator writes the root and shared tokens, starts one agent per `chapters/NN-*` directory running this loop, then checks and reviews the seams between chapters on the root.
+
+## Follow-ups
+
+- **Storyboard as tests:** a `storyboard.yaml` of shots with times and expectations, compiled into motion assertions. Worth doing once agents regularly plan films before building them.
+- **Reference matching:** perceptual comparison of rendered frames against reference stills or video. Worth doing for "make it look like this" work.
+
+## Open questions
+
+None.
