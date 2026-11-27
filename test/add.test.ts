@@ -1,5 +1,8 @@
-import { chmod, readdir, readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { chmod, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import { insertScene } from "../src/project/add.ts";
 import { probe, project, reel } from "./reel.ts";
@@ -132,6 +135,22 @@ describe("insertScene", () => {
   });
 });
 
+describe("reel add confirms the new scene mounts", () => {
+  test("refuses, writing nothing, when the parent's markup would make the scene inert", async () => {
+    const markup = "<p>intro</p>\n<template>\n<p>kept for later</p>\n";
+    const dir = await project({ "scene.html": markup, "scene.js": root });
+
+    const result = await reel("add", join(dir, "chapters/one"), "--json");
+
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout)).toEqual({
+      error: expect.stringContaining("scene.html: the new <reel-scene> would not mount"),
+    });
+    expect(await readFile(join(dir, "scene.html"), "utf8")).toBe(markup);
+    expect(await readdir(dir)).not.toContain("chapters");
+  });
+});
+
 describe("insertScene keeps the file's own formatting", () => {
   const element = `<reel-scene src="new"></reel-scene>`;
 
@@ -178,6 +197,33 @@ describe("reel add under contention and failure", () => {
     expect(findings).toEqual([]);
     expect(tree!.children.map((child) => child.path).sort()).toEqual(names);
     expect((await readdir(dir)).filter((name) => name.includes("reel-"))).toEqual([]);
+  });
+
+  test("a stale lock is broken once, so many adds racing to break it all land", async () => {
+    // A process that has exited: its lock is stale whatever its age.
+    const dead = promisify(execFile)(process.execPath, ["-e", ""]);
+    await dead;
+    const pid = dead.child.pid!;
+    const names = Array.from({ length: 16 }, (_, i) => `chapters/${i}`);
+
+    // The race needs separate processes; one lost edit showed in 1 to 3 of 5 runs.
+    for (let run = 0; run < 10; run++) {
+      const dir = await project({
+        "scene.html": "<reel-sequence>\n</reel-sequence>\n",
+        "scene.js": root,
+      });
+      const lock = join(dir, "scene.html.reel-lock");
+      await writeFile(lock, JSON.stringify({ host: hostname(), pid, token: "stale" }));
+      const old = new Date(Date.now() - 60_000);
+      await utimes(lock, old, old);
+
+      const results = await Promise.all(names.map((name) => reel("add", join(dir, name))));
+
+      expect(results.map((result) => result.code)).toEqual(names.map(() => 0));
+      const { root: tree } = await readTree(dir);
+      expect(tree!.children.map((child) => child.path).sort()).toEqual(names.sort());
+      expect((await readdir(dir)).filter((name) => name.includes("reel-"))).toEqual([]);
+    }
   });
 
   test("a parent that cannot be written leaves no scaffold, so a retry succeeds", async () => {

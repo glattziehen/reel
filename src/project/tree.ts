@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import type { Finding } from "../checks/findings.ts";
 import { checkScenes, isProblem, moduleLabel, type SceneRef } from "../runtime/scenes.ts";
@@ -40,6 +40,9 @@ export type ModuleNode = {
 
 const HTML = "http://www.w3.org/1999/xhtml";
 
+/** Where a node sits: its sequence and the ancestors the scene rules care about. */
+type Context = { sequence: number | null; inScene: boolean; foreign: boolean; inSelect: boolean };
+
 /**
  * Finds the `<reel-sequence>` and `<reel-scene>` elements in `scene.html`.
  * parse5 implements the HTML standard's parser, as Chromium does, and parses
@@ -49,12 +52,14 @@ const HTML = "http://www.w3.org/1999/xhtml";
 export function parseMarkup(html: string): ModuleMarkup {
   const sequences: SequenceTag[] = [];
   const scenes: SceneTag[] = [];
-  const visit = (node: Node, sequence: number | null, inScene: boolean) => {
+  // `shift` places nodes of a re-parsed `<select>` body in the whole file.
+  const visit = (node: Node, context: Context, shift: { offset: number; line: number }) => {
     if (!("tagName" in node)) return;
     const element = node as Element;
     const location = element.sourceCodeLocation;
-    if (element.tagName === "reel-sequence" && location) {
-      sequence = sequences.length;
+    context = { ...context, foreign: context.foreign || element.namespaceURI !== HTML };
+    if (element.tagName === "reel-sequence" && location && !context.inSelect) {
+      context = { ...context, sequence: sequences.length };
       sequences.push({
         line: location.startLine,
         from: location.startOffset,
@@ -68,24 +73,37 @@ export function parseMarkup(html: string): ModuleMarkup {
         src: attribute("src"),
         start: attribute("start"),
         overlap: attribute("overlap"),
-        sequence,
-        nested: inScene,
-        foreign: element.namespaceURI !== HTML,
-        line: location.startLine,
-        from: location.startOffset,
-        to: location.endOffset,
+        sequence: context.sequence,
+        nested: context.inScene,
+        foreign: context.foreign,
+        inSelect: context.inSelect,
+        line: shift.line + location.startLine - 1,
+        from: shift.offset + location.startOffset,
+        to: shift.offset + location.endOffset,
         closed: location.endTag !== undefined,
       });
-      inScene = true;
+      context = { ...context, inScene: true };
+    } else if (element.tagName === "select" && location?.startTag) {
+      // parse5 drops other elements inside <select>; Chromium keeps them.
+      // Parsing the select's body on its own finds the scenes Chromium sees.
+      const from = shift.offset + location.startTag.endOffset;
+      const to = shift.offset + (location.endTag?.startOffset ?? location.endOffset);
+      const inner = { offset: from, line: shift.line + location.startTag.endLine - 1 };
+      for (const child of parse(html.slice(from, to)).childNodes) {
+        visit(child, { ...context, inSelect: true }, inner);
+      }
     }
-    for (const child of element.childNodes) visit(child, sequence, inScene);
+    for (const child of element.childNodes) visit(child, context, shift);
   };
-  // A <template>'s document has no browsing context, so Chromium parses its
-  // markup with scripting disabled: <noscript> content is markup, not text.
-  const fragment = parseFragment(html, { sourceCodeLocationInfo: true, scriptingEnabled: false });
-  for (const node of fragment.childNodes) visit(node, null, false);
+  const context = { sequence: null, inScene: false, foreign: false, inSelect: false };
+  for (const node of parse(html).childNodes) visit(node, context, { offset: 0, line: 1 });
   return { sequences, scenes };
 }
+
+// A <template>'s document has no browsing context, so Chromium parses its
+// markup with scripting disabled: <noscript> content is markup, not text.
+const parse = (html: string) =>
+  parseFragment(html, { sourceCodeLocationInfo: true, scriptingEnabled: false });
 
 /**
  * The text of every `<style>` in `scene.html`, in document order, as
@@ -141,7 +159,7 @@ async function moduleProblem(
   file: string,
   line: number | undefined,
 ): Promise<Finding | undefined> {
-  const located = await locateInside(project, `${prefix(path)}scene.html`);
+  const located = await locateFile(project, `${prefix(path)}scene.html`);
   const at = { file, ...(line === undefined ? {} : { line }) };
   if (located === "outside") {
     return {
@@ -166,7 +184,7 @@ async function readNode(project: Root, path: string, ancestors: string[]): Promi
     typeof located === "string" ? "" : await readFile(located.real, "utf8"),
   );
   const findings: Finding[] = [];
-  if ((await locateInside(project, `${prefix(path)}scene.js`)) === "missing") {
+  if ((await locateFile(project, `${prefix(path)}scene.js`)) === "missing") {
     findings.push(
       missingFile(
         { file: `${prefix(path)}scene.js` },
@@ -196,6 +214,13 @@ async function readNode(project: Root, path: string, ancestors: string[]): Promi
       ...results.flatMap((result) => ("node" in result ? result.findings : result)),
     ],
   };
+}
+
+/** As `locateInside`, but anything other than a file is `"missing"`, as the server answers 404 for it. */
+async function locateFile(project: Root, path: string): ReturnType<typeof locateInside> {
+  const located = await locateInside(project, path);
+  if (typeof located === "string") return located;
+  return (await stat(located.real)).isFile() ? located : "missing";
 }
 
 function missingFile(at: { file: string; line?: number }, message: string, path: string): Finding {

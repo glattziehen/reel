@@ -24,8 +24,9 @@ export type Boot = {
 /** One mount of a module, placed in the time of the module the page renders. */
 export type ModuleInfo = {
   /**
-   * Stable mount id: the module's path, with `#2`, `#3`… appended for its
-   * second and later mounts in document order. `""` for the project root.
+   * Stable mount id: the module's path with `%` and `#` escaped as `%25` and
+   * `%23`, then `#2`, `#3`… for its second and later mounts in document
+   * order. `""` for the project root.
    */
   id: string;
   /** The parent mount's id; `null` for the module the page renders. */
@@ -105,7 +106,9 @@ function describe(root: Mounted, fps: number): ModuleInfo[] {
   ) => {
     const count = (seen.get(module.path) ?? 0) + 1;
     seen.set(module.path, count);
-    const id = count === 1 ? module.path : `${module.path}#${count}`;
+    // Escaped, a path has no `#`, so no directory name can pass for a repeat mount.
+    const escaped = module.path.replaceAll("%", "%25").replaceAll("#", "%23");
+    const id = count === 1 ? escaped : `${escaped}#${count}`;
     register(id, module.host);
     modules.push({
       id,

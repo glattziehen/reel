@@ -106,28 +106,34 @@ export async function startServer(ref: ModuleRef): Promise<Server> {
  */
 class ModuleStyles {
   private readonly byId = new Map<string, string>();
-  private readonly read = new Map<string, Promise<void>>();
+  /** Per directory, the ids of the styles its `scene.html` holds. */
+  private readonly read = new Map<string, Promise<Set<string>>>();
 
   async find(project: Root, dir: string, id: string): Promise<string | undefined> {
     // A cached read may predate an edit to scene.html; a miss reads it again.
+    // A style is served only from a directory that has it, so a URL answers
+    // the same whatever other directories were read before.
     for (const fresh of [false, true]) {
-      if (this.byId.has(id)) break;
       let reading = this.read.get(dir);
       if (reading === undefined || fresh) {
         reading = this.readDir(project, dir);
         this.read.set(dir, reading);
       }
-      await reading;
+      if ((await reading).has(id)) return this.byId.get(id);
     }
-    return this.byId.get(id);
+    return undefined;
   }
 
-  private async readDir(project: Root, dir: string): Promise<void> {
+  private async readDir(project: Root, dir: string): Promise<Set<string>> {
+    const ids = new Set<string>();
     const located = await locateInside(project, `${dir}/scene.html`);
-    if (typeof located === "string") return;
+    if (typeof located === "string") return ids;
     for (const css of inlineStyles(await readFile(located.real, "utf8"))) {
-      this.byId.set(createHash("sha1").update(css).digest("hex"), css);
+      const id = createHash("sha1").update(css).digest("hex");
+      this.byId.set(id, css);
+      ids.add(id);
     }
+    return ids;
   }
 }
 
