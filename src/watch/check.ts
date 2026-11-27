@@ -27,18 +27,28 @@ export type Checker = {
   close(): Promise<void>;
 };
 
+/** A sweep check as watch runs it. */
+export type WatchCheck = {
+  check: FrameCheck;
+  /**
+   * Whether it reads the frame's pixels (`Frame.png`). One that only probes
+   * geometry belongs in `fast`. Until the sweep can run without captures,
+   * every check runs in the `pixels` sweep and reports there.
+   */
+  needsCapture: boolean;
+};
+
 /**
  * `reel check` split in its two phases. `fast` is `reel lint`: no browser,
  * milliseconds. `pixels` is the sweep with `checks` (determinism always) and
  * what the pages report, in `workers` Chromium processes that stay open
  * between checks, so a check pays for page loads, not browser start-up.
- * Checks that only measure geometry belong in `fast`; they would need a
- * sweep without captures, which none needs yet.
+ * Checks that only measure geometry belong in `fast` (see `WatchCheck`).
  */
 export async function projectChecker(
   server: Server,
   ref: () => ModuleRef,
-  options: { workers: number; checks: FrameCheck[] },
+  options: { workers: number; checks: WatchCheck[] },
 ): Promise<Checker> {
   const launch = () => chromium.launch({ args: chromiumArgs(server, 1) });
   const browsers: Browser[] = await Promise.all(Array.from({ length: options.workers }, launch));
@@ -58,7 +68,7 @@ export async function projectChecker(
         const result = await sweepModule(
           moduleRef,
           { workers: browsers.length, signal },
-          options.checks,
+          options.checks.map((one) => one.check),
           lint,
           { server, browsers },
         );

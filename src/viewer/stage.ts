@@ -117,7 +117,8 @@ export class Stage {
 
   private drawMarks(): void {
     const boxes = this.outlined().map((target) => {
-      if (!(target instanceof Element)) return target;
+      // The iframe's elements are not instances of this window's Element.
+      if (!("getBoundingClientRect" in target)) return target;
       const rect = target.getBoundingClientRect();
       return { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
     });

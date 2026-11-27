@@ -54,6 +54,12 @@ export class ModuleImages {
   private readonly root: ShadowRoot;
   private readonly file: string;
   private observer: MutationObserver | undefined;
+
+  /** Stops observing the module, which has left the page. */
+  dispose(): void {
+    this.observer?.disconnect();
+    this.records = [];
+  }
   /** Records the observer delivered between settles; none may be lost. */
   private records: MutationRecord[] = [];
   private images: (HTMLImageElement | SVGImageElement)[] = [];

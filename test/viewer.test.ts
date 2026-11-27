@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -94,16 +94,39 @@ describe("the live viewer", () => {
     expect(await page.evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
   });
 
-  test("clicking a finding seeks to its time and outlines it", async () => {
-    // The chart's determinism finding, from the root's check or the chart's
-    // own (whose times move by the chart's start in the root).
-    const finding = page.locator('.finding[data-code="nondeterministic_frame"]').first();
+  test("removing a module that does not mount drops its error", async () => {
+    const chapter = join(dir, "chapters/03-outro/scene.html");
+    const root = join(dir, "scene.html");
+    const markup = await readFile(root, "utf8");
+    await rename(chapter, `${chapter}.away`);
+    await expect.poll(() => page.locator(".stage-error").isVisible()).toBe(true);
+    await save("scene.html", (source) =>
+      source.replace('  <reel-scene src="chapters/03-outro"></reel-scene>\n', ""),
+    );
+    expect(await page.locator(".stage-error").isVisible()).toBe(false);
+    expect(await page.locator(".finding", { hasText: "03-outro" }).count()).toBe(0);
+    await rename(`${chapter}.away`, chapter);
+    await save("scene.html", () => markup);
+  });
+
+  test("clicking a finding seeks to its time and outlines its module", async () => {
+    // The chart's determinism finding from the chart's own check: its times
+    // move by the chart's start in the root, and its file names the chart.
+    const finding = page
+      .locator('.finding[data-code="nondeterministic_frame"]', {
+        hasText: "chapters/02-chart/scene.js",
+      })
+      .first();
     await finding.waitFor({ timeout: 60_000 });
     const at = (await finding.locator(".finding-time").textContent())!.split("–")[0]!;
     expect(Number(at)).toBeGreaterThan(2);
     await finding.click();
     await expect.poll(time).toContain(`0:${Number(at).toFixed(2).padStart(5, "0")} /`);
-    expect(await page.locator(".stage-mark").count()).toBeGreaterThan(0);
+    // The chart's host, measured in the composition's document: the whole canvas.
+    const widths = await page
+      .locator(".stage-mark")
+      .evaluateAll((marks) => marks.map((mark) => (mark as HTMLElement).offsetWidth));
+    expect(Math.max(...widths)).toBeGreaterThanOrEqual(640);
   });
 
   test("scrubbing draws each new frame before the next display frame", async () => {
@@ -112,11 +135,13 @@ describe("the live viewer", () => {
       const reel = window.__reel!;
       const seek = reel.seek.bind(reel);
       const times: number[] = [];
-      (window as { seekTimes?: number[] }).seekTimes = times;
+      const asked: number[] = [];
+      Object.assign(window, { seekTimes: times, asked });
       // The page's own clock stands still, as in capture; the viewer's runs.
       const clock = window.parent.performance;
       reel.seek = async (t) => {
         const started = clock.now();
+        asked.push(t);
         await seek(t);
         times.push(clock.now() - started);
       };
@@ -136,6 +161,9 @@ describe("the live viewer", () => {
     );
     expect(times.length).toBeGreaterThan(50);
     expect(at(0.95)).toBeLessThan(16);
+    // Paused, every seek is a frame the render encodes.
+    const asked = await composition().evaluate(() => (window as { asked?: number[] }).asked!);
+    expect(asked.filter((t) => Math.round(t * 30) / 30 !== t)).toEqual([]);
   });
 
   test("a draft render of the selected module plays in the viewer", async () => {
@@ -157,5 +185,15 @@ describe("the live viewer", () => {
         element.videoHeight,
       ]),
     ).toEqual([320, 180]);
+  });
+
+  test("a reload comes back to the same frame", async () => {
+    await page.locator(".picker").selectOption("");
+    await expect.poll(time).toContain("/ 0:06.70");
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(time).toContain("f1");
+    await expect.poll(() => page.evaluate(() => location.hash)).toContain("f=1");
+    await page.reload();
+    await expect.poll(time).toBe("0:00.03 / 0:06.70 · f1");
   });
 });

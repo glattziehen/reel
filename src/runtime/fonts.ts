@@ -8,8 +8,13 @@ import { resolveCanonicalUrls } from "./resolve.ts";
  * document as well as into every shadow root.
  */
 let documentFonts: CSSStyleSheet | undefined;
-/** The hoisted rules in the sheet's order, each with its latest place in the module tree. */
-const hoisted: { text: string; key: number[] }[] = [];
+/**
+ * The hoisted rules in the sheet's order. Each has the places in the module
+ * tree of every mount that declares it, and sits at the latest of them.
+ */
+const hoisted: { text: string; keys: number[][] }[] = [];
+
+const latest = (keys: number[][]): number[] => keys.reduce((a, b) => (compare(a, b) >= 0 ? a : b));
 
 /**
  * Hoists the `@font-face` rules of the mount at `position` (its index among
@@ -28,16 +33,39 @@ export function hoistFontFaces(position: number[], sheets: CSSStyleSheet[]): voi
     // and below any child's, whose key has a sibling index there instead.
     const key = [...position, -1, index];
     const existing = hoisted.findIndex((rule) => rule.text === text);
-    if (existing !== -1) {
-      if (compare(hoisted[existing]!.key, key) >= 0) return;
-      hoisted.splice(existing, 1);
-      fontSheet().deleteRule(existing);
-    }
-    let at = hoisted.findIndex((rule) => compare(rule.key, key) > 0);
-    if (at === -1) at = hoisted.length;
-    hoisted.splice(at, 0, { text, key });
-    fontSheet().insertRule(text, at);
+    const keys = existing === -1 ? [key] : [...hoisted[existing]!.keys, key];
+    if (existing !== -1) remove(existing);
+    place(text, keys);
   });
+}
+
+/**
+ * Forgets what the mount at `position` and the mounts below it declared: the
+ * viewer re-mounts that subtree, which hoists its rules again. A rule another
+ * mount still declares stays, at that mount's place.
+ */
+export function dropFontFaces(position: number[]): void {
+  const inside = (key: number[]) => position.every((part, i) => key[i] === part);
+  for (let i = hoisted.length - 1; i >= 0; i--) {
+    const rule = hoisted[i]!;
+    const keys = rule.keys.filter((key) => !inside(key));
+    if (keys.length === rule.keys.length) continue;
+    remove(i);
+    if (keys.length > 0) place(rule.text, keys);
+  }
+}
+
+function remove(index: number): void {
+  hoisted.splice(index, 1);
+  fontSheet().deleteRule(index);
+}
+
+function place(text: string, keys: number[][]): void {
+  const key = latest(keys);
+  let at = hoisted.findIndex((rule) => compare(latest(rule.keys), key) > 0);
+  if (at === -1) at = hoisted.length;
+  hoisted.splice(at, 0, { text, keys });
+  fontSheet().insertRule(text, at);
 }
 
 function compare(a: number[], b: number[]): number {

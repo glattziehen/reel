@@ -65,3 +65,8 @@ export function clipSourceTime(
   const first = firstFrameAtOrAfter(start, fps);
   return n < first ? undefined : offset + (n - first) / fps;
 }
+
+/** The frame nearest `t`, as `snapshot` and `inspect` move a requested time; never below 0. */
+export function nearestFrame(t: number, fps: number): number {
+  return Math.max(0, Math.round(t * fps));
+}

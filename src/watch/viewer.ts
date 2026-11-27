@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { cliPath, viewerDir } from "../assets.ts";
 import { sendFile, type Server } from "../browser/server.ts";
 import type { Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
-import { rootAt, type Root } from "../project/paths.ts";
+import { locateFile, rootAt, type Root } from "../project/paths.ts";
 import { RENDER_PATH, SOCKET_PATH, VIEWER_PREFIX } from "../runtime/protocol.ts";
 import type { Phase } from "./check.ts";
 import { accept, type Client } from "./socket.ts";
@@ -35,7 +35,13 @@ export type ViewerMessage =
   | { type: "reload" };
 
 /** The draft-render endpoint's answer. */
-export type RenderReply = { url: string } | { error: string; findings?: Finding[] };
+export type RenderReply =
+  | { url: string }
+  /** `busy`: another draft is rendering. */
+  | { error: string; findings?: Finding[]; busy?: boolean };
+
+/** The draft render in progress; its child once spawned. */
+type Rendering = { child?: ChildProcess };
 
 export type Hub = {
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
@@ -66,7 +72,7 @@ export async function createHub(ref: () => ModuleRef): Promise<Hub> {
   let modules: string[] = [];
   let version = 0;
   let server: Server | undefined;
-  let rendering: ChildProcess | undefined;
+  let rendering: Rendering | undefined;
   const broadcast = (message: ViewerMessage) => {
     for (const client of clients) client.send(message);
   };
@@ -88,52 +94,73 @@ export async function createHub(ref: () => ModuleRef): Promise<Hub> {
       reply(403, { error: "draft renders are started from the viewer" });
       return;
     }
-    let module: unknown;
-    try {
-      module = (JSON.parse(await body(request)) as { module?: unknown }).module;
-    } catch {
-      reply(400, { error: "expected { module }" });
-      return;
-    }
-    // Only a module of the watched tree: a path the static tree found inside the project.
-    if (typeof module !== "string" || !modules.includes(module)) {
-      reply(400, { error: `not a module of the watched tree: ${String(module)}` });
-      return;
-    }
+    // Taken before the first await, so two requests cannot both pass, and
+    // released only by its own render.
     if (rendering !== undefined) {
-      reply(409, { error: "a draft render is already running" });
+      reply(409, { error: "a draft is already rendering", busy: true });
       return;
     }
-    const { projectRoot } = ref();
-    const name = `${encodeURIComponent(module === "" ? "." : module)}.mp4`;
-    const dir = join(projectRoot, ".reel", "cache", "drafts");
-    await mkdir(dir, { recursive: true });
-    const child = spawn(
-      process.execPath,
-      [cliPath, "render", join(projectRoot, module), "--draft", "-o", join(dir, name), "--json"],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    rendering = child;
-    let stdout = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
-    child.stderr.resume();
-    child.on("close", (code) => {
-      rendering = undefined;
+    const slot: Rendering = {};
+    rendering = slot;
+    let work: string | undefined;
+    try {
+      let module: unknown;
+      try {
+        module = (JSON.parse(await body(request)) as { module?: unknown }).module;
+      } catch {
+        reply(400, { error: "expected { module }" });
+        return;
+      }
+      const { projectRoot } = ref();
+      const project = await rootAt(projectRoot);
+      // The tree may have changed since it was read; the module must still be a file inside the project.
+      if (
+        typeof module !== "string" ||
+        !modules.includes(module) ||
+        typeof (await locateFile(project, `${prefix(module)}scene.html`)) === "string"
+      ) {
+        reply(400, { error: `not a module of the watched tree: ${String(module)}` });
+        return;
+      }
+      const drafts = await realDirectory(project, ".reel/cache/drafts");
+      // A directory only this render knows, so no file it writes can be a
+      // link placed in advance; the draft then replaces the old one by rename.
+      work = await mkdtemp(join(drafts, "render-"));
+      const output = join(work, "draft.mp4");
+      const result = await new Promise<{ code: number | null; stdout: string }>((done) => {
+        const child = spawn(
+          process.execPath,
+          [cliPath, "render", join(projectRoot, module), "--draft", "-o", output, "--json"],
+          { stdio: ["ignore", "pipe", "pipe"] },
+        );
+        slot.child = child;
+        let stdout = "";
+        child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
+        child.stderr.resume();
+        child.on("close", (code) => done({ code, stdout }));
+      });
       let parsed: { path?: string; findings?: Finding[]; error?: string } = {};
       try {
-        parsed = JSON.parse(stdout) as typeof parsed;
+        parsed = JSON.parse(result.stdout) as typeof parsed;
       } catch {
-        parsed = { error: `reel render exited with ${code}` };
+        parsed = { error: `reel render exited with ${result.code}` };
       }
-      if (code === 2 || parsed.error !== undefined) {
+      if (result.code === 2 || parsed.error !== undefined) {
         reply(500, { error: parsed.error ?? "the render failed" });
-      } else if (parsed.path === undefined) {
-        reply(500, { error: "the module does not render", findings: parsed.findings ?? [] });
-      } else {
-        // The query keeps the browser from showing the previous draft.
-        reply(200, { url: `/.reel/cache/drafts/${encodeURIComponent(name)}?v=${Date.now()}` });
+        return;
       }
-    });
+      if (parsed.path === undefined) {
+        reply(500, { error: "the module does not render", findings: parsed.findings ?? [] });
+        return;
+      }
+      const name = `${encodeURIComponent(module === "" ? "." : module)}.mp4`;
+      await rename(output, join(drafts, name));
+      // The query keeps the browser from showing the previous draft.
+      reply(200, { url: `/.reel/cache/drafts/${encodeURIComponent(name)}?v=${Date.now()}` });
+    } finally {
+      if (work !== undefined) await rm(work, { recursive: true, force: true });
+      if (rendering === slot) rendering = undefined;
+    }
   };
 
   return {
@@ -193,6 +220,12 @@ export async function createHub(ref: () => ModuleRef): Promise<Hub> {
     modules(next) {
       modules = next;
       broadcast({ type: "modules", modules });
+      // A module that left the tree has no findings any more.
+      let dropped = false;
+      for (const [key, batch] of batches) {
+        if (!modules.includes(batch.module)) dropped = batches.delete(key);
+      }
+      if (dropped) broadcast(findings());
     },
     update(changed) {
       broadcast({ type: "update", modules: changed, version: ++version });
@@ -223,8 +256,8 @@ export async function createHub(ref: () => ModuleRef): Promise<Hub> {
     },
     async close() {
       for (const client of clients) client.close();
-      const child = rendering;
-      if (child !== undefined) {
+      const child = rendering?.child;
+      if (child !== undefined && child.exitCode === null) {
         const exited = new Promise((done) => child.once("close", done));
         child.kill("SIGTERM");
         await exited;
@@ -265,4 +298,23 @@ function viewerHtml(boot: ViewerBoot): string {
 <body></body>
 </html>
 `;
+}
+
+/**
+ * The directory `path` (project-relative) inside the project, created as
+ * needed, with every component a real directory: a symlink there could send
+ * a render's output out of the project.
+ */
+async function realDirectory(project: Root, path: string): Promise<string> {
+  let dir = project.real;
+  for (const part of path.split("/")) {
+    dir = join(dir, part);
+    const info = await lstat(dir).catch(() => undefined);
+    if (info === undefined) await mkdir(dir).catch(() => {});
+    const made = await lstat(dir);
+    if (made.isSymbolicLink() || !made.isDirectory()) {
+      throw new Error(`${path} must be a directory in the project, not a link`);
+    }
+  }
+  return dir;
 }

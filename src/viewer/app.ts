@@ -9,6 +9,7 @@ import type { Batch, RenderReply, ViewerBoot, ViewerMessage } from "../watch/vie
 import { Soundtrack } from "./audio.ts";
 import { FindingsPanel, seconds, type Listed } from "./findings.ts";
 import { connect, UpdateQueue } from "./hot.ts";
+import { isWithin, leafAt, mountAt } from "./mounts.ts";
 import { Player } from "./player.ts";
 import { el, Stage, type Box } from "./stage.ts";
 import { Timeline } from "./timeline.ts";
@@ -125,7 +126,12 @@ connect({
   },
   message,
 });
-void show(shown, Number(hash.get("t") ?? 0));
+// A background tab gets no animation frames, so the picture would stop while
+// the sound played on past its cuts; the transport pauses instead.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) player.pause();
+});
+void show(shown, Number(hash.get("f") ?? 0) / boot.fps);
 
 function message(message: ViewerMessage): void {
   switch (message.type) {
@@ -177,14 +183,16 @@ async function update(changed: string[], version: number): Promise<void> {
   if (page === undefined) {
     await show(shown, player.t);
   } else {
+    let failure: Finding | undefined;
     try {
       await page.update(changed, version);
-      for (const path of changed) broken.delete(path);
     } catch (error) {
-      for (const path of changed) broken.delete(path);
-      const finding = findingOf(error);
-      const owner = moduleOfFile(finding.file);
-      broken.set(owner !== undefined && changed.includes(owner) ? owner : changed[0]!, finding);
+      failure = findingOf(error);
+    }
+    forgetReplaced(changed);
+    if (failure !== undefined) {
+      const owner = moduleOfFile(failure.file);
+      broken.set(owner !== undefined && changed.includes(owner) ? owner : changed[0]!, failure);
     }
     refresh();
     player.seek(player.t);
@@ -194,6 +202,26 @@ async function update(changed: string[], version: number): Promise<void> {
   requestAnimationFrame(() => {
     document.body.dataset["updated"] = String(performance.timeOrigin + performance.now());
   });
+}
+
+/**
+ * Drops what the viewer saw in the re-mounted subtrees and in modules no
+ * longer mounted: their mount errors and page errors describe code that is
+ * gone.
+ */
+function forgetReplaced(changed: string[]): void {
+  const modules = page?.modules ?? [];
+  const gone = (path: string | undefined) => {
+    if (path === undefined) return false;
+    const mounts = modules.filter((module) => module.path === path);
+    return (
+      mounts.length === 0 ||
+      mounts.some((mount) => changed.some((root) => isWithin(modules, mount.id, root)))
+    );
+  };
+  // Deleting the entry being visited is safe while iterating a Map.
+  for (const path of broken.keys()) if (gone(path)) broken.delete(path);
+  seen = seen.filter((finding) => !gone(moduleOfFile(finding.file)));
 }
 
 /** Everything that follows from the page's tree: duration, timeline, sound, findings. */
@@ -316,7 +344,8 @@ function select(item: Listed): void {
     if (page === undefined) return [];
     const targets: (Element | Box)[] = [];
     const owner = moduleOfFile(finding.file);
-    const mount = owner === undefined ? undefined : mountOf(owner);
+    // Of a module mounted twice, the copy showing at the finding's time.
+    const mount = owner === undefined ? undefined : mountAt(page.modules, owner, item.at?.[0]);
     if (mount !== undefined && finding.selector !== undefined) {
       try {
         targets.push(...page.resolve(mount.id, finding.selector));
@@ -350,31 +379,9 @@ function moduleOfFile(file: string | undefined): string | undefined {
     .sort((a, b) => b.length - a.length)[0];
 }
 
-/** The deepest module showing at `t`: what a reference names. */
-function showingAt(t: number): string {
-  if (page === undefined) return shown;
-  const active = new Set<string>();
-  let leaf: ModuleInfo | undefined;
-  for (const module of page.modules) {
-    const parentActive = module.parentId === null || active.has(module.parentId);
-    if (!parentActive || t < module.start || t >= module.end) continue;
-    active.add(module.id);
-    if (leaf === undefined || depth(module) >= depth(leaf)) leaf = module;
-  }
-  return leaf?.path ?? shown;
-}
-
-function depth(module: ModuleInfo): number {
-  let count = 0;
-  for (let at = module; at.parentId !== null; count++) {
-    at = page!.modules.find((other) => other.id === at.parentId)!;
-  }
-  return count;
-}
-
 async function copyReference(): Promise<void> {
-  const frameTime = Math.floor(player.t * boot.fps + 1e-9) / boot.fps;
-  const module = showingAt(frameTime);
+  const frameTime = player.frame / boot.fps;
+  const module = page === undefined ? shown : (leafAt(page.modules, frameTime)?.path ?? shown);
   const text = `t=${seconds(frameTime)}s · ${module === "" ? "." : module}`;
   try {
     await navigator.clipboard.writeText(text);
@@ -421,8 +428,7 @@ function closeDraft(): void {
 let hashTimer: ReturnType<typeof setTimeout> | undefined;
 
 function changed(): void {
-  const frame = Math.floor(player.t * boot.fps + 1e-9);
-  time.textContent = `${clock(player.t)} / ${clock(player.duration)} · f${frame}`;
+  time.textContent = `${clock(player.t)} / ${clock(player.duration)} · f${player.frame}`;
   timeline.setTime(player.t);
   play.textContent = player.playing ? "Pause" : "Play";
   play.classList.toggle("playing", player.playing);
@@ -431,7 +437,8 @@ function changed(): void {
 }
 
 function writeHash(): void {
-  history.replaceState(null, "", `#module=${encodeURIComponent(shown)}&t=${seconds(player.t)}`);
+  // The frame, not seconds: a rounded time can name the frame before.
+  history.replaceState(null, "", `#module=${encodeURIComponent(shown)}&f=${player.frame}`);
 }
 
 function clock(t: number): string {

@@ -172,11 +172,13 @@ export async function startServer(ref: ModuleRef, options: ServerOptions = {}): 
  * The `<style>` texts of the project's modules by SHA-1 id. A directory's
  * `scene.html` is read on the first request for one of its styles, once
  * however many workers ask, so pages need no round trip to register them.
+ * Texts are kept per directory, so reading a directory again after an edit
+ * drops the styles it no longer holds: a long `reel watch` keeps only
+ * current ones.
  */
-class ModuleStyles {
-  private readonly byId = new Map<string, string>();
-  /** Per directory, the ids of the styles its `scene.html` holds. */
-  private readonly read = new Map<string, Promise<Set<string>>>();
+export class ModuleStyles {
+  /** Per directory, its `scene.html`'s styles by id. */
+  private readonly read = new Map<string, Promise<Map<string, string>>>();
 
   async find(project: Root, dir: string, id: string): Promise<string | undefined> {
     // A cached read may predate an edit to scene.html; a miss reads it again.
@@ -188,21 +190,26 @@ class ModuleStyles {
         reading = this.readDir(project, dir);
         this.read.set(dir, reading);
       }
-      if ((await reading).has(id)) return this.byId.get(id);
+      const css = (await reading).get(id);
+      if (css !== undefined) return css;
     }
     return undefined;
   }
 
-  private async readDir(project: Root, dir: string): Promise<Set<string>> {
-    const ids = new Set<string>();
+  /** How many style texts are held. */
+  async size(): Promise<number> {
+    const dirs = await Promise.all(this.read.values());
+    return dirs.reduce((total, styles) => total + styles.size, 0);
+  }
+
+  private async readDir(project: Root, dir: string): Promise<Map<string, string>> {
+    const styles = new Map<string, string>();
     const located = await locateInside(project, `${dir}/scene.html`);
-    if (typeof located === "string") return ids;
+    if (typeof located === "string") return styles;
     for (const css of inlineStyles(await readFile(located.real, "utf8"))) {
-      const id = createHash("sha1").update(css).digest("hex");
-      this.byId.set(id, css);
-      ids.add(id);
+      styles.set(createHash("sha1").update(css).digest("hex"), css);
     }
-    return ids;
+    return styles;
   }
 }
 

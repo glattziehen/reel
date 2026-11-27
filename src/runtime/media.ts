@@ -50,6 +50,8 @@ let frameSources: FrameSources | undefined;
 let nextVideoId = 1;
 /** Whether the viewer is playing; see `setPlaying`. */
 let playing = false;
+/** Every viewer `<video>` of the mounted modules, so a pause stops them all. */
+const liveVideos = new Set<LiveVideo>();
 
 /**
  * Keeps capture pages from loading `<video>` and `<audio>` files, which
@@ -121,14 +123,25 @@ export class ModuleMedia {
         const id = String(nextVideoId++);
         element.setAttribute("data-reel-video", id);
         const index = sheet.insertRule(`video[data-reel-video="${id}"] {}`, sheet.cssRules.length);
-        this.live.push(new LiveVideo(element, sheet.cssRules[index] as CSSStyleRule, tag, fps));
+        const video = new LiveVideo(element, sheet.cssRules[index] as CSSStyleRule, tag, fps);
+        this.live.push(video);
+        liveVideos.add(video);
       }
     }
   }
 
-  /** The module was hidden or shown; a hidden module's videos stop playing. */
-  hide(hidden: boolean): void {
-    if (hidden) for (const video of this.live) video.stop();
+  /** Stops the module's videos: it was hidden, or an ancestor was. */
+  stop(): void {
+    for (const video of this.live) video.stop();
+  }
+
+  /** The module left the page: nothing of it may keep running or stay referenced. */
+  dispose(): void {
+    for (const video of this.live) {
+      video.stop();
+      liveVideos.delete(video);
+    }
+    this.images.dispose();
   }
 
   /**
@@ -315,6 +328,8 @@ function liveMedia(root: ShadowRoot): void {
 /** Viewer: whether `<video>` elements play natively between seeks. */
 export function setPlaying(value: boolean): void {
   playing = value;
+  // A video in a module no seek reaches any more would play on.
+  if (!playing) for (const video of liveVideos) video.stop();
 }
 
 /** Switches every module's `<video>` elements to extracted frames for capture. */

@@ -1,6 +1,7 @@
 // The transport: real-time playback that drops frames a slow seek cannot
 // keep up with, or, frame-exact, every frame in turn at most at the project's
 // rate. Time is in the seconds of the module the viewer shows.
+import { framesOf, nearestFrame } from "../runtime/frames.ts";
 import type { Soundtrack } from "./audio.ts";
 import type { Stage } from "./stage.ts";
 
@@ -12,7 +13,8 @@ export class Player {
   exact = false;
   private anchor = { wall: 0, t: 0 };
   private lastStep = 0;
-  private frame = 0;
+  /** Frame-exact playback: the frame shown last. */
+  private next = 0;
 
   constructor(
     private readonly fps: number,
@@ -26,7 +28,7 @@ export class Player {
 
   /** The last frame's time: playback stops there. */
   get end(): number {
-    return Math.max(0, Math.ceil(this.duration * this.fps - 1e-9) - 1) / this.fps;
+    return this.duration > 0 ? (framesOf(this.duration, this.fps) - 1) / this.fps : 0;
   }
 
   play(): void {
@@ -36,7 +38,7 @@ export class Player {
     this.setPlaying(!this.exact);
     this.sound.mute(this.exact);
     this.anchor = { wall: performance.now(), t: this.t };
-    this.frame = Math.round(this.t * this.fps);
+    this.next = this.frame;
     this.lastStep = performance.now();
     requestAnimationFrame(this.tick);
     this.changed();
@@ -47,8 +49,7 @@ export class Player {
     this.playing = false;
     this.setPlaying(false);
     this.sound.stop();
-    // A paused viewer shows a frame the render encodes.
-    this.seek(Math.floor(this.t * this.fps + 1e-9) / this.fps);
+    this.seek(this.t);
   }
 
   toggle(): void {
@@ -56,11 +57,20 @@ export class Player {
     else this.play();
   }
 
-  /** Shows `t`; while playing, playback continues from there. */
+  /** The frame shown, or nearest the playhead while playing. */
+  get frame(): number {
+    return nearestFrame(this.t, this.fps);
+  }
+
+  /**
+   * Shows `t`; while playing, playback continues from there. Paused, it shows
+   * the nearest frame `reel render` encodes, at exactly the time it seeks.
+   */
   seek(t: number): void {
-    this.t = Math.min(Math.max(0, t), this.end);
+    const clamped = Math.min(Math.max(0, t), this.end);
+    this.t = this.playing ? clamped : nearestFrame(clamped, this.fps) / this.fps;
     this.anchor = { wall: performance.now(), t: this.t };
-    this.frame = Math.round(this.t * this.fps);
+    this.next = this.frame;
     this.stage.seek(this.t);
     this.sound.sync(this.t, this.playing);
     this.changed();
@@ -71,7 +81,7 @@ export class Player {
     this.playing = false;
     this.setPlaying(false);
     this.sound.stop();
-    this.seek((Math.round(this.t * this.fps) + frames) / this.fps);
+    this.seek((this.frame + frames) / this.fps);
   }
 
   setExact(exact: boolean): void {
@@ -80,7 +90,7 @@ export class Player {
     this.setPlaying(!exact);
     this.sound.mute(exact);
     this.anchor = { wall: performance.now(), t: this.t };
-    this.frame = Math.round(this.t * this.fps);
+    this.next = this.frame;
   }
 
   private readonly tick = (now: number) => {
@@ -89,8 +99,8 @@ export class Player {
       // The next frame only once the last one is drawn and its time is up.
       if (!this.stage.busy && now - this.lastStep >= 1000 / this.fps - 1) {
         this.lastStep = now;
-        this.frame++;
-        this.t = this.frame / this.fps;
+        this.next++;
+        this.t = this.next / this.fps;
         this.stage.seek(this.t);
       }
     } else {

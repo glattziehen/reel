@@ -21,6 +21,9 @@ export const watch = defineCommand({
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
     const onSignal = () => stop.abort();
     for (const signal of signals) process.on(signal, onSignal);
+    // The reader of the lines went away (an agent's process ended): nobody
+    // is watching, so the browsers and the port go too.
+    process.stdout.on("error", onSignal);
     try {
       await watchProject(ref, {
         workers:

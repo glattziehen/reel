@@ -1,6 +1,6 @@
 import { gsap } from "gsap";
 import type { Finding } from "../checks/findings.ts";
-import { hoistFontFaces } from "./fonts.ts";
+import { dropFontFaces, hoistFontFaces } from "./fonts.ts";
 import { firstFrameAtOrAfter, framesOf } from "./frames.ts";
 import { styleFileName, versionedUrlPath } from "./protocol.ts";
 import { holdVideos, MediaMarkupError, ModuleMedia } from "./media.ts";
@@ -64,6 +64,10 @@ export type Mounted = Placed["module"] & {
   media: ModuleMedia;
   /** Whether its parent hides it at the last seek. */
   isHidden(): boolean;
+  /** Stops native playback in it and every module below it. */
+  stop(): void;
+  /** Releases what it and the modules below it hold: timeline, observers, videos. */
+  dispose(): void;
   /** Where it is mounted; `undefined` for the module the page renders. */
   parent: Parent | undefined;
   /** The mounted parent; set once the parent is built. */
@@ -279,10 +283,12 @@ async function mount(
     );
   }
   let media: ModuleMedia | undefined;
+  // Unset during the check below, which runs before the media are read.
+  let mounted: Mounted | undefined;
   const hide = (hide: boolean) => {
     hidden.disabled = !hide;
-    // Unset during the check below, which runs before the media are read.
-    media?.hide(hide);
+    // A hidden subtree is not seeked, so nothing below would stop its videos.
+    if (hide) mounted?.stop();
     // build() or seek() may have replaced the module's adopted sheets.
     if (hide && root.adoptedStyleSheets.at(-1) !== hidden) {
       root.adoptedStyleSheets = [...root.adoptedStyleSheets.filter((s) => s !== hidden), hidden];
@@ -328,7 +334,7 @@ async function mount(
     }
     await Promise.all([seekKids(t), media.seek(t)]);
   });
-  const mounted: Mounted = {
+  mounted = {
     ...module,
     frames,
     hide,
@@ -337,6 +343,15 @@ async function mount(
     children,
     media,
     isHidden: () => !hidden.disabled,
+    stop() {
+      media!.stop();
+      for (const child of children) child.module.stop();
+    },
+    dispose() {
+      tl.kill();
+      media!.dispose();
+      for (const child of children) child.module.dispose();
+    },
     parent,
     up: undefined,
     relayout() {
@@ -349,8 +364,8 @@ async function mount(
       // In place: the seek closure holds this array.
       placed.forEach((child, i) => Object.assign(children[i]!, child));
       if (scene.duration === undefined) {
-        mounted.frames = derived();
-        mounted.duration = mounted.frames / stage.fps;
+        mounted!.frames = derived();
+        mounted!.duration = mounted!.frames / stage.fps;
       }
     },
   };
@@ -373,6 +388,11 @@ export async function remount(top: Mounted, paths: Set<string>, stage: Stage): P
     else for (const child of module.children) visit(child.module);
   };
   visit(top);
+  for (const old of targets) {
+    old.dispose();
+    // The new mount hoists its faces again, at the same place.
+    dropFontFaces(old.parent?.position ?? []);
+  }
   const results = await Promise.allSettled(
     targets.map(async (old) => {
       const parent = old.parent && { ...old.parent, styled: Promise.resolve() };

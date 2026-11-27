@@ -1,8 +1,19 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { locateModule } from "../src/project/config.ts";
+import { editedModules } from "../src/diff/edits.ts";
 import { affected, buildIndex } from "../src/watch/deps.ts";
 import type { Batch } from "../src/watch/viewer.ts";
 import { fixture, project } from "./reel.ts";
@@ -140,6 +151,81 @@ describe("reel watch", () => {
     expect(await status("/__reel/page?module=..%2F..", { host: `127.0.0.1:${port}` })).toBe(400);
   });
 
+  test("a deleted and restored module, the watched root included, is checked again", async () => {
+    for (const file of ["scene.html", "chapters/03-outro/scene.html"]) {
+      const path = join(dir, file);
+      let from = watching.lines.length;
+      await rename(path, `${path}.away`);
+      const gone = (await watching.next(
+        (line) => "phase" in line && line.phase === "fast" && line.findings.length > 0,
+        from,
+      )) as Batch;
+      expect(gone.findings.map((finding) => finding.code)).toContain("missing_file");
+      // A person restores a file seconds later, after watch has read the tree without it.
+      await new Promise((done) => setTimeout(done, 500));
+      from = watching.lines.length;
+      await rename(`${path}.away`, path);
+      // Restoring a chapter re-checks it, or the root that names it once
+      // the index has seen it missing; either way a clean batch comes.
+      const back = await watching.next(
+        (line) =>
+          "phase" in line &&
+          line.phase === "fast" &&
+          (line.module === "" || file.startsWith(`${line.module}/`)) &&
+          line.findings.length === 0,
+        from,
+      );
+      expect((back as Batch).findings).toEqual([]);
+    }
+  });
+
+  test("draft renders: one at a time, never through a link out of the project", async () => {
+    const { origin } = new URL(watching.url);
+    const post = (module: string) =>
+      fetch(`${origin}/__reel/render`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ module }),
+      }).then(async (response) => ({ status: response.status, body: await response.json() }));
+    // Both requests arrive before either has read its body.
+    const [first, second] = await Promise.all([
+      post("chapters/03-outro"),
+      post("chapters/03-outro"),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    expect([first.body, second.body].find((body) => body.busy)).toMatchObject({
+      error: "a draft is already rendering",
+    });
+
+    const outside = await mkdtemp(join(tmpdir(), "reel-outside-"));
+    await rm(join(dir, ".reel/cache/drafts"), { recursive: true, force: true });
+    await symlink(outside, join(dir, ".reel/cache/drafts"));
+    const linked = await post("chapters/03-outro");
+    expect(linked.status).toBe(500);
+    expect(linked.body.error).toContain("not a link");
+    expect(await readdir(outside)).toEqual([]);
+    await rm(join(dir, ".reel/cache/drafts"));
+  });
+
+  test("stops when the reader of its output goes away", async () => {
+    const otherDir = await copyFixture("viewer");
+    const other = await startWatch(otherDir, "--workers", "1");
+    const browsers = await childPids(other.child.pid!);
+    other.child.stdout!.destroy();
+    // The next line it prints finds the pipe closed.
+    const exited = new Promise((done) => other.child.once("exit", (code) => done(code)));
+    const file = join(otherDir, "chapters/03-outro/scene.js");
+    await writeFile(file, (await readFile(file, "utf8")).replace("duration: 2", "duration: 2.5"));
+    // Shut down as on a signal, not crashed by the broken pipe.
+    expect(
+      await Promise.race([
+        exited,
+        new Promise((_, fail) => setTimeout(() => fail(new Error("still running")), 30_000)),
+      ]),
+    ).toBe(0);
+    expect(browsers.filter(alive)).toEqual([]);
+  });
+
   test("stops on SIGTERM with no browser left running", async () => {
     const browsers = await childPids(watching.child.pid!);
     expect(browsers.length).toBeGreaterThan(0);
@@ -179,6 +265,53 @@ describe("the modules a saved file touches", () => {
     expect(touched("two/.scene.js.swp", "notes.txt")).toEqual({ reload: false, modules: [] });
     expect(touched("shared/b.css")).toEqual({ reload: true });
     expect(touched("reel.json")).toEqual({ reload: true });
+  });
+
+  test("are the same for reel diff and reel watch, each with its own fallback", async () => {
+    const root = await project({
+      "reel.json": JSON.stringify({ width: 320, height: 180, fps: 10, shared: ["shared/a.css"] }),
+      "shared/a.css": '@import url("b.css");',
+      "shared/b.css": "",
+      "scene.html":
+        '<reel-sequence><reel-scene src="one"></reel-scene><reel-scene src="two"></reel-scene></reel-sequence>',
+      "scene.js": "export default { build() {} };",
+      "one/scene.html":
+        '<img srcset="small.png 1x, big.png 2x"><svg><image href="../art/icon.svg"></image></svg>',
+      "one/scene.js":
+        "export default { duration: 1, async build() { await import(`../lib/late.js`); } };",
+      "two/scene.html": '<link rel="stylesheet" href="two.css">',
+      "two/scene.js":
+        'const data = new URL("data.json", import.meta.url);\nexport default { duration: 1, build() {} };',
+      "two/two.css": ".a { background: image-set(url(bg.png) 1x); }",
+      "lib/late.js": "export const value = 1;",
+      "art/icon.svg": '<svg xmlns="http://www.w3.org/2000/svg"><image href="glyph.png"/></svg>',
+    });
+    const ref = await locateModule(root);
+    const modules = ["", "one", "two"];
+    const index = await buildIndex(root, ref.config, "");
+    const cases: [file: string, diff: string[] | "everywhere", watch: string[] | "reload"][] = [
+      // A template literal without substitutions is a plain path.
+      ["lib/late.js", ["one"], ["one"]],
+      ["one/big.png", ["one"], ["one"]],
+      ["art/glyph.png", ["one"], ["one"]],
+      ["two/data.json", ["two"], ["two"]],
+      ["two/bg.png", ["two"], ["two"]],
+      ["shared/b.css", "everywhere", "reload"],
+      // Nothing references it: diff gives it to the module directory holding
+      // it; watch only when it looks like an asset, not an editor's swap file.
+      ["two/.scene.js.swp", ["two"], []],
+      ["two/notes.txt", ["two"], []],
+      ["notes.txt", [], []],
+    ];
+    for (const [file, diff, watch] of cases) {
+      const edits = await editedModules(root, ref.config.shared, modules, [file]);
+      expect(
+        edits.everywhere.length > 0 ? "everywhere" : [...edits.modules.keys()],
+        `diff: ${file}`,
+      ).toEqual(diff);
+      const touched = affected(index, [file]);
+      expect(touched.reload ? "reload" : touched.modules, `watch: ${file}`).toEqual(watch);
+    }
   });
 
   test("of the viewer fixture map each chapter to itself", async () => {

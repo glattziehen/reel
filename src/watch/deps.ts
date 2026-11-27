@@ -1,11 +1,8 @@
-import { readFile } from "node:fs/promises";
-import { extname, posix } from "node:path";
-import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { extname } from "node:path";
 import { CONFIG_FILE, type ProjectConfig } from "../project/config.ts";
+import { ProjectRefs } from "../project/refs.ts";
 import { readTree, type ModuleNode } from "../project/tree.ts";
 import { modulePath } from "../runtime/protocol.ts";
-
-type Element = DefaultTreeAdapterTypes.Element;
 
 /** Which modules use which project files, read from source without a browser. */
 export type DepIndex = {
@@ -33,19 +30,18 @@ const ASSET = new Set(
 );
 
 /**
- * Reads the module tree below `watched` and, per module, the files its
- * `scene.html` and `scene.js` reference: attributes, `url()` and `@import`
- * in styles, and in scripts static and dynamic imports and
- * `new URL(…, import.meta.url)`, following imported scripts and stylesheets.
- * A `<reel-scene>` whose module is missing makes its parent the user of the
- * missing `scene.html` and `scene.js`, so creating them re-mounts the parent.
+ * Reads the module tree below `watched` and, per module, every file its
+ * `scene.html` and `scene.js` reach (`ProjectRefs`, which `reel diff`
+ * shares). A `<reel-scene>` whose module is missing makes its parent the
+ * user of the missing `scene.html` and `scene.js`, so creating them
+ * re-mounts the parent.
  */
 export async function buildIndex(
   projectRoot: string,
   config: ProjectConfig,
   watched: string,
 ): Promise<DepIndex> {
-  const reader = new Reader(projectRoot);
+  const reader = new ProjectRefs(projectRoot);
   const { root } = await readTree(projectRoot, watched);
   const nodes: ModuleNode[] = [];
   const seen = new Set<string>();
@@ -79,13 +75,16 @@ export async function buildIndex(
       }
     }),
   );
+  // Without its scene.html the watched module is not in the tree, but it
+  // stays watched: restoring the file must re-mount and re-check it.
   if (root === undefined) {
     use(`${prefix(watched)}scene.html`, watched);
     use(`${prefix(watched)}scene.js`, watched);
   }
   const global = await reader.closure(config.shared);
   global.add(CONFIG_FILE);
-  return { modules: nodes.map((node) => node.path), users, global };
+  const modules = nodes.map((node) => node.path);
+  return { modules: modules.includes(watched) ? modules : [watched, ...modules], users, global };
 }
 
 /** The modules a batch of changed project-relative files touches. */
@@ -105,107 +104,4 @@ export function affected(index: DepIndex, files: Iterable<string>): Affected {
     if (owner !== undefined) modules.add(owner);
   }
   return { reload: false, modules: index.modules.filter((module) => modules.has(module)) };
-}
-
-/** Reads project files and the references in them, each file once. */
-class Reader {
-  private readonly refs = new Map<string, Promise<string[]>>();
-
-  constructor(private readonly projectRoot: string) {}
-
-  /** The files and everything they reference, transitively. */
-  async closure(files: string[]): Promise<Set<string>> {
-    const found = new Set<string>();
-    const walk = async (file: string): Promise<void> => {
-      if (found.has(file)) return;
-      found.add(file);
-      await Promise.all((await this.references(file)).map(walk));
-    };
-    await Promise.all(files.map(walk));
-    return found;
-  }
-
-  private references(file: string): Promise<string[]> {
-    let refs = this.refs.get(file);
-    if (refs === undefined) {
-      refs = this.read(file);
-      this.refs.set(file, refs);
-    }
-    return refs;
-  }
-
-  private async read(file: string): Promise<string[]> {
-    const kind = extname(file).toLowerCase();
-    if (![".html", ".css", ".js", ".mjs"].includes(kind)) return [];
-    // A missing file has no references; it is still in the closure, so
-    // creating it counts as a change to its users.
-    const text = await readFile(posix.join(this.projectRoot, file), "utf8").catch(() => "");
-    const specifiers =
-      kind === ".html" ? htmlRefs(text) : kind === ".css" ? cssRefs(text) : scriptRefs(text);
-    return specifiers.flatMap((specifier) => {
-      const resolved = resolveRef(posix.dirname(file), specifier);
-      return resolved === undefined ? [] : [resolved];
-    });
-  }
-}
-
-/** A project-relative path for a reference from directory `dir`; `undefined` for other origins, fragments and data. */
-function resolveRef(dir: string, specifier: string): string | undefined {
-  const bare = specifier.trim().replace(/[?#].*$/, "");
-  if (bare === "" || /^[a-z][a-z\d+.-]*:/i.test(bare) || bare.startsWith("//")) return undefined;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(bare);
-  } catch {
-    return undefined;
-  }
-  const path = modulePath(decoded.startsWith("/") ? "" : dir === "." ? "" : dir, decoded);
-  return path === "" ? undefined : path;
-}
-
-const URL_ATTRIBUTES = new Set(["src", "href", "poster", "data", "xlink:href"]);
-
-function htmlRefs(html: string): string[] {
-  const refs: string[] = [];
-  const visit = (node: DefaultTreeAdapterTypes.Node) => {
-    if (!("tagName" in node)) return;
-    const element = node as Element;
-    // Its `src` names a module, which the tree reads on its own.
-    if (element.tagName === "reel-scene") return;
-    for (const attribute of element.attrs) {
-      const name = attribute.prefix ? `${attribute.prefix}:${attribute.name}` : attribute.name;
-      if (URL_ATTRIBUTES.has(name)) refs.push(attribute.value);
-      else if (name === "srcset") {
-        for (const candidate of attribute.value.split(",")) {
-          const url = candidate.trim().split(/\s+/)[0];
-          if (url) refs.push(url);
-        }
-      } else if (name === "style") refs.push(...cssRefs(attribute.value));
-    }
-    if (element.tagName === "style") {
-      for (const child of element.childNodes) {
-        if ("value" in child) refs.push(...cssRefs(child.value));
-      }
-    }
-    for (const child of element.childNodes) visit(child);
-  };
-  for (const node of parseFragment(html, { scriptingEnabled: false }).childNodes) visit(node);
-  return refs;
-}
-
-function cssRefs(css: string): string[] {
-  const refs: string[] = [];
-  for (const match of css.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g)) refs.push(match[2]!);
-  for (const match of css.matchAll(/@import\s+(["'])([^"']+)\1/g)) refs.push(match[2]!);
-  return refs;
-}
-
-function scriptRefs(js: string): string[] {
-  const patterns = [
-    /\b(?:import|export)\b[^"'`;]*?\bfrom\s*(["'])([^"']+)\1/g,
-    /\bimport\s*(["'])([^"']+)\1/g,
-    /\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g,
-    /\bnew\s+URL\s*\(\s*(["'])([^"']+)\1\s*,\s*import\.meta\.url\s*\)/g,
-  ];
-  return patterns.flatMap((pattern) => [...js.matchAll(pattern)].map((match) => match[2]!));
 }
