@@ -225,7 +225,18 @@ Music, voice and effects are `<audio>` tags with start times, mixed by FFmpeg at
 **Chosen:**
 - Beats: FFmpeg decodes to raw PCM; `reel` detects onsets and estimates tempo itself. No extra dependency.
 - Video sound: a `<video data-audio>` contributes its audio track, trimmed by `data-offset`, to the mix.
-- Word timestamps: whisper.cpp's `whisper-cli` when on `PATH`, using `-ojf` (`--output-json-full`, token-level timestamps) with `-ml 1 -sow` (one word per segment). Flags verified against `examples/cli/cli.cpp` in `ggml-org/whisper.cpp` (latest release v1.9.6). When it is missing, `reel audio` returns an `info` finding saying word timestamps are unavailable.
+- Word timestamps: whisper.cpp's `whisper-cli` when on `PATH`, using `-ojf` (`--output-json-full`, token-level timestamps) with `-ml 1 -sow` (one word per segment), `-np` and `-of` into a temporary directory. Flags verified against `examples/cli/cli.cpp` in `ggml-org/whisper.cpp` (latest release v1.9.6). When it is missing, `reel audio` returns an `info` finding saying word timestamps are unavailable.
+
+**Beat method** (`src/audio/beats.ts`), the simplest that met the bar on test material:
+- FFmpeg decodes the first audio stream to mono 22.05 kHz float PCM on a pipe.
+- Onset envelope: spectral flux over 40 mel bands (512-sample Hann window, 128-sample hop, 5.8 ms), on `log(1 + 10·x)` of band magnitudes scaled by the file's peak; minus its local mean over ±0.25 s. Mel bands, not FFT bins, so broadband hi-hats do not outweigh kicks; mild compression, so a hi-hat stays weaker than a kick.
+- Tempo: autocorrelation of the envelope over 60–200 BPM. The fastest strong peak (≥ 0.5 of the strongest) is the pulse, since steady material correlates equally at every multiple of it. If every other tracked beat is under half as strong as both its neighbours, the tracker is on off-beats and the period doubles. No pulse (peak below 0.15 of lag 0: silence, noise, speech) gives `beats: []` and no `tempo`.
+- Beats: dynamic programming over the envelope (Ellis 2007), penalising intervals that deviate from the period; beats at either end that land on no onset are dropped. `tempo` is fitted to the beat times.
+- Tempos outside 60–200 BPM are reported at their double or half.
+
+**Words** (`src/audio/words.ts`): FFmpeg converts the input to the 16 kHz mono WAV whisper.cpp reads, so any format FFmpeg decodes works. Each non-empty segment is one word, `{ text, t0, t1 }` from its `text` (trimmed, punctuation kept) and `offsets` (ms). The model's non-speech annotations (`[BLANK_AUDIO]`, `(upbeat music)`) are dropped.
+
+**Model:** whisper.cpp needs a ggml model file, which `reel` does not ship or download. `reel audio --model <path>` names it; otherwise the `REEL_WHISPER_MODEL` environment variable. `whisper-cli` on `PATH` without a model is the same `info` finding, naming both. A model path that does not exist is exit 2.
 
 **Rejected:** requiring Python tools such as aubio or faster-whisper: better beat detection, but a second runtime.
 
@@ -477,7 +488,7 @@ Selectors resolve inside the module's shadow root. A selector matching no elemen
 | `unexpected_change` / `expected_change` | diff | warning / info | see Checks: `reel diff` compares against a git revision | – |
 | `diff_needs_git` | diff | error | not in a git repository | – |
 | `reel_outdated` | lifecycle | info | CLI newer than `reel.json`'s `"reel"` | – |
-| `word_timestamps_unavailable` | audio | info | `whisper-cli` not on `PATH` | – |
+| `word_timestamps_unavailable` | audio | info | `whisper-cli` not on `PATH`, or no model (`--model`, `REEL_WHISPER_MODEL`) | – |
 
 Text pairs from two different modules are not compared for `text_overlap` or `text_occluded` inside a declared `overlap` window; a transition is meant to show both.
 
@@ -512,7 +523,7 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 ### The reviewer returns ranked, actionable notes
 
-**Chosen:** `reel guide review` tells the reviewer to read the `snapshot --review` sheets and return one line per problem, `t=4.2s · <module> · <problem> → <exact change>`, ranked P0 (breaks the video: unreadable, wrong, broken), P1 (weakens it), P2 (polish). No scores.
+**Chosen:** `reel guide review` tells the reviewer to read the `snapshot --review` sheets and return one line per problem, `P0 · t=4.2s · <module> · <problem> → <exact change>`, ranked P0 (breaks the video: unreadable, wrong, broken), P1 (weakens it), P2 (polish), P0 lines first. The rank leads each line so it survives when the author copies a line out. No scores. The brief is `templates/guides/review.md`.
 
 **Rejected:** free-form prose: easier to write, harder for the authoring agent to act on.
 
@@ -603,11 +614,11 @@ Every command takes an optional module directory (default: the current directory
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>` | `{ findings: Finding[] }` |
 | `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer | | one `{ phase, findings }` JSON line per batch |
 | `reel render [dir]` | Encode MP4 (root or module) | `-o <file>` (default `render.mp4` in the current directory), `--range <a,b>` (seconds, frames with *t* in [a, b)), `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds, findings }`; `seconds` is the video's length |
-| `reel audio <file>` | Beats and word timestamps | | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
-| `reel guide <topic>` | Print a brief for an agent (v1: `review`) | | Markdown on stdout; no `--json` |
-| `reel doctor` | Report FFmpeg, Chromium, whisper.cpp | | `{ tools: { name, found, version? }[] }` |
+| `reel audio <file>` | Beats and word timestamps | `--model <path>` (whisper.cpp model; default `$REEL_WHISPER_MODEL`) | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
+| `reel guide <topic>` | Print a brief for an agent (v1: `review`) | | Markdown on stdout; `--json` is a usage error (exit 2) |
+| `reel doctor` | Report FFmpeg, Chromium, whisper.cpp; text mode says how to install what is missing | | `{ tools: { name, found, version?, required }[] }` for `ffmpeg`, `chromium` (the build Playwright launches), `whisper-cli`, `whisper-model` (`REEL_WHISPER_MODEL` names a file). Exit 1 when a required tool (FFmpeg, Chromium) is missing |
 
-`--review` sheets: each module just after it starts and at its midpoint; a strip across every cut (−0.2 s to +0.2 s); the same beat frames at 360 px wide.
+`--review` sheets: each module just after it starts and at its midpoint; a strip across every cut (−0.2 s to +0.2 s); the same beat frames at 360 px wide. Every frame is labelled with its time and its module's path from the project root (the root is `.`); the reviewer brief relies on these labels.
 
 ### Module (`scene.js`)
 
@@ -664,11 +675,11 @@ type FrameDump = {
 ```
 package.json, tsconfig.json                 NEW  single package, bin "reel" (dist/cli/reel.js)
 vite.config.ts                              NEW  bundles the CLI (dist/cli), src/runtime (dist/runtime) and src/viewer
-vitest.config.ts, .oxfmtrc.json             NEW  test and format settings; Markdown is not auto-formatted
+vitest.config.ts, .oxfmtrc.json             NEW  test and format settings; Markdown and recorded tool output are not auto-formatted
 .github/workflows/ci.yml                    NEW  lint, types, tests
 src/assets.ts                               NEW  locates the package's templates/ and built runtime, and its version
 src/cli/main.ts                             NEW  dispatch, --json output, exit codes; lists every command
-src/cli/command.ts                          NEW  Command type, defineCommand (typed parseArgs), UsageError
+src/cli/command.ts                          NEW  Command type, defineCommand (typed parseArgs), UsageError; `noJson` commands and `failed` results (exit 1 without a finding)
 src/cli/commands/*.ts                       NEW  one file per command in the CLI table
 src/project/config.ts                       NEW  find and parse reel.json; module path resolution
 src/project/tree.ts                         NEW  static module tree from <reel-scene> markup (for lint, add, watch)
@@ -704,12 +715,17 @@ src/watch/watch.ts                          NEW  file watcher on a warm session;
 src/viewer/app.ts                           NEW  viewer UI: player, scrubber, timeline, findings panel, module picker, copy-reference
 src/viewer/hot.ts                           NEW  push changed modules over a websocket; re-mount without full reload
 src/viewer/audio.ts                         NEW  audio playback synced to the transport
+src/audio/decode.ts                         NEW  FFmpeg decode of a file's first audio stream (PCM on a pipe, or a WAV for whisper)
+src/audio/fft.ts                            NEW  radix-2 FFT
 src/audio/beats.ts                          NEW  onset detection, tempo
 src/audio/words.ts                          NEW  whisper-cli invocation and JSON parsing
+src/tools.ts                                NEW  runs an external tool for its version line; tells "not on PATH" apart (doctor, audio)
 src/guide/guide.ts                          NEW  `reel guide <topic>`
 templates/guides/review.md                  NEW  reviewer brief
 test/fixtures/                              NEW  small projects that exercise each finding code
 test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds dist/; helpers that run the built CLI and ffprobe
+test/audio.ts                               NEW  click tracks with exact beat times, WAV writer, PATH with chosen tools and fake scripts
+test/fixtures/whisper/                      NEW  whisper.cpp -ojf output recorded from real runs (speech, music, silence)
 ```
 
 ## Delivery
