@@ -8,7 +8,8 @@ import {
   stylesheetLink,
   type Mounted,
 } from "./mount.ts";
-import { hostOf, mountOf, register } from "./registry.ts";
+import { probe, type ProbedElement } from "./probe.ts";
+import { hostOf, mountOf, register, resolve } from "./registry.ts";
 
 /** Written into the page by the server as JSON in `#reel-boot`. */
 export type Boot = {
@@ -55,6 +56,10 @@ export type ReelPage = {
   host(id: string): HTMLElement | undefined;
   /** The mount id of the module whose shadow tree holds `node`; a host belongs to its parent. */
   mountOf(node: Node): string | undefined;
+  /** Every rendered element of the current frame, in flat-tree order; see `src/runtime/probe.ts`. */
+  probe(): ProbedElement[];
+  /** The elements a `(module, selector)` pair names; see `resolve` in `src/runtime/registry.ts`. */
+  resolve(id: string, selector: string): Element[];
 };
 
 declare global {
@@ -86,6 +91,8 @@ async function boot(): Promise<void> {
       modules: describe(root, boot.fps),
       host: hostOf,
       mountOf,
+      probe: () => probe(stage, boot.width, boot.height),
+      resolve,
     };
   } catch (error) {
     window.__reelFindings = [
