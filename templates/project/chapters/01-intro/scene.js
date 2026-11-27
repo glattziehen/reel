@@ -2,6 +2,7 @@
 // GSAP timeline `tl`. reel seeks that timeline, and the CSS animations in
 // scene.html, to every frame's time. Use `random`, never Math.random: it
 // returns the same sequence on every load.
+/** @type {reel.Scene} */
 export default {
   duration: 3,
   build({ root, q, tl, random, width, height }) {

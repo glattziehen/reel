@@ -1,5 +1,6 @@
 import { lintModule } from "../../checks/lint/index.ts";
 import { locateModule } from "../../project/config.ts";
+import { versionFinding } from "../../project/version.ts";
 import { defineCommand } from "../command.ts";
 
 export const lint = defineCommand({
@@ -11,7 +12,8 @@ export const lint = defineCommand({
   maxPositionals: 1,
   async run({ positionals }) {
     const ref = await locateModule(positionals[0] ?? ".");
-    const findings = await lintModule(ref);
+    const version = versionFinding(ref.config);
+    const findings = [...(await lintModule(ref)), ...(version === undefined ? [] : [version])];
     return {
       json: { findings },
       text:

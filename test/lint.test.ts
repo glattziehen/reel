@@ -1,4 +1,5 @@
-import { readdir, readFile, symlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
@@ -174,7 +175,8 @@ describe("reel lint", () => {
   });
 
   test("the scaffold has no findings", async () => {
-    const dir = await project({});
+    // An empty directory: in one with a reel.json, init only refreshes and writes no example scaffold.
+    const dir = await mkdtemp(join(tmpdir(), "reel-test-"));
     await initProject(dir);
 
     expect(await lint(dir)).toEqual([]);
