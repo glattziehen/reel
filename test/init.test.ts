@@ -291,9 +291,12 @@ describe("the .gitignore block", () => {
     const paths = [
       ".reel/types.d.ts",
       ".reel/cache/video/abc/1.jpg",
+      ".reel/cache/video/abc/lock",
+      ".reel/cache/video/abc/tmp-1-ab12/2.jpg",
       ".reel/snapshots/chapters/01-intro/still-x.png",
       "chapters/01-intro/scene.html.reel-lock",
       "chapters/01-intro/scene.html.reel-lock.break",
+      "chapters/01-intro/scene.html.reel-lock.0f4c.tmp",
       "scene.html.reel-123-abc.tmp",
       "scene.html",
     ];

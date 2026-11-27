@@ -13,10 +13,10 @@ Every code `reel` reports, by the check that reports it. *S* is the frame's shor
 | `media_playback_call` | error | `autoplay`, `.play()`, `.pause()` or a write to `currentTime` |
 | `gsap_loaded_by_module` | error | a module loads GSAP itself; use `ctx.gsap` |
 | `external_url` | error | `http(s):` in `src`, `href`, `url()`, `@import` or `import` |
-| `missing_file` | error | a referenced project file does not exist |
+| `missing_file` | error | a referenced project file does not exist (also reported at run time for an image, video or audio file the page or the mix cannot find) |
 | `scene_export_invalid` | error | `scene.js`'s default export is not `{ duration, build }`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to take it from |
 | `module_cycle` | error | a module mounts itself through its children |
-| `module_markup_invalid` | error | a `<reel-scene>` without a `src` inside the project, inside another `<reel-scene>`, `<svg>`, `<math>` or `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first scene or longer than the previous one |
+| `module_markup_invalid` | error | a `<reel-scene>` without a `src` inside the project, inside another `<reel-scene>`, `<svg>`, `<math>` or `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first scene or longer than the previous one; a `<video>` or `<audio>` whose `data-start`, `data-offset` or `data-volume` is not a number ≥ 0, or that has `<source>` children but no `src` |
 | `host_animation` | warning | a module's own `:host` rule sets `animation`; it would run on the parent's clock |
 | `font_not_declared` | warning | a `font-family` with no `@font-face` that is not a generic family |
 | `layout_property_tween` | warning | a tween of `top`, `left`, `width`, `height` or `margin` |
@@ -27,6 +27,9 @@ Every code `reel` reports, by the check that reports it. *S* is the frame's shor
 |---|---|---|
 | `runtime_error` | error | an exception in `build` or `seek`, or anything else that stops a module mounting |
 | `network_request_blocked` | error | the page requested a URL outside the project |
+| `media_unreadable` | error | an image, video or audio file exists but does not decode, an audio stream has no samples, a video ends before a frame it must show, or a `<video data-audio>` has no sound |
+| `animated_image` | error | an image has more than one frame (GIF, APNG, animated WebP or AVIF, animated SVG); it would play on the browser's clock. Use a `<video>` or a still |
+| `image_external_resource` | error | an SVG shown as an image references another file, which browsers never load for it; inline the file as a `data:` URL, or put the SVG markup in `scene.html` |
 
 ## Frames (`reel check`)
 
