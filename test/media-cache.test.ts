@@ -36,10 +36,10 @@ describe("video cache", () => {
     await writeFile(source, await readFile(a));
     // touch -r copies the timestamp to the nanosecond, which JavaScript cannot.
     await run("touch", ["-r", source, join(dir, "stamp")]);
-    const first = await prepareVideos(dir, [video], [clip0], 10);
+    const first = await prepareVideos(dir, dir, [video], [clip0], 10);
     await writeFile(source, await readFile(b));
     await run("touch", ["-r", join(dir, "stamp"), source]);
-    const second = await prepareVideos(dir, [video], [clip0], 10);
+    const second = await prepareVideos(dir, dir, [video], [clip0], 10);
 
     const [now, stamp] = await Promise.all(
       [source, join(dir, "stamp")].map((path) => stat(path, { bigint: true })),
@@ -52,7 +52,7 @@ describe("video cache", () => {
     const dir = await project({});
     await colourVideo(join(dir, "clip.mp4"), { frames: 120, size: "16x16", pts: "N/30" });
     const video = { src: "clip.mp4", file: "scene.html" };
-    await prepareVideos(dir, [video], [clip("clip.mp4", 1)], 30);
+    await prepareVideos(dir, dir, [video], [clip("clip.mp4", 1)], 30);
     const [hash] = (await readdir(join(dir, VIDEO_CACHE))).filter((name) => name !== "keys");
     const entry = join(dir, VIDEO_CACHE, hash!);
     // The index promises frames past the file's end: the last chunks fail at once, the first decode on.
@@ -61,7 +61,7 @@ describe("video cache", () => {
     index.end = 400 / 30;
     await writeFile(join(entry, "index.json"), JSON.stringify(index));
 
-    const result = await prepareVideos(dir, [video], [clip("clip.mp4", 400)], 30);
+    const result = await prepareVideos(dir, dir, [video], [clip("clip.mp4", 400)], 30);
 
     expect(result.findings).toEqual([expect.objectContaining({ code: "media_unreadable" })]);
     expect(

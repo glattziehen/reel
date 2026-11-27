@@ -3,7 +3,7 @@ import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
 import type { MediaInfo, ModuleInfo } from "../runtime/index.ts";
 import type { FrameSources } from "../runtime/media.ts";
-import type { ProbedElement } from "../runtime/probe.ts";
+import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
 import { untilAborted } from "../abort.ts";
@@ -50,6 +50,11 @@ export type Session = Renderer & {
   findings: Finding[];
   /** Seeks to `t` like `capture` and walks the rendered tree; see `src/runtime/probe.ts`. */
   probe(t: number, signal?: AbortSignal): Promise<ProbedElement[]>;
+  /**
+   * The border box, in canvas pixels, of each shown mount's host in the frame
+   * the last seek drew, by mount id. A hidden mount has no box and is absent.
+   */
+  hosts(): Promise<Record<string, Rect>>;
   /**
    * Screenshots a standalone HTML document, `width` CSS pixels wide and as
    * tall as its content, in a second page of this browser. Contact sheets use
@@ -303,6 +308,24 @@ export async function openSession(
           closeBrowser,
           signal,
         ),
+      hosts: () =>
+        main.page.evaluate(() => {
+          const reel = window.__reel!;
+          const origin = document.getElementById("reel-stage")!.getBoundingClientRect();
+          const boxes: Record<string, Rect> = {};
+          for (const { id } of reel.modules) {
+            const box = reel.host(id)?.getBoundingClientRect();
+            // A hidden module's host is `display: none`, which has no box.
+            if (box === undefined || box.width === 0 || box.height === 0) continue;
+            boxes[id] = {
+              x: box.x - origin.x,
+              y: box.y - origin.y,
+              w: box.width,
+              h: box.height,
+            };
+          }
+          return boxes;
+        }),
       async screenshotHtml(html, width) {
         sheetPage ??= await main.context.newPage();
         await sheetPage.setViewportSize({ width, height: 1 });

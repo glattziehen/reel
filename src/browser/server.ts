@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { extname } from "node:path";
 import { runtimeDir } from "../assets.ts";
 import type { ModuleRef } from "../project/config.ts";
+import { VIDEO_CACHE } from "../media/video.ts";
 import { locateInside, rootAt, type Root } from "../project/paths.ts";
 import { inlineStyles } from "../project/tree.ts";
 import type { Boot } from "../runtime/index.ts";
@@ -45,11 +46,13 @@ const contentTypes: Record<string, string> = {
 /**
  * Serves the project directory, the runtime bundle under `/__reel/runtime/`,
  * and the page that boots the runtime on the module at `/__reel/page`.
- * Listens on a free loopback port.
+ * Extracted video frames come from `cacheRoot`'s `.reel/cache/video/`
+ * (default the project's), so a `reel diff` base tree shares the working
+ * project's frames. Listens on a free loopback port.
  */
 export async function startServer(
   ref: ModuleRef,
-  options: { capture?: boolean } = {},
+  options: { capture?: boolean; cacheRoot?: string } = {},
 ): Promise<Server> {
   const page = pageHtml({
     capture: options.capture ?? false,
@@ -60,6 +63,7 @@ export async function startServer(
     module: ref.module,
   });
   const project = await rootAt(ref.projectRoot);
+  const cache = await rootAt(options.cacheRoot ?? ref.projectRoot);
   const runtime = await rootAt(runtimeDir);
   const styles = new ModuleStyles();
   const server = createServer((request, response) => {
@@ -81,7 +85,7 @@ export async function startServer(
     }
     void (path.startsWith(RUNTIME_PREFIX)
       ? sendFile(response, runtime, path.slice(RUNTIME_PREFIX.length))
-      : sendFile(response, project, path));
+      : sendFile(response, path.startsWith(`/${VIDEO_CACHE}/`) ? cache : project, path));
   });
   await new Promise<void>((done, fail) => {
     server.once("error", fail);

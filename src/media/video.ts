@@ -35,7 +35,9 @@ class SourceError extends Error {}
 
 /**
  * Probes every `<video>` source and makes sure the frames the clips show
- * exist in the cache, extracting what is missing, files in parallel. A
+ * exist in the cache under `cacheRoot` (usually the project root itself; a
+ * `reel diff` base tree uses the working project's), extracting what is
+ * missing, files in parallel. A
  * source no clip shows in the rendered range is probed but not extracted,
  * so its element keeps its size. Returns the frame sources for the page; a
  * missing or undecodable file gets `null` and a finding. A failure of the
@@ -43,6 +45,7 @@ class SourceError extends Error {}
  */
 export async function prepareVideos(
   projectRoot: string,
+  cacheRoot: string,
   videos: { src: string; file: string }[],
   clips: VideoClip[],
   fps: number,
@@ -62,8 +65,8 @@ export async function prepareVideos(
         return;
       }
       try {
-        const { hash, identity } = await contentHash(projectRoot, located.real);
-        const dir = join(projectRoot, VIDEO_CACHE, hash);
+        const { hash, identity } = await contentHash(cacheRoot, located.real);
+        const dir = join(cacheRoot, VIDEO_CACHE, hash);
         await cacheIo(dir, () => mkdir(dir, { recursive: true }));
         const source = { file: located.real, src, dir, identity };
         const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel extracting this video" };
@@ -147,12 +150,12 @@ export function neededRanges(probe: Probe, clips: VideoClip[], fps: number): [nu
  * `stat` and one small read and never serves another file's frames.
  */
 async function contentHash(
-  projectRoot: string,
+  cacheRoot: string,
   real: string,
 ): Promise<{ hash: string; identity: string }> {
   const identity = identityOf(real, await stat(real, { bigint: true }));
   const statKey = createHash("sha1").update(identity).digest("hex");
-  const keys = join(projectRoot, VIDEO_CACHE, "keys");
+  const keys = join(cacheRoot, VIDEO_CACHE, "keys");
   const keyFile = join(keys, statKey);
   const known = await readFile(keyFile, "utf8").catch(() => undefined);
   if (known !== undefined && /^[0-9a-f]{32}$/.test(known)) return { hash: known, identity };

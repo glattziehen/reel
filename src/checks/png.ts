@@ -1,4 +1,5 @@
-import { inflateSync } from "node:zlib";
+import { promisify } from "node:util";
+import { inflate, inflateSync } from "node:zlib";
 import type { Rect } from "./findings.ts";
 
 /** Decoded pixels: `channels` bytes per pixel, rows top to bottom. */
@@ -8,11 +9,27 @@ const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** PNG colour type → channels, for 8-bit samples. */
 const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 
+/** What decoding needs from a PNG's chunks: its size, channels and compressed pixel data. */
+type Parsed = { width: number; height: number; channels: number; compressed: Buffer };
+
 /**
  * Decodes an 8-bit, non-interlaced greyscale, RGB or RGBA PNG: what Chromium's
  * screenshots are. Comparing frames needs no more, so no dependency.
  */
 export function decodePng(png: Buffer): Pixels {
+  const parsed = parsePng(png);
+  return unfilter(parsed, inflateSync(parsed.compressed));
+}
+
+/** As `decodePng`, but zlib runs on libuv's thread pool, so captures on other workers go on meanwhile. */
+async function decodePngAsync(png: Buffer): Promise<Pixels> {
+  const parsed = parsePng(png);
+  return unfilter(parsed, await inflateAsync(parsed.compressed));
+}
+
+const inflateAsync = promisify(inflate);
+
+function parsePng(png: Buffer): Parsed {
   if (!png.subarray(0, 8).equals(SIGNATURE)) throw new Error("not a PNG");
   let width = 0;
   let height = 0;
@@ -41,24 +58,37 @@ export function decodePng(png: Buffer): Pixels {
     }
     at += 12 + length;
   }
-  const raw = inflateSync(Buffer.concat(idat));
+  return { width, height, channels, compressed: Buffer.concat(idat) };
+}
+
+/**
+ * Reverses the per-row filters. One loop per filter type: a branch per byte
+ * doubled the time of a 1080p frame (Chromium filters every row with Up).
+ */
+function unfilter({ width, height, channels }: Parsed, raw: Buffer): Pixels {
   const stride = width * channels;
   const data = new Uint8Array(height * stride);
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)]!;
-    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const line = y * (stride + 1) + 1;
     const out = y * stride;
     const up = out - stride;
-    for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? data[out + x - channels]! : 0;
-      const b = y > 0 ? data[up + x]! : 0;
-      const c = x >= channels && y > 0 ? data[up + x - channels]! : 0;
-      let value = line[x]!;
-      if (filter === 1) value += a;
-      else if (filter === 2) value += b;
-      else if (filter === 3) value += (a + b) >> 1;
-      else if (filter === 4) value += paeth(a, b, c);
-      data[out + x] = value & 0xff;
+    if (filter === 0 || (filter === 2 && y === 0)) {
+      data.set(raw.subarray(line, line + stride), out);
+    } else if (filter === 1) {
+      for (let x = 0; x < stride; x++) {
+        data[out + x] = (raw[line + x]! + (x >= channels ? data[out + x - channels]! : 0)) & 0xff;
+      }
+    } else if (filter === 2) {
+      for (let x = 0; x < stride; x++) data[out + x] = (raw[line + x]! + data[up + x]!) & 0xff;
+    } else {
+      for (let x = 0; x < stride; x++) {
+        const a = x >= channels ? data[out + x - channels]! : 0;
+        const b = y > 0 ? data[up + x]! : 0;
+        const c = x >= channels && y > 0 ? data[up + x - channels]! : 0;
+        const predicted = filter === 3 ? (a + b) >> 1 : paeth(a, b, c);
+        data[out + x] = (raw[line + x]! + predicted) & 0xff;
+      }
     }
   }
   return { width, height, channels, data };
@@ -98,6 +128,53 @@ export function differingRect(a: Buffer, b: Buffer): Rect | undefined {
     }
   }
   return x1 < 0 ? undefined : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+/**
+ * Which `cell` x `cell` squares hold pixels that differ, as a row-major grid
+ * of `columns` x `rows` flags (cells at the right and bottom edges may be
+ * partial), or `undefined` when the PNGs show the same pixels. `reel diff`
+ * sorts changes by cell, where one rect would merge an expected change with
+ * an unexpected one elsewhere in the frame. Both PNGs must have one size.
+ * Equal rows are skipped with one native comparison each.
+ */
+export async function differingCells(
+  a: Buffer,
+  b: Buffer,
+  cell: number,
+): Promise<{ columns: number; rows: number; changed: Uint8Array } | undefined> {
+  if (a.equals(b)) return undefined;
+  const [one, two] = await Promise.all([decodePngAsync(a), decodePngAsync(b)]);
+  if (one.width !== two.width || one.height !== two.height) {
+    throw new Error(
+      `frames of different sizes: ${one.width}x${one.height}, ${two.width}x${two.height}`,
+    );
+  }
+  const { width, height } = one;
+  const columns = Math.ceil(width / cell);
+  const rows = Math.ceil(height / cell);
+  const changed = new Uint8Array(columns * rows);
+  const sameLayout = one.channels === two.channels;
+  const stride = width * one.channels;
+  const left = Buffer.from(one.data.buffer, one.data.byteOffset, one.data.byteLength);
+  const right = Buffer.from(two.data.buffer, two.data.byteOffset, two.data.byteLength);
+  let any = false;
+  for (let y = 0; y < height; y++) {
+    if (
+      sameLayout &&
+      left.compare(right, y * stride, (y + 1) * stride, y * stride, (y + 1) * stride) === 0
+    ) {
+      continue;
+    }
+    const row = Math.floor(y / cell) * columns;
+    for (let x = 0; x < width; x++) {
+      const index = row + Math.floor(x / cell);
+      if (changed[index] === 1 || samePixel(one, two, y * width + x)) continue;
+      changed[index] = 1;
+      any = true;
+    }
+  }
+  return any ? { columns, rows, changed } : undefined;
 }
 
 /** Compares as RGBA, so an RGB and an RGBA encoding of one frame are equal. */
