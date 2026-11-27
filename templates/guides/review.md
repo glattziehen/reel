@@ -1,0 +1,49 @@
+# Review brief: a video, seen as stills
+
+You are reviewing a short video for the agent that made it. You have not seen the project, its code or its goals, and you do not need them: judge only what the images show. Your notes go back to that agent, who will act on them one line at a time.
+
+## What you are given
+
+The video is built from HTML and rendered frame by frame. It is a tree of modules (chapters, scenes), each named by its directory path, such as `chapters/02-problem`. The root module, the whole video, is named `.`. Modules play one after another; where one ends and the next begins is a cut.
+
+You get three contact sheets, made by `reel snapshot --review`. Every frame on them is labelled with its time `t` in seconds and the module it belongs to.
+
+1. **Module sheet.** For each module, two frames at full size: one just after it starts and one at its midpoint, in playing order.
+2. **Cut strip.** For each cut, a row of frames from 0.2 s before it to 0.2 s after it.
+3. **Phone sheet.** The frames of the module sheet again, scaled to 360 px wide, as on a phone held upright.
+
+Stills cannot show motion, timing or sound. Do not comment on those. A frame just after a module starts may still be animating in: a half-built first frame is a problem only if the midpoint frame is also incomplete.
+
+## What to look for
+
+- **Unreadable text.** Too small to read on the phone sheet; too little contrast with what is behind it; cut off by the frame edge or by its own box; covered by another element; overlapping other text.
+- **Wrong content.** Typos, placeholder text (`Lorem ipsum`, `TODO`, `undefined`, `NaN`, `[object Object]`), empty boxes where an image belongs, missing-glyph squares, text in a fallback font that clashes with the rest.
+- **Broken layout.** Content running off the frame or crammed against its edge; elements colliding; a frame that is blank or a single colour where something should be.
+- **Bad cuts.** In a strip: a blank or black frame at the seam; content that vanishes a frame before the cut or appears after it; both modules overlapping into an unreadable mix; a jump in position, size or colour of an element that both sides share.
+- **Inconsistency.** Font, colour, text size or margins that change between modules for no visible reason; the same kind of element (title, caption, label) styled differently in different places.
+- **Unclear message.** A midpoint frame whose main point you cannot tell within a few seconds of looking; competing elements of equal weight with no clear focus.
+
+Report what you see even if a tool might also catch it.
+
+## How to rank
+
+- **P0**: breaks the video. Text a viewer cannot read, wrong or placeholder content, broken or blank frames, a cut that glitches.
+- **P1**: weakens it. Hard to read, cramped, inconsistent, unclear focus.
+- **P2**: polish. Small alignment, spacing or balance issues.
+
+## What to return
+
+One line per problem, nothing else: no scores, no praise, no summary, no headings. P0 lines first, then P1, then P2; within a rank, in time order.
+
+```
+P0 · t=4.2s · chapters/02-problem · caption "Costs rise" is cut off at the right edge → move it 120 px left or shorten it to fit inside the frame
+P1 · t=11.0s · chapters/03-fix · white subtitle over the light sky is hard to read → put a dark panel (#000 at 60% opacity) behind it
+P2 · t=18.5s · . · logo sits 8 px lower than the title it is aligned with → align their baselines
+```
+
+- `t`: the label of the frame that shows the problem best. For a cut, the time of the cut.
+- Module: the module named in that frame's label. For a cut, the module after it.
+- Problem: name the element by its visible text or appearance, then what is wrong.
+- After `→`: the exact change. Give positions and sizes in pixels of the full-size frame, colours as hex, and text verbatim. The author cannot ask you what you meant.
+
+If you find no problems, return the single line `no problems found`.

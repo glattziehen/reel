@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { FindingsError, formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
 import { UsageError, type Command } from "./command.ts";
+import { audio } from "./commands/audio.ts";
+import { doctor } from "./commands/doctor.ts";
+import { guide } from "./commands/guide.ts";
 import { init } from "./commands/init.ts";
 import { render } from "./commands/render.ts";
 
-const commands: Command[] = [init, render];
+const commands: Command[] = [init, render, audio, guide, doctor];
 
 const EXIT_OK = 0;
 /** At least one `error` finding. */
@@ -33,12 +36,15 @@ async function main(argv: string[]): Promise<number> {
     console.log(`usage: ${command.usage}\n\n${command.summary}`);
     return EXIT_OK;
   }
+  if (json && command.noJson) {
+    return fail(json, new UsageError(`reel ${command.name} prints Markdown and has no --json`));
+  }
   try {
     const result = await command.run(rest);
     console.log(
       json ? JSON.stringify(result.json, null, 2) : withFindings(result.text, result.findings),
     );
-    return hasErrors(result.findings) ? EXIT_FINDINGS : EXIT_OK;
+    return result.failed || hasErrors(result.findings) ? EXIT_FINDINGS : EXIT_OK;
   } catch (error) {
     if (error instanceof FindingsError) {
       console.log(

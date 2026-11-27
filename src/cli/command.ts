@@ -8,12 +8,16 @@ export type CommandResult = {
   text: string;
   /** Printed in text mode; any `error` sets exit code 1. */
   findings: Finding[];
+  /** Sets exit code 1 without a finding (`doctor`: a required tool is missing). */
+  failed?: boolean;
 };
 
 export type Command = {
   name: string;
   usage: string;
   summary: string;
+  /** Prints only text; `--json` is a usage error. */
+  noJson?: boolean;
   run(argv: string[]): Promise<CommandResult>;
 };
 
@@ -32,6 +36,7 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
   name: string;
   usage: string;
   summary: string;
+  noJson?: boolean;
   options: O;
   maxPositionals: number;
   run(args: Parsed<O>): Promise<CommandResult>;
@@ -40,6 +45,7 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
     name: spec.name,
     usage: spec.usage,
     summary: spec.summary,
+    ...(spec.noJson === undefined ? {} : { noJson: spec.noJson }),
     async run(argv) {
       let args: Parsed<O>;
       try {
