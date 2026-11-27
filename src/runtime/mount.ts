@@ -3,6 +3,7 @@ import type { Finding } from "../checks/findings.ts";
 import { hoistFontFaces } from "./fonts.ts";
 import { firstFrameAtOrAfter, framesOf } from "./frames.ts";
 import { moduleUrlPath, styleFileName } from "./protocol.ts";
+import { holdVideos, MediaMarkupError, ModuleMedia } from "./media.ts";
 import { resolveMarkup } from "./resolve.ts";
 import { checkScenes, isProblem, moduleLabel as label, type SceneRef } from "./scenes.ts";
 import { placeSequence, seekable, seekChildren, type Placed } from "./seek.ts";
@@ -46,6 +47,8 @@ export type Stage = {
   fps: number;
   /** URL paths of the project's shared stylesheets. */
   shared: string[];
+  /** Whether the page captures frames: `<video>` files are then never loaded. */
+  capture: boolean;
 };
 
 /** A mounted module and its subtree. */
@@ -55,6 +58,10 @@ export type Mounted = Placed["module"] & {
   /** The element whose shadow root holds the module. */
   host: HTMLElement;
   children: { module: Mounted; startFrame: number; overlapFrames: number }[];
+  /** Its `<img>`, `<video>` and `<audio>` elements, for capture. */
+  media: ModuleMedia;
+  /** Whether its parent hides it at the last seek. */
+  isHidden(): boolean;
 };
 
 /** A module that cannot mount or seek, with the finding that says why. */
@@ -162,6 +169,7 @@ async function mount(
   const template = document.createElement("template");
   template.innerHTML = markup;
   resolveMarkup(template.content, moduleUrl);
+  if (stage.capture) holdVideos(template.content);
 
   // Children start loading now, while this module's styles are prepared and
   // load; only their builds wait for those styles (see `styled`).
@@ -271,6 +279,19 @@ async function mount(
   }
   const drive = custom ? (t: number) => custom.seek(t) : (t: number) => void tl.seek(t);
   const seekKids = seekChildren(children, stage.fps);
+  let media: ModuleMedia;
+  try {
+    media = new ModuleMedia(root, `${prefix(path)}scene.html`, stage.fps, stage.capture);
+  } catch (error) {
+    if (!(error instanceof MediaMarkupError)) throw error;
+    throw new ModuleError({
+      code: "module_markup_invalid",
+      severity: "error",
+      file: `${prefix(path)}scene.html`,
+      message: `module ${label(path)}: ${error.message}`,
+      fix: "give data-start, data-offset and data-volume as plain numbers ≥ 0",
+    });
+  }
   const module = seekable(root, duration, async (t) => {
     try {
       await drive(t);
@@ -282,7 +303,7 @@ async function mount(
         ),
       );
     }
-    await seekKids(t);
+    await Promise.all([seekKids(t), media.seek(t)]);
   });
   return {
     ...module,
@@ -291,6 +312,8 @@ async function mount(
     path,
     host,
     children,
+    media,
+    isHidden: () => !hidden.disabled,
   };
 }
 

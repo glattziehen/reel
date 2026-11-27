@@ -76,6 +76,24 @@ export function resolveCanonicalUrls(css: string, base: URL): string {
   return out;
 }
 
+/** Every `url("…")` in canonically serialized CSS, unescaped and unresolved. */
+export function canonicalUrls(css: string): string[] {
+  const urls: string[] = [];
+  let i = 0;
+  while (i < css.length) {
+    if (css[i] === '"') {
+      i = stringEnd(css, i);
+    } else if (css.startsWith('url("', i)) {
+      const end = stringEnd(css, i + 4);
+      urls.push(unescapeCss(css.slice(i + 5, end - 1)));
+      i = end;
+    } else {
+      i++;
+    }
+  }
+  return urls;
+}
+
 /** Index just past the double-quoted string that starts at `start`. */
 function stringEnd(css: string, start: number): number {
   let i = start + 1;

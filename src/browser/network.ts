@@ -21,34 +21,35 @@ export function networkLaunchArgs(origin: string): string[] {
 export const networkContextOptions: BrowserContextOptions = { serviceWorkers: "block" };
 
 /**
- * Aborts every HTTP request and WebSocket that leaves `origin` and reports
- * each one as a `network_request_blocked` finding.
+ * Reports every HTTP request and WebSocket that leaves `origin` as a
+ * `network_request_blocked` finding. The proxy backstop does the blocking:
+ * such a request fails, and Playwright reports the failure, so no request
+ * waits on Node. Routing every request through Node cost more CPU than the
+ * whole boot of a large project and slows each extracted video frame.
  */
-export async function blockExternalRequests(
+export function blockExternalRequests(
   context: BrowserContext,
   origin: string,
   report: (finding: Finding) => void,
-): Promise<void> {
+): void {
   const host = new URL(origin).host;
+  const external = (url: string): boolean => {
+    const parsed = URL.parse(url);
+    return parsed !== null && /^(?:https?|wss?):$/.test(parsed.protocol) && parsed.host !== host;
+  };
   const blocked = (url: string): Finding => ({
     code: "network_request_blocked",
     severity: "error",
     message: `blocked a request to ${url}; renders may only load files from the project`,
     fix: "download the file into the project (assets/ or vendor/) and reference it by a relative path",
   });
-  await context.route(
-    (url) => url.host !== host,
-    async (route) => {
-      report(blocked(route.request().url()));
-      await route.abort("blockedbyclient");
-    },
-  );
-  // Must be in place before the page exists: WebSockets bypass `route`.
-  await context.routeWebSocket(
-    (url) => url.host !== host,
-    async (socket) => {
-      report(blocked(socket.url()));
-      await socket.close();
-    },
-  );
+  // Covers the page and its dedicated workers.
+  context.on("requestfailed", (request) => {
+    if (external(request.url())) report(blocked(request.url()));
+  });
+  context.on("page", (page) => {
+    page.on("websocket", (socket) => {
+      if (external(socket.url())) report(blocked(socket.url()));
+    });
+  });
 }
