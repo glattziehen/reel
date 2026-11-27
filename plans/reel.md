@@ -502,7 +502,7 @@ Findings from a time sweep merge into spans and are reported only if they persis
 - `module_markup_invalid` for an `overlap` longer than the scene before it is reported statically when that scene's `duration` is a number literal; otherwise the runtime reports it.
 - A script that does not parse is `runtime_error` at the parser's line: loading it would fail the same way.
 
-Lint over 200 modules takes about 55 ms warm (measured in slice 4), so watch mode can run it on every save.
+Lint over 200 modules takes about 60 ms warm (measured in slice 4), so watch mode can run it on every save.
 
 **How the determinism check visits times** (slice 4, `src/checks/determinism.ts` and the sweep in `src/checks/check.ts`). Sample *i* is one unit of work on a freshly loaded page (`Session.reload`, which keeps the browser and its clock): it seeks straight to *t*ᵢ and captures it, then visits the arrival path of the next sample *t*ᵢ₊₁ and captures that. The arrival path is a frame before the module on screen at *t* (or frame 0), then a frame after it (the next module's first frame, or the last frame), then *t*. So every frame is captured cold, the forward path from a fresh page, and once arriving backwards, from inside another module where there is one, on a page whose first seek was a different time, which also catches state a first seek leaves behind. What a sample shows depends only on the sample list, not on how samples are spread over workers. Frames are compared byte for byte and decoded (`src/checks/png.ts`) only when the bytes differ; the finding's rect bounds the differing pixels. A page reload measured 35 ms on the scaffold and 92 ms on an eleven-module project, against 33 ms for a capture, so a fresh page per sample is affordable where relaunching Chromium is not. The plan's own example, a GSAP `.from()` entrance overlapping a tween of the same property, fails: GSAP renders overlapping tweens in time order moving forward and in reverse order moving back. (A `.from()` with `immediateRender: false` alone does not: GSAP 3.15 reverts it when the playhead rewinds past its start.)
 
@@ -511,7 +511,7 @@ Lint over 200 modules takes about 55 ms warm (measured in slice 4), so watch mod
 **Why:**
 - One mechanism covers a class of bugs no rule list enumerates; static rules stay few and give early, located fixes.
 
-**Cost:** one page load and one extra capture per sampled frame. On a 30 s, eleven-module project at 1920×1080 (130 samples), `reel check` takes 19.8 s on one worker, 8.8 s on four and 7.2 s on eight, against 12.9 s to render its 900 frames on eight.
+**Cost:** one page load and one extra capture per sampled frame. On a 30 s, eleven-module project at 1920×1080 (130 samples), `reel check` takes 20.1 s on one worker, 5.9 s on four and 4.2–5.4 s on eight (24–31 samples/s, browser launch and lint included), against 8.6 s to render its 900 frames on eight, measured together on the 16-core machine of slice 1.
 
 ### `reel diff` compares against a git revision
 
