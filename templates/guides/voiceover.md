@@ -108,10 +108,10 @@ Every route's output is raw. Bring each line to −16 LUFS with peaks under −1
 
 ```sh
 ffmpeg -hide_banner -loglevel error -y -i /tmp/voice-raw.wav -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 48000 assets/voice/01.wav
-ffprobe -v error -show_entries format=duration -of csv=p=0 assets/voice/01.wav
+reel audio assets/voice/01.wav | head -3
 ```
 
-The duration is the line's length; Kokoro's files start with about 0.08 s of silence. Kokoro's raw output measures about −25 LUFS, too quiet beside music; a line of a second or two can land up to 2 LU under −16 after this, which is fine.
+It prints the line's duration, peak and loudness; Kokoro's files start with about 0.08 s of silence. Kokoro's raw output measures about −25 LUFS, too quiet beside music; a line of a second or two can land up to 2 LU under −16 after this, which is fine.
 
 ## 5. Place and time
 

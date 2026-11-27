@@ -36,20 +36,20 @@ curl -fsS -A "reel-asset-guide/1.0" -o "assets/sfx/shutter-1.${url##*.}" "$url"
 
 ## 3. Measure
 
-`reel audio` gives beats, not where a one-shot hits. Measure each candidate with FFmpeg:
+`reel audio` measures each candidate:
 
 ```sh
-measure() {
-  dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$1")
-  peak=$(ffmpeg -hide_banner -nostats -i "$1" -af "aformat=channel_layouts=mono,asetnsamples=n=480,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-" -f null - 2>/dev/null \
-    | awk -F'[: =]+' '/pts_time/{t=$NF} /Peak_level/{if(m==""||$NF+0>m){m=$NF+0;pt=t}} END{printf "%.3f s at %.1f dBFS", pt, m}')
-  lufs=$(ffmpeg -hide_banner -nostats -stream_loop 3 -i "$1" -af ebur128 -f null - 2>&1 | awk '/Integrated loudness/{f=1} f&&/I:/{print $2; exit}')
-  echo "$1  duration ${dur}s  peak ${peak}  loudness ${lufs} LUFS"
-}
-for f in assets/sfx/shutter-*; do measure "$f"; done
+for f in assets/sfx/shutter-*; do echo "$f"; reel audio "$f" | head -3; done
 ```
 
-The peak time is where the effect hits; before it is lead-in, after it decay. Loudness is measured over four plays of the clip, so a clip shorter than the meter's 0.4 s window still gets a value.
+```
+assets/sfx/shutter-1.mp3
+duration: 0.412 s
+peak: -3.1 dBFS at 0.058 s
+loudness: -14.2 LUFS
+```
+
+The peak time is where the effect hits; before it is lead-in, after it decay. A short clip still gets a loudness: `reel audio` measures it over several plays.
 
 Reject a candidate that is not one clean event: a peak buried late in a long clip, or a title or tags naming a place or ambience (a field recording). A quiet but clean clip is usable: raise it with `data-volume`, which may exceed 1.
 
