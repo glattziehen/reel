@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
+import type { ModuleInfo } from "../runtime/index.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
 import { untilAborted } from "../abort.ts";
@@ -16,6 +17,8 @@ export type Renderer = { capture(t: number, signal?: AbortSignal): Promise<Buffe
 export type Session = Renderer & {
   duration: number;
   fps: number;
+  /** Every mounted module with its place in time; see `ReelPage.modules`. */
+  modules: ModuleInfo[];
   /** Problems seen after boot (blocked requests, page errors); boot problems throw instead. */
   findings: Finding[];
   close(): Promise<void>;
@@ -77,7 +80,11 @@ export async function openSession(
     await page.goto(server.pageUrl);
     try {
       await Promise.race([
-        page.waitForFunction(() => window.__reel !== undefined, null, { timeout: BOOT_TIMEOUT_MS }),
+        page.waitForFunction(
+          () => window.__reel !== undefined || window.__reelFindings !== undefined,
+          null,
+          { timeout: BOOT_TIMEOUT_MS },
+        ),
         pageError,
       ]);
     } catch {
@@ -88,10 +95,17 @@ export async function openSession(
       }
       throw new FindingsError(findings.splice(0));
     }
-    const { duration, fps } = await page.evaluate(() => ({
-      duration: window.__reel!.duration,
-      fps: window.__reel!.fps,
-    }));
+    const booted = await page.evaluate(() =>
+      window.__reel === undefined
+        ? { findings: window.__reelFindings! }
+        : {
+            duration: window.__reel.duration,
+            fps: window.__reel.fps,
+            modules: window.__reel.modules,
+          },
+    );
+    if ("findings" in booted) throw new FindingsError(booted.findings);
+    const { duration, fps, modules } = booted;
     const cdp = await context.newCDPSession(page);
 
     const captureFrame = async (t: number): Promise<Buffer> => {
@@ -118,6 +132,7 @@ export async function openSession(
     return {
       duration,
       fps,
+      modules,
       findings,
       async capture(t, signal) {
         const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;

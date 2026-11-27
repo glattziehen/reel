@@ -1,0 +1,130 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { insertScene } from "../src/project/add.ts";
+import { project, reel } from "./reel.ts";
+
+const root = "export default { build() {} };";
+
+describe("reel add", () => {
+  test("scaffolds a module and appends it to the parent's sequence, leaving the rest byte for byte", async () => {
+    const markup = `<style>
+\t:host { background: #000; }
+</style>
+<reel-sequence>
+\t<reel-scene src="chapters/01" start='0'  ></reel-scene>
+</reel-sequence>
+<p>after</p>
+`;
+    const dir = await project({
+      "scene.html": markup,
+      "scene.js": root,
+      "chapters/01/scene.html": "<p></p>",
+      "chapters/01/scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    const result = await reel("add", join(dir, "chapters/02 #b"), "--duration", "1.5", "--json");
+
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      created: ["chapters/02 #b/scene.html", "chapters/02 #b/scene.js"],
+      parent: "",
+    });
+    expect(await readFile(join(dir, "scene.html"), "utf8")).toBe(
+      markup.replace(
+        `></reel-scene>\n`,
+        `></reel-scene>\n\t<reel-scene src="chapters/02 #b"></reel-scene>\n`,
+      ),
+    );
+    expect(await readFile(join(dir, "chapters/02 #b/scene.js"), "utf8")).toContain(
+      "duration: 1.5,",
+    );
+    const render = await reel("render", dir, "-o", join(dir, "out.mp4"), "--json");
+    expect(JSON.parse(render.stdout)).toMatchObject({ frames: 25, findings: [] });
+  });
+
+  test("--after inserts after that sibling, and the parent is the nearest module above", async () => {
+    const dir = await project({
+      "scene.html": `<reel-scene src="ch"></reel-scene>`,
+      "scene.js": root,
+      "ch/scene.html": `<reel-sequence>\n    <reel-scene src="parts/a"></reel-scene>\n    <reel-scene src="parts/c"></reel-scene>\n</reel-sequence>\n`,
+      "ch/scene.js": root,
+    });
+
+    const result = await reel(
+      "add",
+      join(dir, "ch/parts/b"),
+      "--after",
+      join(dir, "ch/parts/a"),
+      "--json",
+    );
+
+    expect(JSON.parse(result.stdout)).toEqual({
+      created: ["ch/parts/b/scene.html", "ch/parts/b/scene.js"],
+      parent: "ch",
+    });
+    expect(await readFile(join(dir, "ch/scene.html"), "utf8")).toBe(
+      `<reel-sequence>\n    <reel-scene src="parts/a"></reel-scene>\n    <reel-scene src="parts/b"></reel-scene>\n    <reel-scene src="parts/c"></reel-scene>\n</reel-sequence>\n`,
+    );
+  });
+
+  test("refuses, writing nothing, when the module exists or the sibling is not in the parent", async () => {
+    const markup = `<reel-sequence>\n  <reel-scene src="a"></reel-scene>\n</reel-sequence>\n`;
+    const dir = await project({
+      "scene.html": markup,
+      "scene.js": root,
+      "a/scene.html": "<p></p>",
+      "a/scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    const exists = await reel("add", join(dir, "a"), "--json");
+    const unknown = await reel("add", join(dir, "b"), "--after", join(dir, "zzz"), "--json");
+    const duration = await reel("add", join(dir, "c"), "--duration", "0", "--json");
+
+    expect(exists.code).toBe(2);
+    expect(JSON.parse(exists.stdout)).toEqual({ error: "a/scene.html already exists" });
+    expect(unknown.code).toBe(2);
+    expect(JSON.parse(unknown.stdout)).toEqual({ error: "scene.html has no <reel-scene> for zzz" });
+    expect(duration.code).toBe(2);
+    expect(await readFile(join(dir, "scene.html"), "utf8")).toBe(markup);
+    expect((await reel("render", join(dir, "b"))).code).toBe(2);
+  });
+});
+
+describe("insertScene", () => {
+  const element = `<reel-scene src="new"></reel-scene>`;
+
+  test("fills an empty sequence one level deeper than the sequence", () => {
+    expect(
+      insertScene(`<div>\n  <reel-sequence></reel-sequence>\n</div>\n`, "", "new", undefined),
+    ).toBe(`<div>\n  <reel-sequence>\n    ${element}\n  </reel-sequence>\n</div>\n`);
+  });
+
+  test("gives a module without a sequence one at its end", () => {
+    expect(insertScene(`<h1>title</h1>`, "", "new", undefined)).toBe(
+      `<h1>title</h1>\n<reel-sequence>\n  ${element}\n</reel-sequence>\n`,
+    );
+  });
+
+  test("asks for --after when the parent has several sequences", () => {
+    expect(() =>
+      insertScene(
+        `<reel-sequence></reel-sequence><reel-sequence></reel-sequence>`,
+        "ch",
+        "new",
+        undefined,
+      ),
+    ).toThrow("ch/scene.html has 2 <reel-sequence> elements; pass --after <sibling> to choose one");
+  });
+
+  test("refuses a parent with an unclosed <reel-scene>", () => {
+    expect(() =>
+      insertScene(
+        `<reel-sequence>\n<reel-scene src="a" />\n<reel-scene src="b"></reel-scene></reel-sequence>`,
+        "",
+        "new",
+        undefined,
+      ),
+    ).toThrow('scene.html line 2: <reel-scene src="a"> is not closed; add </reel-scene>');
+  });
+});

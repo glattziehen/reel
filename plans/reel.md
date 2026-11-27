@@ -124,7 +124,7 @@ Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for
 
 ### A module run alone uses the project's settings
 
-**Chosen:** every command run on a submodule walks up to the nearest `reel.json` and uses its viewport, fps and `shared` styles, with the module's local time starting at 0. `reel snapshot <module> --in-parent` instead renders the module where it sits in its parent, so transition seams are visible.
+**Chosen:** every command run on a submodule walks up to the nearest `reel.json` and uses its viewport, fps and `shared` styles, with the module's local time starting at 0. `ctx.random` is seeded by the module's project-relative path, so it draws the same numbers alone and mounted. `reel snapshot <module> --in-parent` instead renders the module where it sits in its parent, so transition seams are visible.
 
 **Rejected:** fully self-contained modules that declare their own viewport and styles: portable, but settings duplicate and drift apart when agents work in parallel.
 
@@ -133,7 +133,7 @@ Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for
 
 ### Isolate modules with Shadow DOM
 
-**Chosen:** each mounted module lives in its own shadow root, so two modules can both style `.title` without collision. `@font-face` rules are hoisted to the document. `build(ctx)` receives `ctx.root` (the shadow root) and `ctx.q`, a selector scoped to it (`gsap.utils.selector(shadowRoot)`).
+**Chosen:** each mounted module lives in its own shadow root, so two modules can both style `.title` without collision. `@font-face` rules are hoisted to the document: Chromium ignores them inside a shadow root (checked in slice 2). Shared stylesheets are already linked into the document. For a module's own stylesheets and their `@import`s, `src/runtime/fonts.ts` copies each `@font-face` rule, with its URLs made absolute against the stylesheet, into one document-level adopted stylesheet. Modules mount in parallel, so the copies are kept sorted by module path: when two modules declare the same family, the same one wins on every load. Font family names are therefore global to the project. `build(ctx)` receives `ctx.root` (the shadow root) and `ctx.q`, a selector scoped to it (`gsap.utils.selector(shadowRoot)`).
 
 **Rejected:**
 - CSS `@scope`: isolation depends on every module wrapping its styles correctly.
@@ -150,6 +150,18 @@ Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for
 ### Children play back to back in a sequence
 
 **Chosen:** a parent places children in a sequence element that plays them back to back by their declared `duration`. A child may set `overlap` (seconds shared with the previous child, for transitions) or an explicit `start` that overrides its slot. The parent's duration defaults to the sequence's end.
+
+How it works (slice 2):
+- A `<reel-scene>` belongs to its nearest `<reel-sequence>` ancestor in the same module. One outside any sequence starts at its `start`, or 0. A module may hold several sequences; each times its children from 0.
+- A child without `start` starts where the previous child of its sequence ends, minus its `overlap`. `overlap` on the first child, or longer than the previous child, is `module_markup_invalid`. The overlap a module reports (see Page contract) is the time its window actually shares with the previous sibling's, so it is also right for a child placed by `start`.
+- A parent that omits `duration` in `scene.js` lasts until its last child ends, over all its sequences. A declared `duration` wins, even if it cuts a child short. A module with neither is `scene_export_invalid`.
+- A child shows in `[start, start + duration)` of its parent's time. Outside it, its host is `display: none` and it is not seeked, so a hidden module costs neither layout, paint nor seek time; when it shows again its `seek` draws the state for *t* from scratch. The parent seeks its own timeline first, then its active children, so a parent may tween the `<reel-scene>` hosts (for example to cross-fade in an overlap).
+- A child's local time is `t − start`, snapped to the frame grid when it lies on it, so a chapter seeks to exactly the times it gets when rendered alone and the two render alike pixel for pixel.
+- Every module's shadow root starts with defaults it can override with its own rules: `:host { display: block; position: absolute; inset: 0 }` and the same for `reel-sequence`. Children therefore stack on the parent's whole box, later ones on top, and a chapter has the same box alone and mounted. Defaults are set from inside the child, not by the parent: rules from the parent's tree on the host would beat the child's own `:host` rules.
+- Children mount in parallel, to any depth, and each builds before its parent, so the parent's `build` sees its children mounted. A module's `build` waits for its own and every ancestor's stylesheets, because styles inherited through the host change its layout.
+- `<reel-scene>` and `<reel-sequence>` are not registered with `customElements`: `mountModule` finds and mounts them, so mount order and errors stay under the runtime's control. HTML has no self-closing custom elements; `<reel-scene src="a" />` swallows the next scene, which is `module_markup_invalid`.
+- `src` is a directory relative to the parent module, or to the project root when it starts with `/`. It may not leave the project. A module that mounts itself through its children is `module_cycle`. Errors name the module: `missing_file` for a child without `scene.html` (reported in the parent's `scene.html`) or without `scene.js` (reported as that `scene.js`), `scene_export_invalid` and `runtime_error` (a `build` or `seek` that throws) in the module's `scene.js`.
+- `src/project/tree.ts` reads the same tree from markup without a browser, with the same paths and the same `missing_file`, `module_cycle` and `module_markup_invalid` findings, located at the `<reel-scene>` line; it cannot check durations.
 
 **Rejected:** explicit start times on every child: one agent lengthening chapter 2 would force edits to every later chapter.
 
@@ -465,7 +477,9 @@ Selectors resolve inside the module's shadow root. A selector matching no elemen
 | `gsap_loaded_by_module` | lint | error | a module loads GSAP itself | – |
 | `external_url` | lint | error | `http(s):` in `src`, `href`, `url()`, `@import`, `import` | – |
 | `missing_file` | lint | error | a referenced project path does not exist | – |
-| `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, or `duration` ≤ 0 | – |
+| `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to derive it from | – |
+| `module_cycle` | lint | error | a module mounts itself through its children | – |
+| `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project, without its end tag, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child | – |
 | `font_not_declared` | lint | warning | `font-family` with no `@font-face` and not a generic family | – |
 | `layout_property_tween` | lint | warning | tween of `top`, `left`, `width`, `height`, `margin` | – |
 | `runtime_error` | runtime | error | uncaught exception or rejected promise in the page | – |
@@ -601,12 +615,12 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 ### CLI
 
-Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. Exit code 1 when any `error` finding exists, else 0. Exit code 2 when the command cannot run: bad flags, no `reel.json`, an invalid `reel.json`, FFmpeg missing; with `--json` it prints `{ error: string }`. A command that must stop because of findings (for example a module whose `build` throws) prints `{ findings: Finding[] }` and exits 1.
+Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. A directory without `scene.html` is not a module: exit 2. Exit code 1 when any `error` finding exists, else 0. Exit code 2 when the command cannot run: bad flags, no `reel.json`, an invalid `reel.json`, FFmpeg missing; with `--json` it prints `{ error: string }`. A command that must stop because of findings (for example a module whose `build` throws) prints `{ findings: Finding[] }` and exits 1.
 
 | Command | Purpose | Key flags | `--json` output |
 |---|---|---|---|
 | `reel init [dir]` | Scaffold or refresh a project | | `{ changes: { path, action }[] }` |
-| `reel add <dir>` | Scaffold a module, insert it into the parent sequence | `--after <sibling>`, `--duration <s>` | `{ created: string[], parent: string }` |
+| `reel add <dir>` | Scaffold a module (`templates/module/`), insert it into the parent sequence. The parent is the nearest ancestor directory with a `scene.html`. Inserts after the `--after` sibling (a module directory, like `<dir>`), else at the end of the parent's only sequence; a parent without one gains one at the end of its markup. Several sequences need `--after`. The parent's markup is otherwise unchanged byte for byte; nothing is written when any step fails (exit 2) | `--after <sibling>`, `--duration <s>` (default 3) | `{ created: string[], parent: string }`; `parent` is the parent's module path, `""` for the root |
 | `reel lint [dir]` | Static rules | | `{ findings: Finding[] }` |
 | `reel check [dir]` | Lint + determinism + layout + timing + contrast + `expect` | `--samples <n>`, `--at <t,…>`, `--range <a,b>` | `{ findings: Finding[], sampled: number[] }` |
 | `reel inspect [dir]` | Text dump of frame *t* | `--at <t>` (required) | `FrameDump` |
@@ -635,7 +649,10 @@ type SceneContext = {
 };
 
 type CustomSeek = { seek(t: number): void | Promise<void> };  // replaces ctx.tl
-type Scene = { duration: number; build(ctx: SceneContext): void | CustomSeek | Promise<void | CustomSeek> };
+type Scene = {
+  duration?: number;                  // seconds; omit it to end where the module's last <reel-scene> ends
+  build(ctx: SceneContext): void | CustomSeek | Promise<void | CustomSeek>;
+};
 
 // scene.js
 export default Scene;
@@ -647,7 +664,7 @@ export const expect: Assertion[] | undefined;   // see Checks: Motion assertions
 | Element / attribute | Meaning |
 |---|---|
 | `<reel-sequence>` | Plays child `<reel-scene>`s back to back. |
-| `<reel-scene src="dir" overlap="s" start="s">` | Mounts the module in `dir` (relative to the parent) in a shadow root. `overlap` and `start` are optional. |
+| `<reel-scene src="dir" overlap="s" start="s"></reel-scene>` | Mounts the module in `dir` (relative to the parent; to the project root with a leading `/`) in a shadow root. `overlap` and `start` are optional. Needs its end tag. See Authoring model: Children play back to back in a sequence. |
 | `<audio src data-start data-volume>` | Placed audio, mixed at render; `data-start` in the module's local seconds. Cut at the module's end. |
 | `<video src data-start data-offset data-audio>` | Footage; see Media: Video. |
 | `<img src>`, CSS `background-image` | Stills; see Media: Images. |
@@ -655,7 +672,26 @@ export const expect: Assertion[] | undefined;   // see Checks: Motion assertions
 
 ### Page contract (root, for the renderer)
 
-`window.__reel = { duration: number, fps: number, seek(t: number): Promise<void> }`, set by the runtime once the module tree is mounted and built.
+Set by the runtime once the module tree is mounted and built:
+
+```ts
+window.__reel = {
+  duration: number;
+  fps: number;
+  seek(t: number): Promise<void>;
+  modules: ModuleInfo[];   // every mounted module: parents before children, siblings in document order
+};
+
+type ModuleInfo = {
+  path: string;            // project-relative directory; "" for the project root
+  parent: string | null;   // the parent's path; null for the module the page renders
+  start: number;           // second of the rendered module's time at which this module's time 0 falls
+  duration: number;        // its own duration, declared or derived
+  overlap: number;         // seconds its window shares with the previous sibling's; 0 if none
+};
+```
+
+A module is visible in `[start, start + duration)`, cut by its ancestors' windows. A module mounted twice appears twice. When the tree cannot mount, the runtime sets `window.__reelFindings: Finding[]` instead (a missing module, an invalid export, a `build` that throws), and the session reports them. `Pool` and `Session` carry `modules` for the CLI side.
 
 ### `FrameDump` (`reel inspect`)
 
@@ -685,12 +721,13 @@ src/project/config.ts                       NEW  find and parse reel.json; modul
 src/project/tree.ts                         NEW  static module tree from <reel-scene> markup (for lint, add, watch)
 src/project/init.ts                         NEW  scaffold and refresh; ownership tiers; marked-block upsert
 src/project/add.ts                          NEW  module scaffold + insertion into parent <reel-sequence>
-templates/                                  NEW  AGENTS.md block, scene.html/js, tokens.css, .gitignore block, types.d.ts
+templates/                                  NEW  AGENTS.md block, scene.html/js, tokens.css, .gitignore block, types.d.ts; templates/module/ for `reel add`
 src/runtime/index.ts                        NEW  boots the page; exposes window.__reel
-src/runtime/mount.ts                        NEW  mountModule (shadow root, scene.html, scene.js, build, ctx); <reel-scene>/<reel-sequence> custom elements, font hoisting
-src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek
+src/runtime/mount.ts                        NEW  mountModule (shadow root, scene.html, scene.js, build, ctx); mounts and places <reel-scene>/<reel-sequence>; module errors as findings
+src/runtime/fonts.ts                        NEW  hoists modules' @font-face rules into the document
+src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek, sequence placement
 src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup attributes and style attributes against the module directory
-src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, stored inline styles); no imports
+src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, stored inline styles) and module paths from `<reel-scene src>`; no imports
 src/abort.ts                                NEW  untilAborted: race a promise with an AbortSignal without retaining results
 src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
