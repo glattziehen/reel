@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { FindingsError, formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
 import { UsageError, type Command } from "./command.ts";
+import { add } from "./commands/add.ts";
 import { audio } from "./commands/audio.ts";
 import { doctor } from "./commands/doctor.ts";
 import { guide } from "./commands/guide.ts";
 import { init } from "./commands/init.ts";
 import { render } from "./commands/render.ts";
 
-const commands: Command[] = [init, render, audio, guide, doctor];
+const commands: Command[] = [init, add, render, audio, guide, doctor];
 
 const EXIT_OK = 0;
 /** At least one `error` finding. */
