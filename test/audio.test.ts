@@ -67,6 +67,7 @@ describe("reel audio beats on click tracks", () => {
       expect(code).toBe(0);
       expect(json.beats).toHaveLength(truth.length);
       expect(Math.max(...beatErrors(truth, json.beats))).toBeLessThan(0.01);
+      expect(Math.min(...json.beats)).toBeGreaterThanOrEqual(0);
       expect(Math.abs(json.tempo! - track.bpm) / track.bpm).toBeLessThan(0.005);
     },
   );

@@ -52,7 +52,10 @@ function detectBeats(samples: Float32Array): Beats {
     period *= 2;
     frames = trackBeats(envelope, period);
   }
-  const beats = frames.map((frame) => round(refine(envelope, frame) / frameRate, 1000));
+  // Refining a beat on the first frame can land just before 0; a time in the file cannot.
+  const beats = frames.map((frame) =>
+    Math.max(0, round(refine(envelope, frame) / frameRate, 1000)),
+  );
   const tempo = fitTempo(beats);
   return tempo === undefined ? { beats } : { tempo: round(tempo, 100), beats };
 }
