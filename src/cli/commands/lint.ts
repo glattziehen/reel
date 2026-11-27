@@ -7,7 +7,7 @@ export const lint = defineCommand({
   name: "lint",
   usage: "reel lint [dir] [--json]",
   summary:
-    "Check the module (default: the project root) and its children statically, without a browser.",
+    "Check the module (default: the current directory) and its children statically, without a browser.",
   options: {},
   maxPositionals: 1,
   async run({ positionals }) {

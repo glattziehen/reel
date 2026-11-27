@@ -7,7 +7,7 @@ export const render = defineCommand({
   name: "render",
   usage:
     "reel render [dir] [-o <file>] [--range <a,b>] [--workers <n>] [--draft] [--crf <n>] [--preset <name>] [--json]",
-  summary: "Encode the module (default: the project root) to an MP4.",
+  summary: "Encode the module (default: the current directory) to an MP4.",
   options: {
     output: { type: "string", short: "o", default: "render.mp4" },
     range: { type: "string" },

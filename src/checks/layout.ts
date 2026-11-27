@@ -330,8 +330,9 @@ export function imageRows(elements: ProbedElement[]): number[] {
 
 /**
  * An image is out of the canvas when it crosses an edge without spanning
- * that whole edge: a full-bleed background, a Ken Burns zoom or a panel
- * bleeding off one side is deliberate; a logo half off a corner is not. It
+ * that whole edge or crossing the opposite one too: a full-bleed background,
+ * a Ken Burns zoom, a panel bleeding off one side or a band bleeding off two
+ * is deliberate; a logo half off a corner is not. It
  * is outside the safe zone when it reaches into the outer 5% on a side
  * without bleeding off that side.
  */
@@ -346,13 +347,16 @@ function imageBounds(element: ProbedElement, canvas: Rect, file: string, add: Ad
   const spansX = shown.x <= canvas.x + tolerance && shown.x + shown.w >= canvas.w - tolerance;
   const spansY = shown.y <= canvas.y + tolerance && shown.y + shown.h >= canvas.h - tolerance;
   const subject = [elementSubject(element)];
-  if (((left || right) && !spansY) || ((top || bottom) && !spansX)) {
+  // A band past both opposite edges (zoomed footage in a strip) bleeds on purpose.
+  const sideways = (left || right) && !spansY && !(left && right);
+  const upright = (top || bottom) && !spansX && !(top && bottom);
+  if (sideways || upright) {
     add("out_of_canvas", subject, element.module, {
       file,
       selector: element.selector,
       rect: rounded(element.rect),
-      message: `the ${element.tag} reaches ${px(beyond(shown, canvas))} px outside the ${canvas.w}×${canvas.h} canvas without spanning the edge it crosses`,
-      fix: "move it inside the canvas, or make it bleed off the edge across the whole side; add data-allow-overflow if the cut is meant",
+      message: `the ${element.tag} reaches ${px(beyond(shown, canvas))} px outside the ${canvas.w}×${canvas.h} canvas, off one edge without covering that whole edge`,
+      fix: "move it inside the canvas, or let it cover the whole edge it crosses or cross the opposite edge too; add data-allow-overflow if the cut is meant",
     });
     return;
   }

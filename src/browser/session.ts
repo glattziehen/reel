@@ -86,6 +86,10 @@ export function chromiumArgs(server: Server, scale: number): string[] {
     // anti-aliased edges there depend on earlier frames. Full raster removed
     // the differences measured between seek paths, at no measured cost.
     "--disable-partial-raster",
+    // LCD anti-aliasing tints glyph edges, which is wrong in a video, and
+    // Chromium turns it on or off by a layer's history, so frames differed by
+    // seek path.
+    "--disable-lcd-text",
     // Rasters at `scale` while CSS keeps the project's viewport, so vw units
     // and media queries match the full render. Playwright's deviceScaleFactor
     // still rasters at full size, and a smaller viewport changes layout.

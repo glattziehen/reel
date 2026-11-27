@@ -17,11 +17,11 @@ vendor/                third-party ES modules, copied in as files
 .reel/                 types.d.ts for scene.js (committed); snapshots and caches (ignored)
 ```
 
-A **module** is a directory with `scene.html` and `scene.js`. Modules nest: the root mounts chapters, a chapter may mount scenes. Every module has its own local time starting at 0, and every command works on any module: `reel snapshot chapters/02-problem` shows that chapter alone, with the project's size, fps and shared styles.
+A **module** is a directory with `scene.html` and `scene.js`. Modules nest: the root mounts chapters, a chapter may mount scenes. The root may also hold markup of its own beside its `<reel-sequence>`, such as a full-frame background image or the music's `<audio>`. Every module has its own local time starting at 0, and every command works on any module: `reel snapshot chapters/02-problem` shows that chapter alone, with the project's size, fps and shared styles.
 
 ## Module contract
 
-`scene.html` holds markup and a `<style>`. It is mounted in its own shadow root, so class names never collide with other modules' and a module's selectors cannot reach outside it. Relative paths in it (`src`, `href`, `url()`) resolve against the module's directory; a path starting with `/` is from the project root.
+`scene.html` holds markup and a `<style>`. It is mounted in its own shadow root, so class names never collide with other modules' and a module's selectors cannot reach outside it. Relative paths in it (`src`, `href`, `url()`) resolve against the module's directory, and those in a shared stylesheet against that stylesheet; a path starting with `/` is from the project root.
 
 ```html
 <style>
@@ -56,7 +56,7 @@ export default {
 };
 ```
 
-or it returns `{ seek(t) }`, which replaces the timeline, for canvas, WebGL or hand-written drawing. `seek` must draw the complete state for *t* from scratch, whatever time was drawn before, and finish before it returns (or before its promise resolves); never wait for `requestAnimationFrame`, which does not fire while `reel` holds the clock.
+or it returns `{ seek(t) }`, for canvas, WebGL or hand-written drawing. `reel` seeks `ctx.tl` first and then calls your `seek`, so HTML over a canvas can still be tweened on `ctx.tl`. `seek` must draw the complete state for *t* from scratch, whatever time was drawn before, and finish before it returns (or before its promise resolves); never wait for `requestAnimationFrame`, which does not fire while `reel` holds the clock.
 
 With `<canvas width="1920" height="1080"></canvas>` in `scene.html`:
 
@@ -89,7 +89,7 @@ export default {
 
 `duration` is the module's length in seconds. A module that mounts children may omit it and lasts until its last child ends. CSS `@keyframes` animations, infinite ones included, are allowed: `reel` pauses them and sets their time on every seek.
 
-A module may also export `expect`, assertions that `reel check` evaluates on its samples (each `appearsBy` time is sampled exactly). Selectors match inside the module; each must match exactly one element. Visible means rendered, opacity ≥ 0.5 and on the canvas.
+A module may also export `expect`, assertions that `reel check` evaluates on its samples (each `appearsBy` time is sampled exactly). Selectors match inside the module; each must match exactly one element. Visible means rendered, opacity ≥ 0.5 and on the canvas. `keepsMoving` watches the element's own box, opacity and transform, not its children's.
 
 ```js
 /** @type {reel.Assertion[]} */
@@ -97,7 +97,7 @@ export const expect = [
   { appearsBy: ".title", at: 0.8 },     // opacity ≥ 0.5 by t = 0.8 s
   { before: [".title", ".bar"] },       // .title appears before .bar
   { staysInFrame: ".bar" },             // never leaves the canvas
-  { keepsMoving: ".scene", maxStatic: 2 }, // never still for more than 2 s
+  { keepsMoving: ".bar", maxStatic: 3 },   // never still for more than 3 s
 ];
 ```
 
@@ -117,7 +117,8 @@ export const expect = [
 - `overlap="s"` starts a scene `s` seconds before the previous one ends (for a transition); `start="s"` places it at second `s` of the parent instead of its slot. Not on the first scene of a sequence, and no longer than the previous scene.
 - `src` is relative to the parent module, or to the project root with a leading `/`. Write the end tag: `<reel-scene src="x" />` swallows the next scene.
 - Each mounted module fills its parent's box (`position: absolute; inset: 0`), later ones on top. Only active modules show; a module is hidden outside its time window.
-- A parent may tween its children's hosts on its own timeline. To cross-fade into the second scene above, which starts at 3.5 s when the first lasts 4 s, the root's `build` does `tl.fromTo(q("reel-scene")[1], { opacity: 0 }, { opacity: 1, duration: 0.5 }, 3.5)`. During an overlap both scenes' text shows at once and the overlap checks skip it, so let the outgoing text leave before the overlap and the incoming text arrive after it.
+- A parent may tween its children's hosts on its own timeline. To cross-fade into the second scene above, which starts at 3.5 s when the first lasts 4 s, the root's `build` does `tl.fromTo(q("reel-scene")[1], { opacity: 0 }, { opacity: 1, duration: 0.5 }, 3.5)`. The overlap checks skip text pairs from the two sides, so check the transition's frames yourself. A chapter whose `:host` has an opaque `background` (as `reel add` writes it) hides the outgoing chapter and the root's background; remove it to let them show.
+- At a hard cut (no `overlap`), show the incoming chapter's content from its first frame. An outgoing fade followed by a delayed entrance leaves empty frames at the seam, which no check reports and reviewers flag.
 - The video's length is the sum of its chapters' durations minus every `overlap`: 4 s + 4 s with `overlap="0.5"` lasts 7.5 s.
 - `reel add chapters/02-problem [--after chapters/01-hook] [--duration 3]` creates a module from a template and inserts its `<reel-scene>` into the parent's sequence; several agents may run it at once. To remove a module, delete its directory and its `<reel-scene>` line.
 
@@ -128,6 +129,7 @@ Each rule follows from how frames are captured; the code in brackets is the find
 - Derive everything visible from *t*: from `ctx.tl`, a CSS animation, or your own `seek(t)`. Never use timers or clocks (`setTimeout`, `setInterval`, `requestAnimationFrame`, `Date.now()`, `new Date()`, `performance.now()`) [`timer_or_raf`, `nondeterministic_api`]; the clock is frozen and frames are captured out of order.
 - Draw random values from `ctx.random`, once, in `build`, never from `Math.random` or inside `seek` [`nondeterministic_api`, `nondeterministic_frame`]: the same frame must look the same whether it is rendered first or after others.
 - Put code in `scene.js`, not in `on*` attributes such as `onload` [`inline_event_handler`]: the browser runs those outside `build` and `seek`.
+- Drive each property of an element with one tween at a time: two overlapping tweens of it (a `from()` entrance over a slow drift) draw differently depending on the direction the playhead came from [`nondeterministic_frame`].
 - Do not use CSS `transition` [`css_transition`]: it animates on wall-clock time after a change, not on *t*. Use a tween or a keyframe animation.
 - Load nothing from the network [`external_url`, `network_request_blocked`]; renders block it. Download fonts, images and libraries into the project.
 - Import project files by relative path (`./util.js`, `../../vendor/three.module.js`) [`bare_import`]. `scene.js` runs in the browser without a bundler, so `import "three"` fails; copy the library's ES module build into `vendor/`.
@@ -150,9 +152,9 @@ Every command takes a module directory (default: the current one), finds the pro
 |---|---|---|
 | `reel lint [dir]` | check source statically, in well under a second | `{ findings }` |
 | `reel check [dir]` | lint, then render sample frames (4 per second and every module's start, middle and end) and check determinism, layout, contrast, timing and `expect`. `--range <a,b>` keeps the samples in [a, b); `--samples <per-second>` (up to the fps) sets the rate; `--at <t,…>` checks exactly those times and excludes the other two; `--workers <n>` | `{ findings, sampled: number[] }`; `sampled` lists the frame times checked |
-| `reel watch [dir]` | keep browsers warm and re-check each module you save; prints a viewer URL the user can open; runs until interrupted | `{ viewer }` first, then one `{ module, phase: "fast" \| "pixels", findings }` line per batch |
+| `reel watch [dir]` | keep browsers warm and re-check each module you save, alone: a chapter's save does not re-check the root, so run `reel check` on the root for the whole video; prints a viewer URL the user can open; runs until interrupted | `{ viewer }` first, then one `{ module, phase: "fast" \| "pixels", findings }` line per batch; `module` is `""` for the root |
 | `reel inspect [dir] --at <t>` | read frame *t* as text: each visible element's module, selector, box, opacity, paint order and text | `{ t, elements: [{ module, selector, text?, rect: {x,y,w,h}, opacity, z }], findings }` |
-| `reel snapshot [dir]` | see frames as PNGs. `--at <t,…>` for stills, `--range <a,b> --frames <n>`, `--review` for contact sheets, `--in-parent` to show a module inside its parent, `-o <dir>` (default `.reel/snapshots/<module>/`) | `{ stills: [{ t, path }], sheets: [path], findings }` |
+| `reel snapshot [dir]` | see frames as PNGs. `--at <t,…>` for stills, `--range <a,b> --frames <n>`, `--review` for contact sheets (each module 0.5 s in, at its middle and 0.5 s before its end; a strip around every cut; a phone-sized copy), `--in-parent` to show a module inside its parent, `-o <dir>` (default `.reel/snapshots/<module>/`) | `{ stills: [{ t, path }], sheets: [path], findings }` |
 | `reel diff [dir]` | compare frames with a git revision (`--base <rev>`, default `HEAD`) | `{ findings }` |
 | `reel render [dir]` | encode an MP4. `-o <file>` (default `render.mp4`), `--draft` (half size, fast), `--range <a,b>` | `{ path, frames, seconds, findings }` |
 | `reel audio <file>` | beat times, tempo and (with whisper.cpp) word timestamps | `{ tempo?, beats: number[], words?: [{ text, t0, t1 }], findings }` |
@@ -173,7 +175,7 @@ z  module               selector    x    y     w     h  opacity  text
 2  chapters/02-problem  .bar      240  600   400    12        1
 ```
 
-`module` is the module's path (`.` for the root; `path#2` for a second mount of one module); `selector` names exactly one element inside it; `x y w h` is the box in frame pixels, after transforms. Similar elements without text collapse into one row (`.dots > div.dot ×24`, with their joint box). In `--json`, each element is a row.
+`module` is the module's path (`.` for the root; `path#2` for a second mount of one module); `selector` names exactly one element inside it; `x y w h` is the element's box in frame pixels, after transforms (a block's full width, not its text's; the layout checks measure the glyphs). Similar elements without text collapse into one row (`.dots > div.dot ×24`, with their joint box). In `--json`, each element is a row.
 
 ## Findings
 
@@ -195,7 +197,7 @@ When something is meant to break a layout rule, opt out on the element instead o
 
 ## Work loop
 
-Skip a step whose command `reel --help` does not list. For one module:
+For one module:
 
 1. Write `scene.html` and `scene.js`.
 2. Run `reel lint <module>` and fix every error.
@@ -207,7 +209,7 @@ For a video of several chapters, with several agents:
 
 1. One agent writes `reel.json`, `shared/tokens.css` (colours, type scale, fonts) and the root `scene.html` with one `<reel-scene>` per chapter (`reel add chapters/NN-name --duration <s>` for each), and decides what each chapter says and how long it is.
 2. One agent per chapter runs the loop above on its own directory, `chapters/NN-name/`, and edits nothing outside it. Shared styles come from the tokens; a chapter that needs a new token asks for it.
-3. The first agent then checks the whole video from the project root: `reel check`, `reel snapshot --review` (its cut strips show every seam), and `reel snapshot chapters/NN-name --in-parent --range=-0.5,0.5` for a transition.
+3. The first agent then checks the whole video from the project root: `reel check`, `reel snapshot --review` (its cut strips show every seam), and, for a transition with `overlap="s"`, `reel snapshot chapters/NN-name --in-parent --range=-0.5,<s + 0.5>`.
 4. Get a fresh review (below), fix its P0 lines and the P1 lines worth fixing, and check again.
 5. `reel render` once `reel check` on the root reports no errors.
 

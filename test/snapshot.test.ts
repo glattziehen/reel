@@ -57,12 +57,12 @@ describe("reel snapshot", () => {
       sheets: ["modules", "cuts", "phone"].map((kind) => join(out, `review-.-${kind}-1.png`)),
       findings: [],
     });
-    // Six module frames and three cuts; each sheet exactly its computed size.
+    // Nine module frames and three cuts; each sheet exactly its computed size.
     const sizes = await Promise.all(json.sheets.map((path) => probe(path)));
     expect(sizes.map(({ width, height }) => ({ width, height }))).toEqual([
-      expectedSize("modules", 6),
+      expectedSize("modules", 9),
       expectedSize("cuts", 3),
-      expectedSize("phone", 6),
+      expectedSize("phone", 9),
     ]);
     const still = await readFile(join(out, "still-.-f0.png"));
     expect((await probe(join(out, "still-.-f0.png"))).width).toBe(320);
@@ -199,7 +199,7 @@ const frames = (...pairs: [number, ...string[]][]) =>
   pairs.map(([frame, ...modules]) => ({ frame, modules }));
 
 describe("review frames", () => {
-  test("each module just after it starts and at its midpoint, and five frames around every cut", () => {
+  test("each module just after it starts, at its midpoint and just before it ends, and five frames around every cut", () => {
     const plan = planReview(twoChapterMounts, 10, 40, "");
 
     const title = `${outro}/parts/title`;
@@ -207,7 +207,17 @@ describe("review frames", () => {
     // Parents get no frames of their own here: their children cover them.
     // Inside the overlap both chapters show, the one sampled first.
     expect(plan.modules).toEqual(
-      frames([5, intro], [10, intro], [17, title, intro], [20, title], [28, logo], [32, logo]),
+      frames(
+        [5, intro],
+        [10, intro],
+        [14, intro],
+        [17, title, intro],
+        [20, title],
+        [22, title],
+        [28, logo],
+        [32, logo],
+        [36, logo],
+      ),
     );
     expect(plan.cuts).toEqual([
       {
@@ -246,7 +256,7 @@ describe("review frames", () => {
   test("--in-parent reviews the module's subtree and counts its own start as a cut", () => {
     const plan = planReview(twoChapterMounts, 10, 40, outro);
 
-    expect(plan.modules.map((entry) => entry.frame)).toEqual([17, 20, 28, 32]);
+    expect(plan.modules.map((entry) => entry.frame)).toEqual([17, 20, 22, 28, 32, 36]);
     expect(plan.cuts.map((cut) => cut.frame)).toEqual([15, 20, 25]);
   });
 
@@ -258,7 +268,9 @@ describe("review frames", () => {
       "",
     );
 
-    expect(plan.modules).toEqual(frames([2, "a"], [5, "a"], [12, "a"], [15, "a"]));
+    expect(plan.modules).toEqual(
+      frames([2, "a"], [5, "a"], [7, "a"], [12, "a"], [15, "a"], [17, "a"]),
+    );
     expect(plan.cuts).toEqual([
       { frame: 10, ends: ["a"], starts: ["a"], frames: expect.any(Array) },
     ]);
@@ -294,13 +306,13 @@ describe("review frames", () => {
     );
     const phone = paginate("phone", "p", size, tiles);
 
-    expect(plan.modules).toHaveLength(80);
+    expect(plan.modules).toHaveLength(120);
     expect(plan.cuts).toHaveLength(39);
-    expect([modules.length, cuts.length, phone.length]).toEqual([20, 13, 5]);
+    expect([modules.length, cuts.length, phone.length]).toEqual([30, 13, 8]);
     expect(modules[0]!.tile).toEqual({ width: 800, height: 450 });
     expect(cuts[0]!.tile).toEqual({ width: 320, height: 180 });
     expect(phone[0]!.tile).toEqual({ width: 360, height: 203 });
-    expect(modules.at(-1)!.title).toBe("m · sheet 20 of 20");
+    expect(modules.at(-1)!.title).toBe("m · sheet 30 of 30");
   });
 
   test.each([

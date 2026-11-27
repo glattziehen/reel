@@ -15,22 +15,24 @@ describe("reel check: determinism", () => {
   test("a from() tween overlapping another tween of the same property fails", async () => {
     const result = await check(fixture("from-cold-seek"));
 
-    // The entrance runs from 1 s to 2 s over a drift that runs throughout. At
-    // the last frame the page arrives forward from frame 0, but after it has
-    // already played forward and back once, which GSAP also draws differently.
+    // The entrance runs from 1 s to 2 s over a drift that runs throughout.
+    // GSAP draws overlapping tweens of one property in the order the playhead
+    // crosses them, so frames in and after the entrance differ by direction.
     expect(result.code).toBe(1);
     expect(result.findings).toEqual([
       expect.objectContaining({
         code: "nondeterministic_frame",
         severity: "error",
         file: "scene.js",
-        time: [1, 1.7],
+        time: [1, 1.2],
         fix: expect.any(String),
       }),
+      expect.objectContaining({ code: "nondeterministic_frame", time: [1.7, 2] }),
       expect.objectContaining({ code: "nondeterministic_frame", time: [2.9, 2.9] }),
     ]);
     // The box is 40 px square at y 70; only its horizontal position differs.
     expect(result.findings[0].rect).toMatchObject({ y: 70, h: 40 });
+    expect(result.findings[0].message).toContain("elements there: .box");
   });
 
   test("findings do not depend on how samples are spread over workers", async () => {
@@ -48,6 +50,20 @@ describe("reel check: determinism", () => {
       findings: [],
       sampled: [0, 0.2, 0.5, 0.7, 1, 1.2, 1.5, 1.7, 2, 2.2, 2.5, 2.7, 2.9],
     });
+  });
+
+  test("a set() at time 0 shows on a fresh page's first frame", async () => {
+    const result = await check(fixture("set-at-start"));
+
+    expect(result.code).toBe(0);
+    expect(result.findings).toEqual([]);
+  });
+
+  test("text whose raster depends on earlier frames, but not visibly, passes", async () => {
+    const result = await check(fixture("raster-paths"));
+
+    expect(result.code).toBe(0);
+    expect(result.findings).toEqual([]);
   });
 
   test("modules in a sequence pass, arriving from each other and across an overlap", async () => {
