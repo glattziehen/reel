@@ -1,0 +1,81 @@
+import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
+import type { Finding } from "../checks/findings.ts";
+
+export type CommandResult = {
+  /** The `--json` shape from the plan's CLI table. */
+  json: unknown;
+  /** Human-readable summary printed without `--json`. */
+  text: string;
+  /** Printed in text mode; any `error` sets exit code 1. */
+  findings: Finding[];
+};
+
+export type Command = {
+  name: string;
+  usage: string;
+  summary: string;
+  run(argv: string[]): Promise<CommandResult>;
+};
+
+/** Bad command-line input; exits with code 2. */
+export class UsageError extends Error {}
+
+type Parsed<O extends ParseArgsOptionsConfig> = ReturnType<
+  typeof parseArgs<{ options: O; allowPositionals: true; strict: true }>
+>;
+
+/**
+ * Builds a command whose `run` receives typed, already-parsed arguments.
+ * `--json` and `--help` are handled by `main.ts` and stripped before parsing.
+ */
+export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
+  name: string;
+  usage: string;
+  summary: string;
+  options: O;
+  maxPositionals: number;
+  run(args: Parsed<O>): Promise<CommandResult>;
+}): Command {
+  return {
+    name: spec.name,
+    usage: spec.usage,
+    summary: spec.summary,
+    async run(argv) {
+      let args: Parsed<O>;
+      try {
+        args = parseArgs({
+          args: argv,
+          options: spec.options,
+          allowPositionals: true,
+          strict: true,
+        });
+      } catch (error) {
+        throw new UsageError(error instanceof Error ? error.message : String(error));
+      }
+      if (args.positionals.length > spec.maxPositionals) {
+        throw new UsageError(`too many arguments: ${args.positionals.join(" ")}`);
+      }
+      return spec.run(args);
+    },
+  };
+}
+
+/** Parses a numeric flag value or throws a `UsageError` naming the flag. */
+export function parseNumber(
+  flag: string,
+  value: string,
+  { integer = false, min = -Infinity } = {},
+): number {
+  const number = Number(value);
+  if (
+    value.trim() === "" ||
+    !Number.isFinite(number) ||
+    (integer && !Number.isInteger(number)) ||
+    number < min
+  ) {
+    throw new UsageError(
+      `--${flag} must be ${integer ? "an integer" : "a number"} >= ${min}, got "${value}"`,
+    );
+  }
+  return number;
+}

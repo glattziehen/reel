@@ -108,7 +108,7 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 { "width": 1920, "height": 1080, "fps": 30, "shared": ["shared/tokens.css"] }
 ```
 
-`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document).
+`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document). The runtime loads each one once as a constructed `CSSStyleSheet` (with `baseURL` set, so `url()` resolves against the stylesheet) and adopts it into the document and every module's shadow root.
 
 **Rejected:** a separate `index.html` entry page: the root would differ from other modules, and commands would behave differently at the top level.
 
@@ -136,7 +136,8 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 - The browser enforces isolation, which parallel agents cannot break.
 
 **Constraint:**
-- `gsap.utils.selector` accepts any object with `querySelectorAll`, so a `ShadowRoot` works as scope (verified by reading `gsap` 3.15.1 `dist/gsap.js`, `selector`; not yet run).
+- `gsap.utils.selector` accepts any object with `querySelectorAll`, so a `ShadowRoot` works as scope (verified in Chromium in slice 1: it returns only the shadow root's matches).
+- `shadowRoot.getAnimations()` returns the CSS and Web Animations inside that root only; `document.getAnimations()` does not include them (verified in slice 1). The seek wrapper therefore positions each module's animations through its own root.
 - Document-level DOM queries stop at shadow hosts. The layout audit and `inspect` must walk shadow roots and use `shadowRoot.elementFromPoint` for occlusion.
 
 ### Children play back to back in a sequence
@@ -255,18 +256,22 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 
 **Chosen:**
 - Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires.
-- `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (Playwright `deviceScaleFactor: 0.5` with the same CSS viewport), so capture time also drops, not just disk.
+- `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (see the constraint below), so capture time also drops, not just disk.
 
 **Rejected:** only one quality level: wastes render time and disk on intermediate renders.
 
 **Why:**
 - The defaults play everywhere and look clean; draft serves the user's speed requirement.
 
-**Constraint:** fractional `deviceScaleFactor` is unverified in headless Chromium; verify in slice 1. If it fails, capture at full size and scale in FFmpeg (saves disk, not capture time).
+**Constraint:** fractional `deviceScaleFactor` does not lower capture cost in headless Chromium (checked in slice 1): the page still rasters at full size, and a CDP capture returns 1920×1080; only Playwright's `page.screenshot` downsamples afterwards. Draft therefore uses a half-size viewport and scales the stage with `transform: scale(0.5)`, which halves capture time (77 → 41 ms per frame on one worker). Layout is unchanged, since a transform does not affect CSS geometry.
 
 ### Freeze time with Playwright's clock and paused animations
 
-**Chosen:** install Playwright's `page.clock` so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses and positions all `getAnimations()`. Before each capture, wait for `document.fonts.ready`, image decoding and two animation frames. Keep capture behind a renderer interface so the method can change.
+**Chosen:** install Playwright's `page.clock` and pause it, so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. Before each capture, wait for `document.fonts.ready` and image decoding. No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
+
+Two settings make a frame independent of the seek path that reached it; without them, `--workers 1` and `--workers 4` differ by a few anti-aliased pixels (found in slice 1):
+- Chromium runs with `--disable-partial-raster`, so a tile is rastered whole rather than only its invalidated part. No measured cost.
+- The runtime sets `gsap.config({ force3D: false })`. GSAP's default writes `translate3d()` mid-tween, which promotes the element to a compositor layer whose raster depends on earlier frames.
 
 **Rejected:** Chrome's `HeadlessExperimental.beginFrame` on a pinned chrome-headless-shell, as HyperFrames does. It guarantees the screenshot matches the seek and is faster, but it is Chromium-only, needs a pinned browser build and was a large source of complexity in HyperFrames.
 
@@ -274,6 +279,31 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 - Portable and simple; lint and the determinism check cover animations nothing controls.
 
 **Revisit when:** frames mismatch their seek in practice, or render speed matters more than simplicity.
+
+### Capture PNG through CDP and pipe it to FFmpeg
+
+**Chosen:** each frame is `Page.captureScreenshot({ format: "png", optimizeForSpeed: true })` over a CDP session, written to the stdin of a per-worker `ffmpeg -f image2pipe -c:v png`, which encodes the chunk's segment.
+
+Measured in slice 1 on a 16-core Intel Core Ultra 7 356H, 300 frames of the scaffold at 1920×1080, wall time including browser launch and concat:
+
+| Workers | PNG | PNG, `optimizeForSpeed` | JPEG q90 | JPEG q100 |
+|---|---|---|---|---|
+| 1 | 17 fps | 20 fps | 20 fps | 21 fps |
+| 2 | 35 fps | 46 fps | 42 fps | 44 fps |
+| 4 | 60 fps | 76 fps | 76 fps | 80 fps |
+| 8 | 85 fps | 86 fps | 90 fps | 89 fps |
+| 16 | 87 fps | 88 fps | 88 fps | 88 fps |
+
+With the two determinism settings above, the chosen method measures 20, 44, 75, 87, 92 and 83 fps at 1, 2, 4, 8, 12 and 16 workers; `--draft` measures 97 fps at 4 workers and 150 fps at 8. Browser launch and concat take about 0.5 s of each run.
+
+**Rejected:**
+- JPEG: no faster end to end once the CPU is busy, and lossy before the encoder.
+- WebP: about 500 ms per frame.
+- Playwright's `page.screenshot`: about 15% slower per frame than CDP directly.
+- Raw pixels: CDP offers no raw capture short of `HeadlessExperimental.beginFrame` (see above).
+
+**Why:**
+- Lossless input, and fastest at low worker counts; from 8 workers the machine's CPU is the limit (browser raster and x264 together), and every format converges near 90 fps. Limiting x264 threads or using preset `ultrafast` changed the result by under 10%.
 
 ### Only the project and the runtime are reachable
 
@@ -535,7 +565,7 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 ### CLI
 
-Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. Exit code 1 when any `error` finding exists, else 0.
+Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. Exit code 1 when any `error` finding exists, else 0. Exit code 2 when the command cannot run: bad flags, no `reel.json`, an invalid `reel.json`, FFmpeg missing; with `--json` it prints `{ error: string }`. A command that must stop because of findings (for example a module whose `build` throws) prints `{ findings: Finding[] }` and exits 1.
 
 | Command | Purpose | Key flags | `--json` output |
 |---|---|---|---|
@@ -547,7 +577,7 @@ Every command takes an optional module directory (default: the current directory
 | `reel snapshot [dir]` | Stills and contact sheets | `--at <t,…>`, `--range <a,b> --frames <n>`, `--review`, `--in-parent` | `{ stills: { t, path }[], sheets: string[] }` |
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>` | `{ findings: Finding[] }` |
 | `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer | | one `{ phase, findings }` JSON line per batch |
-| `reel render [dir]` | Encode MP4 (root or module) | `-o <file>`, `--range <a,b>`, `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds }` |
+| `reel render [dir]` | Encode MP4 (root or module) | `-o <file>` (default `render.mp4` in the current directory), `--range <a,b>` (seconds, frames with *t* in [a, b)), `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds, findings }`; `seconds` is the video's length |
 | `reel audio <file>` | Beats and word timestamps | | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
 | `reel guide <topic>` | Print a brief for an agent (v1: `review`) | | Markdown on stdout; no `--json` |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp | | `{ tools: { name, found, version? }[] }` |
@@ -607,10 +637,13 @@ type FrameDump = {
 ## Files
 
 ```
-package.json, tsconfig.json                 NEW  single package, bin "reel"
-vite.config.ts                              NEW  bundles the CLI, src/runtime and src/viewer
+package.json, tsconfig.json                 NEW  single package, bin "reel" (dist/cli/reel.js)
+vite.config.ts                              NEW  bundles the CLI (dist/cli), src/runtime (dist/runtime) and src/viewer
+vitest.config.ts, .oxfmtrc.json             NEW  test and format settings; Markdown is not auto-formatted
 .github/workflows/ci.yml                    NEW  lint, types, tests
-src/cli/main.ts                             NEW  arg parsing, dispatch, --json output, exit codes
+src/assets.ts                               NEW  locates the package's templates/ and built runtime, and its version
+src/cli/main.ts                             NEW  dispatch, --json output, exit codes; lists every command
+src/cli/command.ts                          NEW  Command type, defineCommand (typed parseArgs), UsageError
 src/cli/commands/*.ts                       NEW  one file per command in the CLI table
 src/project/config.ts                       NEW  find and parse reel.json; module path resolution
 src/project/tree.ts                         NEW  static module tree from <reel-scene> markup (for lint, add, watch)
@@ -618,7 +651,7 @@ src/project/init.ts                         NEW  scaffold and refresh; ownership
 src/project/add.ts                          NEW  module scaffold + insertion into parent <reel-sequence>
 templates/                                  NEW  AGENTS.md block, scene.html/js, tokens.css, .gitignore block, types.d.ts
 src/runtime/index.ts                        NEW  boots the page; exposes window.__reel
-src/runtime/mount.ts                        NEW  <reel-scene>/<reel-sequence> custom elements, shadow roots, font hoisting
+src/runtime/mount.ts                        NEW  mountModule (shadow root, scene.html, scene.js, build, ctx); <reel-scene>/<reel-sequence> custom elements, font hoisting
 src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek
 src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
@@ -648,6 +681,7 @@ src/audio/words.ts                          NEW  whisper-cli invocation and JSON
 src/guide/guide.ts                          NEW  `reel guide <topic>`
 templates/guides/review.md                  NEW  reviewer brief
 test/fixtures/                              NEW  small projects that exercise each finding code
+test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds dist/; helpers that run the built CLI and ffprobe
 ```
 
 ## Delivery
