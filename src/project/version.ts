@@ -1,5 +1,5 @@
 import { reelVersion } from "../assets.ts";
-import type { Finding } from "../checks/findings.ts";
+import { finding, type Finding } from "../checks/findings.ts";
 import type { ProjectConfig } from "./config.ts";
 
 /**
@@ -44,20 +44,16 @@ export function versionFinding(config: ProjectConfig, cli = reelVersion): Findin
   const order = compareVersions(cli, config.reel);
   if (order === undefined || order === 0) return undefined;
   if (order > 0) {
-    return {
-      code: "reel_outdated",
-      severity: "info",
+    return finding("reel_outdated", {
       file: "reel.json",
       message: `this project was last refreshed by reel ${config.reel}, and this is reel ${cli}; run \`reel init\` to update AGENTS.md and .reel/ (your own files stay as they are)`,
-    };
+    });
   }
-  return {
-    code: "cli_outdated",
-    severity: "warning",
+  return finding("cli_outdated", {
     file: "reel.json",
     message: `this project was last refreshed by reel ${config.reel}, newer than this reel ${cli}; findings may miss or misreport what the newer version checks`,
     fix: `upgrade reel to ${config.reel} or later`,
-  };
+  });
 }
 
 /**

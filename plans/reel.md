@@ -231,7 +231,7 @@ How a refresh behaves (slice 9; `src/project/init.ts`):
 - **A directory inside a project** (an ancestor holds `reel.json`) is refused with the command that refreshes the enclosing project: a nested `reel.json` would make commands below it find the wrong root.
 - **A path taken by something else**, a directory where a file goes or a file where a directory goes, is refused. A symlinked shared file is written through the link.
 
-`reel.json` newer than the CLI: `reel init` refuses (above), and checks report `cli_outdated` (warning), since findings from an older CLI may miss what the newer one checks. A `reel.json` without a `"reel"` field, or with one that is not a semantic version, yields neither finding. `versionFinding` in `src/project/version.ts` gives both; `reel check` reports it. The commands on `main` before slice 4 report it nowhere: `inspect`, `snapshot` and `render` findings describe frames, and a lifecycle note repeated on every call there would be noise.
+`reel.json` newer than the CLI: `reel init` refuses (above), and checks report `cli_outdated` (warning), since findings from an older CLI may miss what the newer one checks. A `reel.json` without a `"reel"` field, or with one that is not a semantic version, yields neither finding. `versionFinding` in `src/project/version.ts` gives both; `reel lint` and `reel check` report it after their other findings. `inspect`, `snapshot` and `render` do not: their findings describe frames, and a lifecycle note repeated on every call there would be noise.
 
 ### Types for `scene.js` come from a generated `.reel/types.d.ts` and a user-owned `jsconfig.json`
 

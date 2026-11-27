@@ -1,6 +1,7 @@
 import { defaultWorkers } from "../../browser/pool.ts";
 import { checkModule } from "../../checks/check.ts";
 import { locateModule } from "../../project/config.ts";
+import { versionFinding } from "../../project/version.ts";
 import { defineCommand, parseNumber, parseRange } from "../command.ts";
 
 export const check = defineCommand({
@@ -19,7 +20,7 @@ export const check = defineCommand({
   async run({ positionals, values }) {
     const ref = await locateModule(positionals[0] ?? ".");
     const started = performance.now();
-    const result = await checkModule(ref, {
+    const checked = await checkModule(ref, {
       workers:
         values.workers === undefined
           ? defaultWorkers()
@@ -32,6 +33,11 @@ export const check = defineCommand({
         : { at: values.at.split(",").map((t) => parseNumber("at", t, { min: 0 })) }),
       ...(values.range === undefined ? {} : { range: parseRange(values.range) }),
     });
+    const version = versionFinding(ref.config);
+    const result = {
+      ...checked,
+      findings: version === undefined ? checked.findings : [...checked.findings, version],
+    };
     const wall = (performance.now() - started) / 1000;
     const count = result.sampled.length;
     return {

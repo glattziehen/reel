@@ -127,6 +127,7 @@ Each rule follows from how frames are captured; the code in brackets is the find
 
 - Derive everything visible from *t*: from `ctx.tl`, a CSS animation, or your own `seek(t)`. Never use timers or clocks (`setTimeout`, `setInterval`, `requestAnimationFrame`, `Date.now()`, `new Date()`, `performance.now()`) [`timer_or_raf`, `nondeterministic_api`]; the clock is frozen and frames are captured out of order.
 - Draw random values from `ctx.random`, once, in `build`, never from `Math.random` or inside `seek` [`nondeterministic_api`, `nondeterministic_frame`]: the same frame must look the same whether it is rendered first or after others.
+- Put code in `scene.js`, not in `on*` attributes such as `onload` [`inline_event_handler`]: the browser runs those outside `build` and `seek`.
 - Do not use CSS `transition` [`css_transition`]: it animates on wall-clock time after a change, not on *t*. Use a tween or a keyframe animation.
 - Load nothing from the network [`external_url`, `network_request_blocked`]; renders block it. Download fonts, images and libraries into the project.
 - Import project files by relative path (`./util.js`, `../../vendor/three.module.js`) [`bare_import`]. `scene.js` runs in the browser without a bundler, so `import "three"` fails; copy the library's ES module build into `vendor/`.
@@ -148,7 +149,7 @@ Every command takes a module directory (default: the current one), finds the pro
 | Command | Use it to | `--json` output |
 |---|---|---|
 | `reel lint [dir]` | check source statically, in well under a second | `{ findings }` |
-| `reel check [dir]` | lint, then render sample frames (4 per second and every module's start, middle and end) and check determinism, layout, contrast, timing and `expect`. `--at <t,…>`, `--range <a,b>`, `--samples <per-second>` | `{ findings, sampled: number[] }` |
+| `reel check [dir]` | lint, then render sample frames (4 per second and every module's start, middle and end) and check determinism, layout, contrast, timing and `expect`. `--range <a,b>` keeps the samples in [a, b); `--samples <per-second>` (up to the fps) sets the rate; `--at <t,…>` checks exactly those times and excludes the other two; `--workers <n>` | `{ findings, sampled: number[] }`; `sampled` lists the frame times checked |
 | `reel watch [dir]` | keep a browser warm and re-check each module you save; prints a viewer URL the user can open | one `{ phase: "fast" \| "pixels", findings }` line per batch |
 | `reel inspect [dir] --at <t>` | read frame *t* as text: each visible element's module, selector, box, opacity, paint order and text | `{ t, elements: [{ module, selector, text?, rect: {x,y,w,h}, opacity, z }], findings }` |
 | `reel snapshot [dir]` | see frames as PNGs. `--at <t,…>` for stills, `--range <a,b> --frames <n>`, `--review` for contact sheets, `--in-parent` to show a module inside its parent, `-o <dir>` (default `.reel/snapshots/<module>/`) | `{ stills: [{ t, path }], sheets: [path], findings }` |

@@ -17,6 +17,7 @@ Every code `reel` reports, by the check that reports it. *S* is the frame's shor
 | `scene_export_invalid` | error | `scene.js`'s default export is not `{ duration, build }`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to take it from |
 | `module_cycle` | error | a module mounts itself through its children |
 | `module_markup_invalid` | error | a `<reel-scene>` without a `src` inside the project, inside another `<reel-scene>`, `<svg>`, `<math>` or `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first scene or longer than the previous one; a `<video>` or `<audio>` whose `data-start`, `data-offset` or `data-volume` is not a number ≥ 0, or that has `<source>` children but no `src` |
+| `inline_event_handler` | error | an `on*` event attribute (`onclick`, `onload`, …) in module markup; it runs outside `build` and `seek` |
 | `host_animation` | warning | a module's own `:host` rule sets `animation`; it would run on the parent's clock |
 | `font_not_declared` | warning | a `font-family` with no `@font-face` that is not a generic family |
 | `layout_property_tween` | warning | a tween of `top`, `left`, `width`, `height` or `margin` |
@@ -60,8 +61,8 @@ Text in two different modules is not checked for `text_overlap` or `text_occlude
 | `unexpected_change` | warning | `diff` | pixels changed outside the modules you edited, or outside their time windows |
 | `expected_change` | info | `diff` | pixels changed inside an edited module; `rect` shows where |
 | `diff_needs_git` | error | `diff` | the project is not in a git repository |
-| `reel_outdated` | info | `check` | `reel` is newer than the version in `reel.json`; run `reel init` |
-| `cli_outdated` | warning | `check` | `reel.json` names a newer `reel` than the one running; upgrade `reel` |
+| `reel_outdated` | info | `lint`, `check` | `reel` is newer than the version in `reel.json`; run `reel init` |
+| `cli_outdated` | warning | `lint`, `check` | `reel.json` names a newer `reel` than the one running; upgrade `reel` |
 | `word_timestamps_unavailable` | info | `audio` | `whisper-cli` is not on `PATH`, or no model is set (`--model`, `REEL_WHISPER_MODEL`) |
 
 ## Opting out

@@ -60,6 +60,7 @@ export const catalog = {
   expected_change: { severity: "info" },
   diff_needs_git: { severity: "error" },
   reel_outdated: { severity: "info" },
+  cli_outdated: { severity: "warning" },
   word_timestamps_unavailable: { severity: "info" },
 } satisfies Record<string, Entry>;
 

@@ -366,3 +366,21 @@ describe("versions", () => {
     expect(versionFinding(config, "0.2.0")).toBeUndefined();
   });
 });
+
+describe("reel lint and reel check report the project's version", () => {
+  test("reel_outdated after a project's own findings, and nothing once refreshed", async () => {
+    const dir = await scaffold();
+    await recordVersion(dir, "0.0.1");
+
+    const linted = await reel("lint", dir, "--json");
+    const checked = await reel("check", dir, "--at", "0", "--workers", "1", "--json");
+    await initProject(dir);
+    const refreshed = await reel("lint", dir, "--json");
+
+    const outdated = versionFinding({ width: 1, height: 1, fps: 1, shared: [], reel: "0.0.1" });
+    expect(linted.code).toBe(0);
+    expect(JSON.parse(linted.stdout)).toEqual({ findings: [outdated] });
+    expect(JSON.parse(checked.stdout)).toEqual({ findings: [outdated], sampled: [0] });
+    expect(JSON.parse(refreshed.stdout)).toEqual({ findings: [] });
+  });
+});
