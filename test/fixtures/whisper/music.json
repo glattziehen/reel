@@ -1,0 +1,169 @@
+{
+	"systeminfo": "WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+	"model": {
+		"type": "tiny",
+		"multilingual": false,
+		"vocab": 51864,
+		"audio": {
+			"ctx": 1500,
+			"state": 384,
+			"head": 6,
+			"layer": 4
+		},
+		"text": {
+			"ctx": 448,
+			"state": 384,
+			"head": 6,
+			"layer": 4
+		},
+		"mels": 80,
+		"ftype": 1
+	},
+	"params": {
+		"model": "ggml-tiny.en.bin",
+		"language": "en",
+		"translate": false
+	},
+	"result": {
+		"language": "en"
+	},
+	"transcription": [
+		{
+			"timestamps": {
+				"from": "00:00:00,000",
+				"to": "00:00:00,060"
+			},
+			"offsets": {
+				"from": 0,
+				"to": 60
+			},
+			"text": "",
+			"tokens": [
+				{
+					"text": "[_BEG_]",
+					"timestamps": {
+						"from": "00:00:00,000",
+						"to": "00:00:00,000"
+					},
+					"offsets": {
+						"from": 0,
+						"to": 0
+					},
+					"id": 50363,
+					"p": 0.924761,
+					"t_dtw": -1
+				}
+			]
+		},
+		{
+			"timestamps": {
+				"from": "00:00:00,060",
+				"to": "00:00:01,380"
+			},
+			"offsets": {
+				"from": 60,
+				"to": 1380
+			},
+			"text": " (upbeat",
+			"tokens": [
+				{
+					"text": " (",
+					"timestamps": {
+						"from": "00:00:00,060",
+						"to": "00:00:00,200"
+					},
+					"offsets": {
+						"from": 60,
+						"to": 200
+					},
+					"id": 357,
+					"p": 0.451549,
+					"t_dtw": -1
+				},
+				{
+					"text": "up",
+					"timestamps": {
+						"from": "00:00:00,200",
+						"to": "00:00:00,590"
+					},
+					"offsets": {
+						"from": 200,
+						"to": 590
+					},
+					"id": 929,
+					"p": 0.281257,
+					"t_dtw": -1
+				},
+				{
+					"text": "beat",
+					"timestamps": {
+						"from": "00:00:00,590",
+						"to": "00:00:01,380"
+					},
+					"offsets": {
+						"from": 590,
+						"to": 1380
+					},
+					"id": 12945,
+					"p": 0.998601,
+					"t_dtw": -1
+				}
+			]
+		},
+		{
+			"timestamps": {
+				"from": "00:00:01,380",
+				"to": "00:00:02,580"
+			},
+			"offsets": {
+				"from": 1380,
+				"to": 2580
+			},
+			"text": " music)",
+			"tokens": [
+				{
+					"text": " music",
+					"timestamps": {
+						"from": "00:00:01,380",
+						"to": "00:00:02,360"
+					},
+					"offsets": {
+						"from": 1380,
+						"to": 2360
+					},
+					"id": 2647,
+					"p": 0.813345,
+					"t_dtw": -1
+				},
+				{
+					"text": ")",
+					"timestamps": {
+						"from": "00:00:02,370",
+						"to": "00:00:02,580"
+					},
+					"offsets": {
+						"from": 2370,
+						"to": 2580
+					},
+					"id": 8,
+					"p": 0.980845,
+					"t_dtw": -1
+				},
+				{
+					"text": "[_TT_129]",
+					"timestamps": {
+						"from": "00:00:02,580",
+						"to": "00:00:02,580"
+					},
+					"offsets": {
+						"from": 2580,
+						"to": 2580
+					},
+					"id": 50492,
+					"p": 0.63532,
+					"t_dtw": -1
+				}
+			]
+		}
+	]
+}
