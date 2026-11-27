@@ -89,7 +89,7 @@ export default {
 
 `duration` is the module's length in seconds. A module that mounts children may omit it and lasts until its last child ends. CSS `@keyframes` animations, infinite ones included, are allowed: `reel` pauses them and sets their time on every seek.
 
-A module may also export `expect`, assertions that `reel check` evaluates on its samples. Selectors match inside the module; each must match exactly one element.
+A module may also export `expect`, assertions that `reel check` evaluates on its samples (each `appearsBy` time is sampled exactly). Selectors match inside the module; each must match exactly one element. Visible means rendered, opacity ≥ 0.5 and on the canvas.
 
 ```js
 /** @type {reel.Assertion[]} */
@@ -140,7 +140,7 @@ Each rule follows from how frames are captured; the code in brackets is the find
 - Sound: `<audio src="music.mp3" data-start="0.5" data-volume="0.8"></audio>` starts at second 0.5 of its module, from the start of the file, at 0.8 × its level (default 1), and is cut when the module stops showing. It is mixed at render; the browser never plays it. Use `reel audio` for beat and word times to align cuts and captions.
 - Images: plain `<img>` and CSS `background-image`. Animated GIF, APNG and animated WebP or AVIF play on the browser's own clock and are rejected [`animated_image`]: convert them to a video or a still. An SVG shown through `<img>` or `url()` cannot load other files [`image_external_resource`]: inline them as `data:` URLs, or put the SVG markup in `scene.html`. A file that does not decode is [`media_unreadable`].
 - Keep each text on screen for at least 0.5 s + 0.3 s per word [`line_too_brief`].
-- Keep text inside the centred 80% of the frame and everything else inside 90% [`outside_safe_zone`]; text at least 0.026 × the frame's short side (28 px at 1080p) [`text_too_small`]; text contrast at least 4.5:1, 3:1 at 0.04 × the short side and above [`low_contrast`].
+- Keep text inside the centred 80% of the frame and images inside 90% unless they bleed off the edge [`outside_safe_zone`]; text at least 0.026 × the frame's short side (28 px at 1080p) as it shows on screen, after any `scale` or perspective [`text_too_small`]; text contrast at least 4.5:1, 3:1 at 0.04 × the short side and above, against what is actually behind it [`low_contrast`]. Layout is judged on the glyphs' ink, so tight leading is fine while letters do not touch. Text below opacity 0.5 is not judged, and an entrance or exit that keeps moving (including a blur) is judged only if it lasts 1.5 s. SVG and canvas text are not checked: look at them in `reel snapshot`.
 
 ## Commands
 
@@ -191,7 +191,7 @@ Only `code`, `severity` and `message` are always present. `time` is the span in 
 - `warning`: probably wrong. Fix it, or keep it on purpose and say why in your report.
 - `info`: for your information; no change needed (for example `reel_outdated`: run `reel init`).
 
-When something is meant to break a layout rule, opt out on the element instead of ignoring the finding: `data-allow-overflow` (overflow, clipping, off-canvas, safe zone), `data-allow-overlap` (overlapping or covered text), `data-hold` (a still stretch longer than 3 s). `reel guide findings` lists every code with its rule and threshold.
+When something is meant to break a layout rule, opt out on the element instead of ignoring the finding: `data-allow-overflow` (overflow, clipping, off-canvas, safe zone), `data-allow-overlap` (overlapping or covered text), `data-hold` (a still stretch longer than 3 s, while the marked element shows). An opt-out on a span inside a sentence covers that span's words only. `reel guide findings` lists every code with its rule and threshold.
 
 ## Work loop
 

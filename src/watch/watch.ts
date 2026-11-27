@@ -49,7 +49,7 @@ export async function watch(start: ModuleRef, options: WatchOptions): Promise<vo
   let watcher: FSWatcher | undefined;
   let runs: Runs | undefined;
   try {
-    checker = await projectChecker(server, current, { workers: options.workers, checks: [] });
+    checker = await projectChecker(server, current, { workers: options.workers });
     let index: DepIndex = await buildIndex(ref.projectRoot, ref.config, ref.module);
     hub.modules(index.modules);
     options.print({ viewer: `${server.origin}/` });

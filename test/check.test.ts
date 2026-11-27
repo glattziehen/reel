@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { initProject } from "../src/project/init.ts";
-import { fixture, project, reel } from "./reel.ts";
+import { fixture, project, reel, reelWith } from "./reel.ts";
 
 const check = async (...args: string[]) => {
   const result = await reel("check", ...args, "--workers", "2", "--json");
@@ -70,6 +71,10 @@ describe("reel check: determinism", () => {
   });
 });
 
+/** Findings other than `first_frame_empty`, which a test page that starts blank also gets. */
+const withoutBlankStart = (findings: { code: string }[]) =>
+  findings.filter((one) => one.code !== "first_frame_empty");
+
 const box = `<style>
   :host { background: #000; }
   .box { position: absolute; left: 0; top: 0; width: 40px; height: 40px; background: #fff; }
@@ -121,24 +126,35 @@ export default {
 
     const result = await check(dir, "--at", "0,0.2");
 
-    expect(result.findings).toEqual([
+    // Frame 0 is blank, which the timing check also reports; this test is about the latch.
+    expect(withoutBlankStart(result.findings)).toEqual([
       expect.objectContaining({ code: "nondeterministic_frame", time: [0.2, 0.2] }),
     ]);
   });
 
   test("a build that differs between page loads fails with a single sample", async () => {
-    // A vendored library is not linted, so only the two independent builds can tell.
+    // The server sees a different `alternating.js` on each page load (test/alternate.mjs):
+    // only the two independent builds can tell.
     const dir = await project({
-      "vendor/noise.js": "export const noise = () => Math.random();",
+      "vendor/alternating.js": "export const left = 100;\n",
       "scene.html": box,
-      "scene.js": `import { noise } from "./vendor/noise.js";
+      "scene.js": `import { left } from "./vendor/alternating.js";
 export default {
   duration: 1,
-  build({ root }) { root.querySelector(".box").style.left = \`\${Math.round(noise() * 200)}px\`; },
+  build({ root }) { root.querySelector(".box").style.left = \`\${left}px\`; },
 };`,
     });
 
-    const result = await check(dir, "--at", "0.2");
+    const result = await reelWith(
+      { nodeArgs: ["--import", fileURLToPath(new URL("alternate.mjs", import.meta.url))] },
+      "check",
+      dir,
+      "--at",
+      "0.2",
+      "--workers",
+      "2",
+      "--json",
+    ).then((run) => JSON.parse(run.stdout) as { findings: { code: string }[] });
 
     expect(result.findings).toEqual([
       expect.objectContaining({ code: "nondeterministic_frame", time: [0.2, 0.2] }),
@@ -218,7 +234,7 @@ describe("reel check", () => {
 
     expect(result.code).toBe(0);
     expect(result.sampled).toEqual([0, 0.2]);
-    expect(new Set(result.findings.map((one: { code: string }) => one.code))).toEqual(
+    expect(new Set(withoutBlankStart(result.findings).map((one) => one.code))).toEqual(
       new Set(["layout_property_tween"]),
     );
   });
@@ -227,7 +243,7 @@ describe("reel check", () => {
     const result = await check(fixture("network-blocked"), "--samples", "1");
 
     expect(result.code).toBe(1);
-    expect(result.findings).toEqual([
+    expect(withoutBlankStart(result.findings)).toEqual([
       expect.objectContaining({ code: "external_url", file: "scene.html", line: 1 }),
       expect.objectContaining({ code: "network_request_blocked" }),
     ]);

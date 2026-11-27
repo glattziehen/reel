@@ -601,15 +601,74 @@ export const expect: Assertion[] = [
 
 Selectors resolve inside the module's shadow root. A selector matching no element or several elements is an error.
 
+How it works (slice 5, `src/checks/assertions.ts`). The type is `reel.Assertion` in `templates/reel/types.d.ts`, which `reel init` writes to `.reel/types.d.ts`; the check reads that same declaration, so there is one definition. The runtime keeps each module's `expect` export as written (`ModuleInfo.expect`); the CLI validates it, and an export that is not an array of these four shapes (unknown keys, a missing `at`, a negative `maxStatic`) is `scene_export_invalid` in that `scene.js`, while its valid entries are still checked. Assertions are judged per mount, over the samples where the mount is on screen:
+- **Visible** means rendered (`checkVisibility` with `visibility`), composited opacity at least 0.5 across shadow boundaries, and some part of its border box on the canvas: the same 0.5 the text checks call readable.
+- **`appearsBy`** is judged at exactly *at*: each `appearsBy` time (module start + *at*) is added to the sample grid (not with `--at`), since on a 0.25 s grid `at: 1.2` would otherwise be judged at 1 s or 1.25 s, and either can be wrong. An `at` at or past the module's end fails.
+- **`before`** compares the first sample at which each is visible. Both must appear; on the same sample, the one with the higher opacity is first, and equal opacity fails: within one sampling step the two appear together to a viewer.
+- **`staysInFrame`** fails at each sample where the element is rendered at opacity ≥ 0.01 and its border box reaches more than 0.5 px outside the canvas; the failures merge into a span.
+- **`keepsMoving`** fails over a run of samples with the same rect, opacity, computed `transform` and individual `rotate`, `scale` and `translate` lasting longer than `maxStatic` from first to last sample (so the stillness reported is certain).
+- A selector that matches zero or several elements, or does not parse, is `expect_selector_invalid` at each sample, and assertions using it are not judged. Findings carry the module's `scene.js` as `file` and the assertion's selector; each mount and each assertion keeps its own span, so a card that fails both `staysInFrame` and `keepsMoving` gets two findings.
+
 **Rejected:**
 - A JSON sidecar file: a second file per module, separated from the tweens it constrains.
 - Deferring: they are cheap, since they reuse the check's sampling, and let the agent state intent next to its tweens.
+
+### What the measured checks measure
+
+**Chosen** (slice 5 and its review; `src/checks/text.ts`, `layout.ts`, `contrast.ts`, `timing.ts`). Every sampled frame is probed once (the probe's walk, extended; no second walk), and every rule below reads that probe. A finding names the element's module `scene.html` as `file`, its probe selector (which `resolve` names exactly), the rect of what is wrong, a message with the measured value against the threshold ("font size 22 px on screen, minimum 28.1 px"), and a `fix` naming a concrete change. Two mounts of one module, and two assertions on one selector, keep their own findings: observations carry an internal `place` (the mount, or the mount and assertion) that merging keys on and the output drops.
+
+**What counts as text.** Ink, not element boxes. The probe records each run of non-space characters of an element's own text nodes, per line: its content area (`Range.getClientRects`, ascent to descent) and its ink, from the font's metrics (canvas `measureText` in the element's font, letter spacing and case, placed on the run's baseline and scaled as the content area is). Every geometry rule measures ink, so tight leading on display type, where content areas overlap and ink does not, is not overflow or overlap. A *text block* is an element that is not inline-level, with its own text and the text of every inline-level descendant (`display: inline…`, not absolute, fixed or floated). A `<b>` inside a sentence is part of the sentence, and a word split into forty `inline-block` spans for a per-letter entrance is one block, so it neither overlaps itself nor yields forty findings; a `<br>` or a nested block separates words. Text a flex or grid container lays out as items is one block per item. Each word keeps its own element's opt-outs, so `NEXT <span data-allow-overflow>STEPS</span>` exempts STEPS and still judges NEXT. SVG `<text>` is not measured (the probe treats an `<svg>` as one image), and canvas text cannot be: only pixels show it. Pseudo-element text (`::before` content) is not measured.
+
+**Size on screen** is the computed size scaled as the run's content area is on screen: a `scaleY(0.16)`, a perspective that pushes text back, or a title scaled to 0.3 all count, whatever `font-size` says.
+
+**Readable text.** A word counts when its element is `visibility: visible` with composited opacity at least 0.5 and some ink lies on the canvas and inside its clipping ancestors. Text below 0.5 is fading in or out, or a deliberate ghost: no layout or contrast rule judges it. The same 0.5 makes an `expect` element visible.
+
+**Motion.** Brief states are the catalog's persistence; longer entrances are the motion rule. Each candidate finding lists the blocks or images it is about, and each frame records every block's and image's state (rounded ink bounds, opacity, size and the `filter`s on it and its ancestors). Candidates of one finding on consecutive samples form a run. A run is reported (then merged with the catalog's persistence) when at one of its samples all its elements are at rest: their state equals that at a neighbouring sample, or no neighbouring sample shows them. A run whose elements move at every sample is an entrance, exit or other transition, and is reported only when it lasts 1.5 s. So a title sliding in from off-canvas over 1.2 s, scaled up from 0, revealed through a mask or sharpened from `blur(28px)` is not reported; a ticker that sits half off the edge while it scrolls for 2 s is. Text on either side of a declared `overlap` is not judged for contrast while that window shows: the cross-fade changes what lies behind it.
+
+**The layout rules** (geometry only; `reel watch` reports them in its `fast` batch).
+- `text_overflow`: ink outside the block element's padding box, beyond 5% of the size sideways and beyond 0.3 em above or below: descenders and accents hang that far under a line height below 1, while a box too small for its text spills by a line or more. Text a clipping ancestor cuts because it spills from its own box is reported as overflow only.
+- `clipped_by_ancestor`: text only, by more than a tenth of its ink height, per axis: `overflow-x: clip` with `overflow-y: visible` clips nothing vertically, and the message names the property that clips. Images and boxes are cropped on purpose (masks, Ken Burns inside a frame, rounded cards), so their clipping is not a finding. A block entirely clipped is not shown and not judged; one with some words visible and others clipped is.
+- `out_of_canvas`: text ink, by more than a tenth of its height, when some of the block shows. Images (`img`, `svg`, `canvas`, `video`, `iframe`, `object`, `embed`, at opacity ≥ 0.5) only when they cross an edge without spanning it: a full-bleed background, a zoomed photo or a panel bleeding off one side is deliberate; a logo half off a corner is not. Boxes that paint only a background or border are decoration and may bleed. Out of canvas implies outside the safe zone; only `out_of_canvas` is reported.
+- `outside_safe_zone`: readable ink outside the centred 80% by more than 0.2% of *S*; an image reaching into the outer 5% of a side without bleeding off it.
+- `text_too_small`: the block's smallest size on screen against 0.026 *S*.
+- `text_overlap`: ink of two different blocks that intersects by 15% of the smaller ink height in both directions, and ink of two lines of one block (lines whose content areas start a third of a line apart) that does: `line-height: 0.53` collides, 0.88 on display type does not. Words of one line touch by design (kerning, per-letter spans) and are not compared. The block that paints later is the subject; the message names the other.
+- A text pair, or a text and a cover, from two mounts on the two sides of a declared `overlap` (each sibling's subtree) is not compared while that window shows.
+
+**Contrast and occlusion** (`text_occluded`, `low_contrast`; pixels, so `reel watch` reports them with `pixels`). Three images of the region holding every readable word, all at the sample's *t*:
+- **A**, the frame as shown, cut from the forward capture (`decodeRegion`, see Speed);
+- **B**, the glyph fills made transparent, shadows and strokes kept: the background behind the glyphs, whatever paints it (gradients, images, video, and a halo or stroke that sets the glyphs off);
+- **M**, the glyph mask: every text white with no shadow or stroke, everything else transparent or hidden (backgrounds, borders, shadows, images, filters, blend modes) on black, with opacity, transforms and clipping unchanged. M shows where ink should be, covered or not, at the brightness its opacity gives.
+
+B and M are captured in the chunk's *diagnostic view*, a third fresh view seeked to the same *t* (`Frame.diagnostic`), never on the forward or alternate view: a page that reacts to its own DOM (a `MutationObserver`) cannot carry the measurement into the sweep's captures, and the determinism pass compares untouched pages. The forced styles go in a stylesheet adopted by every module's shadow root (and one on the document for M's black page); each element with text of its own is then read, and where the author's cascade still wins (an important inline fill, an important declaration in a layer, `background-clip: text`), that element gets an important inline style, in the diagnostic view only. For `background-clip: text` only the layers clipped to the text are dropped, so a `padding-box` layer behind it stays in B. A block whose fill still does not take is not measured. Everything is removed afterwards and each `style` attribute restored, so the view serves the next sample. CDP offers nothing that styles shadow trees from outside the author origin (`CSS.createStyleSheet` adds a document-level inspector sheet, which does not reach into shadow roots), so the diagnostic view is the mechanism.
+- **Ink** is an M pixel at 60% or more of its word's expected brightness (255 × the element's composited opacity).
+- **Occlusion:** a cover candidate is an element painted later (the probe's `z`) with a background or an image, not the word's own element or one of its ancestors (a child of the heading counts), over the word's ink. A word is hidden when a quarter or more of its ink is unchanged between A and B (channel difference < 8) and lies under a cover. So a strip or overlay that touches no ink never counts, a transparent or faint overlay changes with the fill and never hides, and a sticker over a heading does. Words hidden this way are left out of the contrast verdict, also when an opt-out silences their `text_occluded`.
+- **Contrast:** each readable word at or above the minimum size is cut into equal cells about one line high; a cell's ratio is the WCAG contrast between the mean colour of its ink pixels in A and in B. A letter that vanishes into a stripe of its own colour has a ratio near 1; a cell with no ink (wide letter spacing) is skipped. Each cell is held to its own word's minimum (3:1 at 0.04 *S* and above, else 4.5:1), so `120 <small>fps</small>` holds the number to 3:1 and the units to 4.5:1. The block fails when its worst tenth of cells (its worst cell below ten), measured against their minimums, misses; the message reports that cell's ratio, minimum and size. Text below the minimum size is `text_too_small`'s, not contrast's.
+- Nothing is cached between samples: a verdict reused because A looked the same would miss a scene whose hidden layers changed (live text replaced by a pixel-identical still).
+
+**Timing.**
+- `line_too_brief`: each element's line is followed across samples while it shows readable text that equals the last, contains it, or lies within it once digits are ignored, so a counter, a typewriter and a per-letter entrance or exit are each one line. A line shows at least from its first to its last sample and at most between the samples around those (frame 0 and the module's end also bound it). It is reported only when even that longest extent is shorter than 0.75 × (0.5 s + 0.3 s per word): no line that might have been long enough is reported. Lines at the edge of a `--range` are not judged. Words are `Intl.Segmenter` word-like segments plus each emoji: a number with separators is one word, Chinese and Japanese are split by the ICU dictionary, and any text counts at least one.
+- `dead_stretch`: a run of samples with equal capture hashes (equal pixels) and no `data-hold` marker showing, lasting more than 3 s from its first to its last sample. Equal samples can hide motion in step with the sampling (a dot pulsing every 0.25 s at 24 fps), so before reporting, the sweep captures frames a third and two thirds of the way between the run's samples (at most 16 per run, through `FrameCheck.refine`) and the run is split wherever one differs. A `data-hold` marker counts while something it covers shows: visible, on the canvas and painting text or a box; one on a hidden or off-canvas element silences nothing.
+- `first_frame_empty` and `silent_film` judge the video: only when the checked module is the project's root. A chapter's first frame is usually mid-transition, and its music is usually placed by the root. A single colour allows 2 levels per channel. Audio is any `<audio>` or `<video data-audio>` in the tree (`window.__reel.media`).
+
+**Sweep phases.** Each measured check says whether it reads pixels (`MeasuredCheck.needsCapture` in `src/checks/check.ts`). `reel check` runs all of them in one sweep (`phase: "all"`). `reel watch` runs a `geometry` sweep first, which seeks and probes the forward view only, with no captures, no determinism pass and the checks that need no pixels (layout, read time, `expect`), and adds its findings to the `fast` batch after lint; then a `pixels` sweep with the rest (determinism, contrast and occlusion, dead stretches, the empty first frame) and the pages' own findings.
+
+**Rejected:**
+- Element boxes for overlap and safe zones: the centred title in a full-frame grid cell overlaps everything. Content areas (`Range` boxes) instead of ink: tight leading reads as overflow.
+- Judging contrast from CSS colours: gradient fills, opacity, blend modes, overlays and images behind the text all need pixels anyway.
+- Hiding text on the forward view (slice 5's first version): writing styles there let a page that observes its DOM change later frames, and a stylesheet loses to important inline styles and `background-clip: text` layers.
+- Telling glyphs apart from background by how much hiding changes them (the first version): a letter that vanishes into its background changes nothing and was taken for a gap; the mask shows ink whether it is visible or not.
+- `elementsFromPoint` for occlusion: hit testing skips `pointer-events: none`, which overlays use.
+- Refining a line's edges with extra seeks: the conservative bound costs nothing and never reports a line that was long enough.
+
+**Speed.** A is cut from the forward capture rather than captured again: Chromium's fast PNG encoder filters every row with None or Up, so `decodeRegion` (`src/checks/png.ts`) inflates only the compressed prefix that holds the region's rows and sums only its columns. B and M are clipped to the region. The diagnostic view is one per worker, opened on first use and kept for all its chunks (it takes no part in the determinism comparison), and closed when the sweep ends, also in `reel watch`'s warm browsers. B and M are reused from the worker's previous sample when the region, A's pixels in it and the probe's record of every element reaching into it (box, opacity, paint order, paint, visibility, filters, glyph ink) are all unchanged: what B and M show is a function of those, and paint the probe cannot see (a video frame, canvas pixels) shows in A. A still that replaces live text is a new element and changes the key. A frame without readable text measures nothing and captures nothing extra. The probe reaches Node as one JSON string (Playwright's value serializer took ten times longer than the walk on a frame of a thousand elements), and its selectors run each query once per tree and index each parent's children once.
+
+**Cost** (16-core machine, 8 workers, interleaved runs against `main` with slice 8): the slice 4 kind of project (`reel init` plus ten `reel add` chapters, 30 s at 1920×1080, 147 samples) takes 4.5–4.6 s against 3.4–3.5 s (+31%); 92 of 147 samples reuse B and M. Worst case, text that changes on every sample (the title-card scene, a continuous push-in, 34 samples): 3.1–3.3 s against 1.8–1.9 s. A frame of a thousand spans: 5 samples on one worker in 1.8 s against 0.9 s (the review measured 2.84 s before the probe's JSON transfer and selector index). `reel watch`'s `fast` batch, with the geometry sweep, arrives 337 ms after a save on the three-chapter viewer fixture (41 ms with lint alone).
 
 ### Finding catalog
 
 **Chosen:** the v1 codes. Thresholds scale with the frame's short side *S* (1080 at 1920×1080). "Persist" is the minimum span a sampled finding must last to be reported.
 
-**Sampling:** 4 samples per second, plus each module's start, midpoint and last frame. `--samples <per-second>` and `--at` override. The determinism check runs on every sampled time. Every sample is a frame time *n* / fps, the frame on screen at the requested time, so it shows exactly a frame `render` produces. A module's frames are its window cut by its ancestors' windows. `--samples` must be more than 0 and at most the fps (every frame); the grid is built from frame indices, so its cost is bounded by the frames in the range. `--range a,b` keeps the grid (rate and module frames) to [a, b) and adds the range's first frame. `--at` gives exactly those times and cannot be combined with `--samples` or `--range` (exit 2). A seek that throws is a `runtime_error` at that sample, and the other samples are still checked.
+**Sampling:** 4 samples per second, plus each module's start, midpoint and last frame, plus each `appearsBy` time (see Motion assertions). `--samples <per-second>` and `--at` override. The determinism check runs on every sampled time. Every sample is a frame time *n* / fps, the frame on screen at the requested time, so it shows exactly a frame `render` produces. A module's frames are its window cut by its ancestors' windows. `--samples` must be more than 0 and at most the fps (every frame); the grid is built from frame indices, so its cost is bounded by the frames in the range. `--range a,b` keeps the grid (rate and module frames) to [a, b) and adds the range's first frame. `--at` gives exactly those times and cannot be combined with `--samples` or `--range` (exit 2). A seek that throws is a `runtime_error` at that sample, and the other samples are still checked.
 
 **The sweep is the interface for measured checks** (`src/checks/check.ts`; slice 5 adds layout, contrast, timing and `expect` checks as `FrameCheck`s, without a second pass over the frames):
 
@@ -618,19 +677,22 @@ type FrameCheck<D> = {
   name: string;
   // On the worker, once per sampled frame, while the forward view shows it.
   frame?(frame: Frame): Promise<{ observations?: Observation[]; data?: D }>;
-  // After the sweep, once, over every sampled frame in time order (dead stretches, read time).
-  sequence?(frames: { t: number; hash: string; data?: D }[]): Observation[];
+  // After the sweep: more times to capture before `sequence` (dead stretches look between samples).
+  refine?(frames: { t: number; hash: string; data?: D }[]): number[];
+  // After the sweep, once, over every sampled frame in time order, with the hashes of `refine`'s times.
+  sequence?(frames: { t: number; hash: string; data?: D }[], extra: { t: number; hash: string }[]): Observation[];
 };
 type Frame = {
   t: number;
-  png: Buffer;                          // the forward view's capture of t
-  view: View;                           // the forward view; a check that changes the page restores it
+  png: Buffer | undefined;              // the forward view's capture of t; none in a geometry sweep
+  view: View;                           // the forward view; checks only read it
   probe(): Promise<ProbedElement[]>;    // src/runtime/probe.ts, walked once per frame however many checks ask
+  diagnostic(): Promise<View>;          // a third view of the chunk, seeked to t, for measurements that change the page
   signal: AbortSignal;
 };
 type View = {                           // src/browser/session.ts
   seek(t): Promise<void>;
-  screenshot(): Promise<Buffer>;        // the page as it is now, no seek: contrast hides text and captures again
+  screenshot(clip?: Rect): Promise<Buffer>;  // the page as it is now, no seek; only `clip` when given
   probe(): Promise<ProbedElement[]>;
   evaluate<R, A>(fn: (arg: A) => R, arg: A): Promise<R>;
   close(): Promise<void>;
@@ -649,7 +711,7 @@ type View = {                           // src/browser/session.ts
 | `gsap_loaded_by_module` | lint | error | a module loads GSAP itself | – |
 | `external_url` | lint | error | `http(s):` in `src`, `href`, `url()`, `@import`, `import` | – |
 | `missing_file` | lint, runtime | error | a referenced project path does not exist; at runtime an image, video or audio file the page or the mix cannot find | – |
-| `scene_export_invalid` | lint | error | `scene.js` default export is not a `Scene`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to derive it from | – |
+| `scene_export_invalid` | lint, check | error | `scene.js` default export is not a `Scene`, `duration` ≤ 0, or no `duration` and no `<reel-scene>` to derive it from; at check, an `expect` export that is not an array of assertions | – |
 | `module_cycle` | lint | error | a module mounts itself through its children | – |
 | `module_markup_invalid` | lint | error | a `<reel-scene>` without a `src` inside the project (lexically or through a symlink), inside another `<reel-scene>`, inside `<svg>`/`<math>` or inside `<select>`, with a `start` or `overlap` that is not seconds ≥ 0, or with `overlap` on the first child or longer than the previous child; a `<video>` or `<audio>` whose `data-start`, `data-offset` or `data-volume` is not a number ≥ 0, or that has `<source>` children but no `src` | – |
 | `inline_event_handler` | lint | error | an `on*` event attribute in module markup; it runs outside `build` and `seek` | – |
@@ -662,18 +724,18 @@ type View = {                           // src/browser/session.ts
 | `image_external_resource` | runtime | error | an SVG shown as an image references another file, which browsers never load for it | – |
 | `network_request_blocked` | runtime | error | see Rendering: Only the project and the runtime are reachable | – |
 | `nondeterministic_frame` | determinism | error | two seek paths to *t* give different pixels | – |
-| `text_overflow` | layout | error | text element's scroll size exceeds its box | 0.2 s |
-| `text_overlap` | layout | error | text boxes of two different elements intersect | 0.5 s |
-| `text_occluded` | layout | error | another element paints over part of a text box | 0.5 s |
-| `clipped_by_ancestor` | layout | warning | content cut by an `overflow: hidden` ancestor | 0.5 s |
-| `out_of_canvas` | layout | warning | visible content partly outside the canvas | 0.5 s |
-| `outside_safe_zone` | layout | warning | text outside the centred 80% box, other content outside 90% | 0.5 s |
-| `text_too_small` | layout | warning | font size < 0.026 *S* | – |
-| `low_contrast` | contrast | warning | WCAG ratio < 4.5 (< 3 for text ≥ 0.04 *S*); background measured from a capture with the text hidden | 0.5 s |
-| `line_too_brief` | timing | warning | text visible < 0.75 × (0.5 s + 0.3 s per word) | – |
-| `dead_stretch` | timing | warning | no pixel change for > 3 s | – |
-| `first_frame_empty` | timing | warning | frame 0 is a single colour | – |
-| `silent_film` | timing | info | longer than 15 s with no audio | – |
+| `text_overflow` | layout | error | a text block's ink reaches outside its own padding box (beyond 0.3 em above or below) | 0.2 s |
+| `text_overlap` | layout | error | ink of two different text blocks, or of two lines of one block, intersects by 15% of its height or more | 0.5 s |
+| `text_occluded` | contrast | error | an element painted later hides a quarter or more of a word's ink (a glyph mask and pixels confirm) | 0.5 s |
+| `clipped_by_ancestor` | layout | warning | text partly cut by an ancestor whose `overflow` clips on that axis | 0.5 s |
+| `out_of_canvas` | layout | warning | text, or an image that does not bleed across a whole edge, partly outside the canvas | 0.5 s |
+| `outside_safe_zone` | layout | warning | text outside the centred 80% box; an image reaching into the outer 5% without bleeding off that edge | 0.5 s |
+| `text_too_small` | layout | warning | font size on screen (after transforms) < 0.026 *S* | – |
+| `low_contrast` | contrast | warning | WCAG ratio < 4.5 (< 3 for text ≥ 0.04 *S*) between the glyphs as shown and the background measured from a capture with the text hidden | 0.5 s |
+| `line_too_brief` | timing | warning | text readable < 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow | – |
+| `dead_stretch` | timing | warning | no pixel change for > 3 s, also between samples, with no visible `data-hold` marker | – |
+| `first_frame_empty` | timing | warning | the video's frame 0 (root module only) is a single colour | – |
+| `silent_film` | timing | info | the video (root module only) is longer than 15 s with no audio | – |
 | `expect_failed` | assertions | error | an `expect` assertion fails | – |
 | `expect_selector_invalid` | assertions | error | an `expect` selector matches zero or several elements | – |
 | `unexpected_change` / `expected_change` | diff | warning / info | see Checks: `reel diff` compares against a git revision | – |
@@ -684,7 +746,9 @@ type View = {                           // src/browser/session.ts
 
 Text pairs from two different modules are not compared for `text_overlap` or `text_occluded` inside a declared `overlap` window; a transition is meant to show both.
 
-Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas`, `outside_safe_zone`; `data-allow-overlap` silences `text_overlap`, `text_occluded`; `data-hold` on a module or element silences `dead_stretch` within it.
+Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas`, `outside_safe_zone`; `data-allow-overlap` silences `text_overlap`, `text_occluded`; `data-hold` on a module or element silences `dead_stretch` within it. Each applies to the element and everything inside it in the flat tree, a module's host included (`<reel-scene data-hold>`); on either text of a pair, or on the covering element, it silences the pair.
+
+The measured codes are decided as described in What the measured checks measure.
 
 **Rejected:** leaving codes and thresholds to the implementer: the catalog is the agent's whole vocabulary and must be stable.
 
@@ -734,14 +798,14 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 How it works (slice 8, `src/watch/`):
 - **Output.** The first line is `{ "viewer": "<url>" }`. Then one `{ module, phase, findings }` line per batch, `module` being the checked module's path (`""` for the root) and times in its own seconds. A save that cannot be used prints `{ error }` and changes nothing: an invalid `reel.json` keeps the last valid settings until the next save.
 - **What is checked.** On start, the watched module as a whole. On a save, each module whose files changed, alone, as `reel check <module>` would. A change to `reel.json` or to a shared stylesheet (or a file it imports) checks the watched module as a whole again and reloads every viewer.
-- **Phases.** `fast` is `reel lint` on the module (milliseconds); `pixels` is `reel check`'s sweep (`sweepModule` in `src/checks/check.ts`) and what its pages report, with lint's boot failures not repeated. The seam is `Checker` in `src/watch/check.ts`: check one module, report each phase once. Each sweep check is passed as a `WatchCheck` that says whether it reads the frame's pixels (`needsCapture`). One that does not (layout, `expect`) belongs in `fast`; until the sweep can run without captures, every check runs in the `pixels` sweep and reports there. The follow-up when slice 5's geometry checks land: a sweep mode that seeks and probes without the determinism pass or screenshots, run first over the `needsCapture: false` checks, its findings added to the `fast` batch after lint.
+- **Phases.** `fast` is `reel lint` on the module (milliseconds); `pixels` is `reel check`'s sweep (`sweepModule` in `src/checks/check.ts`) and what its pages report, with lint's boot failures not repeated. The seam is `Checker` in `src/watch/check.ts`: check one module, report each phase once. Since slice 5, `fast` is lint plus a `geometry` sweep (seek and probe only, the checks with `needsCapture: false`: layout, read time, `expect`; see Checks: What the measured checks measure), and `pixels` the capture sweep with the rest; a boot failure both sweeps hit is reported once, in `fast`.
 - **Warm browsers.** `--workers` Chromium processes (default: 4, or half the CPUs if fewer) stay open for the whole watch; each sweep opens its sessions as contexts in them (`openSession` with a shared browser, `withPool` with `warm`), so a check pays for page loads, not for starting Chromium. A browser that crashed is replaced before the next check.
 - **Which modules a file touches** (`src/watch/deps.ts`), read without a browser from the watched tree: each module's `scene.html`, `scene.js` and every file they reach, read by `ProjectRefs` as `reel diff` reads them (see Checks: `reel diff` compares against a git revision); only the fallback for unreferenced files differs. A file several modules use touches each. The watched module stays watched while its `scene.html` is missing, so restoring it re-mounts and re-checks it. A `<reel-scene>` whose module does not exist yet makes its parent the user of that module's `scene.html` and `scene.js`, so creating the module re-mounts and re-checks the parent. A file no module references but whose extension is an asset's (a URL built at run time) touches the deepest module directory holding it, other than the root; anything else (editor swap files, notes) touches nothing. `.reel/`, `.git/` and `node_modules/` are not watched. The index is read again after every batch, after the viewer has been told.
 - **Saves.** `fs.watch` with `recursive: true` (Node 24 on Linux and macOS), which follows new and deleted directories; an editor's atomic rename reports the final name. Changes with less than 30 ms between them are one batch.
 - **One run per module.** A save during a module's check aborts it (`PoolOptions.signal` stops the sweep's work) and starts the next once it has stopped, so batches of one module never interleave. Checks of different modules run at once, in the same browsers.
 - **Shutdown.** SIGINT, SIGTERM and SIGHUP (the terminal closing) stop the watcher, abort the checks, close the browsers and the viewers' sockets, end a running draft render, and close the server before the process exits; so does an error writing to stdout, when the reader of the lines has gone (an agent's process ended), on the next line written.
 
-Measured in slice 8 on the multi-chapter fixture (`test/fixtures/viewer`, 640×360 at 30 fps, three chapters and a nested module, 2 workers): the `fast` batch for a saved chapter is printed 41 ms after the save; its `pixels` batch about 0.7 s after it. Over 600 saves, five a second, the watch process's resident memory rises from 200 MB to 417 MB in the first 250 and stays there.
+Measured in slice 8 on the multi-chapter fixture (`test/fixtures/viewer`, 640×360 at 30 fps, three chapters and a nested module, 2 workers): the `fast` batch for a saved chapter is printed 41 ms after the save (337 ms in slice 5, with the geometry sweep in it); its `pixels` batch about 0.7 s after it. Over 600 saves, five a second, the watch process's resident memory rises from 200 MB to 417 MB in the first 250 and stays there.
 
 ### A live browser viewer for the user, served by `reel watch`
 
@@ -933,6 +997,7 @@ type ModuleInfo = {
   end: number;             // start + its frame count / fps
   duration: number;        // its own duration, declared or derived
   overlap: number;         // seconds (whole frames) its window shares with the previous sibling's; 0 if none
+  expect?: unknown;        // scene.js's `expect` export as written; see Checks: Motion assertions
 };
 ```
 
@@ -965,6 +1030,7 @@ The probe (`src/runtime/probe.ts`) records the frame; `inspect` derives rows fro
 - **`selector`** names exactly one element through `resolve`: a unique `#id`, else a unique single class, else unique tag plus all classes, else the parent's selector, ` > `, and tag plus classes (or `tag:nth-of-type(k)` when siblings share them), anchored at `:host` at the top (`:host > div:nth-of-type(2)`; Chromium's `shadowRoot.querySelectorAll` accepts `:host` there, checked in slice 3). JSON has one row per element; nothing is merged.
 - **`z`** follows CSS 2.1 Appendix E: a stacking context paints as a unit at its `z-index`; within one, in-flow content first, then positioned elements and `z-index: 0` contexts in tree order, then positive `z-index`. A positioned element with `z-index: auto` paints as a unit but leaves its positioned descendants to the enclosing context, so `z-index` inside a module that is not a stacking context competes with other modules' elements, as it does in the browser. Stacking contexts: fixed or sticky position; `z-index` on a positioned element or a flex or grid item; opacity below 1; `mix-blend-mode`; `isolation: isolate`; `clip-path`; `mask-image`; `will-change` naming any of these properties; and everything that contains fixed descendants: `transform`, `translate`, `rotate`, `scale`, `perspective`, `filter`, `backdrop-filter`, `offset-path`, `contain` with layout or paint, and `will-change` naming one of those. `container-type` is neither, despite the layout containment the spec gives it (checked in Chromium in slice 3). Floats and inline content are not told apart from blocks. `test/probe.test.ts` checks the order against Chromium's hit testing (`elementsFromPoint`) for every overlapping pair of rows on `test/fixtures/probe`, which holds each of these properties.
 - **Text** is whitespace-collapsed and cut to 80 graphemes (`Intl.Segmenter`), the last being `…`, so no emoji or accent is split.
+- **For the measured checks** (slice 5) each element also carries: `words`, the box of each run of non-space characters of its own text nodes per line (`Range.getClientRects`, one reused `Range`); `fontSize`, its computed size times the scale of every `transform` and `scale` on it and its ancestors; `inlineLevel`; its `padding` box; `clip`, its clipping ancestors' box without the canvas (`null` when none clips); `clipText` (`background-clip: text`); and `allows`, the `data-allow-overflow`, `data-allow-overlap` and `data-hold` flags of it and its flat-tree ancestors. All come from the style the walk already reads.
 - **Text view.** One aligned line per row. Consecutive rows without text, in one module, with the same size and opacity, whose sibling selector (`.row > i.dot`) names exactly them and no other element, collapse into one line with that selector, `×n`, their bounds and the range of `z`: particles, chart bars, grid cells. Columns pad to at most 40 characters; a longer cell widens only its own line.
 
 ## Files
@@ -1027,7 +1093,8 @@ src/checks/lint/refs.ts                     NEW  URL classification: missing pro
 src/checks/lint/lines.ts                    NEW  line numbers from source offsets (CR LF is one break)
 src/checks/png.ts                           NEW  PNG decoding and the rect of differing pixels
 src/checks/determinism.ts                   NEW  two-path seek pixel comparison: arrival path, finding
-src/checks/layout.ts                        NEW  overflow, clipping, overlap, occlusion, safe zones, text size
+src/checks/text.ts                          NEW  text blocks from the probe: glyph boxes, readable words, word counts; shared by layout, contrast and timing
+src/checks/layout.ts                        NEW  overflow, clipping, overlap, occlusion, safe zones, text size; the motion rule
 src/checks/contrast.ts                      NEW  text contrast from captured pixels
 src/checks/timing.ts                        NEW  read time, dead stretches, empty first frame, silent film
 src/checks/assertions.ts                    NEW  evaluate expect
@@ -1065,6 +1132,7 @@ src/guide/guide.ts                          NEW  `reel guide <topic>`
 templates/guides/review.md                  NEW  reviewer brief
 test/fixtures/                              NEW  small projects that exercise each finding code; test/fixtures/lint/<code>/{bad,clean}, with `expect` comments on the lines the bad one must flag (not auto-formatted)
 test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds dist/; helpers that run the built CLI and ffprobe
+test/alternate.mjs                          NEW  preloaded into the CLI by a determinism test: serves a module in two versions on alternate reads
 test/audio.ts                               NEW  click tracks with exact beat times, WAV writer, PATH with chosen tools and fake scripts
 test/media.ts                               NEW  videos with a distinct colour per frame and variable timing, FFmpeg's decoded reference frames, click onsets
 test/fixtures/whisper/                      NEW  whisper.cpp -ojf output recorded from real runs (speech, music, silence)

@@ -8,6 +8,8 @@ export type SampleOptions = {
   at?: number[];
   /** Only grid times in `[from, to)`, plus the first frame in it. */
   range?: [number, number];
+  /** More times for the grid (`expect` times), kept to the range; ignored with `at`. */
+  extra?: number[];
 };
 
 export const SAMPLES_PER_SECOND = 4;
@@ -59,6 +61,10 @@ export function sampleTimes(
     if (frame >= first) frames.add(frame);
   }
   frames.add(first);
+  for (const t of options.extra ?? []) {
+    const frame = frameAt(t, fps);
+    if (frame >= first && frame < end) frames.add(frame);
+  }
   for (const window of visibleWindows(modules, fps, total)) {
     for (const frame of [
       window.first,
