@@ -1,4 +1,4 @@
-import { mountModule } from "./mount.ts";
+import { loaded, mountModule, stylesheetLink } from "./mount.ts";
 
 /** Written into the page by the server as JSON in `#reel-boot`. */
 export type Boot = {
@@ -24,23 +24,18 @@ async function boot(): Promise<void> {
   const boot = JSON.parse(document.getElementById("reel-boot")?.textContent ?? "null") as Boot;
   const stage = document.getElementById("reel-stage");
   if (stage === null) throw new Error("reel: the page has no #reel-stage");
-  const sheets = await Promise.all(boot.shared.map(loadSheet));
-  // One sheet object serves the document (for @font-face and :root tokens) and every shadow root.
-  document.adoptedStyleSheets = sheets;
-  const moduleUrl = new URL(boot.module === "" ? "/" : `/${boot.module}/`, location.origin);
-  const root = await mountModule(stage, moduleUrl, boot.module, { ...boot, sheets });
+  // In the document, shared stylesheets provide @font-face rules and :root tokens.
+  const links = boot.shared.map((path) => stylesheetLink(path));
+  document.head.append(...links);
+  await Promise.all(links.map(loaded));
+  const root = await mountModule(stage, moduleUrl(boot.module), boot.module, boot);
   window.__reel = { duration: root.duration, fps: boot.fps, seek: root.seek };
 }
 
-async function loadSheet(path: string): Promise<CSSStyleSheet> {
-  const url = new URL(path, location.origin);
-  const response = await fetch(url);
-  if (!response.ok)
-    throw new Error(`cannot load shared stylesheet ${path}: HTTP ${response.status}`);
-  // baseURL makes url() in the sheet resolve against the stylesheet, as with <link>.
-  const sheet = new CSSStyleSheet({ baseURL: url.href });
-  sheet.replaceSync(await response.text());
-  return sheet;
+/** The module directory's URL, each segment encoded so `#` or `?` in a name stay part of the path. */
+function moduleUrl(module: string): URL {
+  const path = module === "" ? "/" : `/${module.split("/").map(encodeURIComponent).join("/")}/`;
+  return new URL(path, location.origin);
 }
 
 await boot();

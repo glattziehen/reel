@@ -16,6 +16,19 @@ describe("frameSpan", () => {
     expect(frameSpan(3, 30, [2.5, 10])).toEqual({ first: 75, end: 90 });
   });
 
+  test("excludes a frame that lies a hair before the range start", () => {
+    expect(frameSpan(3, 30, [1.00000001, 2])).toEqual({ first: 31, end: 60 });
+  });
+
+  test("excludes the frame at the range end", () => {
+    expect(frameSpan(3, 30, [1, 1.9999999])).toEqual({ first: 30, end: 60 });
+    expect(frameSpan(3, 30, [1, 2])).toEqual({ first: 30, end: 60 });
+  });
+
+  test("gives a scene shorter than one frame its first frame", () => {
+    expect(frameSpan(1e-8, 30)).toEqual({ first: 0, end: 1 });
+  });
+
   test("rejects a range past the module's end", () => {
     expect(() => frameSpan(3, 30, [4, 5])).toThrow("holds no frames");
   });

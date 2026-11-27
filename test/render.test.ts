@@ -1,8 +1,8 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { fixture, probe, reel } from "./reel.ts";
+import { fixture, frameTimes, probe, reel, reelWith } from "./reel.ts";
 
 describe("reel init and render on the scaffold", () => {
   let dir: string;
@@ -46,15 +46,19 @@ describe("reel init and render on the scaffold", () => {
     expect(await probe(output)).toEqual({ frames: 90, width: 1920, height: 1080, fps: "30/1" });
   });
 
-  test("render with --workers 1 and --workers 4 yields the same frame count", async () => {
+  test("render with 1 and 8 workers places every frame one frame interval after the previous", async () => {
     const one = join(dir, "one.mp4");
-    const four = join(dir, "four.mp4");
+    const eight = join(dir, "eight.mp4");
 
     await reel("render", project, "-o", one, "--workers", "1");
-    await reel("render", project, "-o", four, "--workers", "4");
+    await reel("render", project, "-o", eight, "--workers", "8");
 
-    expect((await probe(one)).frames).toBe(90);
-    expect((await probe(four)).frames).toBe(90);
+    const frames = Array.from({ length: 90 }, (_, frame) => frame);
+    for (const output of [one, eight]) {
+      const { times, duration } = await frameTimes(output);
+      expect(times.map((time) => Math.round(time * 30 * 1e6) / 1e6)).toEqual(frames);
+      expect(duration).toBe(3);
+    }
   });
 
   test("render --draft encodes at half resolution", async () => {
@@ -138,5 +142,51 @@ describe("cli", () => {
 
     expect(result.code).toBe(2);
     expect(result.stderr).toContain("no reel.json found");
+  });
+});
+
+describe("render failures", () => {
+  test("without FFmpeg on PATH, render exits 2 with a JSON error and leaves no temporary files", async () => {
+    const bin = await mkdtemp(join(tmpdir(), "reel-bin-"));
+    await symlink(process.execPath, join(bin, "node"));
+    const temp = await mkdtemp(join(tmpdir(), "reel-tmp-"));
+    const output = join(temp, "out.mp4");
+
+    const result = await reelWith(
+      { env: { ...process.env, PATH: bin, TMPDIR: temp } },
+      "render",
+      fixture("custom-seek"),
+      "-o",
+      output,
+      "--workers",
+      "2",
+      "--json",
+    );
+
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout)).toEqual({ error: expect.stringContaining("ffmpeg") });
+    expect((await readdir(temp)).filter((name) => name.startsWith("reel-render-"))).toEqual([]);
+  });
+
+  test("a server that cannot listen makes render exit 2 with a JSON error", async () => {
+    const failListen = `data:text/javascript,${encodeURIComponent(
+      `import net from "node:net";
+       net.Server.prototype.listen = function () {
+         queueMicrotask(() => this.emit("error", Object.assign(new Error("listen EPERM"), { code: "EPERM" })));
+         return this;
+       };`,
+    )}`;
+
+    const result = await reelWith(
+      { nodeArgs: ["--import", failListen] },
+      "render",
+      fixture("custom-seek"),
+      "-o",
+      join(tmpdir(), "never.mp4"),
+      "--json",
+    );
+
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout)).toEqual({ error: expect.stringContaining("EPERM") });
   });
 });

@@ -11,10 +11,14 @@ export type Pool = {
   fps: number;
   /**
    * Runs `work` on every item; each worker takes the next item when it is
-   * free. Results keep the order of `items`. Stops handing out items after
-   * the first failure and rethrows it.
+   * free. Results keep the order of `items`. On the first failure it stops
+   * handing out items, aborts `signal` so running work can stop early, waits
+   * for all work to end, and rethrows that first failure.
    */
-  map<I, O>(items: I[], work: (session: Session, item: I) => Promise<O>): Promise<O[]>;
+  map<I, O>(
+    items: I[],
+    work: (session: Session, item: I, signal: AbortSignal) => Promise<O>,
+  ): Promise<O[]>;
   /** Findings every worker collected after boot. */
   findings(): Finding[];
 };
@@ -62,25 +66,26 @@ export async function withPool<T>(
 async function distribute<I, O>(
   sessions: Session[],
   items: I[],
-  work: (session: Session, item: I) => Promise<O>,
+  work: (session: Session, item: I, signal: AbortSignal) => Promise<O>,
 ): Promise<O[]> {
   const results: O[] = [];
+  const abort = new AbortController();
+  let failure: { error: unknown } | undefined;
   let next = 0;
-  let failed = false;
   const worker = async (session: Session) => {
-    while (!failed && next < items.length) {
+    while (failure === undefined && next < items.length) {
       const index = next++;
       try {
-        results[index] = await work(session, items[index]!);
+        results[index] = await work(session, items[index]!, abort.signal);
       } catch (error) {
-        failed = true;
-        throw error;
+        // Later failures are usually the abort this one caused; report the cause.
+        failure ??= { error };
+        abort.abort();
       }
     }
   };
-  const outcomes = await Promise.allSettled(sessions.map(worker));
-  const rejected = outcomes.find((outcome) => outcome.status === "rejected");
-  if (rejected) throw rejected.reason;
+  await Promise.all(sessions.map(worker));
+  if (failure !== undefined) throw failure.error;
   return results;
 }
 

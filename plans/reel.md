@@ -93,6 +93,8 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 
 **Chosen:** a module directory holds `scene.html` (markup and `<style>`) and `scene.js` (the seekable or `{ duration, build }`). Asset paths resolve relative to the module directory. A module may mount child modules, so chapters can contain scenes.
 
+A shadow root has no base URL of its own, so `mountModule` parses `scene.html` into an inert `<template>` and rewrites relative URLs against the module's directory before inserting it: `src`, `href`, `poster`, `data`, `xlink:href` and `srcset` attributes, and `url()` and `@import` in `style` attributes and `<style>` elements. The page has no `<base>`. URLs that `scene.js` builds at run time must be resolved explicitly, with `new URL(path, import.meta.url)`; a bare relative path resolves against the page and fails the same way in every module.
+
 **Rejected:**
 - A single `index.html` with ordinary JS and CSS files: no isolation or standalone checking; does not scale to large projects or parallel agents.
 - Each module a complete HTML page embedded in an iframe: perfect isolation and free standalone pages, but transitions across modules, layout checks across frames and shared fonts get hard, and many iframes are slow.
@@ -108,7 +110,7 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 { "width": 1920, "height": 1080, "fps": 30, "shared": ["shared/tokens.css"] }
 ```
 
-`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document). The runtime loads each one once as a constructed `CSSStyleSheet` (with `baseURL` set, so `url()` resolves against the stylesheet) and adopts it into the document and every module's shadow root.
+`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document). The runtime adds each one as a `<link rel="stylesheet">` to the document (for `@font-face` and `:root` tokens) and to every module's shadow root, ahead of the module's own styles, so `url()` and `@import` resolve against the stylesheet. The browser fetches each file once.
 
 **Rejected:** a separate `index.html` entry page: the root would differ from other modules, and commands would behave differently at the top level.
 
@@ -250,7 +252,9 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 **Why:**
 - Chunks are independent because every frame is a pure function of *t*; the determinism check guarantees it.
 
-**Constraint:** each chunk must start on a keyframe so stream-copy concat is exact; a fresh encoder per chunk does this by default.
+**Constraint:** each chunk must start on a keyframe so stream-copy concat is exact; a fresh encoder per chunk does this by default. The concat list gives each segment an explicit `duration` of its frame count / fps; otherwise the demuxer derives it from the packets, which x264's B-frame delay shortens, and frames after a boundary land early (measured in slice 1: 10 ticks of 1/15360 s at 8 workers).
+
+**Frame selection:** frame *n* shows *t* = *n* / fps. A module renders every frame with *t* in [0, duration), and at least frame 0. `--range a,b` is half-open: frames with *t* in [a, b). Each endpoint is found by estimating *n* from *t* × fps and then comparing *n* / fps with the endpoint directly, so float error never adds or drops a frame.
 
 ### Encoder defaults, plus a draft mode
 
@@ -263,13 +267,24 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 **Why:**
 - The defaults play everywhere and look clean; draft serves the user's speed requirement.
 
-**Constraint:** fractional `deviceScaleFactor` does not lower capture cost in headless Chromium (checked in slice 1): the page still rasters at full size, and a CDP capture returns 1920×1080; only Playwright's `page.screenshot` downsamples afterwards. Draft therefore uses a half-size viewport and scales the stage with `transform: scale(0.5)`, which halves capture time (77 → 41 ms per frame on one worker). Layout is unchanged, since a transform does not affect CSS geometry.
+**Constraint:** a draft must show the same layout as the full render, so the CSS viewport stays at the project size; a smaller viewport changes `vw`/`vh` units and width media queries. Measured in slice 1 on one worker at 1920×1080, with CSS layout unchanged unless noted:
+
+| Method | Capture | Output |
+|---|---|---|
+| Full size | 64 ms | 1920×1080 |
+| Playwright `deviceScaleFactor: 0.5`, CDP capture | 64–67 ms | 1920×1080: still rasters at full size |
+| CDP `Emulation.setDeviceMetricsOverride` with `deviceScaleFactor: 0.5` | 50 ms | 960×540 |
+| CDP capture `clip.scale: 0.5` | 50 ms | 960×540 |
+| Chromium flag `--force-device-scale-factor=0.5` | 36–40 ms | 960×540 |
+| Half-size viewport with a scaled stage | 36–48 ms | 960×540, but layout changes |
+
+Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the layout and is the fastest. On the scaffold it renders 150 fps at 8 workers against 86 fps at full size.
 
 ### Freeze time with Playwright's clock and paused animations
 
-**Chosen:** install Playwright's `page.clock` and pause it, so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. Before each capture, wait for `document.fonts.ready` and image decoding. No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
+**Chosen:** install Playwright's `page.clock` and pause it, so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. It keeps every animation it has seen until the animation is cancelled or its element leaves the tree, because `getAnimations()` drops a finished animation without fill once *t* passes its end, and seeking back must find it again. Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` finding at its *t*. Before each capture, wait for `document.fonts.ready` and, from slice 6, image decoding (`src/runtime/media.ts`). No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
 
-Two settings make a frame independent of the seek path that reached it; without them, `--workers 1` and `--workers 4` differ by a few anti-aliased pixels (found in slice 1):
+Two settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels on the scaffold. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (slice 4) still has to verify:
 - Chromium runs with `--disable-partial-raster`, so a tile is rastered whole rather than only its invalidated part. No measured cost.
 - The runtime sets `gsap.config({ force3D: false })`. GSAP's default writes `translate3d()` mid-tween, which promotes the element to a compositor layer whose raster depends on earlier frames.
 
@@ -294,7 +309,7 @@ Measured in slice 1 on a 16-core Intel Core Ultra 7 356H, 300 frames of the scaf
 | 8 | 85 fps | 86 fps | 90 fps | 89 fps |
 | 16 | 87 fps | 88 fps | 88 fps | 88 fps |
 
-With the two determinism settings above, the chosen method measures 20, 44, 75, 87, 92 and 83 fps at 1, 2, 4, 8, 12 and 16 workers; `--draft` measures 97 fps at 4 workers and 150 fps at 8. Browser launch and concat take about 0.5 s of each run.
+With the determinism settings and network isolation above, the chosen method measures 20, 47, 75, 86, 91 and 85 fps at 1, 2, 4, 8, 12 and 16 workers; `--draft` measures 94 fps at 4 workers and 150 fps at 8. Browser launch and concat take about 0.5 s of each run.
 
 **Rejected:**
 - JPEG: no faster end to end once the CPU is busy, and lossy before the encoder.
@@ -307,7 +322,12 @@ With the two determinism settings above, the chosen method measures 20, 44, 75, 
 
 ### Only the project and the runtime are reachable
 
-**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle. Playwright request interception blocks every other request, and each blocked URL is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle, and only files whose real path (after symlinks) lies inside them. Playwright request interception blocks every other request, and each blocked URL is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+
+Interception does not see everything (checked in slice 1), so there are three layers:
+- `context.route` blocks HTTP requests from the page and its workers; `context.routeWebSocket` blocks the page's WebSockets. Both report findings.
+- Service workers are blocked in the context, so none can answer requests.
+- Chromium runs behind a proxy address that refuses connections, bypassed only for the server's host and port, and with WebRTC limited to proxied UDP. This catches what interception misses, such as a dedicated worker's WebSocket. Such attempts fail without a finding.
 
 **Rejected:** allowing the network: more forgiving, but frames can differ between runs and CDN fonts or images fail late.
 
@@ -653,9 +673,10 @@ templates/                                  NEW  AGENTS.md block, scene.html/js,
 src/runtime/index.ts                        NEW  boots the page; exposes window.__reel
 src/runtime/mount.ts                        NEW  mountModule (shadow root, scene.html, scene.js, build, ctx); <reel-scene>/<reel-sequence> custom elements, font hoisting
 src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek
+src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup and inline CSS against the module directory
 src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
-src/browser/network.ts                      NEW  request interception; blocked requests become findings
+src/browser/network.ts                      NEW  request and WebSocket interception, service-worker block, proxy backstop; blocked requests become findings
 src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot
 src/browser/pool.ts                         NEW  worker pool of Chromium processes; distributes frames and sample times
 src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys

@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, resolve, sep } from "node:path";
@@ -51,9 +51,11 @@ export async function startServer(ref: ModuleRef): Promise<Server> {
     width: ref.config.width,
     height: ref.config.height,
     fps: ref.config.fps,
-    shared: ref.config.shared.map((path) => `/${path}`),
+    shared: ref.config.shared.map(urlPath),
     module: ref.module,
   });
+  const project = await servedRoot(ref.projectRoot);
+  const runtime = await servedRoot(runtimeDir);
   const server = createServer((request, response) => {
     let path: string;
     try {
@@ -66,27 +68,60 @@ export async function startServer(ref: ModuleRef): Promise<Server> {
       response.writeHead(200, { "content-type": contentTypes[".html"] }).end(page);
       return;
     }
-    const file = path.startsWith(RUNTIME_PREFIX)
-      ? inside(runtimeDir, path.slice(RUNTIME_PREFIX.length))
-      : inside(ref.projectRoot, path);
-    void sendFile(response, file);
+    void (path.startsWith(RUNTIME_PREFIX)
+      ? sendFile(response, runtime, path.slice(RUNTIME_PREFIX.length))
+      : sendFile(response, project, path));
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", fail);
+      done();
+    });
+  });
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     origin,
     pageUrl: `${origin}${PAGE_PATH}`,
-    close: () => new Promise((done) => server.close(() => done())),
+    close: () =>
+      new Promise((done) => {
+        server.close(() => done());
+        // Keep-alive connections would otherwise hold close() open for seconds.
+        server.closeAllConnections();
+      }),
   };
 }
 
-/** Resolves `path` under `dir`, or `undefined` when it escapes `dir`. */
-function inside(dir: string, path: string): string | undefined {
-  const file = resolve(dir, `.${path.startsWith("/") ? path : `/${path}`}`);
-  return file === dir || file.startsWith(dir + sep) ? file : undefined;
+/** A served directory: its path as given and with symlinks resolved. */
+type Root = { path: string; real: string };
+
+async function servedRoot(path: string): Promise<Root> {
+  return { path, real: await realpath(path) };
 }
 
-async function sendFile(response: ServerResponse, file: string | undefined): Promise<void> {
+/** `/a b/c.css` → `/a%20b/c.css`: each segment encoded, so `#` or `?` in a name stay part of the path. */
+function urlPath(path: string): string {
+  return `/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** Whether `file` is `dir` or lies inside it. */
+function isInside(dir: string, file: string): boolean {
+  return file === dir || file.startsWith(dir + sep);
+}
+
+/**
+ * The file for URL `path` under `root`, or `undefined` when it escapes the
+ * root, lexically or through a symlink.
+ */
+async function resolveInside(root: Root, path: string): Promise<string | undefined> {
+  const file = resolve(root.path, `.${path.startsWith("/") ? path : `/${path}`}`);
+  if (!isInside(root.path, file)) return undefined;
+  const real = await realpath(file).catch(() => undefined);
+  return real !== undefined && isInside(root.real, real) ? real : undefined;
+}
+
+async function sendFile(response: ServerResponse, root: Root, path: string): Promise<void> {
+  const file = await resolveInside(root, path);
   const info = file === undefined ? undefined : await stat(file).catch(() => undefined);
   if (file === undefined || info === undefined || !info.isFile()) {
     response.writeHead(404).end();
@@ -103,14 +138,11 @@ async function sendFile(response: ServerResponse, file: string | undefined): Pro
 }
 
 function pageHtml(boot: Boot): string {
-  // The base makes relative URLs in the module's markup resolve against its directory.
-  const base = boot.module === "" ? "/" : `/${boot.module}/`;
   const json = JSON.stringify(boot).replaceAll("<", "\\u003c");
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<base href="${base}">
 <style>
 html, body { margin: 0; overflow: hidden; }
 #reel-stage { position: relative; width: ${boot.width}px; height: ${boot.height}px; overflow: hidden; }

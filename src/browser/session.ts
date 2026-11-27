@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
-import { blockExternalRequests } from "./network.ts";
+import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
 
 /** Draws the module at time `t` and returns the frame as an image. The capture method lives behind this. */
@@ -19,14 +19,26 @@ export type Session = Renderer & {
 export type SessionOptions = {
   /** Captured pixels per CSS pixel: 1 for full size, 0.5 for drafts. */
   scale: number;
+  /** How long one seek and capture may take before the session is closed as failed. */
+  captureTimeoutMs?: number;
 };
 
 const BOOT_TIMEOUT_MS = 30_000;
+const CAPTURE_TIMEOUT_MS = 30_000;
 
-// Partial raster repaints only the invalidated part of a tile, so
-// anti-aliased edges there depend on earlier frames. Full raster makes a
-// frame the same whichever seek path reached it, at no measured cost.
-const CHROMIUM_ARGS = ["--disable-partial-raster"];
+function chromiumArgs(server: Server, scale: number): string[] {
+  return [
+    // Partial raster repaints only the invalidated part of a tile, so
+    // anti-aliased edges there depend on earlier frames. Full raster removed
+    // the differences measured between seek paths, at no measured cost.
+    "--disable-partial-raster",
+    // Rasters at `scale` while CSS keeps the project's viewport, so vw units
+    // and media queries match the full render. Playwright's deviceScaleFactor
+    // still rasters at full size, and a smaller viewport changes layout.
+    `--force-device-scale-factor=${scale}`,
+    ...networkLaunchArgs(server.origin),
+  ];
+}
 
 /**
  * Launches Chromium, freezes its clock, loads the module page and waits until
@@ -37,13 +49,11 @@ export async function openSession(
   ref: ModuleRef,
   options: SessionOptions,
 ): Promise<Session> {
-  const browser = await chromium.launch({ args: CHROMIUM_ARGS });
+  const browser = await chromium.launch({ args: chromiumArgs(server, options.scale) });
   try {
     const context = await browser.newContext({
-      viewport: {
-        width: Math.round(ref.config.width * options.scale),
-        height: Math.round(ref.config.height * options.scale),
-      },
+      ...networkContextOptions,
+      viewport: { width: ref.config.width, height: ref.config.height },
     });
     const findings: Finding[] = [];
     await blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
@@ -73,45 +83,57 @@ export async function openSession(
       }
       throw new FindingsError(findings.splice(0));
     }
-    if (options.scale !== 1) {
-      // A fractional deviceScaleFactor still rasters at full size; a scaled
-      // stage in a smaller viewport rasters fewer pixels and captures faster.
-      await page.addStyleTag({
-        content: `#reel-stage { transform: scale(${options.scale}); transform-origin: 0 0; }`,
-      });
-    }
     const { duration, fps } = await page.evaluate(() => ({
       duration: window.__reel!.duration,
       fps: window.__reel!.fps,
     }));
     const cdp = await context.newCDPSession(page);
 
+    const captureFrame = async (t: number): Promise<Buffer> => {
+      try {
+        await page.evaluate(async (time) => {
+          await window.__reel!.seek(time);
+          await document.fonts.ready;
+        }, t);
+      } catch (error) {
+        throw new FindingsError([
+          { ...runtimeError(error instanceof Error ? error.message : String(error)), time: [t, t] },
+        ]);
+      }
+      // CDP directly: Playwright's page.screenshot adds work per call that a
+      // fixed viewport does not need. optimizeForSpeed trades PNG size for a
+      // faster zlib level; it measured fastest end to end (see plan: Rendering).
+      const { data } = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        optimizeForSpeed: true,
+      });
+      return Buffer.from(data, "base64");
+    };
+
     return {
       duration,
       fps,
       findings,
       async capture(t) {
-        try {
-          await page.evaluate(async (time) => {
-            await window.__reel!.seek(time);
-            await document.fonts.ready;
-          }, t);
-        } catch (error) {
-          throw new FindingsError([
-            {
-              ...runtimeError(error instanceof Error ? error.message : String(error)),
-              time: [t, t],
-            },
-          ]);
-        }
-        // CDP directly: Playwright's page.screenshot adds work per call that a
-        // fixed viewport does not need. optimizeForSpeed trades PNG size for a
-        // faster zlib level; it measured fastest end to end (see plan: Rendering).
-        const { data } = await cdp.send("Page.captureScreenshot", {
-          format: "png",
-          optimizeForSpeed: true,
+        const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
+        let timer: NodeJS.Timeout | undefined;
+        const timeout = new Promise<"timeout">((done) => {
+          timer = setTimeout(() => done("timeout"), timeoutMs);
         });
-        return Buffer.from(data, "base64");
+        try {
+          const frame = await Promise.race([captureFrame(t), timeout]);
+          if (frame !== "timeout") return frame;
+        } finally {
+          clearTimeout(timer);
+        }
+        // The page is stuck; nothing else can run in it.
+        await browser.close();
+        throw new FindingsError([
+          {
+            ...runtimeError(`seek(${t}) did not settle within ${timeoutMs / 1000} s`),
+            time: [t, t],
+          },
+        ]);
       },
       close: () => browser.close(),
     };

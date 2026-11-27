@@ -1,4 +1,5 @@
 import { gsap } from "gsap";
+import { resolveMarkup } from "./resolve.ts";
 import { seekable, type Seekable } from "./seek.ts";
 
 // GSAP's default force3D "auto" writes translate3d() while a tween runs. That
@@ -33,7 +34,13 @@ export type Scene = {
 };
 
 /** Project settings every module shares. */
-export type Stage = { width: number; height: number; fps: number; sheets: CSSStyleSheet[] };
+export type Stage = {
+  width: number;
+  height: number;
+  fps: number;
+  /** URL paths of the project's shared stylesheets. */
+  shared: string[];
+};
 
 /**
  * Mounts the module at `moduleUrl` (its directory, ending in `/`) into a
@@ -47,14 +54,20 @@ export async function mountModule(
   stage: Stage,
 ): Promise<Seekable> {
   const root = host.attachShadow({ mode: "open" });
-  root.adoptedStyleSheets = stage.sheets;
   const [markup, exports] = await Promise.all([
     fetchText(new URL("scene.html", moduleUrl)),
     import(/* @vite-ignore */ new URL("scene.js", moduleUrl).href) as Promise<{
       default?: unknown;
     }>,
   ]);
-  root.innerHTML = markup;
+  // Parse into an inert template first, so no asset starts loading from an unresolved URL.
+  const template = document.createElement("template");
+  template.innerHTML = markup;
+  resolveMarkup(template.content, moduleUrl);
+  // Shared styles come first, so the module's own styles override them.
+  const links = stage.shared.map((path) => stylesheetLink(path));
+  root.append(...links, template.content);
+  await Promise.all(links.map(loaded));
   const scene = toScene(exports.default, path);
   const tl = gsap.timeline({ paused: true });
   const custom = await scene.build({
@@ -84,6 +97,30 @@ function toScene(value: unknown, path: string): Scene {
   }
   if (typeof build !== "function") throw new Error(`${where}: build must be a function`);
   return value as Scene;
+}
+
+/**
+ * A `<link>` resolves `url()` in the stylesheet against the stylesheet, as
+ * authors expect. The browser fetches the file once for the document and
+ * every shadow root.
+ */
+export function stylesheetLink(path: string): HTMLLinkElement {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = new URL(path, location.origin).href;
+  return link;
+}
+
+/** Resolves when the stylesheet has loaded; rejects when it cannot. */
+export function loaded(link: HTMLLinkElement): Promise<void> {
+  return new Promise((done, fail) => {
+    link.addEventListener("load", () => done(), { once: true });
+    link.addEventListener(
+      "error",
+      () => fail(new Error(`cannot load stylesheet ${new URL(link.href).pathname}`)),
+      { once: true },
+    );
+  });
 }
 
 async function fetchText(url: URL): Promise<string> {

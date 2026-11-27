@@ -11,16 +11,30 @@ export type Drive = (t: number) => void | Promise<void>;
  * seeks exactly its own.
  */
 export function seekable(root: ShadowRoot, duration: number, drive: Drive): Seekable {
+  // getAnimations() drops a finished animation without fill once t passes
+  // its end, so seeking back would leave it stopped at the wrong time. Keep
+  // every animation seen until it is cancelled or its element leaves the tree.
+  const animations = new Set<Animation>();
   return {
     duration,
     async seek(t) {
       await drive(t);
       // Read animations after the driver ran: a tween may have just made an
       // element visible and so started its CSS animation.
-      for (const animation of root.getAnimations()) {
+      for (const animation of root.getAnimations()) animations.add(animation);
+      for (const animation of animations) {
+        if (!isLive(animation)) {
+          animations.delete(animation);
+          continue;
+        }
         animation.pause();
         animation.currentTime = t * 1000;
       }
     },
   };
+}
+
+function isLive(animation: Animation): boolean {
+  const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+  return animation.playState !== "idle" && target !== null && target.isConnected;
 }
