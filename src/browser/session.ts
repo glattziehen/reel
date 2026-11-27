@@ -80,7 +80,7 @@ export type SessionOptions = {
 const BOOT_TIMEOUT_MS = 30_000;
 const CAPTURE_TIMEOUT_MS = 30_000;
 
-function chromiumArgs(server: Server, scale: number): string[] {
+export function chromiumArgs(server: Server, scale: number): string[] {
   return [
     // Partial raster repaints only the invalidated part of a tile, so
     // anti-aliased edges there depend on earlier frames. Full raster removed
@@ -143,7 +143,7 @@ async function boot(
     });
     pageError.catch(() => {});
 
-    await page.goto(server.pageUrl);
+    await page.goto(`${server.pageUrl}?capture=1&module=${encodeURIComponent(ref.module)}`);
     try {
       await Promise.race([
         page.waitForFunction(
@@ -262,19 +262,32 @@ async function guarded<T>(
 /**
  * Launches Chromium, freezes its clock, loads the module page and waits until
  * the module is built. Throws `FindingsError` when the page fails to boot.
+ * Given a `browser` launched with `chromiumArgs`, the session lives in its
+ * own contexts there instead, and closing it closes only those: `reel watch`
+ * keeps its browsers warm from one check to the next.
  */
 export async function openSession(
   server: Server,
   ref: ModuleRef,
   options: SessionOptions,
+  shared?: Browser,
 ): Promise<Session> {
-  const browser = await chromium.launch({ args: chromiumArgs(server, options.scale) });
+  const browser = shared ?? (await chromium.launch({ args: chromiumArgs(server, options.scale) }));
+  // In a shared browser: the main page's context and every open view's.
+  const contexts = new Set<BrowserContext>();
+  const shutdown =
+    shared === undefined
+      ? () => browser.close()
+      : async () => {
+          await Promise.all([...contexts].map((context) => context.close().catch(() => {})));
+        };
   try {
     const findings: Finding[] = [];
     const main = await boot(browser, server, ref, findings);
+    contexts.add(main.context);
     const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
     // A stuck main page takes the whole session down, as render expects.
-    const closeBrowser = () => browser.close();
+    const closeBrowser = shutdown;
     let sheetPage: Page | undefined;
     let frames: FrameSources | undefined;
     const showFrames = (page: Page, sources: FrameSources) =>
@@ -351,7 +364,9 @@ export async function openSession(
           signal,
         );
         const booted = opened!;
+        contexts.add(booted.context);
         const close = async () => {
+          contexts.delete(booted.context);
           await booted.context.close().catch(() => {});
         };
         const step = <T>(what: string, t: number | undefined, work: Promise<T>, s?: AbortSignal) =>
@@ -376,10 +391,10 @@ export async function openSession(
           close,
         };
       },
-      close: () => browser.close(),
+      close: shutdown,
     };
   } catch (error) {
-    await browser.close();
+    await shutdown();
     throw error;
   }
 }

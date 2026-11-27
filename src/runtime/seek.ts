@@ -59,18 +59,21 @@ export type Placed = {
  * it shows again, its seek draws its state from scratch.
  */
 export function seekChildren(children: Placed[], fps: number): Drive {
-  const shown = children.map(() => true);
+  // Keyed by module, not by index: the viewer replaces a child in place when
+  // it re-mounts it, and the new module starts shown.
+  const hidden = new WeakSet<Placed["module"]>();
   return async (t) => {
     const seeks: Promise<void>[] = [];
-    children.forEach((child, i) => {
+    for (const child of children) {
       const local = localTime(t, child.startFrame, child.module.frames, fps);
       const active = local !== undefined;
-      if (active !== shown[i]) {
+      if (active === hidden.has(child.module)) {
         child.module.hide(!active);
-        shown[i] = active;
+        if (active) hidden.delete(child.module);
+        else hidden.add(child.module);
       }
       if (active) seeks.push(child.module.seek(local));
-    });
+    }
     await Promise.all(seeks);
   };
 }

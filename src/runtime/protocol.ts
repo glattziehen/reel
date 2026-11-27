@@ -42,3 +42,25 @@ export function modulePath(parent: string, src: string): string | undefined {
 export function moduleUrlPath(path: string): string {
   return path === "" ? "/" : `/${path.split("/").map(encodeURIComponent).join("/")}/`;
 }
+
+/**
+ * The viewer re-mounts a changed module from `/__reel/v/<version>/<path>/`,
+ * which the server serves as `/<path>/`. Every URL the module loads is then
+ * new, so the browser's module map and stylesheet cache cannot hand back the
+ * old `scene.js`, an imported helper or a stylesheet. Group 0 is the prefix.
+ */
+export const VERSION_PREFIX = /^\/__reel\/v\/\d+(?=\/)/;
+
+/** `moduleUrlPath`, under `VERSION_PREFIX` when `version` is above 0. */
+export function versionedUrlPath(path: string, version: number): string {
+  return version > 0 ? `/__reel/v/${version}${moduleUrlPath(path)}` : moduleUrlPath(path);
+}
+
+/** The viewer's page, scripts and styles. */
+export const VIEWER_PREFIX = "/__reel/viewer/";
+
+/** The viewer's WebSocket. */
+export const SOCKET_PATH = "/__reel/socket";
+
+/** `POST { module }` renders a draft of the module and answers `{ url }` or `{ error }`. */
+export const RENDER_PATH = "/__reel/render";
