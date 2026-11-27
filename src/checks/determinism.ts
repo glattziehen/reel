@@ -80,7 +80,7 @@ export function compareFrames(
 }
 
 /** Whether an element draws something of its own: text or box paint. */
-function paints(element: ProbedElement): boolean {
+export function paints(element: ProbedElement): boolean {
   return (
     element.paints.length > 0 ||
     element.content.some((part) => typeof part === "string" && part.trim() !== "")
