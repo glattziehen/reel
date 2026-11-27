@@ -2,14 +2,14 @@
 
 This project is a video made with `reel` __version__. You write HTML, CSS and a JavaScript timeline; `reel` opens the page in headless Chromium, seeks it to the time *t* of every frame, screenshots it and encodes an MP4. Each frame is captured on its own, possibly by a different browser and after visiting other times, so **everything visible must be a function of *t***. The `reel` commands are your eyes and your test suite: check every change with them before you call it done.
 
-`reel init` writes the text between the `reel:begin` and `reel:end` markers of this file and of `.gitignore`, and everything in `.reel/`; it rewrites them when `reel` is upgraded. Write your own notes outside the markers. Every other file is yours: `reel` creates it once and never changes it.
+`reel init` rewrites the text between the `reel:begin` and `reel:end` markers of this file and of `.gitignore`, and `.reel/`; write your own notes outside the markers. Every other file is yours: `reel` creates it once and never changes it.
 
 ## Project
 
 ```
 reel.json              {"reel": "<version>", "width": 1920, "height": 1080, "fps": 30, "shared": ["shared/tokens.css"]}
 scene.html, scene.js   the root module: the whole video, a <reel-sequence> of chapters
-chapters/01-intro/     a chapter: a module of its own
+chapters/01-intro/     an example chapter: a module of its own; replace it
 shared/tokens.css      stylesheets in "shared" load into every module: colours, type scale, @font-face
 shared/fonts/          font files, declared with @font-face in shared/tokens.css
 assets/                images, footage, audio
@@ -117,8 +117,9 @@ export const expect = [
 - `overlap="s"` starts a scene `s` seconds before the previous one ends (for a transition); `start="s"` places it at second `s` of the parent instead of its slot. Not on the first scene of a sequence, and no longer than the previous scene.
 - `src` is relative to the parent module, or to the project root with a leading `/`. Write the end tag: `<reel-scene src="x" />` swallows the next scene.
 - Each mounted module fills its parent's box (`position: absolute; inset: 0`), later ones on top. Only active modules show; a module is hidden outside its time window.
-- A parent may tween its children's hosts on its own timeline, for example `tl.to(q("reel-scene")[1], { opacity: 0, duration: 0.5 }, 7.5)` for a fade across an overlap.
-- `reel add chapters/02-problem [--after chapters/01-hook] [--duration 3]` creates a module from a template and inserts its `<reel-scene>` into the parent's sequence; several agents may run it at once.
+- A parent may tween its children's hosts on its own timeline. To cross-fade into the second scene above, which starts at 3.5 s when the first lasts 4 s, the root's `build` does `tl.fromTo(q("reel-scene")[1], { opacity: 0 }, { opacity: 1, duration: 0.5 }, 3.5)`. During an overlap both scenes' text shows at once and the overlap checks skip it, so let the outgoing text leave before the overlap and the incoming text arrive after it.
+- The video's length is the sum of its chapters' durations minus every `overlap`: 4 s + 4 s with `overlap="0.5"` lasts 7.5 s.
+- `reel add chapters/02-problem [--after chapters/01-hook] [--duration 3]` creates a module from a template and inserts its `<reel-scene>` into the parent's sequence; several agents may run it at once. To remove a module, delete its directory and its `<reel-scene>` line.
 
 ## Rules
 
@@ -133,7 +134,7 @@ Each rule follows from how frames are captured; the code in brackets is the find
 - Do not animate a module's own `:host` [`host_animation`]; animate a wrapper element inside it (`.scene` above). An animation on the host runs on the parent's clock.
 - Do not set `display` with `!important` in `:host` rules: `reel` must be able to hide an inactive module [`runtime_error`].
 - Animate `transform` and `opacity` (`x`, `y`, `scale`, `rotation`), not `top`, `left`, `width`, `height` or `margin` [`layout_property_tween`]: layout properties move text by whole pixels, reflow neighbours and cost more per frame.
-- Use only fonts declared with `@font-face` from a project file, or generic families such as `sans-serif` [`font_not_declared`]; an undeclared font falls back differently on other machines.
+- Use only fonts declared with `@font-face` from a font file in the project, or generic families such as `sans-serif` [`font_not_declared`]. A generic family, `system-ui` included, is whatever the machine has installed, and may lack a weight or a glyph; for text that must look the same everywhere, copy a font file into `shared/fonts/` and declare it in `shared/tokens.css`.
 - Footage: `<video src="clip.mp4" data-start="1" data-offset="4" data-audio>` plays from second 4 of the file at second 1 of the module, with its sound when `data-audio` is set. Never call `.play()`, `.pause()`, set `currentTime` or use `autoplay` [`media_playback_call`]; `reel` shows the right frame for each *t*.
 - Sound: `<audio src="music.mp3" data-start="0" data-volume="0.8">`, mixed at render and cut at the module's end. Use `reel audio` for beat and word times to align cuts and captions.
 - Keep each text on screen for at least 0.5 s + 0.3 s per word [`line_too_brief`].
@@ -158,7 +159,7 @@ Every command takes a module directory (default: the current one), finds the pro
 | `reel doctor` | check that FFmpeg and Chromium are installed | `{ tools: [{ name, found, version?, required }] }` |
 | `reel init [dir]` | create a project, or refresh this one after upgrading `reel` | `{ changes: [{ path, action }] }` |
 
-Times are seconds of the module's local time and snap to the nearest frame. `inspect` is cheaper and more exact than reading an image: use it for positions, overlaps and text; use `snapshot` to judge what a viewer sees. Open the PNGs that `snapshot` writes and look at them.
+Times are seconds of the module's local time and snap to the nearest frame. In text mode, findings print after a command's output; none printed means none found. `inspect` is cheaper and more exact than reading an image: use it for positions, overlaps and text; use `snapshot` to judge what a viewer sees. Open the PNGs that `snapshot` writes and look at them.
 
 `reel inspect chapters/02-problem --at 1` on the example module above prints one row per visible element, back to front:
 
@@ -192,13 +193,13 @@ When something is meant to break a layout rule, opt out on the element instead o
 
 ## Work loop
 
-For one module:
+Skip a step whose command `reel --help` does not list. For one module:
 
 1. Write `scene.html` and `scene.js`.
 2. Run `reel lint <module>` and fix every error.
 3. Run `reel check <module>` (or keep `reel watch <module>` running) until no errors are left; handle every warning.
 4. Run `reel inspect <module> --at <t>` at the moments that matter, and `reel snapshot <module> --review`; open the sheets and fix what reads badly.
-5. Run `reel diff` to confirm that only the frames you meant to change did.
+5. Run `reel diff` to confirm that only the frames you meant to change did. It compares with the last git commit, so it needs the project in a git repository (`reel` never creates one); commit each state you are happy with.
 
 For a video of several chapters, with several agents:
 
@@ -213,5 +214,5 @@ For a video of several chapters, with several agents:
 You know what the video is meant to say, so you see that instead of what it shows. Before rendering:
 
 1. Run `reel snapshot --review --json` on the root and note the `sheets` paths.
-2. Run `reel guide review` and give its full output, with the sheet paths, to a new subagent that has none of your context. Tell it to open each sheet. Give it nothing else: no code, no plan, no description of the video.
-3. It returns lines like `P0 · t=4.2s · chapters/02-problem · caption cut off at the right edge → move it 120 px left`. Fix every P0 and the P1s worth fixing, then check and review again.
+2. Run `reel guide review` and give its full output (pasted into its prompt), with the sheet paths, to a new subagent that has none of your context. Tell it to open each sheet. Give it nothing else: no code, no plan, no description of the video.
+3. It returns lines like `P0 · t=4.2s · chapters/02-problem · caption cut off at the right edge → move it 120 px left`. Verify each line against `reel inspect` before acting, since the reviewer measures by eye. Fix every P0 and the P1s worth fixing, then snapshot and review again with a new subagent, until a review returns no P0.
