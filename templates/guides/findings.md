@@ -1,3 +1,6 @@
+---
+description: every finding code with its rule and threshold, when a finding puzzles you
+---
 # Finding codes
 
 Every code `reel` reports, by the check that reports it. *S* is the frame's short side in pixels (1080 at 1920×1080). A sampled finding is reported only when it lasts at least its minimum span; `check` samples 4 times per second plus each module's start, midpoint and last frame.

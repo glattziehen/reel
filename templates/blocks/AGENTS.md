@@ -142,6 +142,10 @@ Each rule follows from how frames are captured; the code in brackets is the find
 - Keep each text on screen for at least 0.5 s + 0.3 s per word [`line_too_brief`].
 - Keep text inside the centred 80% of the frame and images inside 90% unless they bleed off the edge [`outside_safe_zone`]; text at least 0.026 × the frame's short side (28 px at 1080p) as it shows on screen, after any `scale` or perspective [`text_too_small`]; text contrast at least 4.5:1, 3:1 at 0.04 × the short side and above, against what is actually behind it [`low_contrast`]. Layout is judged on the glyphs' ink, so tight leading is fine while letters do not touch. Text below opacity 0.5 is not judged, and an entrance or exit that keeps moving (including a blur) is judged only if it lasts 1.5 s. SVG and canvas text are not checked: look at them in `reel snapshot`.
 
+## Assets
+
+Before you fetch a sound effect, narration, an icon or a font, run `reel guide` and read the one topic for that asset; take it only from the sources that topic names. Never download or generate images, footage or music: use what the user provides, or none. Record every fetched or generated file in `assets/CREDITS.md`, as the topic shows.
+
 ## Commands
 
 Every command takes a module directory (default: the current one), finds the project through the nearest `reel.json`, and accepts `--json`. Exit code 0: no `error` finding; 1: at least one `error` finding; 2: the command could not run (bad flags, no project, invalid `reel.json`, missing tool), with `--json` printing `{ "error": "<message>" }`. `reel --help` lists the commands this version has.
@@ -157,7 +161,7 @@ Every command takes a module directory (default: the current one), finds the pro
 | `reel render [dir]` | encode an MP4. `-o <file>` (default `render.mp4`), `--draft` (half size, fast), `--range <a,b>` | `{ path, frames, seconds, findings }` |
 | `reel audio <file>` | beat times, tempo and (with whisper.cpp) word timestamps | `{ tempo?, beats: number[], words?: [{ text, t0, t1 }], findings }` |
 | `reel add <dir>` | create a module and insert it into its parent's sequence | `{ created: string[], parent }` |
-| `reel guide <topic>` | print a brief for another agent: `review`, or `findings` for every finding code | Markdown only |
+| `reel guide [topic]` | print a brief: `review` for a reviewer, `findings` for every finding code, one topic per kind of asset; with no topic, list them | Markdown only |
 | `reel doctor` | check that FFmpeg and Chromium are installed | `{ tools: [{ name, found, version?, required }] }` |
 | `reel init [dir]` | create a project, or refresh this one after upgrading `reel` | `{ changes: [{ path, action }] }` |
 

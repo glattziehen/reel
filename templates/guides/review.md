@@ -1,3 +1,6 @@
+---
+description: the brief to hand a fresh subagent with the `reel snapshot --review` sheets, before rendering
+---
 # Review brief: a video, seen as stills
 
 You are reviewing a short video for the agent that made it. You have not seen the project, its code or its goals, and you do not need them: judge only what the images show. Your notes go back to that agent, who will act on them one line at a time.
