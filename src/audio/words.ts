@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { makeTempDir, removeTempDir } from "../temp.ts";
 import { ffmpegAudio } from "./decode.ts";
 
 export type Word = { text: string; t0: number; t1: number };
@@ -46,7 +46,7 @@ export function parseWhisperJson(source: string): Word[] {
 export async function transcribeWords(file: string, model: string): Promise<Word[]> {
   const info = await stat(model).catch(() => undefined);
   if (info === undefined || !info.isFile()) throw new Error(`no whisper model at ${model}`);
-  const dir = await mkdtemp(join(tmpdir(), "reel-words-"));
+  const dir = await makeTempDir("reel-words-");
   try {
     const wav = join(dir, "audio.wav");
     await ffmpegAudio(file, ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-y", wav]);
@@ -64,6 +64,6 @@ export async function transcribeWords(file: string, model: string): Promise<Word
     });
     return parseWhisperJson(await readFile(`${base}.json`, "utf8"));
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 }

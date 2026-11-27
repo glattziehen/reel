@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { Session } from "../browser/session.ts";
@@ -9,6 +8,7 @@ import { audioTracks } from "../media/clips.ts";
 import { untilAborted } from "../abort.ts";
 import type { ModuleRef } from "../project/config.ts";
 import { firstFrameAtOrAfter, framesOf } from "../runtime/frames.ts";
+import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, type MixPlan } from "./audio.ts";
 
 export type RenderOptions = {
@@ -80,7 +80,7 @@ export function chunks(span: FrameSpan, count: number): FrameSpan[] {
 export async function renderVideo(ref: ModuleRef, options: RenderOptions): Promise<RenderResult> {
   const scale = options.draft ? 0.5 : 1;
   const output = resolve(options.output);
-  const work = await mkdtemp(join(tmpdir(), "reel-render-"));
+  const work = await makeTempDir("reel-render-");
   try {
     const poolOptions = {
       workers: options.workers,
@@ -121,7 +121,7 @@ export async function renderVideo(ref: ModuleRef, options: RenderOptions): Promi
       };
     });
   } finally {
-    await rm(work, { recursive: true, force: true });
+    await removeTempDir(work);
   }
 }
 

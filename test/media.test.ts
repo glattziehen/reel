@@ -457,7 +457,17 @@ describe("audio mix", () => {
   });
 
   test("--range shifts and trims the mix with the frames", async () => {
-    await reel("render", dir, "-o", join(dir, "range.mp4"), "--range", "1.2,3", "--json");
+    await reel(
+      "render",
+      dir,
+      "-o",
+      join(dir, "range.mp4"),
+      "--range",
+      "1.2,3",
+      "--workers",
+      "2",
+      "--json",
+    );
 
     expect(await clicksIn(join(dir, "range.mp4"))).toEqual([
       expect.closeTo(0.3, 2),
@@ -466,7 +476,7 @@ describe("audio mix", () => {
   });
 
   test("a module rendered alone plays its own audio from its own time 0", async () => {
-    await reel("render", join(dir, "b"), "-o", join(dir, "b.mp4"), "--json");
+    await reel("render", join(dir, "b"), "-o", join(dir, "b.mp4"), "--workers", "2", "--json");
 
     expect(await clicksIn(join(dir, "b.mp4"))).toEqual([expect.closeTo(0.5, 2)]);
   });
@@ -510,7 +520,7 @@ describe("audio sources", () => {
     await writeWav(join(dir, "empty.wav"), new Float32Array(0));
 
     const { json } = await renderJson(dir, "--workers", "1");
-    await reel("render", dir, "-o", join(dir, "range.mp4"), "--range", "0.2,1");
+    await reel("render", dir, "-o", join(dir, "range.mp4"), "--range", "0.2,1", "--workers", "2");
 
     expect(json.findings).toEqual([
       expect.objectContaining({

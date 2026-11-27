@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
@@ -8,6 +7,7 @@ import { reelVersion } from "../src/assets.ts";
 import { initProject, type FileChange } from "../src/project/init.ts";
 import { compareVersions, setVersionField, versionFinding } from "../src/project/version.ts";
 import { reel } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const MANAGED = [".gitignore", ".reel/types.d.ts", "AGENTS.md", "jsconfig.json", "reel.json"];
 const EXAMPLES = [
@@ -18,7 +18,7 @@ const EXAMPLES = [
   "shared/tokens.css",
 ];
 
-const fresh = () => mkdtemp(join(tmpdir(), "reel-init-"));
+const fresh = () => tempDir("init");
 
 async function scaffold(): Promise<string> {
   const dir = await fresh();

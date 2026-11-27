@@ -1,20 +1,20 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
 import { editedModules } from "../src/diff/edits.ts";
-import { fixture, project, reel, solidPng } from "./reel.ts";
+import { fixture, project, reel, solidPng, withWorkers } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
 type Diff = { findings: Finding[]; images: { finding: number; t: number; path: string }[] };
 
 async function diff(...args: string[]): Promise<{ code: number; json: Diff }> {
-  const result = await reel("diff", ...args, "--json");
+  const result = await reel("diff", ...withWorkers(args), "--json");
   return { code: result.code, json: JSON.parse(result.stdout) as Diff };
 }
 
@@ -42,7 +42,7 @@ describe("reel diff", () => {
   const intro = () => join(video, "chapters/01-intro/scene.js");
 
   beforeAll(async () => {
-    repo = await mkdtemp(join(tmpdir(), "reel-diff-"));
+    repo = await tempDir("diff");
     video = join(repo, "video");
     await cp(fixture("diff"), video, { recursive: true });
     await writeFile(join(repo, "README.md"), "not part of the video\n");
@@ -103,6 +103,40 @@ describe("reel diff", () => {
         { finding: 0, t: expect.any(Number), path: join(video, ".reel/snapshots/diff-1.png") },
       ]);
       expect(existsSync(json.images[0]!.path)).toBe(true);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("two diffs at once leave one whole set of images, and old base exports are pruned", async () => {
+    // Exports of other trees, used one to four hours ago: d most recently.
+    const rev = join(video, ".reel/cache/rev");
+    const stale = ["a", "b", "c", "d"];
+    for (const [i, name] of stale.entries()) {
+      await mkdir(join(rev, name, "tree"), { recursive: true });
+      await writeFile(join(rev, name, "used"), "");
+      const used = new Date(Date.now() - (4 - i) * 3_600_000);
+      await utimes(join(rev, name, "used"), used, used);
+    }
+    try {
+      const html = join(video, "chapters/02-middle/scene.html");
+      await writeFile(html, (await readFile(html, "utf8")).replace("#14532d", "#7f1d1d"));
+
+      const [one, two] = await Promise.all([diff(video), diff(video)]);
+
+      for (const { json } of [one, two]) {
+        expect(json.images.map((image) => image.path)).toEqual([
+          join(video, ".reel/snapshots/diff-1.png"),
+        ]);
+      }
+      const snapshots = await readdir(join(video, ".reel/snapshots"));
+      expect(
+        snapshots.filter((name) => name.startsWith("diff") || name.startsWith(".diff")),
+      ).toEqual(["diff-1.png"]);
+      // The tree in use and the two most recently used others stay.
+      const kept = (await readdir(rev)).filter((name) => stale.includes(name));
+      expect(kept.sort()).toEqual(["c", "d"]);
+      expect(await readdir(rev)).toHaveLength(3);
     } finally {
       await restore();
     }
@@ -170,7 +204,7 @@ describe("reel diff", () => {
   });
 
   test("a base that does not render with this reel stops with exit 2, naming the problem", async () => {
-    const result = await reel("diff", video, "--base", "HEAD~1", "--json");
+    const result = await reel("diff", video, "--base", "HEAD~1", "--workers", "2", "--json");
 
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stdout).error).toMatch(/does not render with this reel: .*broken/);
@@ -184,7 +218,7 @@ describe("reel diff", () => {
   });
 
   test("outside a git repository it is diff_needs_git", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "reel-nogit-"));
+    const dir = await tempDir("nogit");
     try {
       await cp(fixture("diff"), dir, { recursive: true });
 
@@ -208,7 +242,7 @@ describe("reel diff", () => {
       await git(dir, "add", ".");
       await git(dir, "commit", "-qm", "pointer");
 
-      const result = await reel("diff", dir, "--json");
+      const result = await reel("diff", dir, "--workers", "2", "--json");
 
       expect(result.code).toBe(2);
       expect(JSON.parse(result.stdout).error).toMatch(/pic\.png is a Git LFS pointer/);

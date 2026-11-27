@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { readTree } from "../src/project/tree.ts";
 import { captureAll, captureSequence, renderJson } from "./capture.ts";
 import { fixture, pixel, project, reel } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const root = "export default { build() {} };";
 const red = {
@@ -360,7 +360,7 @@ describe("modules outside the project", () => {
   });
 
   test("reel add refuses a destination behind a symlink", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "reel-outside-"));
+    const outside = await tempDir("outside");
     const dir = await project({ "scene.html": "<p></p>", "scene.js": root });
     await symlink(outside, join(dir, "linked"));
     await writeFile(join(outside, "marker"), "");

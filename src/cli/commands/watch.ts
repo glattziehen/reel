@@ -13,6 +13,7 @@ export const watch = defineCommand({
     workers: { type: "string" },
   },
   maxPositionals: 1,
+  handlesSignals: true,
   async run({ positionals, values }, json) {
     const ref = await locateModule(positionals[0] ?? ".");
     const stop = new AbortController();
@@ -33,7 +34,7 @@ export const watch = defineCommand({
         ...(values.port === undefined
           ? {}
           : { port: parseNumber("port", values.port, { integer: true, min: 0 }) }),
-        print: (line) => console.log(json ? JSON.stringify(line) : text(line)),
+        print: (line) => console.log(json ? JSON.stringify(named(line)) : text(line)),
         signal: stop.signal,
       });
     } finally {
@@ -42,6 +43,11 @@ export const watch = defineCommand({
     return { json: undefined, text: "", findings: [], streamed: true };
   },
 });
+
+/** The line as printed: the root module is `.`, as in every other command's output. */
+function named(line: WatchLine): WatchLine {
+  return "module" in line && line.module === "" ? { ...line, module: "." } : line;
+}
 
 function text(line: WatchLine): string {
   if ("viewer" in line) return `viewer: ${line.viewer}`;
