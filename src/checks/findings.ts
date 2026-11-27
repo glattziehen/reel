@@ -197,7 +197,9 @@ export function formatFinding(finding: Finding): string {
     finding.file === undefined
       ? undefined
       : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}`,
-    finding.time === undefined ? undefined : `t=${finding.time[0]}-${finding.time[1]}s`,
+    finding.time === undefined
+      ? undefined
+      : `t=${finding.time.map((t) => Number(t.toFixed(3))).join("-")}s`,
     finding.selector,
   ].filter((part) => part !== undefined);
   const head = `${finding.severity} ${finding.code}${where.length > 0 ? ` (${where.join(", ")})` : ""}: ${finding.message}`;

@@ -10,15 +10,15 @@ You get three kinds of contact sheet, made by `reel snapshot --review`; a long v
 
 Every frame is labelled with its time `t` in seconds and the modules showing in it, joined by `+`. Where two modules overlap (a transition), both are named, even while one is still invisible or hidden behind the other. A long label may be cut off at the end of its second line.
 
-1. **Module sheet.** For each module, in playing order, two large frames: one just after it starts (half a second in, or a quarter of the way through a short module) and one at its midpoint. The first module in the label is the one the frame was taken for. A module made only of other modules appears through theirs, and a frame two modules share is shown once.
+1. **Module sheet.** For each module, in playing order, three large frames: just after it starts (half a second in, or a quarter of the way through a short module), at its midpoint, and as long before it ends. The first module in the label is the one the frame was taken for. A module made only of other modules appears through theirs, and a frame two modules share is shown once.
 2. **Cut strip.** For each cut, a row of frames around it: 0.2 s before, the last frame before the cut, the first frame after it (outlined), the next frame, and 0.2 s after. At a low frame rate some of these are the same frame and appear once, and a cut within 0.2 s of the video's start or end shows only the frames that exist, so a row has two to five frames. The row's heading names the modules that end and start there. A video without cuts has no cut strip.
 3. **Phone sheet.** The frames of the module sheet again, scaled to 360 px wide, as on a phone held upright.
 
-Stills cannot show motion, timing or sound. Do not comment on those. A frame just after a module starts may still be animating in: a half-built first frame is a problem only if the midpoint frame is also incomplete.
+Stills cannot show motion, timing or sound. Do not comment on those. A module's first two frames may catch elements still fading or sliding in: something faint, small or missing there is a problem only if the module's last frame also shows it so.
 
 ## What to look for
 
-- **Unreadable text.** Too small to read on the phone sheet; too little contrast with what is behind it; cut off by the frame edge or by its own box; covered by another element; overlapping other text.
+- **Unreadable text.** Too small to read on the module sheet, or on the phone sheet for a portrait video; too little contrast with what is behind it; cut off by the frame edge or by its own box; covered by another element; overlapping other text.
 - **Wrong content.** Typos, placeholder text (`Lorem ipsum`, `TODO`, `undefined`, `NaN`, `[object Object]`), empty boxes where an image belongs, missing-glyph squares, text in a fallback font that clashes with the rest.
 - **Broken layout.** Content running off the frame or crammed against its edge; elements colliding; a frame that is blank or a single colour where something should be.
 - **Bad cuts.** In a strip: a blank or black frame at the seam; content that vanishes a frame before the cut or appears after it; both modules overlapping into an unreadable mix; a jump in position, size or colour of an element that both sides share.
@@ -30,7 +30,7 @@ Report what you see even if a tool might also catch it.
 ## How to rank
 
 - **P0**: breaks the video. Text a viewer cannot read, wrong or placeholder content, broken or blank frames, a cut that glitches.
-- **P1**: weakens it. Hard to read, cramped, inconsistent, unclear focus.
+- **P1**: weakens it. Hard to read, cramped, inconsistent, unclear focus. Text that is readable on the module sheet but too small on the phone sheet of a landscape video is P1 at most: a phone shows such a video turned sideways.
 - **P2**: polish. Small alignment, spacing or balance issues.
 
 ## What to return

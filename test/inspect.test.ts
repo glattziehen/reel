@@ -141,6 +141,42 @@ describe("reel inspect", () => {
     expect(dump.findings.map((finding) => finding.code)).toEqual(["network_request_blocked"]);
   });
 
+  test("a line break separates words", async () => {
+    const dir = await project({
+      "scene.html": '<p style="margin: 0; font-size: 20px">Your signal.<br>Tested.</p>',
+      "scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    const result = await reel("inspect", dir, "--at", "0", "--json");
+
+    const dump = JSON.parse(result.stdout) as { elements: { text?: string }[] };
+    expect(dump.elements.map((element) => element.text)).toContain("Your signal. Tested.");
+  });
+
+  test("a module with its own seek still has its timeline seeked", async () => {
+    const dir = await project({
+      "scene.html":
+        '<canvas width="320" height="180" style="position: absolute"></canvas><p class="caption" style="position: absolute">Caption</p>',
+      "scene.js": `export default {
+        duration: 2,
+        build({ root, q, tl }) {
+          tl.fromTo(q(".caption"), { opacity: 0 }, { opacity: 1, duration: 0.5 }, 1);
+          const context = root.querySelector("canvas").getContext("2d");
+          return { seek(t) { context.fillRect(0, 0, t * 100, 10); } };
+        },
+      };`,
+    });
+
+    const at = async (t: string) => {
+      const result = await reel("inspect", dir, "--at", t, "--json");
+      const dump = JSON.parse(result.stdout) as { elements: { text?: string }[] };
+      return dump.elements.map((element) => element.text).filter(Boolean);
+    };
+
+    expect(await at("0.5")).toEqual([]);
+    expect(await at("1.5")).toEqual(["Caption"]);
+  });
+
   test("a time outside the module is exit 2", async () => {
     const result = await reel("inspect", inspectFixture, "--at", "2", "--json");
 

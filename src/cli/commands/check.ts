@@ -9,7 +9,7 @@ export const check = defineCommand({
   usage:
     "reel check [dir] [--samples <per-second>] [--at <t,…>] [--range <a,b>] [--workers <n>] [--json]",
   summary:
-    "Lint the module (default: the project root), then seek a sample grid in the browser and check every frame.",
+    "Lint the module (default: the current directory), then seek a sample grid in the browser and check every frame.",
   options: {
     samples: { type: "string" },
     at: { type: "string" },
@@ -42,7 +42,7 @@ export const check = defineCommand({
     const count = result.sampled.length;
     return {
       json: result,
-      text: `checked ${count} sampled time${count === 1 ? "" : "s"} in ${wall.toFixed(1)} s (${(count / wall).toFixed(0)} samples/s): ${result.findings.length === 0 ? "no findings" : `${result.findings.length} finding${result.findings.length === 1 ? "" : "s"}`}`,
+      text: `checked ${count} sampled time${count === 1 ? "" : "s"} in ${wall.toFixed(1)} s: ${result.findings.length === 0 ? "no findings" : `${result.findings.length} finding${result.findings.length === 1 ? "" : "s"}`}`,
       findings: result.findings,
     };
   },

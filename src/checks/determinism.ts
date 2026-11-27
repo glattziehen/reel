@@ -50,20 +50,25 @@ export function compareFrames(
 ): Observation[] {
   const rect = differingRect(forward, alternate);
   if (rect === undefined) return [];
-  const mounts = [
-    ...new Set(
-      elements
-        .filter((element) => paints(element) && intersects(element.visible, rect))
-        .map((element) => element.module),
-    ),
-  ].sort();
+  const painters = elements.filter(
+    (element) => paints(element) && intersects(element.visible, rect),
+  );
+  const mounts = [...new Set(painters.map((element) => element.module))].sort();
   const paths = [
     ...new Set(mounts.map((id) => modules.find((module) => module.id === id)?.path ?? id)),
   ];
+  // The elements name where to look; a selector alone is ambiguous across modules.
+  const selectors = [
+    ...new Set(painters.filter((element) => element.selector !== ":host").map((e) => e.selector)),
+  ];
+  const named =
+    selectors.length === 0 || selectors.length > 3
+      ? ""
+      : `; elements there: ${selectors.join(", ")}`;
   const where =
     paths.length === 0
       ? ""
-      : ` (painted there: ${paths.map((path) => (path === "" ? "the root module" : path)).join(", ")})`;
+      : ` (painted there: ${paths.map((path) => (path === "" ? "the root module" : path)).join(", ")}${named})`;
   return [
     {
       ...finding("nondeterministic_frame", {

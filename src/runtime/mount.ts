@@ -21,7 +21,7 @@ export type SceneContext = {
   q: (selector: string) => Element[];
   /** The runtime's bundled GSAP. */
   gsap: typeof gsap;
-  /** Paused; the runtime seeks it unless `build` returns its own `seek`. */
+  /** Paused; the runtime seeks it, before the `seek` that `build` may return. */
   tl: gsap.core.Timeline;
   /** Seeded by the module path: the same sequence on every load. */
   random: () => number;
@@ -30,7 +30,7 @@ export type SceneContext = {
   fps: number;
 };
 
-/** Returned by `build` to replace `ctx.tl`, for canvas, Three.js or hand-written drawing. */
+/** Returned by `build` for canvas, Three.js or hand-written drawing; runs after `ctx.tl` is seeked. */
 export type CustomSeek = { seek(t: number): void | Promise<void> };
 
 /** The default export of `scene.js`. */
@@ -309,7 +309,15 @@ async function mount(
       fix: "remove !important from display in the module's :host rules, including those inside @layer",
     });
   }
-  const drive = custom ? (t: number) => custom.seek(t) : (t: number) => void tl.seek(t);
+  // A paused timeline at 0 does not render on seek(0), so a set() at 0 would
+  // not show on a page whose first frame is 0. Playing it through once also
+  // records every tween's start values in timeline order, not seek order.
+  tl.progress(1, true).progress(0, true);
+  // The timeline first, so a custom seek can tween its HTML and still draw last.
+  const drive = async (t: number) => {
+    tl.seek(t);
+    if (custom) await custom.seek(t);
+  };
   const seekKids = seekChildren(children, stage.fps);
   try {
     media = new ModuleMedia(root, `${prefix(path)}scene.html`, stage.fps, stage.capture);
