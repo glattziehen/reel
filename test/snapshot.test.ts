@@ -1,17 +1,29 @@
 import { existsSync } from "node:fs";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { ModuleInfo } from "../src/runtime/index.ts";
 import { planReview } from "../src/snapshot/review.ts";
-import { grid, paginate, type Tile } from "../src/snapshot/sheets.ts";
-import { fixture, pixel, probe, reel } from "./reel.ts";
+import {
+  layout,
+  paginate,
+  SHEET_BUDGET,
+  sheetSize,
+  type SheetKind,
+  type Tile,
+} from "../src/snapshot/sheets.ts";
+import { fixture, pixel, probe, project, reel } from "./reel.ts";
 
 const twoChapters = fixture("two-chapters");
 const outro = "chapters/02-outro";
+const intro = "chapters/01-intro";
 
-type Snapshot = { stills: { t: number; path: string }[]; sheets: string[] };
+type Snapshot = {
+  stills: { t: number; path: string }[];
+  sheets: string[];
+  findings: { code: string }[];
+};
 
 async function snapshot(...args: string[]): Promise<{ code: number; json: Snapshot }> {
   const result = await reel("snapshot", ...args, "--json");
@@ -19,6 +31,14 @@ async function snapshot(...args: string[]): Promise<{ code: number; json: Snapsh
 }
 
 const tempDir = () => mkdtemp(join(tmpdir(), "reel-snapshot-"));
+
+/** The size `sheetSize` gives a sheet of `tiles` tiles, or of `rows` cut rows. */
+function expectedSize(kind: SheetKind, count: number) {
+  const { tile, columns } = layout(kind, 320, 180);
+  return kind === "cuts"
+    ? sheetSize(kind, tile, columns, count)
+    : sheetSize(kind, tile, Math.min(columns, count), Math.ceil(count / columns));
+}
 
 describe("reel snapshot", () => {
   // Root: intro (2 s), then outro (2.5 s: title 1 s + logo 1.5 s) overlapping it by 0.5 s; 10 fps.
@@ -29,78 +49,112 @@ describe("reel snapshot", () => {
 
     expect(code).toBe(0);
     expect(json).toEqual({
-      // 1.75 s is moved to the nearest frame.
+      // 1.75 s is moved to the nearest frame; names carry the module and frame.
       stills: [
-        { t: 0, path: join(out, "t0.png") },
-        { t: 1.8, path: join(out, "t1.8.png") },
+        { t: 0, path: join(out, "still-.-f0.png") },
+        { t: 1.8, path: join(out, "still-.-f18.png") },
       ],
-      // Six module frames, four to a sheet.
-      sheets: ["modules-1", "modules-2", "cuts-1", "phone-1"].map((name) =>
-        join(out, `review-${name}.png`),
-      ),
+      sheets: ["modules", "cuts", "phone"].map((kind) => join(out, `review-.-${kind}-1.png`)),
+      findings: [],
     });
-    // Two 320 px tiles; five; four at 360 px; with 16 px padding and 12 px gaps.
-    const widths = await Promise.all(json.sheets.map(async (path) => (await probe(path)).width));
-    expect(widths).toEqual([684, 684, 1680, 1508]);
-    const still = await readFile(join(out, "t0.png"));
-    expect((await probe(join(out, "t0.png"))).width).toBe(320);
+    // Six module frames and three cuts; each sheet exactly its computed size.
+    const sizes = await Promise.all(json.sheets.map((path) => probe(path)));
+    expect(sizes.map(({ width, height }) => ({ width, height }))).toEqual([
+      expectedSize("modules", 6),
+      expectedSize("cuts", 3),
+      expectedSize("phone", 6),
+    ]);
+    const still = await readFile(join(out, "still-.-f0.png"));
+    expect((await probe(join(out, "still-.-f0.png"))).width).toBe(320);
     expect(await pixel(still, 100, 150)).toEqual([0x1e, 0x3a, 0x8a]);
+    expect((await readdir(out)).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
-  test("--in-parent shows a module where it sits, with time still local to it", async () => {
+  test("concurrent runs into one directory, alone and --in-parent, never share a file", async () => {
     const out = await tempDir();
 
-    const alone = await snapshot(join(twoChapters, outro), "--at", "0.2", "-o", out);
-    const inParent = await snapshot(
-      join(twoChapters, outro),
-      "--in-parent",
-      "--at=-0.2,0.2",
-      "-o",
-      out,
-    );
+    const [alone, inParent, other] = await Promise.all([
+      snapshot(join(twoChapters, outro), "--at", "0.2", "-o", out),
+      snapshot(join(twoChapters, outro), "--in-parent", "--at=-0.2,0.2", "-o", out),
+      snapshot(join(twoChapters, intro), "--at", "0.2", "-o", out),
+    ]);
 
-    expect(alone.json.stills).toEqual([{ t: 0.2, path: join(out, "t0.2.png") }]);
+    const tag = encodeURIComponent(outro);
+    expect(alone.json.stills).toEqual([{ t: 0.2, path: join(out, `still-${tag}-f2.png`) }]);
     expect(inParent.json.stills).toEqual([
-      { t: -0.2, path: join(out, "t-0.2-in-parent.png") },
-      { t: 0.2, path: join(out, "t0.2-in-parent.png") },
+      { t: -0.2, path: join(out, `still-${tag}-f-2-in-parent.png`) },
+      { t: 0.2, path: join(out, `still-${tag}-f2-in-parent.png`) },
+    ]);
+    expect(other.json.stills).toEqual([
+      { t: 0.2, path: join(out, `still-${encodeURIComponent(intro)}-f2.png`) },
     ]);
     const [before, crossfade, own] = await Promise.all(
-      ["t-0.2-in-parent.png", "t0.2-in-parent.png", "t0.2.png"].map(async (name) =>
-        pixel(await readFile(join(out, name)), 100, 150),
+      [...inParent.json.stills, ...alone.json.stills].map(async ({ path }) =>
+        pixel(await readFile(path), 100, 150),
       ),
     );
     expect(before).toEqual([0x1e, 0x3a, 0x8a]); // the intro, before the outro starts
     expect(own).toEqual([0x14, 0x53, 0x2d]); // the outro alone
     expect(crossfade).not.toEqual(own); // the outro fading in over the intro
     expect(crossfade).not.toEqual(before);
+    expect(await readdir(out)).toHaveLength(4);
   });
 
-  test("--range spreads stills over the range; the default directory is inside .reel/", async () => {
+  test("--range spreads stills over the range, one per frame; the default directory is inside .reel/", async () => {
     const dir = await tempDir();
     await cp(twoChapters, dir, { recursive: true });
 
-    const { code, json } = await snapshot(dir, "--range", "0,1", "--frames", "4");
+    // 0.01 s and 0 s are the same frame at 10 fps: one still.
+    const { code, json } = await snapshot(dir, "--at", "0.01", "--range", "0,1", "--frames", "4");
 
     expect(code).toBe(0);
     const out = join(dir, ".reel/snapshots");
     expect(json.stills).toEqual(
-      [0, 0.3, 0.5, 0.8].map((t) => ({ t, path: join(out, `t${t}.png`) })),
+      [0, 3, 5, 8].map((frame) => ({ t: frame / 10, path: join(out, `still-.-f${frame}.png`) })),
     );
     for (const still of json.stills) expect(existsSync(still.path)).toBe(true);
   });
 
-  test("a new --review removes sheets an earlier run left that this one does not write", async () => {
+  test("a run that cannot write every file publishes none", async () => {
     const out = await tempDir();
-    await writeFile(join(out, "review-cuts-7.png"), "");
-    await writeFile(join(out, "notes.png"), "");
+    // A directory where the second still belongs makes its write fail.
+    await mkdir(join(out, "still-.-f5.png"));
 
-    await snapshot(join(twoChapters, "chapters/01-intro"), "--review", "-o", out);
+    const result = await reel("snapshot", twoChapters, "--at", "0,0.5", "-o", out, "--json");
+
+    expect(result.code).toBe(2);
+    expect(await readdir(out)).toEqual(["still-.-f5.png"]);
+  });
+
+  test("findings from the page are in the JSON next to the stills", async () => {
+    const dir = await project({
+      "scene.html": '<img src="http://example.com/a.png">',
+      "scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    const { code, json } = await snapshot(dir, "--at", "0", "-o", join(dir, "out"));
+
+    expect(code).toBe(1);
+    expect(json.stills).toHaveLength(1);
+    expect(json.findings.map((finding) => finding.code)).toEqual(["network_request_blocked"]);
+  });
+
+  test("a new --review removes this module's sheets an earlier run left, and nothing else", async () => {
+    const out = await tempDir();
+    const tag = encodeURIComponent(intro);
+    for (const name of [`review-${tag}-cuts-7.png`, "review-.-cuts-7.png", "notes.png"]) {
+      await writeFile(join(out, name), "");
+    }
+
+    await snapshot(join(twoChapters, intro), "--review", "-o", out);
 
     // A module without cuts gets no cut strip.
-    expect(existsSync(join(out, "review-cuts-7.png"))).toBe(false);
-    expect(existsSync(join(out, "review-cuts-1.png"))).toBe(false);
-    expect(existsSync(join(out, "review-modules-1.png"))).toBe(true);
-    expect(existsSync(join(out, "notes.png"))).toBe(true);
+    expect((await readdir(out)).sort()).toEqual([
+      "notes.png",
+      "review-.-cuts-7.png",
+      `review-${tag}-modules-1.png`,
+      `review-${tag}-phone-1.png`,
+    ]);
   });
 
   test.each([
@@ -135,14 +189,14 @@ const mount = (
 
 const twoChapterMounts = [
   mount("", null, 0, 4),
-  mount("chapters/01-intro", "", 0, 2),
+  mount(intro, "", 0, 2),
   mount(outro, "", 1.5, 4, 0.5),
   mount(`${outro}/parts/title`, outro, 1.5, 2.5),
   mount(`${outro}/parts/logo`, outro, 2.5, 4),
 ];
 
-const frames = (...pairs: [number, string][]) =>
-  pairs.map(([frame, module]) => ({ frame, module }));
+const frames = (...pairs: [number, ...string[]][]) =>
+  pairs.map(([frame, ...modules]) => ({ frame, modules }));
 
 describe("review frames", () => {
   test("each module just after it starts and at its midpoint, and five frames around every cut", () => {
@@ -151,15 +205,9 @@ describe("review frames", () => {
     const title = `${outro}/parts/title`;
     const logo = `${outro}/parts/logo`;
     // Parents get no frames of their own here: their children cover them.
+    // Inside the overlap both chapters show, the one sampled first.
     expect(plan.modules).toEqual(
-      frames(
-        [5, "chapters/01-intro"],
-        [10, "chapters/01-intro"],
-        [17, title],
-        [20, title],
-        [28, logo],
-        [32, logo],
-      ),
+      frames([5, intro], [10, intro], [17, title, intro], [20, title], [28, logo], [32, logo]),
     );
     expect(plan.cuts).toEqual([
       {
@@ -167,18 +215,24 @@ describe("review frames", () => {
         ends: [],
         starts: [outro, title],
         frames: frames(
-          [13, "chapters/01-intro"],
-          [14, "chapters/01-intro"],
-          [15, title],
-          [16, title],
-          [17, title],
+          [13, intro],
+          [14, intro],
+          [15, intro, title],
+          [16, intro, title],
+          [17, intro, title],
         ),
       },
       {
         frame: 20,
-        ends: ["chapters/01-intro"],
+        ends: [intro],
         starts: [],
-        frames: frames([18, title], [19, title], [20, title], [21, title], [22, title]),
+        frames: frames(
+          [18, intro, title],
+          [19, intro, title],
+          [20, title],
+          [21, title],
+          [22, title],
+        ),
       },
       {
         frame: 25,
@@ -210,6 +264,17 @@ describe("review frames", () => {
     ]);
   });
 
+  test("a cut near the video's start keeps only the frames that exist", () => {
+    const plan = planReview(
+      [mount("", null, 0, 1), mount("a", "", 0, 0.1), mount("b", "", 0.1, 1)],
+      10,
+      10,
+      "",
+    );
+
+    expect(plan.cuts[0]!.frames).toEqual(frames([0, "a"], [1, "b"], [2, "b"], [3, "b"]));
+  });
+
   test("forty chapters split into several sheets of full-size tiles", () => {
     const chapters = Array.from({ length: 40 }, (_, i) => mount(`c${i}`, "", i * 3, i * 3 + 3));
     const plan = planReview([mount("", null, 0, 120), ...chapters], 30, 3600, "");
@@ -218,22 +283,38 @@ describe("review frames", () => {
       label: String(entry.frame),
     });
     const size = { width: 1920, height: 1080 };
+    const tiles = [{ tiles: plan.modules.map(tile) }];
 
-    const modules = paginate("modules", "m", size, grid("modules", plan.modules.map(tile)));
+    const modules = paginate("modules", "m", size, tiles);
     const cuts = paginate(
       "cuts",
       "c",
       size,
       plan.cuts.map((cut) => ({ tiles: cut.frames.map(tile) })),
     );
-    const phone = paginate("phone", "p", size, grid("phone", plan.modules.map(tile)));
+    const phone = paginate("phone", "p", size, tiles);
 
     expect(plan.modules).toHaveLength(80);
     expect(plan.cuts).toHaveLength(39);
-    expect([modules.length, cuts.length, phone.length]).toEqual([20, 10, 5]);
+    expect([modules.length, cuts.length, phone.length]).toEqual([20, 13, 5]);
     expect(modules[0]!.tile).toEqual({ width: 800, height: 450 });
     expect(cuts[0]!.tile).toEqual({ width: 320, height: 180 });
     expect(phone[0]!.tile).toEqual({ width: 360, height: 203 });
     expect(modules.at(-1)!.title).toBe("m · sheet 20 of 20");
+  });
+
+  test.each([
+    [1920, 1080],
+    [1080, 1920],
+    [1080, 1080],
+    [3840, 2160],
+    [320, 180],
+    [2560, 1080],
+  ])("every sheet of a %ix%i video fits the pixel budget", (width, height) => {
+    for (const kind of ["modules", "cuts", "phone"] as const) {
+      const { tile, columns, rows } = layout(kind, width, height);
+      const size = sheetSize(kind, tile, columns, rows);
+      expect(size.width * size.height).toBeLessThanOrEqual(SHEET_BUDGET);
+    }
   });
 });

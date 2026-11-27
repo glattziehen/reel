@@ -3,8 +3,11 @@
 
 import type { ModuleInfo } from "../runtime/index.ts";
 
-/** One frame on a sheet: a frame index of the page and the module it shows. */
-export type ReviewFrame = { frame: number; module: string };
+/**
+ * One frame on a sheet: a frame index of the page and the modules it shows.
+ * On the module sheet the modules it was taken for come first.
+ */
+export type ReviewFrame = { frame: number; modules: string[] };
 
 /** A boundary where some module starts or ends, and the frames around it. */
 export type ReviewCut = {
@@ -39,21 +42,29 @@ export function planReview(
 ): ReviewPlan {
   const windows = visibleWindows(modules, fps, frames);
   const inScope = windows.filter((window) => isWithin(window.mount, scope, modules));
-  const labelAt = (frame: number) => label(moduleAt(windows, frame)?.path ?? "");
+  const showingAt = (frame: number) => showing(windows, frame);
+  const labels = (mounts: ModuleInfo[]) => mounts.map((mount) => label(mount.path));
 
   // A parent's frames would repeat its children's, and its midpoint can land
-  // on a cut between them; it gets a frame only where no child covers it.
-  const parents = new Set(modules.map((mount) => mount.parentId));
-  const moduleFrames = new Set<number>();
+  // on a cut between them; it gets a frame only where no child of it shows.
+  const sampled = new Map<number, ModuleInfo[]>();
   for (const { mount, first, end } of inScope) {
     const length = end - first;
     for (const frame of [
       first + Math.min(Math.round(SETTLE_SECONDS * fps), Math.floor(length / 4)),
       first + Math.floor(length / 2),
     ]) {
-      if (!parents.has(mount.id) || moduleAt(windows, frame) === mount) moduleFrames.add(frame);
+      if (!showingAt(frame).includes(mount)) continue;
+      const taken = sampled.get(frame) ?? [];
+      if (!taken.includes(mount)) taken.push(mount);
+      sampled.set(frame, taken);
     }
   }
+  const moduleFrames = sorted(sampled.keys()).map((frame) => {
+    const taken = sampled.get(frame)!;
+    const others = showingAt(frame).filter((mount) => !taken.includes(mount));
+    return { frame, modules: labels([...taken, ...others]) };
+  });
 
   // Every change while the scope shows is a seam, including a neighbour
   // ending inside the scope's overlap with it.
@@ -69,25 +80,20 @@ export function planReview(
   const strip = Math.max(1, Math.round(STRIP_SECONDS * fps));
   const cuts = sorted(cutFrames).map((frame) => ({
     frame,
-    ends: windows
-      .filter((window) => window.end === frame)
-      .map((window) => label(window.mount.path)),
-    starts: windows
-      .filter((window) => window.first === frame)
-      .map((window) => label(window.mount.path)),
+    ends: labels(windows.filter((window) => window.end === frame).map((window) => window.mount)),
+    starts: labels(
+      windows.filter((window) => window.first === frame).map((window) => window.mount),
+    ),
     frames: sorted(
       new Set(
         [frame - strip, frame - 1, frame, frame + 1, frame + strip].filter(
           (n) => n >= 0 && n < frames,
         ),
       ),
-    ).map((n) => ({ frame: n, module: labelAt(n) })),
+    ).map((n) => ({ frame: n, modules: labels(showingAt(n)) })),
   }));
 
-  return {
-    modules: sorted(moduleFrames).map((frame) => ({ frame, module: labelAt(frame) })),
-    cuts,
-  };
+  return { modules: moduleFrames, cuts };
 }
 
 /** The root module's path is `""` in mount data and `.` wherever a person or agent reads it. */
@@ -113,12 +119,14 @@ function visibleWindows(modules: ModuleInfo[], fps: number, frames: number): Win
 }
 
 /**
- * The path of the module painted on top on `frame`. Mounts are in tree
- * order, parents before children and later siblings on top of earlier ones,
- * so that is the last one showing.
+ * The innermost modules showing on `frame`, in tree order: every active mount
+ * none of whose children is active. Several show inside an overlap, whatever
+ * their opacity or stacking, so a label never hides one.
  */
-function moduleAt(windows: Window[], frame: number): ModuleInfo | undefined {
-  return windows.findLast((window) => frame >= window.first && frame < window.end)?.mount;
+function showing(windows: Window[], frame: number): ModuleInfo[] {
+  const active = windows.filter((window) => frame >= window.first && frame < window.end);
+  const parents = new Set(active.map((window) => window.mount.parentId));
+  return active.filter((window) => !parents.has(window.mount.id)).map((window) => window.mount);
 }
 
 function isWithin(mount: ModuleInfo, scope: string, modules: ModuleInfo[]): boolean {

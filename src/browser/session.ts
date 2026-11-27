@@ -2,7 +2,7 @@ import { chromium, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
 import type { ModuleInfo } from "../runtime/index.ts";
-import type { VisibleElement } from "../runtime/probe.ts";
+import type { ProbedElement } from "../runtime/probe.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
 import { untilAborted } from "../abort.ts";
@@ -25,8 +25,8 @@ export type Session = Renderer & {
   modules: ModuleInfo[];
   /** Problems seen after boot (blocked requests, page errors); boot problems throw instead. */
   findings: Finding[];
-  /** Seeks to `t` like `capture` and walks the visible tree; see `src/runtime/probe.ts`. */
-  probe(t: number, signal?: AbortSignal): Promise<VisibleElement[]>;
+  /** Seeks to `t` like `capture` and walks the rendered tree; see `src/runtime/probe.ts`. */
+  probe(t: number, signal?: AbortSignal): Promise<ProbedElement[]>;
   /**
    * Screenshots a standalone HTML document, `width` CSS pixels wide and as
    * tall as its content, in a second page of this browser. Contact sheets use

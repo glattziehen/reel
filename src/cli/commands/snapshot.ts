@@ -54,15 +54,14 @@ export const snapshot = defineCommand({
           : parseNumber("workers", values.workers, { integer: true, min: 1 }),
     });
     const wall = ((performance.now() - started) / 1000).toFixed(1);
-    const { findings, ...json } = result;
     return {
-      json,
+      json: result,
       text: [
         ...result.stills.map((still) => `t=${still.t}s  ${still.path}`),
         ...result.sheets,
         `${result.stills.length} stills, ${result.sheets.length} sheets in ${wall} s`,
       ].join("\n"),
-      findings,
+      findings: result.findings,
     };
   },
 });

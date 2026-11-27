@@ -15,7 +15,7 @@ export const inspect = defineCommand({
     if (values.at === undefined) throw new UsageError("missing --at <t>: the time to inspect");
     const t = parseNumber("at", values.at, { min: 0 });
     const ref = await locateModule(positionals[0] ?? ".");
-    const { dump, findings } = await inspectFrame(ref, t);
-    return { json: dump, text: formatDump(dump), findings };
+    const { dump, groups } = await inspectFrame(ref, t);
+    return { json: dump, text: formatDump(dump, groups), findings: dump.findings };
   },
 });

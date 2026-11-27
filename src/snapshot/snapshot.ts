@@ -1,5 +1,5 @@
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
@@ -7,7 +7,6 @@ import { framesOf } from "../runtime/frames.ts";
 import { label, planReview, type ReviewFrame } from "./review.ts";
 import {
   captureScale,
-  grid,
   paginate,
   sheetHtml,
   sheetWidth,
@@ -40,11 +39,28 @@ export type SnapshotResult = {
 /** Where the module's frames fall on the page that renders it. */
 type Placement = { pool: Pool; scope: string; offset: number; frames: number };
 
+/** One capture: a page frame at a scale, written as a still when `still` names it. */
+type Capture = { frame: number; scale: number; still?: string };
+
 /** Default output directory, inside the project's reel-owned `.reel/`. */
 export function snapshotDir(ref: ModuleRef): string {
   return join(ref.projectRoot, ".reel", "snapshots", ref.module);
 }
 
+/**
+ * The module's part of every file name: its path percent-encoded, or `.` for
+ * the root, which no encoded path can be. With the frame index it keeps two
+ * modules, or two frames, from ever sharing a file in one directory.
+ */
+function fileTag(module: string): string {
+  return module === "" ? "." : encodeURIComponent(module);
+}
+
+/**
+ * Captures stills and sheets on the pool. Files are written into a staging
+ * directory as captures finish and moved into the output directory only when
+ * all of them were written, so a failed run leaves nothing behind.
+ */
 export async function snapshot(ref: ModuleRef, options: SnapshotOptions): Promise<SnapshotResult> {
   if (options.inParent && ref.module === "") {
     throw new Error("the root module has no parent; drop --in-parent");
@@ -54,88 +70,104 @@ export async function snapshot(ref: ModuleRef, options: SnapshotOptions): Promis
   // Sheet captures far outnumber the workers; a few stills need no more workers than stills.
   const workers = options.review ? options.workers : Math.min(options.workers, stillCount);
   const page = options.inParent ? { ...ref, module: "" } : ref;
-  return withPool(page, { workers, scale: 1 }, async (pool) => {
-    const placement = place(pool, ref, options.inParent);
-    const suffix = options.inParent ? "-in-parent" : "";
-    const stillFrames = [
-      ...new Set([...options.at, ...rangeTimes(options.range)].map((t) => frameAt(placement, t))),
-    ];
-    const plan = options.review
-      ? planReview(pool.modules, pool.fps, placement.frames, placement.scope)
-      : { modules: [], cuts: [] };
-    const { width, height } = ref.config;
-    const captures = [
-      ...stillFrames.map((frame) => ({ frame, scale: 1 })),
-      ...plan.modules.map(({ frame }) => ({
+  const tag = fileTag(ref.module);
+  const suffix = options.inParent ? "-in-parent" : "";
+  await mkdir(output, { recursive: true });
+  const staging = await mkdtemp(join(output, ".staging-"));
+  try {
+    const result = await withPool(page, { workers, scale: 1 }, async (pool) => {
+      const placement = place(pool, ref, options.inParent);
+      const local = (frame: number) => (frame - placement.offset) / pool.fps;
+      const stillFrames = [
+        ...new Set([...options.at, ...rangeTimes(options.range)].map((t) => frameAt(placement, t))),
+      ];
+      const stills = stillFrames.map((frame) => ({
         frame,
-        scale: captureScale("modules", width, height),
-      })),
-      ...plan.cuts.flatMap((cut) =>
-        cut.frames.map(({ frame }) => ({ frame, scale: captureScale("cuts", width, height) })),
-      ),
-    ];
-    const images = await pool.map(captures, (session, { frame, scale }, signal) =>
-      session.capture(frame / pool.fps, signal, scale),
-    );
-    await mkdir(output, { recursive: true });
+        name: `still-${tag}-f${frame - placement.offset}${suffix}.png`,
+      }));
+      const plan = options.review
+        ? planReview(pool.modules, pool.fps, placement.frames, placement.scope)
+        : { modules: [], cuts: [] };
+      const { width, height } = ref.config;
+      const captures: Capture[] = [
+        ...stills.map(({ frame, name }) => ({ frame, scale: 1, still: name })),
+        ...plan.modules.map(({ frame }) => ({
+          frame,
+          scale: captureScale("modules", width, height),
+        })),
+        ...plan.cuts.flatMap((cut) =>
+          cut.frames.map(({ frame }) => ({ frame, scale: captureScale("cuts", width, height) })),
+        ),
+      ];
+      // Stills go to disk as soon as they are captured; only the small sheet tiles stay in memory.
+      const images = await pool.map(captures, async (session, capture, signal) => {
+        const image = await session.capture(capture.frame / pool.fps, signal, capture.scale);
+        if (capture.still === undefined) return image;
+        await writeFile(join(staging, capture.still), image);
+        return undefined;
+      });
 
-    const local = (frame: number) => (frame - placement.offset) / pool.fps;
-    const stills = await Promise.all(
-      stillFrames.map(async (frame, index) => {
-        const t = local(frame);
-        const path = join(output, `t${seconds(t)}${suffix}.png`);
-        await writeFile(path, images[index]!);
-        return { t, path };
-      }),
-    );
-
-    let next = stillFrames.length;
-    const tile = (frame: ReviewFrame, mark = false): Tile => ({
-      image: images[next++]!,
-      label: `t=${seconds(local(frame.frame))}s · ${frame.module}`,
-      ...(mark ? { mark } : {}),
-    });
-    const moduleTiles = plan.modules.map((frame) => tile(frame));
-    const cutRows = plan.cuts.map((cut) => ({
-      heading: [
-        `cut at t=${seconds(local(cut.frame))}s`,
-        ...(cut.ends.length > 0 ? [`ends ${cut.ends.join(", ")}`] : []),
-        ...(cut.starts.length > 0 ? [`starts ${cut.starts.join(", ")}`] : []),
-      ].join(" · "),
-      tiles: cut.frames.map((frame) => tile(frame, frame.frame === cut.frame)),
-    }));
-    const about = `${label(ref.module)}${options.inParent ? " in its parent" : ""} · ${width}×${height} at ${pool.fps} fps`;
-    const size = { width, height };
-    const kind = (kind: SheetKind, title: string, rows: Row[]) =>
-      paginate(kind, `${title} · ${about}`, size, rows).map((sheet) => ({ kind, sheet }));
-    const sheets = options.review
-      ? [
-          ...kind("modules", "module sheet", grid("modules", moduleTiles)),
-          ...kind("cuts", "cut strip", cutRows),
-          ...kind("phone", "phone sheet, 360 px wide", grid("phone", moduleTiles)),
-        ]
-      : [];
-    const shots = await pool.map(sheets, (session, { sheet }) =>
-      session.screenshotHtml(sheetHtml(sheet), sheetWidth(sheet)),
-    );
-    if (options.review) await removeOldSheets(output, suffix);
-    const counts = new Map<SheetKind, number>();
-    const sheetPaths = await Promise.all(
-      sheets.map(async ({ kind }, index) => {
-        const number = (counts.get(kind) ?? 0) + 1;
-        counts.set(kind, number);
+      let next = stills.length;
+      const tile = (frame: ReviewFrame, mark = false): Tile => ({
+        image: images[next++]!,
+        label: `t=${seconds(local(frame.frame))}s · ${frame.modules.join(" + ")}`,
+        ...(mark ? { mark } : {}),
+      });
+      const moduleTiles = [{ tiles: plan.modules.map((frame) => tile(frame)) }];
+      const cutRows: Row[] = plan.cuts.map((cut) => ({
+        heading: [
+          `cut at t=${seconds(local(cut.frame))}s`,
+          ...(cut.ends.length > 0 ? [`ends ${cut.ends.join(", ")}`] : []),
+          ...(cut.starts.length > 0 ? [`starts ${cut.starts.join(", ")}`] : []),
+        ].join(" · "),
+        tiles: cut.frames.map((frame) => tile(frame, frame.frame === cut.frame)),
+      }));
+      const about = `${label(ref.module)}${options.inParent ? " in its parent" : ""} · ${width}×${height} at ${pool.fps} fps`;
+      const size = { width, height };
+      const sheets = options.review
+        ? [
+            ...paginate("modules", `module sheet · ${about}`, size, moduleTiles),
+            ...paginate("cuts", `cut strip · ${about}`, size, cutRows),
+            ...paginate("phone", `phone sheet, 360 px wide · ${about}`, size, moduleTiles),
+          ]
+        : [];
+      const counts = new Map<SheetKind, number>();
+      const sheetNames = sheets.map((sheet) => {
+        const number = (counts.get(sheet.kind) ?? 0) + 1;
+        counts.set(sheet.kind, number);
         // Zero-padded so the files list in order.
-        const digits = String(sheets.filter((sheet) => sheet.kind === kind).length).length;
-        const path = join(
-          output,
-          `review-${kind}-${String(number).padStart(digits, "0")}${suffix}.png`,
-        );
-        await writeFile(path, shots[index]!);
-        return path;
-      }),
-    );
-    return { stills, sheets: sheetPaths, findings: pool.findings() };
-  });
+        const digits = String(sheets.filter((other) => other.kind === sheet.kind).length).length;
+        return `review-${tag}-${sheet.kind}-${String(number).padStart(digits, "0")}${suffix}.png`;
+      });
+      await pool.map(
+        sheets.map((sheet, index) => ({ sheet, name: sheetNames[index]! })),
+        async (session, { sheet, name }) => {
+          const image = await session.screenshotHtml(sheetHtml(sheet), sheetWidth(sheet));
+          await writeFile(join(staging, name), image);
+        },
+      );
+      return {
+        stills: stills.map(({ frame, name }) => ({ t: local(frame), path: join(output, name) })),
+        sheets: sheetNames.map((name) => join(output, name)),
+        findings: pool.findings(),
+      };
+    });
+    if (options.review) await removeOldSheets(output, tag, suffix);
+    // A move that fails takes back the ones before it, so a run publishes all or nothing.
+    const published: string[] = [];
+    try {
+      for (const path of [...result.stills.map((still) => still.path), ...result.sheets]) {
+        await rename(join(staging, basename(path)), path);
+        published.push(path);
+      }
+    } catch (error) {
+      await Promise.all(published.map((path) => rm(path, { force: true })));
+      throw error;
+    }
+    return result;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 function place(pool: Pool, ref: ModuleRef, inParent: boolean): Placement {
@@ -171,9 +203,13 @@ export function seconds(t: number): string {
   return String(Number(t.toFixed(3)) || 0);
 }
 
-/** Sheets from an earlier run would be mistaken for this one's when it writes fewer. */
-async function removeOldSheets(dir: string, suffix: string): Promise<void> {
-  const sheet = new RegExp(`^review-(modules|cuts|phone)-\\d+${suffix}\\.png$`);
+/**
+ * This module's sheets from an earlier run would be mistaken for this run's
+ * when it writes fewer; other modules' sheets and every still stay.
+ */
+async function removeOldSheets(dir: string, tag: string, suffix: string): Promise<void> {
+  const literal = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const sheet = new RegExp(`^review-${literal}-(modules|cuts|phone)-\\d+${suffix}\\.png$`);
   const names = await readdir(dir);
   await Promise.all(
     names.filter((name) => sheet.test(name)).map((name) => rm(join(dir, name), { force: true })),

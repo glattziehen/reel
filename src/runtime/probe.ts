@@ -1,44 +1,58 @@
-// In-page measurement of the frame on screen: one walk of the visible flat
-// tree, across shadow roots, that `reel inspect` reads and the layout and
-// timing checks extend. Rules for what counts as visible are in the plan
+// In-page measurement of the frame on screen: one walk of the rendered flat
+// tree, across shadow roots and slots, that records each element's own text,
+// geometry, opacity and paint order. `reel inspect` derives its rows from it;
+// the layout and timing checks extend it. The rules are in the plan
 // (Interfaces: `FrameDump`).
 
 import { mountOf } from "./registry.ts";
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
-/** What makes an element worth listing: it puts pixels on the frame. */
-export type Paint = "text" | "image" | "background" | "border";
+/** Box paint: what an element draws besides its text. */
+export type Paint = "image" | "background" | "border";
 
-/** One element that paints something visible in the current frame. */
-export type VisibleElement = {
-  /** Mount id of the module whose shadow tree holds it; a host belongs to the module it hosts. */
+/** One rendered element of the current frame. */
+export type ProbedElement = {
+  /** Mount id of the module whose tree holds it; a module's host belongs to the module it hosts. */
   module: string;
-  /** Matches exactly this element in the module's shadow root; `:host` for the module's host. */
+  /** Names exactly this element with `resolve(module, selector)`; `:host` for a module's host. */
   selector: string;
-  /** Selector for this element and its siblings with the same tag and classes. */
+  /** Names it and its siblings of the same tag and classes, and how many elements that is. */
   group: string;
-  /** Text it paints, whitespace collapsed, including inline descendants that paint only text. */
-  text?: string;
+  groupSize: number;
+  tag: string;
+  /** Index of its flat-tree parent in the list; `null` for the top module's host. */
+  parent: number | null;
+  /** Its text nodes and child elements in flat-tree order: text as strings, children as indices. */
+  content: (string | number)[];
+  /**
+   * Inline, unpositioned, untransformed, own opacity 1 and no box paint:
+   * it adds only text to its parent's line, so a reader folds it into the
+   * parent when both have the same visibility.
+   */
+  inline: boolean;
   paints: Paint[];
+  /** `visibility: visible`. A visible child of a hidden parent still shows. */
+  visibility: boolean;
   /** Border box in canvas pixels, transforms applied (the axis-aligned bounds). */
   rect: Rect;
-  /** The part of `rect` inside the canvas and every clipping ancestor. */
+  /** The part of `rect` inside the canvas and every clipping ancestor's padding box. */
   visible: Rect;
   /** Its own opacity times every ancestor's, across shadow boundaries. */
   opacity: number;
-  /** Position in paint order, 0 painted first. */
+  /** Position in paint order over the whole list, 0 painted first. */
   z: number;
 };
 
-/** Below this composited opacity an element counts as invisible. */
+/** Below this composited opacity an element and its subtree count as invisible and are not listed. */
 const MIN_OPACITY = 0.01;
 
-const REPLACED = new Set(["IMG", "SVG", "CANVAS", "VIDEO", "IFRAME", "OBJECT", "EMBED"]);
+const REPLACED = new Set(["img", "svg", "canvas", "video", "iframe", "object", "embed"]);
 
 type Context = {
+  parent: number | null;
   opacity: number;
-  /** Clip for in-flow descendants, and for those whose containing block is the nearest positioned or fixed one. */
+  /** Clip for in-flow descendants, and for those whose containing block is the nearest positioned or "fixed containing" one. */
   clip: Rect;
   absClip: Rect;
   fixedClip: Rect;
@@ -49,25 +63,32 @@ type Context = {
   parentLaysOutItems: boolean;
 };
 
-type Found = { element: VisibleElement; key: number[] };
-
 /**
- * Walks the flat tree under `stage` and returns every element that paints
- * something visible on the `width` × `height` canvas, in paint order.
+ * Walks the flat tree under `stage` and returns every element with a box,
+ * except subtrees under `display: none` or below `MIN_OPACITY`, in flat-tree
+ * order; `z` gives paint order.
  */
-export function probe(stage: Element, width: number, height: number): VisibleElement[] {
+export function probe(stage: Element, width: number, height: number): ProbedElement[] {
   const origin = stage.getBoundingClientRect();
   const canvas = { x: 0, y: 0, w: width, h: height };
-  const found: Found[] = [];
+  const list: ProbedElement[] = [];
+  const keys: number[][] = [];
   const selectors = new Map<Element, string>();
-  let order = 0;
+  const groupSizes = new Map<string, number>();
 
-  const visit = (element: Element, context: Context): void => {
+  /** Walks `element` and records it, or for an element no selector can reach, only its subtree, into `into`. */
+  const visit = (element: Element, context: Context, into: (string | number)[]): void => {
     const style = getComputedStyle(element);
     if (style.display === "none") return;
     const opacity = context.opacity * Number(style.opacity);
     if (opacity < MIN_OPACITY) return;
-    const index = order++;
+    const index = list.length;
+    const host = element.shadowRoot !== null && mountOf(element.shadowRoot) !== undefined;
+    // Inside an authored shadow root (not a module's) no module selector can
+    // reach an element, so its text and children count for the nearest
+    // reachable ancestor, which is where slotted light content lives.
+    const root = element.getRootNode();
+    const reachable = host || !(root instanceof ShadowRoot) || mountOf(element) !== undefined;
     const position = style.position;
     const clip =
       position === "absolute"
@@ -85,24 +106,16 @@ export function probe(stage: Element, width: number, height: number): VisibleEle
 
     // Paint order after CSS 2.1 Appendix E: a positioned element or stacking
     // context paints as a unit at its z level, after in-flow content; a
-    // positioned element with z-index auto keeps its positioned descendants in
-    // the enclosing stacking context.
+    // positioned element with z-index auto keeps its positioned descendants
+    // in the enclosing stacking context.
     const positioned = position !== "static";
     const zIndex = style.zIndex === "auto" ? undefined : Number(style.zIndex);
-    const stacking =
-      (zIndex !== undefined && (positioned || context.parentLaysOutItems)) ||
-      Number(style.opacity) < 1 ||
-      style.transform !== "none" ||
-      style.filter !== "none" ||
-      style.mixBlendMode !== "normal" ||
-      style.isolation === "isolate" ||
-      position === "fixed" ||
-      position === "sticky";
+    const stacking = createsStackingContext(style, positioned, context.parentLaysOutItems);
     let key: number[];
     let groupKey = context.groupKey;
     let stackKey = context.stackKey;
     if (positioned || stacking) {
-      const z = zIndex ?? 0;
+      const z = zIndex !== undefined && (positioned || context.parentLaysOutItems) ? zIndex : 0;
       const layer = z < 0 ? 0 : z > 0 ? 3 : 2;
       groupKey = [...context.stackKey, layer, z, index];
       if (stacking) stackKey = groupKey;
@@ -111,48 +124,68 @@ export function probe(stage: Element, width: number, height: number): VisibleEle
       key = [...context.groupKey, 1, 0, index];
     }
 
-    const absorbed = isAbsorbed(element, style);
-    if (!absorbed && style.visibility === "visible") {
-      const paints = paintsOf(element, style);
-      const text = collapse(textOf(element.shadowRoot ?? element));
-      if (text !== "") paints.unshift("text");
-      const visible = intersect(rect, clip);
-      if (paints.length > 0 && rect.w > 0 && rect.h > 0 && visible.w > 0 && visible.h > 0) {
-        const host = element.shadowRoot !== null && mountOf(element.shadowRoot) !== undefined;
-        found.push({
-          key,
-          element: {
-            module: (host ? mountOf(element.shadowRoot) : mountOf(element)) ?? "",
-            selector: host ? ":host" : selectorOf(element, selectors),
-            group: host ? ":host" : groupOf(element, selectors),
-            ...(text === "" ? {} : { text }),
-            paints,
-            rect,
-            visible,
-            opacity,
-            z: 0,
-          },
-        });
-      }
+    const tag = element.localName;
+    const paints = paintsOf(tag, style);
+    const selector = host ? ":host" : reachable ? selectorOf(element, selectors) : "";
+    const group = host ? ":host" : reachable ? groupOf(element, selectors) : "";
+    let groupSize = groupSizes.get(group);
+    if (groupSize === undefined) {
+      groupSize = host || !reachable ? 1 : (root as ParentNode).querySelectorAll(group).length;
+      groupSizes.set(group, groupSize);
     }
-    if (element.tagName === "svg" || element.tagName === "SVG") return;
+    const entry: ProbedElement = {
+      module: (host ? mountOf(element.shadowRoot!) : mountOf(element)) ?? "",
+      selector,
+      group,
+      groupSize,
+      tag,
+      parent: context.parent,
+      content: [],
+      inline:
+        style.display === "inline" &&
+        !REPLACED.has(tag) &&
+        !host &&
+        !positioned &&
+        !stacking &&
+        style.opacity === "1" &&
+        paints.length === 0,
+      paints,
+      visibility: style.visibility === "visible",
+      rect,
+      visible: intersect(rect, clip),
+      opacity,
+      z: 0,
+    };
+    if (reachable) {
+      list.push(entry);
+      keys.push(key);
+      into.push(index);
+    }
+    if (tag === "svg") return;
 
+    // `overflow` clips descendants to the padding box: inside the border.
     const clips = style.overflowX !== "visible" || style.overflowY !== "visible";
-    const inner = clips ? intersect(clip, rect) : clip;
-    const containsFixed = style.transform !== "none" || style.filter !== "none";
+    const inner = clips ? intersect(clip, paddingBox(element, style, rect)) : clip;
+    const contains = containsFixed(style);
     const next: Context = {
+      parent: reachable ? index : context.parent,
       opacity,
       clip: inner,
-      absClip: positioned || containsFixed ? inner : context.absClip,
-      fixedClip: containsFixed ? inner : context.fixedClip,
+      absClip: positioned || contains ? inner : context.absClip,
+      fixedClip: contains ? inner : context.fixedClip,
       stackKey,
       groupKey,
-      parentLaysOutItems: /(^|-)(flex|grid)$/.test(style.display),
+      parentLaysOutItems: /(^|\s|-)(flex|grid)$/.test(style.display),
     };
-    for (const child of (element.shadowRoot ?? element).children) visit(child, next);
+    const content = reachable ? entry.content : into;
+    for (const node of flatChildren(element)) {
+      if (node.nodeType === Node.TEXT_NODE) content.push(node.textContent ?? "");
+      else if (node instanceof Element) visit(node, next, content);
+    }
   };
 
   const top: Context = {
+    parent: null,
     opacity: 1,
     clip: canvas,
     absClip: canvas,
@@ -161,57 +194,81 @@ export function probe(stage: Element, width: number, height: number): VisibleEle
     groupKey: [],
     parentLaysOutItems: false,
   };
-  for (const child of stage.children) visit(child, top);
-  found.sort((a, b) => compareKeys(a.key, b.key));
-  return found.map(({ element }, z) => ({ ...element, z }));
+  for (const child of stage.children) visit(child, top, []);
+  const order = keys.map((_, i) => i).sort((a, b) => compareKeys(keys[a]!, keys[b]!));
+  order.forEach((index, z) => {
+    list[index]!.z = z;
+  });
+  return list;
 }
 
 /**
- * An inline element that paints only text: its text belongs to the nearest
- * listed ancestor, so `<p>a <b>b</b></p>` is one entry. One whose own opacity
- * or visibility differs is listed alone, so a word faded in by a tween shows
- * its own state.
+ * The nodes the browser renders as children: a host's shadow root, a slot's
+ * assigned nodes (or its fallback content), else the element's own children.
  */
-function isAbsorbed(element: Element, style: CSSStyleDeclaration): boolean {
+function flatChildren(element: Element): Iterable<Node> {
+  if (element.shadowRoot !== null) return element.shadowRoot.childNodes;
+  if (element instanceof HTMLSlotElement) {
+    const assigned = element.assignedNodes({ flatten: true });
+    if (assigned.length > 0) return assigned;
+  }
+  return element.childNodes;
+}
+
+const STACKING_WILL_CHANGE =
+  /(^|,\s*)(opacity|transform|translate|rotate|scale|filter|backdrop-filter|perspective|clip-path|mask|mask-image|mask-border|isolation|mix-blend-mode|contain|offset-path)(\s*,|$)/;
+const CONTAINING_WILL_CHANGE =
+  /(^|,\s*)(transform|translate|rotate|scale|filter|backdrop-filter|perspective|contain|offset-path)(\s*,|$)/;
+
+/** The properties that make an element a stacking context (CSS Positioned Layout, Chromium). */
+function createsStackingContext(
+  style: CSSStyleDeclaration,
+  positioned: boolean,
+  flexOrGridItem: boolean,
+): boolean {
   return (
-    style.display === "inline" &&
-    !REPLACED.has(element.tagName.toUpperCase()) &&
-    element.shadowRoot === null &&
-    style.position === "static" &&
-    style.transform === "none" &&
-    style.opacity === "1" &&
-    style.visibility === "visible" &&
-    !paintsBox(style)
+    style.position === "fixed" ||
+    style.position === "sticky" ||
+    (style.zIndex !== "auto" && (positioned || flexOrGridItem)) ||
+    Number(style.opacity) < 1 ||
+    style.mixBlendMode !== "normal" ||
+    style.isolation === "isolate" ||
+    style.clipPath !== "none" ||
+    style.maskImage !== "none" ||
+    STACKING_WILL_CHANGE.test(style.willChange) ||
+    containsFixed(style)
   );
 }
 
-function textOf(node: Element | ShadowRoot): string {
-  let text = "";
-  for (const child of node.childNodes) {
-    if (child.nodeType === Node.TEXT_NODE) text += child.textContent;
-    else if (child instanceof Element && isAbsorbed(child, getComputedStyle(child))) {
-      text += textOf(child);
-    }
-  }
-  return text;
+/**
+ * The properties that make an element the containing block of fixed (and so
+ * also absolute) descendants; each of them also makes a stacking context.
+ */
+function containsFixed(style: CSSStyleDeclaration): boolean {
+  return (
+    style.transform !== "none" ||
+    style.translate !== "none" ||
+    style.rotate !== "none" ||
+    style.scale !== "none" ||
+    style.perspective !== "none" ||
+    style.filter !== "none" ||
+    style.backdropFilter !== "none" ||
+    style.offsetPath !== "none" ||
+    // `container-type` is neither, despite the layout containment the spec
+    // gives it: checked in Chromium in slice 3 (test/fixtures/probe).
+    /\b(layout|paint|strict|content)\b/.test(style.contain) ||
+    CONTAINING_WILL_CHANGE.test(style.willChange)
+  );
 }
 
-function collapse(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
-function paintsOf(element: Element, style: CSSStyleDeclaration): Paint[] {
+function paintsOf(tag: string, style: CSSStyleDeclaration): Paint[] {
   const paints: Paint[] = [];
-  if (REPLACED.has(element.tagName.toUpperCase())) paints.push("image");
+  if (REPLACED.has(tag)) paints.push("image");
   if (style.backgroundImage !== "none" || alpha(style.backgroundColor) > 0) {
     paints.push("background");
   }
   if (hasBorder(style)) paints.push("border");
   return paints;
-}
-
-function paintsBox(style: CSSStyleDeclaration): boolean {
-  return style.backgroundImage !== "none" || alpha(style.backgroundColor) > 0 || hasBorder(style);
 }
 
 function hasBorder(style: CSSStyleDeclaration): boolean {
@@ -221,6 +278,23 @@ function hasBorder(style: CSSStyleDeclaration): boolean {
       !["none", "hidden"].includes(style[`border${side}Style`]) &&
       alpha(style[`border${side}Color`]) > 0,
   );
+}
+
+/** The padding box's bounds: the border box inset by the borders, scaled as the box is. */
+function paddingBox(element: Element, style: CSSStyleDeclaration, rect: Rect): Rect {
+  const html = element as HTMLElement;
+  const sx = html.offsetWidth > 0 ? rect.w / html.offsetWidth : 1;
+  const sy = html.offsetHeight > 0 ? rect.h / html.offsetHeight : 1;
+  const left = parseFloat(style.borderLeftWidth) * sx;
+  const top = parseFloat(style.borderTopWidth) * sy;
+  const right = parseFloat(style.borderRightWidth) * sx;
+  const bottom = parseFloat(style.borderBottomWidth) * sy;
+  return {
+    x: rect.x + left,
+    y: rect.y + top,
+    w: Math.max(0, rect.w - left - right),
+    h: Math.max(0, rect.h - top - bottom),
+  };
 }
 
 /** Alpha of a computed colour: `rgb()`, `rgba()`, or a colour function with `/ alpha`. */
@@ -237,35 +311,35 @@ function alpha(color: string): number {
 }
 
 /**
- * A selector that matches only `element` in its shadow root, in order of
+ * A selector that matches only `element` in its tree, in order of
  * preference: a unique `#id`, a unique class, unique tag and classes, else a
  * child path from the nearest ancestor that has one, anchored at `:host`.
  */
 function selectorOf(element: Element, cache: Map<Element, string>): string {
   const cached = cache.get(element);
   if (cached !== undefined) return cached;
-  const root = element.getRootNode() as ShadowRoot | Document;
+  const root = element.getRootNode() as ParentNode;
   const unique = (selector: string) => {
     const matches = root.querySelectorAll(selector);
     return matches.length === 1 && matches[0] === element;
   };
   const tag = element.localName;
   const classes = [...element.classList].map((name) => `.${CSS.escape(name)}`);
+  const own = `${CSS.escape(tag)}${classes.join("")}`;
   const candidates = [
     ...(element.id === "" ? [] : [`#${CSS.escape(element.id)}`]),
     ...classes,
-    `${tag}${classes.join("")}`,
+    own,
   ];
   let selector = candidates.find(unique);
   if (selector === undefined) {
     const parent = element.parentElement;
     const prefix = parent === null ? ":host" : selectorOf(parent, cache);
-    const siblings = [...(parent ?? root).children];
-    const own = `${tag}${classes.join("")}`;
+    const siblings = [...(parent ?? (root as Element)).children];
     const step =
       siblings.filter((sibling) => sibling.matches(own)).length === 1
         ? own
-        : `${tag}:nth-of-type(${siblings.filter((sibling) => sibling.localName === tag).indexOf(element) + 1})`;
+        : `${CSS.escape(tag)}:nth-of-type(${siblings.filter((sibling) => sibling.localName === tag).indexOf(element) + 1})`;
     selector = `${prefix} > ${step}`;
   }
   cache.set(element, selector);
@@ -276,7 +350,7 @@ function selectorOf(element: Element, cache: Map<Element, string>): string {
 function groupOf(element: Element, cache: Map<Element, string>): string {
   const parent = element.parentElement;
   const classes = [...element.classList].map((name) => `.${CSS.escape(name)}`).join("");
-  return `${parent === null ? ":host" : selectorOf(parent, cache)} > ${element.localName}${classes}`;
+  return `${parent === null ? ":host" : selectorOf(parent, cache)} > ${CSS.escape(element.localName)}${classes}`;
 }
 
 function intersect(a: Rect, b: Rect): Rect {
