@@ -163,3 +163,27 @@ export async function probe(
     fps: stream!.r_frame_rate,
   };
 }
+
+/** Frame `index` of a video as a PNG. */
+export async function videoFrame(path: string, index: number): Promise<Buffer> {
+  const { stdout } = await run(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      path,
+      "-vf",
+      `select=eq(n\\,${index})`,
+      "-frames:v",
+      "1",
+      "-f",
+      "image2pipe",
+      "-c:v",
+      "png",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  return stdout;
+}

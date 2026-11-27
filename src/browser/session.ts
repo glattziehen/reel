@@ -3,9 +3,14 @@ import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
+import { untilAborted } from "../abort.ts";
 
-/** Draws the module at time `t` and returns the frame as an image. The capture method lives behind this. */
-export type Renderer = { capture(t: number): Promise<Buffer> };
+/**
+ * Draws the module at time `t` and returns the frame as an image. The capture
+ * method lives behind this. When `signal` aborts, the capture stops at once:
+ * the session closes and the call rejects with `signal.reason`.
+ */
+export type Renderer = { capture(t: number, signal?: AbortSignal): Promise<Buffer> };
 
 /** One Chromium process with one page that has booted the module. */
 export type Session = Renderer & {
@@ -114,26 +119,32 @@ export async function openSession(
       duration,
       fps,
       findings,
-      async capture(t) {
+      async capture(t, signal) {
         const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
-        let timer: NodeJS.Timeout | undefined;
-        const timeout = new Promise<"timeout">((done) => {
-          timer = setTimeout(() => done("timeout"), timeoutMs);
-        });
+        // One controller per capture, fed by the timeout and by `signal`, with
+        // both detached afterwards so the long-lived `signal` retains nothing.
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), timeoutMs);
+        const forward = () => stop.abort();
+        signal?.addEventListener("abort", forward, { once: true });
+        if (signal?.aborted) forward();
         try {
-          const frame = await Promise.race([captureFrame(t), timeout]);
-          if (frame !== "timeout") return frame;
+          return await untilAborted(captureFrame(t), stop.signal);
+        } catch (error) {
+          if (!stop.signal.aborted) throw error;
+          // The page is stuck or no longer wanted; closing it ends the capture.
+          await browser.close();
+          if (signal?.aborted) throw signal.reason;
+          throw new FindingsError([
+            {
+              ...runtimeError(`seek(${t}) did not settle within ${timeoutMs / 1000} s`),
+              time: [t, t],
+            },
+          ]);
         } finally {
           clearTimeout(timer);
+          signal?.removeEventListener("abort", forward);
         }
-        // The page is stuck; nothing else can run in it.
-        await browser.close();
-        throw new FindingsError([
-          {
-            ...runtimeError(`seek(${t}) did not settle within ${timeoutMs / 1000} s`),
-            time: [t, t],
-          },
-        ]);
       },
       close: () => browser.close(),
     };

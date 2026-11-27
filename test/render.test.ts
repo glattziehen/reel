@@ -2,7 +2,7 @@ import { mkdtemp, readdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { fixture, frameTimes, probe, reel, reelWith } from "./reel.ts";
+import { fixture, frameTimes, probe, project, reel, reelWith } from "./reel.ts";
 
 describe("reel init and render on the scaffold", () => {
   let dir: string;
@@ -188,5 +188,51 @@ describe("render failures", () => {
 
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stdout)).toEqual({ error: expect.stringContaining("EPERM") });
+  });
+});
+
+describe("render edge cases", () => {
+  test("a seek that throws stops the sibling worker stuck in its seek within seconds", async () => {
+    const dir = await project({
+      "scene.html": "<p>stuck</p>",
+      // Frame 0 throws; frame 1, on the other worker, never settles.
+      "scene.js": `export default { duration: 0.2, build() {
+        return { seek(t) { if (t === 0) throw new Error("seek failed at 0"); return new Promise(() => {}); } };
+      } };`,
+    });
+    const started = performance.now();
+
+    const result = await reel(
+      "render",
+      dir,
+      "-o",
+      join(dir, "out.mp4"),
+      "--workers",
+      "2",
+      "--json",
+    );
+
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).findings).toEqual([
+      expect.objectContaining({
+        code: "runtime_error",
+        message: expect.stringContaining("seek failed at 0"),
+      }),
+    ]);
+  });
+
+  test("a 2x2 project renders as a 2x2 draft", async () => {
+    const dir = await project({
+      "reel.json": JSON.stringify({ width: 2, height: 2, fps: 10, shared: [] }),
+      "scene.html": "<p>tiny</p>",
+      "scene.js": "export default { duration: 0.3, build() {} };",
+    });
+    const output = join(dir, "out.mp4");
+
+    const result = await reel("render", dir, "-o", output, "--draft");
+
+    expect(result.code).toBe(0);
+    expect(await probe(output)).toEqual({ frames: 3, width: 2, height: 2, fps: "10/1" });
   });
 });

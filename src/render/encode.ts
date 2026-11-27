@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { Session } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
+import { untilAborted } from "../abort.ts";
 import type { ModuleRef } from "../project/config.ts";
 
 export type RenderOptions = {
@@ -29,19 +30,27 @@ export type RenderResult = {
 /** Frames `[first, end)`; frame `n` shows time `n / fps`. */
 export type FrameSpan = { first: number; end: number };
 
-type Encoding = { fps: number; crf: number; preset: string; width: number; height: number };
+type Encoding = { fps: number; crf: number; preset: string };
+
+type Segment = { chunk: FrameSpan; path: string };
 
 /**
  * Every frame whose time `n / fps` lies in `[0, duration)`, and at least frame
  * 0; with `range`, only those whose time also lies in `[from, to)`.
  */
 export function frameSpan(duration: number, fps: number, range?: [number, number]): FrameSpan {
-  const total = Math.max(1, firstFrameAtOrAfter(duration, fps));
-  if (range === undefined) return { first: 0, end: total };
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error(
+      `the module's duration must be a finite number of seconds > 0, got ${duration}`,
+    );
+  }
+  if (range === undefined)
+    return { first: 0, end: Math.max(1, firstFrameAtOrAfter(duration, fps)) };
   const [from, to] = range;
+  // Only frames before `to` matter, so a huge duration needs no huge arithmetic.
   const span = {
     first: firstFrameAtOrAfter(from, fps),
-    end: Math.min(total, firstFrameAtOrAfter(to, fps)),
+    end: Math.max(1, firstFrameAtOrAfter(Math.min(to, duration), fps)),
   };
   if (span.end <= span.first) {
     throw new Error(
@@ -56,7 +65,12 @@ export function frameSpan(duration: number, fps: number, range?: [number, number
  * it; comparing the same `n / fps` the capture uses decides it exactly.
  */
 function firstFrameAtOrAfter(t: number, fps: number): number {
-  let frame = Math.max(0, Math.floor(t * fps));
+  const estimate = Math.floor(t * fps);
+  // Beyond 2^53, n - 1 === n and the search below would not end.
+  if (!Number.isSafeInteger(estimate + 1)) {
+    throw new Error(`${t} s at ${fps} fps is more frames than reel can count`);
+  }
+  let frame = Math.max(0, estimate);
   while (frame / fps < t) frame++;
   while (frame > 0 && (frame - 1) / fps >= t) frame--;
   return frame;
@@ -88,18 +102,16 @@ export async function renderVideo(ref: ModuleRef, options: RenderOptions): Promi
         fps: pool.fps,
         crf: options.crf ?? (options.draft ? 28 : 18),
         preset: options.preset ?? (options.draft ? "ultrafast" : "medium"),
-        width: Math.round(ref.config.width * scale),
-        height: Math.round(ref.config.height * scale),
       };
       const segments = chunks(span, pool.size).map((chunk, index) => ({
         chunk,
         path: join(work, `segment-${index}.mp4`),
       }));
       await pool.map(segments, (session, segment, signal) =>
-        encodeChunk(session, segment.chunk, encoding, segment.path, signal),
+        encodeChunk(session, segment, encoding, signal),
       );
       await mkdir(dirname(output), { recursive: true });
-      await concat(segments, pool.fps, join(work, "segments.txt"), output);
+      await concatSegments(segments, pool.fps, output);
       const frames = span.end - span.first;
       return { path: output, frames, seconds: frames / pool.fps, findings: pool.findings() };
     });
@@ -110,16 +122,10 @@ export async function renderVideo(ref: ModuleRef, options: RenderOptions): Promi
 
 async function encodeChunk(
   session: Session,
-  chunk: FrameSpan,
+  segment: Segment,
   encoding: Encoding,
-  path: string,
-  signal: AbortSignal,
+  poolSignal: AbortSignal,
 ): Promise<void> {
-  // yuv420p needs even dimensions; crop the odd row or column away.
-  const even = {
-    width: encoding.width - (encoding.width % 2),
-    height: encoding.height - (encoding.height % 2),
-  };
   const ffmpeg = startFfmpeg([
     "-f",
     "image2pipe",
@@ -129,8 +135,10 @@ async function encodeChunk(
     "png",
     "-i",
     "pipe:0",
+    // yuv420p needs even dimensions of at least 2: pad a 1-pixel side, then
+    // crop an odd row or column away.
     "-vf",
-    `crop=${even.width}:${even.height}:0:0,scale=out_color_matrix=bt709:out_range=tv`,
+    "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
     "-c:v",
     "libx264",
     "-preset",
@@ -150,14 +158,15 @@ async function encodeChunk(
     "-r",
     String(encoding.fps),
     "-an",
-    path,
+    segment.path,
   ]);
+  // Stops the chunk when another worker fails or this FFmpeg dies.
+  const signal = AbortSignal.any([poolSignal, ffmpeg.signal]);
   try {
-    for (let frame = chunk.first; frame < chunk.end; frame++) {
+    for (let frame = segment.chunk.first; frame < segment.chunk.end; frame++) {
       signal.throwIfAborted();
-      // Racing with FFmpeg's exit stops the loop as soon as FFmpeg fails.
-      const image = await Promise.race([session.capture(frame / encoding.fps), ffmpeg.failed]);
-      await ffmpeg.write(image);
+      const image = await session.capture(frame / encoding.fps, signal);
+      await ffmpeg.write(image, signal);
     }
     await ffmpeg.finish();
   } catch (error) {
@@ -166,44 +175,52 @@ async function encodeChunk(
   }
 }
 
-async function concat(
-  segments: { chunk: FrameSpan; path: string }[],
+/**
+ * Joins segments by stream copy. Each segment's duration in the list is the
+ * difference of its rounded start and end times, so rounding to the concat
+ * demuxer's microseconds never accumulates across segments.
+ */
+export async function concatSegments(
+  segments: Segment[],
   fps: number,
-  listPath: string,
   output: string,
 ): Promise<void> {
-  // Without explicit durations the demuxer derives each segment's length from
-  // its packets, which x264's B-frame delay shortens, and later frames land early.
+  const microseconds = (frame: number) => Math.round((frame * 1_000_000) / fps);
   const list = segments.map(
     ({ chunk, path }) =>
-      `file '${path.replaceAll("'", "'\\''")}'\nduration ${(chunk.end - chunk.first) / fps}\n`,
+      `file '${path.replaceAll("'", "'\\''")}'\nduration ${microseconds(chunk.end) - microseconds(chunk.first)}us\n`,
   );
+  const listPath = `${output}.segments.txt`;
   await writeFile(listPath, list.join(""));
-  const ffmpeg = startFfmpeg([
-    "-f",
-    "concat",
-    "-safe",
-    "0",
-    "-i",
-    listPath,
-    "-c",
-    "copy",
-    "-movflags",
-    "+faststart",
-    output,
-  ]);
-  await ffmpeg.finish();
+  try {
+    const ffmpeg = startFfmpeg([
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      listPath,
+      "-c",
+      "copy",
+      "-movflags",
+      "+faststart",
+      output,
+    ]);
+    await ffmpeg.finish();
+  } finally {
+    await rm(listPath, { force: true });
+  }
 }
 
 type Ffmpeg = {
-  /** Writes to FFmpeg's stdin; resolves once FFmpeg can take more, rejects if it fails. */
-  write(data: Buffer): Promise<void>;
+  /** Aborted with the error when FFmpeg fails to start or exits before `finish`. */
+  signal: AbortSignal;
+  /** Writes to stdin; resolves once FFmpeg can take more, or rejects when `signal` aborts. */
+  write(data: Buffer, signal: AbortSignal): Promise<void>;
   /** Closes stdin and resolves when FFmpeg exits with code 0. */
   finish(): Promise<void>;
-  /** Kills FFmpeg and resolves once it has exited. */
+  /** Kills FFmpeg if it still runs and resolves once it has exited. */
   kill(): Promise<void>;
-  /** Rejects when FFmpeg fails to start or exits early; never resolves. */
-  failed: Promise<never>;
 };
 
 function startFfmpeg(args: string[]): Ffmpeg {
@@ -214,25 +231,29 @@ function startFfmpeg(args: string[]): Ffmpeg {
   child.stderr.on("data", (data: Buffer) => (stderr += data.toString()));
   // A failed or killed FFmpeg closes its stdin; `exit` reports the failure instead.
   child.stdin.on("error", () => {});
+  const failure = new AbortController();
   let finishing = false;
   const exit = new Promise<void>((resolveExit, reject) => {
+    const fail = (error: Error) => {
+      failure.abort(error);
+      reject(error);
+    };
     child.once("error", (error: NodeJS.ErrnoException) => {
-      reject(error.code === "ENOENT" ? new Error("ffmpeg is not on PATH; install FFmpeg") : error);
+      fail(error.code === "ENOENT" ? new Error("ffmpeg is not on PATH; install FFmpeg") : error);
     });
     child.once("close", (code, signal) => {
       if (code === 0 && finishing) resolveExit();
-      else reject(new Error(`ffmpeg exited with ${signal ?? `code ${code}`}: ${stderr.trim()}`));
+      else fail(new Error(`ffmpeg exited with ${signal ?? `code ${code}`}: ${stderr.trim()}`));
     });
   });
-  const failed = exit.then(() => new Promise<never>(() => {}));
-  // Observed through `failed`, `write` and `finish`; this keeps an unawaited failure from crashing Node.
-  failed.catch(() => {});
+  // Callers see a failure through `signal`, `write` or `finish`.
   const exited = exit.catch(() => {});
   return {
-    async write(data) {
+    signal: failure.signal,
+    async write(data, signal) {
       if (child.stdin.write(data)) return;
       // Capture of the next frame overlaps encoding of this one; wait only when FFmpeg falls behind.
-      await Promise.race([new Promise((done) => child.stdin.once("drain", done)), failed]);
+      await untilAborted(new Promise((done) => child.stdin.once("drain", done)), signal);
     },
     finish() {
       finishing = true;
@@ -243,6 +264,5 @@ function startFfmpeg(args: string[]): Ffmpeg {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       await exited;
     },
-    failed,
   };
 }

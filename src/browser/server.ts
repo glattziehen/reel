@@ -1,11 +1,13 @@
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, resolve, sep } from "node:path";
 import { runtimeDir } from "../assets.ts";
 import type { ModuleRef } from "../project/config.ts";
 import type { Boot } from "../runtime/index.ts";
+import { PAGE_PATH, RUNTIME_PREFIX, STYLE_FILE, STYLE_PATH } from "../runtime/protocol.ts";
 
 export type Server = {
   /** Origin the page is served from, e.g. `http://127.0.0.1:41234`. */
@@ -14,9 +16,6 @@ export type Server = {
   pageUrl: string;
   close(): Promise<void>;
 };
-
-const RUNTIME_PREFIX = "/__reel/runtime/";
-const PAGE_PATH = "/__reel/page";
 
 const contentTypes: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -56,6 +55,7 @@ export async function startServer(ref: ModuleRef): Promise<Server> {
   });
   const project = await servedRoot(ref.projectRoot);
   const runtime = await servedRoot(runtimeDir);
+  const styles = new Map<string, string>();
   const server = createServer((request, response) => {
     let path: string;
     try {
@@ -66,6 +66,15 @@ export async function startServer(ref: ModuleRef): Promise<Server> {
     }
     if (path === PAGE_PATH) {
       response.writeHead(200, { "content-type": contentTypes[".html"] }).end(page);
+      return;
+    }
+    if (path === STYLE_PATH && request.method === "POST") {
+      storeStyle(request, response, styles).catch(() => response.destroy());
+      return;
+    }
+    const style = styles.get(STYLE_FILE.exec(path)?.[1] ?? "");
+    if (style !== undefined) {
+      response.writeHead(200, { "content-type": contentTypes[".css"] }).end(style);
       return;
     }
     void (path.startsWith(RUNTIME_PREFIX)
@@ -90,6 +99,19 @@ export async function startServer(ref: ModuleRef): Promise<Server> {
         server.closeAllConnections();
       }),
   };
+}
+
+async function storeStyle(
+  request: IncomingMessage,
+  response: ServerResponse,
+  styles: Map<string, string>,
+): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  const css = Buffer.concat(chunks).toString("utf8");
+  const id = createHash("sha1").update(css).digest("hex");
+  styles.set(id, css);
+  response.writeHead(200, { "content-type": "text/plain" }).end(id);
 }
 
 /** A served directory: its path as given and with symlinks resolved. */
