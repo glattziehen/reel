@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { chmod, readdir, readFile, utimes, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { chmod, mkdtemp, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
@@ -243,7 +243,7 @@ describe("reel add under contention and failure", () => {
 
 describe("the scaffold", () => {
   test("reel init, then reel add, renders both chapters", async () => {
-    const dir = join(await project({}), "video");
+    const dir = join(await mkdtemp(join(tmpdir(), "reel-test-")), "video");
     await reel("init", dir);
 
     const added = await reel("add", join(dir, "chapters/02-next"), "--json");
