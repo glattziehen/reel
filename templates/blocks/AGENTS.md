@@ -161,7 +161,7 @@ Every command takes a module directory (default: the current one), finds the pro
 | `reel snapshot [dir]` | see frames as PNGs. `--at <t,…>` for stills, `--range <a,b> --frames <n>`, `--review` for contact sheets (each module 0.5 s in, at its middle and 0.5 s before its end; a strip around every cut; a phone-sized copy), `--in-parent` to show a module inside its parent, `-o <dir>` (default `.reel/snapshots/<module>/`) | `{ stills: [{ t, path }], sheets: [path], findings }` |
 | `reel diff [dir]` | compare frames with a git revision (`--base <rev>`, default `HEAD`) | `{ findings }` |
 | `reel render [dir]` | encode an MP4. `-o <file>` (default `render.mp4`), `--draft` (half size, fast), `--range <a,b>` | `{ path, frames, seconds, findings }` |
-| `reel audio <file>` | beat times, tempo and (with whisper.cpp) word timestamps | `{ tempo?, beats: number[], words?: [{ text, t0, t1 }], findings }` |
+| `reel audio <file>` | duration, peak (where a one-shot hits), loudness, beat times, tempo and (with whisper.cpp) word timestamps | `{ duration, peak?: { t, db }, loudness?, tempo?, beats: number[], words?: [{ text, t0, t1 }], findings }` |
 | `reel add <dir>` | create a module and insert it into its parent's sequence | `{ created: string[], parent }` |
 | `reel guide [topic]` | print a brief: `review` for a reviewer, `findings` for every finding code, one topic per kind of asset; with no topic, list them | Markdown only |
 | `reel doctor` | check that FFmpeg and Chromium are installed | `{ tools: [{ name, found, version?, required }] }` |

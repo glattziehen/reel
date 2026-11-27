@@ -19,6 +19,9 @@ import { fixture, reel, reelWith } from "./reel.ts";
 const run = promisify(execFile);
 
 type AudioJson = {
+  duration: number;
+  peak?: { t: number; db: number };
+  loudness?: number;
   tempo?: number;
   beats: number[];
   words?: { text: string; t0: number; t1: number }[];
@@ -315,3 +318,49 @@ function drums(bpm: number, seconds: number): { samples: Float32Array; beats: nu
   });
   return { samples, beats };
 }
+
+describe("reel audio levels", () => {
+  test("a one-shot reports its duration, where it peaks and a loudness, though it is shorter than the meter's window", async () => {
+    const samples = new Float32Array(Math.round(0.3 * RATE));
+    const hit = Math.round(0.1 * RATE);
+    for (let i = 0; hit + i < samples.length; i++) {
+      samples[hit + i] =
+        0.5 * Math.cos((2 * Math.PI * 1000 * i) / RATE) * Math.exp(-i / (0.02 * RATE));
+    }
+    const file = join(dir, "one-shot.wav");
+    await writeWav(file, samples);
+
+    const { code, json } = await analyse(file);
+
+    expect(code).toBe(0);
+    expect(json.duration).toBeCloseTo(0.3, 2);
+    expect(json.peak!.t).toBeCloseTo(0.1, 2);
+    expect(json.peak!.db).toBeCloseTo(-6, 0);
+    expect(json.loudness).toBeGreaterThan(-40);
+    expect(json.loudness).toBeLessThan(-6);
+  });
+
+  test("a louder copy of a clip measures louder by the same amount", async () => {
+    const quiet = clickTrack({ bpm: 120, seconds: 6, accents: [0.2] });
+    const loud = quiet.map((sample) => sample * 2);
+    await writeWav(join(dir, "quiet.wav"), quiet);
+    await writeWav(join(dir, "loud.wav"), loud);
+
+    const a = (await analyse(join(dir, "quiet.wav"))).json;
+    const b = (await analyse(join(dir, "loud.wav"))).json;
+
+    expect(b.loudness! - a.loudness!).toBeCloseTo(6, 0);
+    expect(b.peak!.db - a.peak!.db).toBeCloseTo(6, 0);
+  });
+
+  test("silence has a duration and neither peak nor loudness", async () => {
+    const file = join(dir, "level-silence.wav");
+    await writeWav(file, new Float32Array(RATE));
+
+    const { json } = await analyse(file);
+
+    expect(json.duration).toBeCloseTo(1, 2);
+    expect(json.peak).toBeUndefined();
+    expect(json.loudness).toBeUndefined();
+  });
+});
