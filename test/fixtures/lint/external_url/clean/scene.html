@@ -1,0 +1,8 @@
+<style>
+  .a::after { content: "https://example.com"; }
+  :host { --mark: url(mark.svg); }
+</style>
+<!-- <img src="https://example.com/commented.png"> -->
+<a href="https://example.com">a link loads nothing</a>
+<img class="a" src="data:image/png;base64,iVBORw0KGgo=">
+<svg><use href="#dot"></use></svg>

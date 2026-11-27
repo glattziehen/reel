@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
 /** A directory files are served or read from: its path as given and with symlinks resolved. */
@@ -29,6 +29,14 @@ export async function locateInside(
   const real = await realpath(file).catch(() => undefined);
   if (real === undefined) return "missing";
   return isInside(root.real, real) ? { real } : "outside";
+}
+
+/** As `locateInside`, but anything other than a regular file is `"missing"`, as the server answers 404 for it. */
+export async function locateFile(root: Root, path: string): ReturnType<typeof locateInside> {
+  const located = await locateInside(root, path);
+  if (typeof located === "string") return located;
+  const info = await stat(located.real).catch(() => undefined);
+  return info?.isFile() ? located : "missing";
 }
 
 /**

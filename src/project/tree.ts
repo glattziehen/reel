@@ -1,8 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import type { Finding } from "../checks/findings.ts";
 import { checkScenes, isProblem, moduleLabel, type SceneRef } from "../runtime/scenes.ts";
-import { locateInside, rootAt, type Root } from "./paths.ts";
+import { locateFile, locateInside, rootAt, type Root } from "./paths.ts";
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -184,7 +184,8 @@ async function readNode(project: Root, path: string, ancestors: string[]): Promi
     typeof located === "string" ? "" : await readFile(located.real, "utf8"),
   );
   const findings: Finding[] = [];
-  if ((await locateFile(project, `${prefix(path)}scene.js`)) === "missing") {
+  const script = await locateFile(project, `${prefix(path)}scene.js`);
+  if (script === "missing") {
     findings.push(
       missingFile(
         { file: `${prefix(path)}scene.js` },
@@ -192,6 +193,15 @@ async function readNode(project: Root, path: string, ancestors: string[]): Promi
         path,
       ),
     );
+  } else if (script === "outside") {
+    // The server answers 403 for it, so the module cannot load.
+    findings.push({
+      code: "module_markup_invalid",
+      severity: "error",
+      file: `${prefix(path)}scene.js`,
+      message: `module ${moduleLabel(path)}'s scene.js lies outside the project through a symlink`,
+      fix: "replace the symlink with the file, or move its target into the project",
+    });
   }
   const checked = checkScenes(path, ancestors, markup.scenes);
   // Per scene: its own finding, then its subtree's, so the result is in document order.
@@ -214,13 +224,6 @@ async function readNode(project: Root, path: string, ancestors: string[]): Promi
       ...results.flatMap((result) => ("node" in result ? result.findings : result)),
     ],
   };
-}
-
-/** As `locateInside`, but anything other than a file is `"missing"`, as the server answers 404 for it. */
-async function locateFile(project: Root, path: string): ReturnType<typeof locateInside> {
-  const located = await locateInside(project, path);
-  if (typeof located === "string") return located;
-  return (await stat(located.real)).isFile() ? located : "missing";
 }
 
 function missingFile(at: { file: string; line?: number }, message: string, path: string): Finding {

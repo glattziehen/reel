@@ -1,0 +1,10 @@
+<reel-sequence>
+  <reel-scene src="chapters/a" overlap="0.5"></reel-scene> <!-- expect -->
+  <reel-scene src="chapters/b" start="soon"></reel-scene> <!-- expect -->
+  <reel-scene src="../outside"></reel-scene> <!-- expect -->
+</reel-sequence>
+<reel-sequence>
+  <reel-scene src="chapters/b"></reel-scene>
+  <reel-scene src="chapters/c" overlap="5"></reel-scene> <!-- expect -->
+</reel-sequence>
+<svg><reel-scene src="chapters/a"></reel-scene></svg> <!-- expect -->
