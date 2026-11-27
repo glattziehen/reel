@@ -239,17 +239,25 @@ export async function differingCells(
   return any ? { columns, rows, changed } : undefined;
 }
 
+/**
+ * Chromium rasters large glyphs (as paths) up to 1 level apart depending on
+ * what it drew before, a difference no viewer sees and the encoder discards.
+ */
+const PIXEL_TOLERANCE = 2;
+
 /** Compares as RGBA, so an RGB and an RGBA encoding of one frame are equal. */
 function samePixel(one: Pixels, two: Pixels, index: number): boolean {
   if (one.channels === two.channels) {
     const base = index * one.channels;
     for (let i = 0; i < one.channels; i++) {
-      if (one.data[base + i] !== two.data[base + i]) return false;
+      if (Math.abs(one.data[base + i]! - two.data[base + i]!) > PIXEL_TOLERANCE) return false;
     }
     return true;
   }
   for (let channel = 0; channel < 4; channel++) {
-    if (sample(one, index, channel) !== sample(two, index, channel)) return false;
+    if (Math.abs(sample(one, index, channel) - sample(two, index, channel)) > PIXEL_TOLERANCE) {
+      return false;
+    }
   }
   return true;
 }

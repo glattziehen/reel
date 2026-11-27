@@ -40,7 +40,10 @@ describe("reel watch", () => {
     expect(watching.lines[0]).toEqual({ viewer: watching.url });
     expect(watching.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
     const pixels = watching.lines.find(isBatch("", "pixels")) as Batch;
-    expect(pixels.findings.map((finding) => finding.code)).toEqual(["nondeterministic_frame"]);
+    // The chart's overlapping from() differs over several spans of samples.
+    expect([...new Set(pixels.findings.map((finding) => finding.code))]).toEqual([
+      "nondeterministic_frame",
+    ]);
   });
 
   test("re-reports the saved module alone, its fast batch within a second", async () => {

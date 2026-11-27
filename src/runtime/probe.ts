@@ -272,6 +272,9 @@ export function probe(stage: Element, width: number, height: number): ProbedElem
       if (node.nodeType === Node.TEXT_NODE) {
         content.push(node.textContent ?? "");
         if (reachable) words(node as Text, style, range, origin, entry.words);
+      } else if (node instanceof HTMLBRElement) {
+        // A line break separates words as a space does.
+        content.push("\n");
       } else if (node instanceof Element) visit(node, next, content);
     }
   };

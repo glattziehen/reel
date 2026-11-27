@@ -22,8 +22,8 @@ declare namespace reel {
      */
     gsap: any;
     /**
-     * A paused `gsap.core.Timeline`; reel seeks it to every frame's time
-     * unless `build` returns its own `seek`. Typed `any`, as `gsap` is.
+     * A paused `gsap.core.Timeline`; reel seeks it to every frame's time,
+     * before the `seek` that `build` may return. Typed `any`, as `gsap` is.
      */
     tl: any;
     /** Seeded by the module path: the same sequence on every load. */
@@ -33,7 +33,7 @@ declare namespace reel {
     fps: number;
   };
 
-  /** Returned by `build` to replace `ctx.tl`, for canvas, Three.js or hand-written drawing. */
+  /** Returned by `build` for canvas, Three.js or hand-written drawing; runs after `ctx.tl` is seeked. */
   type CustomSeek = { seek(t: number): void | Promise<void> };
 
   /** The default export of `scene.js`. */

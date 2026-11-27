@@ -23,7 +23,7 @@ export type ReviewPlan = { modules: ReviewFrame[]; cuts: ReviewCut[] };
 
 type Window = { mount: ModuleInfo; first: number; end: number };
 
-/** "Just after it starts": this far in, so an entrance animation has mostly played. */
+/** "Just after it starts": this far in, so an entrance has mostly played; as far before its end. */
 const SETTLE_SECONDS = 0.5;
 /** A cut strip spans this long on each side of the cut. */
 const STRIP_SECONDS = 0.2;
@@ -50,10 +50,9 @@ export function planReview(
   const sampled = new Map<number, ModuleInfo[]>();
   for (const { mount, first, end } of inScope) {
     const length = end - first;
-    for (const frame of [
-      first + Math.min(Math.round(SETTLE_SECONDS * fps), Math.floor(length / 4)),
-      first + Math.floor(length / 2),
-    ]) {
+    const settle = Math.min(Math.round(SETTLE_SECONDS * fps), Math.floor(length / 4));
+    // The last one shows a staggered reveal complete, before an exit starts.
+    for (const frame of [first + settle, first + Math.floor(length / 2), end - 1 - settle]) {
       if (!showingAt(frame).includes(mount)) continue;
       const taken = sampled.get(frame) ?? [];
       if (!taken.includes(mount)) taken.push(mount);

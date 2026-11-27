@@ -67,13 +67,15 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     },
   );
 
-  test("out_of_canvas: the defect and a ticker that never rests; an entrance from off-canvas is a transition", async () => {
+  test("out_of_canvas: the defect, a ticker that never rests and an image off a corner; an entrance from off-canvas is a transition and a band off both sides a bleed", async () => {
     const result = await check(fixture("checks/out_of_canvas"));
 
-    // Chapters: bad 0–1, clean 1–2, allowed 2–3, entrance 3–5, ticker 5–7.
+    // Chapters: bad 0–1, clean 1–2, allowed 2–3, entrance 3–5, ticker 5–7,
+    // band 7–8 (an image past both side edges), corner 8–9 (one half off a corner).
     expect(result.findings.map(located)).toEqual([
       { code: "out_of_canvas", file: "bad/scene.html", selector: ".text", time: [0, 0.9] },
       { code: "out_of_canvas", file: "ticker/scene.html", selector: ".text", time: [5, 6.9] },
+      { code: "out_of_canvas", file: "corner/scene.html", selector: "canvas", time: [8, 8.9] },
     ]);
     expect(result.findings[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
   });

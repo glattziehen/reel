@@ -41,7 +41,7 @@ Every code `reel` reports, by the check that reports it. *S* is the frame's shor
 | `text_overlap` | error | the glyphs of two different texts, or of two lines of one text, overlap | 0.5 s |
 | `text_occluded` | error | an element painted on top hides a quarter or more of a word's glyphs; a transparent or faint overlay, or one that touches no letter, does not count | 0.5 s |
 | `clipped_by_ancestor` | warning | text partly cut off by an ancestor's `overflow` on that axis (cropped images are fine) | 0.5 s |
-| `out_of_canvas` | warning | text partly outside the frame, or an image that crosses an edge without bleeding across that whole edge | 0.5 s |
+| `out_of_canvas` | warning | text partly outside the frame, or an image that crosses an edge without bleeding across that whole edge or past the opposite edge too | 0.5 s |
 | `outside_safe_zone` | warning | text outside the centred 80% of the frame; an image in the outer 5% that does not bleed off the edge | 0.5 s |
 | `text_too_small` | warning | font size on screen, after scale transforms, below 0.026 *S* (28 px at 1080p) | – |
 | `low_contrast` | warning | text contrast below 4.5:1, or 3:1 for text at least 0.04 *S*, against the background measured with the text hidden | 0.5 s |
