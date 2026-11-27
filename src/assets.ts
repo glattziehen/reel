@@ -33,3 +33,9 @@ export const reelVersion: string = manifest.version;
 
 /** The GSAP version bundled into the runtime; package.json pins it exactly. */
 export const gsapVersion: string = manifest.devDependencies.gsap;
+
+/** The built CLI, which the viewer runs for draft renders. */
+export const cliPath = join(root, "dist", "cli", "reel.js");
+
+/** The built viewer, served by `reel watch`. */
+export const viewerDir = join(root, "dist", "viewer");

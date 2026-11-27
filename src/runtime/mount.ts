@@ -1,8 +1,8 @@
 import { gsap } from "gsap";
 import type { Finding } from "../checks/findings.ts";
-import { hoistFontFaces } from "./fonts.ts";
+import { dropFontFaces, hoistFontFaces } from "./fonts.ts";
 import { firstFrameAtOrAfter, framesOf } from "./frames.ts";
-import { moduleUrlPath, styleFileName } from "./protocol.ts";
+import { styleFileName, versionedUrlPath } from "./protocol.ts";
 import { holdVideos, MediaMarkupError, ModuleMedia } from "./media.ts";
 import { resolveMarkup } from "./resolve.ts";
 import { checkScenes, isProblem, moduleLabel as label, type SceneRef } from "./scenes.ts";
@@ -49,6 +49,8 @@ export type Stage = {
   shared: string[];
   /** Whether the page captures frames: `<video>` files are then never loaded. */
   capture: boolean;
+  /** Above 0, module URLs carry it; see `VERSION_PREFIX`. */
+  version?: number;
 };
 
 /** A mounted module and its subtree. */
@@ -62,6 +64,19 @@ export type Mounted = Placed["module"] & {
   media: ModuleMedia;
   /** Whether its parent hides it at the last seek. */
   isHidden(): boolean;
+  /** Stops native playback in it and every module below it. */
+  stop(): void;
+  /** Releases what it and the modules below it hold: timeline, observers, videos. */
+  dispose(): void;
+  /** Where it is mounted; `undefined` for the module the page renders. */
+  parent: Parent | undefined;
+  /** The mounted parent; set once the parent is built. */
+  up: Mounted | undefined;
+  /**
+   * Places the children again from their current frame counts and, without a
+   * declared duration, derives the module's own; after a child was replaced.
+   */
+  relayout(): void;
 };
 
 /** A module that cannot mount or seek, with the finding that says why. */
@@ -75,7 +90,7 @@ export class ModuleError extends Error {
 }
 
 /** Where a child module is mounted. */
-type Parent = {
+export type Parent = {
   path: string;
   /** Paths from the top module down to the parent. */
   ancestors: string[];
@@ -133,10 +148,13 @@ async function mount(
   stage: Stage,
   parent: Parent | undefined,
 ): Promise<Mounted> {
-  const moduleUrl = new URL(moduleUrlPath(path), location.origin);
+  const moduleUrl = new URL(versionedUrlPath(path, stage.version ?? 0), location.origin);
   // A missing module is reported where it is referenced, or as itself at the top.
   const referencedIn = `${prefix(parent?.path ?? path)}scene.html`;
-  const root = host.attachShadow({ mode: "open" });
+  // The viewer re-mounts a changed module into the same host, so the
+  // parent's tweens and selectors still reach it; the old tree goes once the
+  // new markup is ready to take its place.
+  const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const hidden = new CSSStyleSheet();
   hidden.replaceSync(HIDDEN);
   hidden.disabled = true;
@@ -195,7 +213,12 @@ async function mount(
   const defaults = document.createElement("style");
   defaults.textContent = MODULE_DEFAULTS;
   // Shared styles come first, so the module's own styles override them.
-  root.append(defaults, ...stage.shared.map((shared) => stylesheetLink(shared)), template.content);
+  root.adoptedStyleSheets = [];
+  root.replaceChildren(
+    defaults,
+    ...stage.shared.map((shared) => stylesheetLink(shared)),
+    template.content,
+  );
   // build() and the first capture must see every rule, including @imports.
   const ownStyled = Promise.all(
     [...root.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')].map(loaded),
@@ -217,6 +240,8 @@ async function mount(
   // constructed sheet cannot be adopted across documents.
   root.adoptedStyleSheets = [hidden];
   const children = place(refs, modules, path, stage.fps);
+  const derived = () =>
+    Math.max(...children.map((child) => child.startFrame + child.module.frames));
 
   let frames: number;
   let duration: number;
@@ -224,7 +249,7 @@ async function mount(
     duration = scene.duration;
     frames = framesOf(duration, stage.fps);
   } else if (children.length > 0) {
-    frames = Math.max(...children.map((child) => child.startFrame + child.module.frames));
+    frames = derived();
     duration = frames / stage.fps;
   } else {
     throw new ModuleError({
@@ -257,8 +282,13 @@ async function mount(
       ),
     );
   }
+  let media: ModuleMedia | undefined;
+  // Unset during the check below, which runs before the media are read.
+  let mounted: Mounted | undefined;
   const hide = (hide: boolean) => {
     hidden.disabled = !hide;
+    // A hidden subtree is not seeked, so nothing below would stop its videos.
+    if (hide) mounted?.stop();
     // build() or seek() may have replaced the module's adopted sheets.
     if (hide && root.adoptedStyleSheets.at(-1) !== hidden) {
       root.adoptedStyleSheets = [...root.adoptedStyleSheets.filter((s) => s !== hidden), hidden];
@@ -279,7 +309,6 @@ async function mount(
   }
   const drive = custom ? (t: number) => custom.seek(t) : (t: number) => void tl.seek(t);
   const seekKids = seekChildren(children, stage.fps);
-  let media: ModuleMedia;
   try {
     media = new ModuleMedia(root, `${prefix(path)}scene.html`, stage.fps, stage.capture);
   } catch (error) {
@@ -305,7 +334,7 @@ async function mount(
     }
     await Promise.all([seekKids(t), media.seek(t)]);
   });
-  return {
+  mounted = {
     ...module,
     frames,
     hide,
@@ -314,7 +343,87 @@ async function mount(
     children,
     media,
     isHidden: () => !hidden.disabled,
+    stop() {
+      media!.stop();
+      for (const child of children) child.module.stop();
+    },
+    dispose() {
+      tl.kill();
+      media!.dispose();
+      for (const child of children) child.module.dispose();
+    },
+    parent,
+    up: undefined,
+    relayout() {
+      const placed = place(
+        refs,
+        children.map((child) => child.module),
+        path,
+        stage.fps,
+      );
+      // In place: the seek closure holds this array.
+      placed.forEach((child, i) => Object.assign(children[i]!, child));
+      if (scene.duration === undefined) {
+        mounted!.frames = derived();
+        mounted!.duration = mounted!.frames / stage.fps;
+      }
+    },
   };
+  for (const child of children) child.module.up = mounted;
+  return mounted;
+}
+
+/**
+ * Re-mounts every mount of the modules at `paths` (a changed module re-mounts
+ * with its subtree) into the same hosts, from URLs carrying `stage.version`,
+ * and places the tree again, since a new duration moves every later sibling
+ * and changes a derived parent duration. Returns the new top module. A mount
+ * that fails leaves its host empty and rejects with its `ModuleError` after
+ * the others are in place; the next call can replace it again.
+ */
+export async function remount(top: Mounted, paths: Set<string>, stage: Stage): Promise<Mounted> {
+  const targets: Mounted[] = [];
+  const visit = (module: Mounted) => {
+    if (paths.has(module.path)) targets.push(module);
+    else for (const child of module.children) visit(child.module);
+  };
+  visit(top);
+  for (const old of targets) {
+    old.dispose();
+    // The new mount hoists its faces again, at the same place.
+    dropFontFaces(old.parent?.position ?? []);
+  }
+  const results = await Promise.allSettled(
+    targets.map(async (old) => {
+      const parent = old.parent && { ...old.parent, styled: Promise.resolve() };
+      try {
+        return await mountModule(old.host, old.path, stage, parent);
+      } catch (error) {
+        // Half-built markup would paint; an empty host shows the failure.
+        old.host.shadowRoot?.replaceChildren();
+        throw error;
+      }
+    }),
+  );
+  let failure: unknown;
+  let result = top;
+  results.forEach((settled, i) => {
+    const old = targets[i]!;
+    if (settled.status === "rejected") {
+      failure ??= settled.reason;
+      return;
+    }
+    const fresh = settled.value;
+    fresh.up = old.up;
+    if (old.up === undefined) result = fresh;
+    for (const child of old.up?.children ?? []) if (child.module === old) child.module = fresh;
+  });
+  // Children before parents: a parent's derived duration needs its children's.
+  for (const target of targets) {
+    for (let at = target.up; at !== undefined; at = at.up) at.relayout();
+  }
+  if (failure !== undefined) throw failure;
+  return result;
 }
 
 type ChildRef = {

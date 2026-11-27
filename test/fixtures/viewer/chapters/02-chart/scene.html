@@ -1,0 +1,50 @@
+<style>
+  :host {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: sans-serif;
+  }
+  .heading {
+    position: absolute;
+    left: 48px;
+    top: 32px;
+    margin: 0;
+    font-size: 30px;
+  }
+  .bars {
+    position: absolute;
+    left: 48px;
+    right: 240px;
+    bottom: 56px;
+    height: 220px;
+    display: flex;
+    align-items: flex-end;
+    gap: 18px;
+  }
+  .bar {
+    flex: 1;
+    background: var(--ink);
+    transform-origin: bottom;
+  }
+  .bar.top {
+    background: var(--accent);
+  }
+  .note {
+    position: absolute;
+    left: 48px;
+    bottom: 20px;
+    margin: 0;
+    font-size: 16px;
+    color: var(--muted);
+  }
+</style>
+<h2 class="heading">Revenue grew in every region</h2>
+<div class="bars">
+  <div class="bar" style="height: 40%"></div>
+  <div class="bar" style="height: 55%"></div>
+  <div class="bar" style="height: 62%"></div>
+  <div class="bar top" style="height: 90%"></div>
+  <div class="bar" style="height: 70%"></div>
+</div>
+<p class="note">Source: finance team</p>
+<reel-scene src="parts/legend" start="1"></reel-scene>

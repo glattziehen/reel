@@ -4,6 +4,11 @@
 const hosts = new Map<string, HTMLElement>();
 const ids = new WeakMap<Element, string>();
 
+/** Forgets every mount, before the tree is described again after a re-mount. */
+export function clearRegistry(): void {
+  hosts.clear();
+}
+
 /** Records that the module mounted as `id` lives in `host`'s shadow root. */
 export function register(id: string, host: HTMLElement): void {
   hosts.set(id, host);

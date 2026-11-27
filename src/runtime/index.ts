@@ -1,16 +1,19 @@
+// First: the viewer's page freezes time before GSAP or a module can read it.
+import "./live.ts";
 import type { Finding } from "../checks/findings.ts";
 import {
   loaded,
   messageOf,
   ModuleError,
   mountModule,
+  remount,
   runtimeError,
   stylesheetLink,
   type Mounted,
 } from "./mount.ts";
-import { useFrames, type FrameSources, type MediaTag } from "./media.ts";
+import { setPlaying, useFrames, type FrameSources, type MediaTag } from "./media.ts";
 import { probe, type ProbedElement } from "./probe.ts";
-import { hostOf, mountOf, register, resolve } from "./registry.ts";
+import { clearRegistry, hostOf, mountOf, register, resolve } from "./registry.ts";
 
 /** Written into the page by the server as JSON in `#reel-boot`. */
 export type Boot = {
@@ -23,6 +26,8 @@ export type Boot = {
   module: string;
   /** Pages that capture frames never load `<video>` files; see `src/runtime/media.ts`. */
   capture: boolean;
+  /** The viewer's page: time stands still and blocked URLs are collected; see `src/runtime/live.ts`. */
+  live: boolean;
 };
 
 /** One mount of a module, placed in the time of the module the page renders. */
@@ -75,6 +80,15 @@ export type ReelPage = {
   useFrames(sources: FrameSources): void;
   /** Waits until what the last seek shows can be painted: fonts and images. Returns new problems. */
   settle(): Promise<Finding[]>;
+  /**
+   * Viewer: re-mounts every mount of the modules at these paths from URLs
+   * carrying `version`, then updates `duration`, `modules` and `media`.
+   * Rejects with an error carrying `finding` when one cannot mount; its host
+   * stays empty until a later update replaces it.
+   */
+  update(paths: string[], version: number): Promise<void>;
+  /** Viewer: whether `<video>` elements play natively between seeks. */
+  setPlaying(playing: boolean): void;
 };
 
 declare global {
@@ -98,12 +112,12 @@ async function boot(): Promise<void> {
   const host = document.createElement("reel-scene");
   stage.append(host);
   try {
-    const root = await mountModule(host, boot.module, boot);
+    let root = await mountModule(host, boot.module, boot);
     const media: MediaInfo[] = [];
-    window.__reel = {
+    const page: ReelPage = {
       duration: root.duration,
       fps: boot.fps,
-      seek: root.seek,
+      seek: (t) => root.seek(t),
       modules: describe(root, boot.fps, media),
       host: hostOf,
       mountOf,
@@ -112,7 +126,20 @@ async function boot(): Promise<void> {
       media,
       useFrames,
       settle: () => settle(root),
+      async update(paths, version) {
+        try {
+          root = await remount(root, new Set(paths), { ...boot, version });
+        } finally {
+          // Also after a failure: the mounts that did succeed are in the tree.
+          clearRegistry();
+          media.length = 0;
+          page.modules = describe(root, boot.fps, media);
+          page.duration = root.duration;
+        }
+      },
+      setPlaying,
     };
+    window.__reel = page;
   } catch (error) {
     window.__reelFindings = [
       error instanceof ModuleError ? error.finding : runtimeError(undefined, messageOf(error)),
