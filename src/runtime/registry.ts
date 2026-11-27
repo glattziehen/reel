@@ -1,0 +1,26 @@
+// Mount ids and their host elements, for code that runs in the page (probes,
+// the viewer) and, through `window.__reel`, for the CLI's page.evaluate calls.
+
+const hosts = new Map<string, HTMLElement>();
+const ids = new WeakMap<Element, string>();
+
+/** Records that the module mounted as `id` lives in `host`'s shadow root. */
+export function register(id: string, host: HTMLElement): void {
+  hosts.set(id, host);
+  ids.set(host, id);
+}
+
+/** The element whose shadow root holds mount `id`. */
+export function hostOf(id: string): HTMLElement | undefined {
+  return hosts.get(id);
+}
+
+/**
+ * The mount id of the module whose shadow tree holds `node`. A module's host
+ * element sits in its parent's tree, so it belongs to the parent; nodes
+ * outside every module (the page's stage) belong to none.
+ */
+export function mountOf(node: Node): string | undefined {
+  const root = node.getRootNode();
+  return root instanceof ShadowRoot ? ids.get(root.host) : undefined;
+}

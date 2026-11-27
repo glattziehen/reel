@@ -1,0 +1,26 @@
+<style>
+  :host {
+    background: var(--color-background);
+    color: var(--color-text);
+    font-family: var(--font-display);
+  }
+
+  /* Animate this wrapper, not :host: an animation on :host runs on the parent's clock. */
+  .scene {
+    position: absolute;
+    inset: 0;
+  }
+
+  .title {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    font-size: 96px;
+  }
+</style>
+
+<div class="scene">
+  <h1 class="title">__title__</h1>
+</div>

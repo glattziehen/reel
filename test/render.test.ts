@@ -20,6 +20,8 @@ describe("reel init and render on the scaffold", () => {
     expect(first.code).toBe(0);
     expect(JSON.parse(first.stdout)).toEqual({
       changes: [
+        { path: "chapters/01-intro/scene.html", action: "created" },
+        { path: "chapters/01-intro/scene.js", action: "created" },
         { path: "reel.json", action: "created" },
         { path: "scene.html", action: "created" },
         { path: "scene.js", action: "created" },
@@ -28,7 +30,7 @@ describe("reel init and render on the scaffold", () => {
     });
     expect(
       JSON.parse(second.stdout).changes.map((change: { action: string }) => change.action),
-    ).toEqual(["unchanged", "unchanged", "unchanged", "unchanged"]);
+    ).toEqual(["unchanged", "unchanged", "unchanged", "unchanged", "unchanged", "unchanged"]);
   });
 
   test("render writes a 1920x1080 MP4 with one frame per 1/30 s of the 3 s scene", async () => {

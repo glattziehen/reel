@@ -1,6 +1,7 @@
 import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
+import type { ModuleInfo } from "../runtime/index.ts";
 import { startServer } from "./server.ts";
 import { openSession, type Session, type SessionOptions } from "./session.ts";
 
@@ -9,6 +10,8 @@ export type Pool = {
   size: number;
   duration: number;
   fps: number;
+  /** Every mounted module with its place in time; see `ReelPage.modules`. */
+  modules: ModuleInfo[];
   /**
    * Runs `work` on every item; each worker takes the next item when it is
    * free. Results keep the order of `items`. On the first failure it stops
@@ -52,6 +55,7 @@ export async function withPool<T>(
         size: sessions.length,
         duration: first.duration,
         fps: first.fps,
+        modules: first.modules,
         map: (items, work) => distribute(sessions, items, work),
         findings: () => dedupe(sessions.flatMap((session) => session.findings)),
       });

@@ -31,23 +31,39 @@ export const defaultConfig: ProjectConfig = {
   shared: ["shared/tokens.css"],
 };
 
-/** Walks up from `dir` to the nearest `reel.json` and reads it. */
+/**
+ * Walks up from `dir` to the nearest `reel.json` and reads it. `dir` must be
+ * a module: a directory holding `scene.html`.
+ */
 export async function locateModule(dir: string): Promise<ModuleRef> {
   const moduleDir = resolve(dir);
   if (!existsSync(moduleDir)) throw new Error(`${moduleDir} does not exist`);
-  let projectRoot = moduleDir;
+  const ref = await locateProject(moduleDir);
+  if (!existsSync(join(moduleDir, "scene.html"))) {
+    throw new Error(`${moduleDir} is not a module: it has no scene.html`);
+  }
+  return ref;
+}
+
+/**
+ * The project around `path`, which need not exist yet, and `path`'s
+ * project-relative directory in `module`.
+ */
+export async function locateProject(path: string): Promise<ModuleRef> {
+  const target = resolve(path);
+  let projectRoot = target;
   while (!existsSync(join(projectRoot, CONFIG_FILE))) {
     const parent = dirname(projectRoot);
     if (parent === projectRoot) {
       throw new Error(
-        `${moduleDir} is not inside a reel project: no ${CONFIG_FILE} found; run \`reel init\` first`,
+        `${target} is not inside a reel project: no ${CONFIG_FILE} found; run \`reel init\` first`,
       );
     }
     projectRoot = parent;
   }
   const configPath = join(projectRoot, CONFIG_FILE);
   const config = parseConfig(await readFile(configPath, "utf8"), configPath);
-  return { projectRoot, config, module: relative(projectRoot, moduleDir).split(sep).join("/") };
+  return { projectRoot, config, module: relative(projectRoot, target).split(sep).join("/") };
 }
 
 export function parseConfig(text: string, path: string): ProjectConfig {

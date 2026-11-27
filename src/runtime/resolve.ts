@@ -11,6 +11,8 @@ const URL_ATTRIBUTES = ["src", "href", "poster", "data", "xlink:href"];
 export function resolveMarkup(fragment: DocumentFragment, base: URL): void {
   for (const element of fragment.querySelectorAll("*")) {
     for (const name of URL_ATTRIBUTES) {
+      // A <reel-scene src> names a module directory, which mountModule resolves as a project path.
+      if (name === "src" && element.localName === "reel-scene") continue;
       const value = element.getAttribute(name);
       if (value !== null) element.setAttribute(name, resolveUrl(value, base));
     }
@@ -53,7 +55,7 @@ function resolveDeclarations(style: CSSStyleDeclaration, base: URL): void {
 }
 
 /** Resolves every `url("…")` in canonically serialized CSS, skipping strings. */
-function resolveCanonicalUrls(css: string, base: URL): string {
+export function resolveCanonicalUrls(css: string, base: URL): string {
   let out = "";
   let i = 0;
   while (i < css.length) {
