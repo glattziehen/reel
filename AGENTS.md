@@ -1,0 +1,34 @@
+# reel
+
+An agent video harness: HTML modules whose visible state is a function of time, checked and rendered by a CLI. The design is `plans/reel.md`; read the sections your task names before writing code. Where code and plan disagree, the plan wins, or the plan changes in the same PR with the reason.
+
+## Stack
+
+- Node 24, ESM only, TypeScript in strict mode. npm is the package manager.
+- Vite bundles the CLI, the in-page runtime (`src/runtime`) and the viewer (`src/viewer`).
+- Vitest for tests, Oxlint for linting, Oxfmt for formatting, `tsc --noEmit` for types.
+- Playwright (Chromium) and FFmpeg from `PATH`. No Python, no second runtime.
+- Use current stable versions of every dependency. Check the registry; do not rely on remembered version numbers.
+- Add a dependency only when writing the code yourself would be clearly worse. Prefer Node built-ins (`node:util` `parseArgs`, `node:fs/promises`, `node:child_process`).
+
+## Commands
+
+- `npm run check`: lint, format check, types and tests. Must pass before you open or update a PR; CI runs the same.
+- `npm test`: Vitest. Browser tests launch real Chromium and FFmpeg; do not mock them.
+- `npm run build`: Vite build into `dist/`.
+
+## Rules
+
+- Write all code from scratch. Do not copy code from HyperFrames.
+- Speed is a requirement. A slow path is a bug: measure anything that captures frames, and state the numbers in the PR.
+- Every finding uses the `Finding` schema and a code from the plan's finding catalog. A new code needs a plan change.
+- Every command supports `--json`; its shape is in the plan's CLI table.
+- Tests assert behaviour through the CLI or a public function on a fixture project under `test/fixtures/`. Each finding code has a fixture that yields it and one that does not.
+- Keep files small and named as in the plan's Files section. If you need a file the plan lacks, add it to the plan.
+- Comments say why, not what. No dead code, no compatibility shims: nothing is released yet.
+- Stay inside your slice. If another slice's code needs a change, make the smallest one and call it out in the PR.
+
+## Pull requests
+
+- One PR per slice, branched from `main`, titled `slice N: <what>`.
+- The description lists what the slice's Verify line requires and the output that shows it passes.
