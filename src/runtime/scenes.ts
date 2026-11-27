@@ -14,8 +14,13 @@ export type SceneRef = {
   sequence: number | null;
   /** Inside another `<reel-scene>`, as `<reel-scene />` makes the next scene. */
   nested: boolean;
-  /** Parsed as SVG or MathML, not HTML. */
+  /** Inside `<svg>` or `<math>`, even in HTML content such as `<foreignObject>`. */
   foreign: boolean;
+  /**
+   * Inside `<select>`. Chromium keeps it there; parse5, on the older parsing
+   * rules, drops it, so the static tree finds it by parsing the select's source.
+   */
+  inSelect: boolean;
 };
 
 export type SceneProblem = {
@@ -50,6 +55,9 @@ export function checkScenes(
         "is inside <svg> or <math>",
         "move the <reel-scene> out of the <svg> or <math>",
       );
+    }
+    if (scene.inSelect) {
+      return invalid("is inside <select>", "move the <reel-scene> out of the <select>");
     }
     if (scene.nested) {
       return invalid(

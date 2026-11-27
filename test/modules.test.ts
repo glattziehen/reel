@@ -160,6 +160,30 @@ describe("placement", () => {
     expect(await pixel(first!, 10, 10)).toEqual([255, 0, 0]);
     expect(await pixel(second!, 10, 10)).toEqual([0, 255, 0]);
   });
+
+  test.each([24, 30, 60])(
+    "at %i fps a cut falls exactly on its frame, on and off the grid",
+    async (fps) => {
+      // a lasts 2 frames, so b's window starts at 2 / fps.
+      const dir = await tree(
+        `<reel-sequence><reel-scene src="short"></reel-scene><reel-scene src="b"></reel-scene></reel-sequence>`,
+        {
+          "reel.json": JSON.stringify({ width: 320, height: 180, fps, shared: [] }),
+          "short/scene.html": "<style>:host { background: #f00; }</style>",
+          "short/scene.js": `export default { duration: 2 / ${fps}, build() {} };`,
+        },
+      );
+      const cut = 2 / fps;
+      const times = [1 / fps, cut - 1e-9, cut - 1e-12, cut, cut + 1e-12, cut + 1e-9, 3 / fps];
+
+      const frames = await captureSequence(dir, times);
+
+      const colours = await Promise.all(frames.map((frame) => pixel(frame, 10, 10)));
+      const red = [255, 0, 0];
+      const blue = [0, 0, 255];
+      expect(colours).toEqual([red, red, red, blue, blue, blue, blue]);
+    },
+  );
 });
 
 describe("module fonts and assets", () => {

@@ -74,6 +74,8 @@ type Parent = {
   ancestors: string[];
   /** Resolves once the parent's and every ancestor's stylesheets have loaded. */
   styled: Promise<void>;
+  /** The child's index among its siblings, and its ancestors', from the top module down. */
+  position: number[];
 };
 
 // Defaults every module can override with its own `:host` and `reel-sequence`
@@ -89,6 +91,9 @@ reel-sequence { display: block; position: absolute; inset: 0; }`;
 // inline style from the parent's, and the `:is()` gives it ten ids of
 // specificity against the module's own `:host` rules. The authored `display`
 // is never written, so it applies again as soon as the sheet is disabled.
+// Nothing outside the module can beat its own `!important` `:host` rules
+// (inner-tree importance wins), and an `@layer` or a dropped adopted sheet
+// beats this one, so `mount` checks once that it works.
 const HIDDEN = ":host(:is(*, #r#e#e#l#h#i#d#d#e#n)) { display: none !important; }";
 
 const prefix = (path: string): string => (path === "" ? "" : `${path}/`);
@@ -164,9 +169,15 @@ async function mount(
   styled.promise.catch(() => {});
   const ancestors = [...(parent?.ancestors ?? []), path];
   const refs = childScenes(template.content, path, ancestors);
+  const position = parent?.position ?? [];
   const childMounts = Promise.all(
-    refs.map((ref) =>
-      mountModule(ref.host, ref.path, stage, { path, ancestors, styled: styled.promise }),
+    refs.map((ref, i) =>
+      mountModule(ref.host, ref.path, stage, {
+        path,
+        ancestors,
+        styled: styled.promise,
+        position: [...position, i],
+      }),
     ),
   );
   childMounts.catch(() => {});
@@ -182,7 +193,7 @@ async function mount(
     [...root.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')].map(loaded),
   ).then(() => {
     hoistFontFaces(
-      path,
+      position,
       own.flatMap((link) => (link.sheet === null ? [] : [link.sheet])),
     );
   });
@@ -238,6 +249,26 @@ async function mount(
       ),
     );
   }
+  const hide = (hide: boolean) => {
+    hidden.disabled = !hide;
+    // build() or seek() may have replaced the module's adopted sheets.
+    if (hide && root.adoptedStyleSheets.at(-1) !== hidden) {
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets.filter((s) => s !== hidden), hidden];
+    }
+  };
+  // One style recalculation per mount, so hiding stays free on every frame.
+  hide(true);
+  const hideable = getComputedStyle(host).display === "none";
+  hide(false);
+  if (!hideable) {
+    throw new ModuleError({
+      code: "runtime_error",
+      severity: "error",
+      file: `${prefix(path)}scene.html`,
+      message: `module ${label(path)}: its styles keep reel from hiding it while it is inactive, so it would paint over other modules`,
+      fix: "remove !important from display in the module's :host rules, including those inside @layer",
+    });
+  }
   const drive = custom ? (t: number) => custom.seek(t) : (t: number) => void tl.seek(t);
   const seekKids = seekChildren(children, stage.fps);
   const module = seekable(root, duration, async (t) => {
@@ -256,9 +287,7 @@ async function mount(
   return {
     ...module,
     frames,
-    hide(hide) {
-      hidden.disabled = !hide;
-    },
+    hide,
     path,
     host,
     children,
@@ -285,7 +314,8 @@ function childScenes(fragment: DocumentFragment, path: string, ancestors: string
       overlap: host.getAttribute("overlap"),
       sequence: sequence === null ? null : sequences.indexOf(sequence),
       nested: host.parentElement?.closest("reel-scene") != null,
-      foreign: host.namespaceURI !== "http://www.w3.org/1999/xhtml",
+      foreign: inForeignContent(host),
+      inSelect: host.closest("select") !== null,
     };
   });
   const parentAncestors = ancestors.slice(0, -1);
@@ -295,6 +325,14 @@ function childScenes(fragment: DocumentFragment, path: string, ancestors: string
     }
     return { host: hosts[i] as HTMLElement, sequence: refs[i]!.sequence, ...checked };
   });
+}
+
+/** Whether `element` or an ancestor is SVG or MathML, `<foreignObject>` content included. */
+function inForeignContent(element: Element): boolean {
+  for (let at: Element | null = element; at !== null; at = at.parentElement) {
+    if (at.namespaceURI !== "http://www.w3.org/1999/xhtml") return true;
+  }
+  return false;
 }
 
 /**

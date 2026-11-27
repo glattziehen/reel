@@ -45,6 +45,48 @@ describe("hiding an inactive module", () => {
     expect(await pixel(first!, 10, 10)).toEqual([255, 0, 0]);
     expect(await pixel(second!, 10, 10)).toEqual([0, 0, 255]);
   });
+
+  test("hides a module whose build drops the runtime's adopted stylesheets", async () => {
+    const dir = await project({
+      "scene.html": `<reel-sequence><reel-scene src="a"></reel-scene><reel-scene src="b"></reel-scene></reel-sequence>`,
+      "scene.js": root,
+      "a/scene.html": red.html,
+      "a/scene.js": red.js,
+      "b/scene.html": "<style>:host { background: #00f; }</style>",
+      "b/scene.js":
+        "export default { duration: 1, build({ root }) { root.adoptedStyleSheets = []; } };",
+    });
+
+    const [first, second, again] = await captureSequence(dir, [0.5, 1.5, 0.5]);
+
+    expect(await pixel(first!, 10, 10)).toEqual([255, 0, 0]);
+    expect(await pixel(second!, 10, 10)).toEqual([0, 0, 255]);
+    expect(again!.equals(first!)).toBe(true);
+  });
+
+  test("refuses a module whose styles keep it visible, naming the module", async () => {
+    const dir = await project({
+      "scene.html": `<reel-sequence><reel-scene src="a"></reel-scene><reel-scene src="b"></reel-scene></reel-sequence>`,
+      "scene.js": root,
+      "a/scene.html": red.html,
+      "a/scene.js": red.js,
+      "b/scene.html":
+        "<style>@layer base { :host { display: block !important; } } :host { background: #00f; }</style>",
+      "b/scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    const { code, json } = await renderJson(dir);
+    const alone = await renderJson(join(dir, "b"));
+
+    expect(code).toBe(1);
+    const finding = {
+      code: "runtime_error",
+      file: "b/scene.html",
+      message: expect.stringContaining("module b: its styles keep reel from hiding it"),
+    };
+    expect(json.findings).toEqual([expect.objectContaining(finding)]);
+    expect(alone.json.findings).toEqual([expect.objectContaining(finding)]);
+  });
 });
 
 describe("a module rendered alone", () => {
@@ -92,6 +134,41 @@ describe("mount ids", () => {
       ["box/leaf", "box", "box/leaf"],
       ["box#2", "", "box"],
       ["box/leaf#2", "box#2", "box/leaf"],
+    ]);
+  });
+
+  test("stay distinct when a directory's own name looks like a repeat mount", async () => {
+    const leaf = "export default { duration: 1, build() {} };";
+    const dir = await project({
+      "scene.html": `<reel-sequence><reel-scene src="box"></reel-scene><reel-scene src="box"></reel-scene>
+        <reel-scene src="box#2"></reel-scene><reel-scene src="box%232"></reel-scene></reel-sequence>`,
+      // Fails the capture unless every id leads to its own host and back.
+      "scene.js": `export default { build() { return { seek() {
+        const reel = window.__reel;
+        const hosts = new Set();
+        for (const { id } of reel.modules) {
+          const host = reel.host(id);
+          if (hosts.has(host)) throw new Error("host(" + id + ") is another mount's host");
+          hosts.add(host);
+          if (reel.mountOf(host.shadowRoot.firstChild) !== id) throw new Error("mountOf does not lead back to " + id);
+        }
+      } }; } };`,
+      "box/scene.html": "<p></p>",
+      "box/scene.js": leaf,
+      "box#2/scene.html": "<p></p>",
+      "box#2/scene.js": leaf,
+      "box%232/scene.html": "<p></p>",
+      "box%232/scene.js": leaf,
+    });
+
+    const { pool } = await captureAll(dir, 2);
+
+    expect(pool.modules.map(({ id, path }) => [id, path])).toEqual([
+      ["", ""],
+      ["box", "box"],
+      ["box#2", "box"],
+      ["box%232", "box#2"],
+      ["box%25232", "box%232"],
     ]);
   });
 });
@@ -154,6 +231,68 @@ describe("hoisted fonts keep their conditions", () => {
 
     expect(matching!.equals(fallback!)).toBe(false);
     expect(excluded!.equals(fallback!)).toBe(true);
+  });
+
+  test("a font from an @import with a supports() condition loads", async () => {
+    const font = await readFile(fixture("fonts/loma.otf"));
+    const make = (styles: string) =>
+      project({
+        "scene.html": `<style>${styles} :host { background: #000; color: #fff; }
+          p { margin: 0; font: 64px "Label", monospace; }</style><p>Wg</p>`,
+        "scene.js": "export default { duration: 0.1, build() {} };",
+        "label.otf": font,
+        "fonts.css": `@font-face { font-family: "Label"; src: url("label.otf"); }`,
+      });
+
+    const [supported] = await captureSequence(
+      await make(`@import "fonts.css" supports(display: grid);`),
+      [0],
+    );
+    const [plain] = await captureSequence(await make(`@import "fonts.css";`), [0]);
+
+    expect(supported!.equals(plain!)).toBe(true);
+  });
+
+  test("the winning face follows the module tree, not which stylesheet loads first", async () => {
+    const font = await readFile(fixture("fonts/loma.otf"));
+    const small = `@font-face { font-family: "Label"; src: url("/label.otf"); }`;
+    const large = `@font-face { font-family: "Label"; src: url("/label.otf"); size-adjust: 200%; }`;
+    // Modules a and c declare the same face, b another; c's arrives last
+    // when it sits at the end of a chain of imports.
+    const make = (slowC: boolean, faces: { a: string; b: string; c: string }) => {
+      const chain = Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [
+          `c/s${i}.css`,
+          i === 7 ? faces.c : `@import "s${i + 1}.css";`,
+        ]),
+      );
+      return project({
+        "scene.html": `<style>:host { background: #000; color: #fff; }
+          p { margin: 0; font: 32px "Label", monospace; }</style><p>Wg</p>
+          <reel-sequence><reel-scene src="a"></reel-scene><reel-scene src="b"></reel-scene>
+          <reel-scene src="c"></reel-scene></reel-sequence>`,
+        "scene.js": root,
+        "label.otf": font,
+        "a/scene.html": `<style>${faces.a}</style>`,
+        "a/scene.js": red.js,
+        ...chain,
+        "b/scene.html": `<style>${faces.b}</style>`,
+        "b/scene.js": red.js,
+        "c/scene.html": slowC ? `<style>@import "s0.css";</style>` : `<style>${faces.c}</style>`,
+        "c/scene.js": red.js,
+      });
+    };
+
+    const [slow] = await captureSequence(await make(true, { a: small, b: large, c: small }), [0]);
+    const [fast] = await captureSequence(await make(false, { a: small, b: large, c: small }), [0]);
+    // As in one document with a's, b's and c's rules in that order: c's copy wins.
+    const [expected] = await captureSequence(await make(false, { a: "", b: large, c: small }), [0]);
+    const [other] = await captureSequence(await make(false, { a: "", b: large, c: "" }), [0]);
+
+    expect(other!.equals(expected!)).toBe(false);
+
+    expect(slow!.equals(expected!)).toBe(true);
+    expect(fast!.equals(expected!)).toBe(true);
   });
 });
 

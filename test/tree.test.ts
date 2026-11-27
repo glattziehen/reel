@@ -194,16 +194,42 @@ describe("the static tree and Chromium agree", () => {
     `<reel-scene src=" "></reel-scene>`,
     `<reel-scene src="a" overlap="1"></reel-scene>`,
   ])("%s", async (markup) => {
-    const leaf = "export default { duration: 1, build() {} };";
-    const dir = await project({
-      "scene.html": markup,
-      "scene.js": "export default { build() {} };",
-      "a/scene.html": "<p></p>",
-      "a/scene.js": leaf,
-      "b/scene.html": "<p></p>",
-      "b/scene.js": leaf,
-    });
+    const dir = await parityProject(markup);
 
     expect(await staticTree(dir)).toEqual(await runtimeTree(dir));
   });
+
+  test.each([
+    [`<select><reel-scene src="a"></reel-scene></select>`, "module_markup_invalid"],
+    [
+      `<select><option><reel-scene src="a"></reel-scene></option></select>`,
+      "module_markup_invalid",
+    ],
+    [
+      `<svg><foreignObject><reel-scene src="a"></reel-scene></foreignObject></svg>`,
+      "module_markup_invalid",
+    ],
+    [`<math><mi><reel-scene src="a"></reel-scene></mi></math>`, "module_markup_invalid"],
+    [`<reel-scene src="dir"></reel-scene>`, "missing_file"],
+  ])("%s is %s on both sides", async (markup, code) => {
+    const dir = await parityProject(markup);
+
+    expect(await staticTree(dir)).toBe(code);
+    expect(await runtimeTree(dir)).toBe(code);
+  });
 });
+
+/** A project whose root has `markup`, leaf modules `a` and `b`, and `dir`, whose scene.html is a directory. */
+function parityProject(markup: string): Promise<string> {
+  const leaf = "export default { duration: 1, build() {} };";
+  return project({
+    "scene.html": markup,
+    "scene.js": "export default { build() {} };",
+    "a/scene.html": "<p></p>",
+    "a/scene.js": leaf,
+    "b/scene.html": "<p></p>",
+    "b/scene.js": leaf,
+    "dir/scene.html/index.html": "<p></p>",
+    "dir/scene.js": leaf,
+  });
+}

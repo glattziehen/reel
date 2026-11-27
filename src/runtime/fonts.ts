@@ -8,28 +8,43 @@ import { resolveCanonicalUrls } from "./resolve.ts";
  * document as well as into every shadow root.
  */
 let documentFonts: CSSStyleSheet | undefined;
-/** Sort keys of the hoisted rules, in the sheet's order. */
-const keys: string[] = [];
-const hoisted = new Set<string>();
+/** The hoisted rules in the sheet's order, each with its latest place in the module tree. */
+const hoisted: { text: string; key: number[] }[] = [];
 
 /**
- * Hoists the `@font-face` rules of module `path`'s `sheets` and of every
- * sheet they `@import`. Modules mount in parallel, so rules are kept sorted
- * by module path, then source order: when two modules declare the same
- * family, the same one wins on every load.
+ * Hoists the `@font-face` rules of the mount at `position` (its index among
+ * its siblings, from the top module down) from its `sheets` and every sheet
+ * they `@import`. Modules mount in parallel, so rules are kept in module-tree
+ * order (a module before its children, siblings in document order), then
+ * source order. A rule several mounts declare keeps its latest place, so the
+ * face that wins is the one that would win with every module's rules in one
+ * document, in that order, whichever stylesheet loads first.
  */
-export function hoistFontFaces(path: string, sheets: CSSStyleSheet[]): void {
+export function hoistFontFaces(position: number[], sheets: CSSStyleSheet[]): void {
   const rules: string[] = [];
   collect(sheets, rules);
   rules.forEach((text, index) => {
-    if (hoisted.has(text)) return;
-    hoisted.add(text);
-    const key = `${path}\u0000${String(index).padStart(6, "0")}`;
-    let at = keys.findIndex((other) => other > key);
-    if (at === -1) at = keys.length;
-    keys.splice(at, 0, key);
+    // The rule index ends the key: within a module, after its own position,
+    // and below any child's, whose key has a sibling index there instead.
+    const key = [...position, -1, index];
+    const existing = hoisted.findIndex((rule) => rule.text === text);
+    if (existing !== -1) {
+      if (compare(hoisted[existing]!.key, key) >= 0) return;
+      hoisted.splice(existing, 1);
+      fontSheet().deleteRule(existing);
+    }
+    let at = hoisted.findIndex((rule) => compare(rule.key, key) > 0);
+    if (at === -1) at = hoisted.length;
+    hoisted.splice(at, 0, { text, key });
     fontSheet().insertRule(text, at);
   });
+}
+
+function compare(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i]! - b[i]!;
+  }
+  return a.length - b.length;
 }
 
 /**
@@ -51,7 +66,9 @@ function collectRules(list: CSSRuleList, base: URL, conditions: string[], rules:
     if (rule instanceof CSSImportRule) {
       if (rule.styleSheet === null || rule.styleSheet.href === null) continue;
       const wrap = [...conditions];
-      if (rule.supportsText) wrap.push(`@supports ${rule.supportsText}`);
+      // supportsText is the bare condition of supports(…), which may be a
+      // declaration; parenthesized, it is a valid @supports condition.
+      if (rule.supportsText) wrap.push(`@supports (${rule.supportsText})`);
       if (rule.media.mediaText !== "") wrap.push(`@media ${rule.media.mediaText}`);
       collectRules(rule.styleSheet.cssRules, new URL(rule.styleSheet.href), wrap, rules);
     } else if (rule instanceof CSSMediaRule) {

@@ -63,8 +63,8 @@ export function seekChildren(children: Placed[], fps: number): Drive {
   return async (t) => {
     const seeks: Promise<void>[] = [];
     children.forEach((child, i) => {
-      const local = localTime(t, child.startFrame, fps);
-      const active = local >= 0 && local < child.module.frames / fps;
+      const local = localTime(t, child.startFrame, child.module.frames, fps);
+      const active = local !== undefined;
       if (active !== shown[i]) {
         child.module.hide(!active);
         shown[i] = active;
@@ -76,18 +76,29 @@ export function seekChildren(children: Placed[], fps: number): Drive {
 }
 
 /**
- * The child's local time at parent time `t`. On the frame grid, parent frame
- * `m` is child frame `m − startFrame`, and the child gets exactly the time
- * `(m − startFrame) / fps` it gets when rendered alone, so it draws the same
- * pixels; a subtraction of seconds would round differently. Off the grid (a
- * viewer playing in real time) it is `t − startFrame / fps`. Either way the
- * child is active while its local time lies in `[0, frames / fps)`, which on
- * the grid is exactly frames `startFrame` to `startFrame + frames − 1`.
+ * The child's local time at parent time `t`, or `undefined` outside its
+ * window. On the frame grid (`t` is exactly `m / fps`, as the renderer
+ * computes it), parent frame `m` is child frame `m − startFrame`, and the
+ * child gets exactly the time `(m − startFrame) / fps` it gets when rendered
+ * alone, so it draws the same pixels; a subtraction of seconds would round
+ * differently. Off the grid (a viewer playing in real time) the child shows
+ * while `t` lies in `[startFrame / fps, (startFrame + frames) / fps)`, both
+ * bounds computed as the grid computes them, so neighbours at a cut share one
+ * bound and exactly one of them shows; its local time is `t − startFrame / fps`.
  */
-export function localTime(t: number, startFrame: number, fps: number): number {
+export function localTime(
+  t: number,
+  startFrame: number,
+  frames: number,
+  fps: number,
+): number | undefined {
   const frame = Math.round(t * fps);
-  if (Math.abs(t * fps - frame) < 1e-6) return (frame - startFrame) / fps;
-  return t - startFrame / fps;
+  if (frame / fps === t) {
+    const local = frame - startFrame;
+    return local >= 0 && local < frames ? local / fps : undefined;
+  }
+  const start = startFrame / fps;
+  return t >= start && t < (startFrame + frames) / fps ? t - start : undefined;
 }
 
 /** A child's declared timing in its sequence, before placement. */
