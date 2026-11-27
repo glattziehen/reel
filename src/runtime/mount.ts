@@ -77,6 +77,8 @@ export type Mounted = Placed["module"] & {
    * declared duration, derives the module's own; after a child was replaced.
    */
   relayout(): void;
+  /** `scene.js`'s `expect` export, unchecked; `reel check` reads it (`src/checks/assertions.ts`). */
+  expect: unknown;
 };
 
 /** A module that cannot mount or seek, with the finding that says why. */
@@ -318,7 +320,7 @@ async function mount(
       severity: "error",
       file: `${prefix(path)}scene.html`,
       message: `module ${label(path)}: ${error.message}`,
-      fix: "give data-start, data-offset and data-volume as plain numbers ≥ 0",
+      fix: error.fix,
     });
   }
   const module = seekable(root, duration, async (t) => {
@@ -368,6 +370,7 @@ async function mount(
         mounted!.duration = mounted!.frames / stage.fps;
       }
     },
+    expect: exports.module.expect,
   };
   for (const child of children) child.module.up = mounted;
   return mounted;
@@ -569,7 +572,7 @@ export function messageOf(error: unknown): string {
 }
 
 type Imported =
-  | { ok: true; module: { default?: unknown } }
+  | { ok: true; module: { default?: unknown; expect?: unknown } }
   | { ok: false; missing: boolean; message: string };
 
 /** Imports `scene.js`; on failure, tells a missing file from one that does not run. */
@@ -577,7 +580,10 @@ async function importScene(url: URL): Promise<Imported> {
   try {
     return {
       ok: true,
-      module: (await import(/* @vite-ignore */ url.href)) as { default?: unknown },
+      module: (await import(/* @vite-ignore */ url.href)) as {
+        default?: unknown;
+        expect?: unknown;
+      },
     };
   } catch (error) {
     // A failed import does not say whether the file is missing; the server does.

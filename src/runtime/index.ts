@@ -50,6 +50,8 @@ export type ModuleInfo = {
   duration: number;
   /** Seconds its window shares with the previous sibling's; whole frames, 0 if none. */
   overlap: number;
+  /** `scene.js`'s `expect` export as written, when it has one; see `src/checks/assertions.ts`. */
+  expect?: unknown;
 };
 
 /** A `<video>` or `<audio>` of one mount. */
@@ -188,6 +190,7 @@ function describe(root: Mounted, fps: number, media: MediaInfo[]): ModuleInfo[] 
       end: (startFrame + module.frames) / fps,
       duration: module.duration,
       overlap: overlapFrames / fps,
+      ...(module.expect === undefined ? {} : { expect: module.expect }),
     });
     for (const child of module.children) {
       visit(child.module, id, startFrame + child.startFrame, child.overlapFrames);

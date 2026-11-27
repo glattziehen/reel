@@ -1,0 +1,36 @@
+<style>
+  :host {
+    background: #0f172a;
+    color: #f8fafc;
+    font-family: sans-serif;
+  }
+  .wrap {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+  }
+  h1,
+  p {
+    margin: 0;
+  }
+  .strip {
+    position: absolute;
+    left: 300px;
+    top: 400px;
+    width: 1320px;
+    height: 60px;
+    overflow-x: clip;
+    overflow-y: visible;
+    background: #1e293b;
+  }
+  .caption {
+    position: absolute;
+    left: 40px;
+    top: 40px;
+    font-size: 44px;
+    white-space: nowrap;
+  }
+</style>
+<div class="strip"><p class="caption">Caption hanging below its strip</p></div>

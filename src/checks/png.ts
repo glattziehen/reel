@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { inflate, inflateSync } from "node:zlib";
+import { constants, inflate, inflateSync } from "node:zlib";
 import type { Rect } from "./findings.ts";
 
 /** Decoded pixels: `channels` bytes per pixel, rows top to bottom. */
@@ -28,6 +28,68 @@ async function decodePngAsync(png: Buffer): Promise<Pixels> {
 }
 
 const inflateAsync = promisify(inflate);
+
+/**
+ * Decodes only `rect` (whole pixels inside the image). Chromium's fast
+ * encoder filters every row with None or Up, which never look left, so only
+ * the compressed prefix holding the rect's rows is inflated and only its
+ * columns of the rows above it are summed; other filters fall back to a full
+ * decode.
+ */
+export function decodeRegion(png: Buffer, rect: Rect): Pixels {
+  const parsed = parsePng(png);
+  const { width, channels } = parsed;
+  const stride = width * channels;
+  const last = rect.y + rect.h;
+  const raw = inflateRows(parsed, last);
+  for (let y = 0; y < last; y++) {
+    const filter = raw[y * (stride + 1)]!;
+    if (filter !== 0 && filter !== 2)
+      return crop(unfilter(parsed, inflateSync(parsed.compressed)), rect);
+  }
+  const x0 = rect.x * channels;
+  const span = rect.w * channels;
+  const column = new Uint8Array(span);
+  const data = new Uint8Array(rect.h * span);
+  for (let y = 0; y < last; y++) {
+    const base = y * (stride + 1) + 1 + x0;
+    if (raw[y * (stride + 1)] === 2) {
+      // A Uint8Array keeps the low byte: the sum modulo 256 the filter defines.
+      for (let x = 0; x < span; x++) column[x] = column[x]! + raw[base + x]!;
+    } else {
+      column.set(raw.subarray(base, base + span));
+    }
+    if (y >= rect.y) data.set(column, (y - rect.y) * span);
+  }
+  return { width: rect.w, height: rect.h, channels, data };
+}
+
+/**
+ * The filtered bytes of at least the first `rows` rows. Compressed bytes run
+ * roughly in step with rows, so a prefix a little past the rows' share
+ * usually holds them; otherwise the whole stream is inflated.
+ */
+function inflateRows({ width, height, channels, compressed }: Parsed, rows: number): Buffer {
+  const needed = rows * (width * channels + 1);
+  const share = Math.ceil(((compressed.length * rows) / height) * 1.25) + 4096;
+  if (rows < height && share < compressed.length) {
+    const partial = inflateSync(compressed.subarray(0, share), {
+      finishFlush: constants.Z_SYNC_FLUSH,
+    });
+    if (partial.length >= needed) return partial;
+  }
+  return inflateSync(compressed);
+}
+
+function crop(pixels: Pixels, rect: Rect): Pixels {
+  const span = rect.w * pixels.channels;
+  const data = new Uint8Array(rect.h * span);
+  for (let y = 0; y < rect.h; y++) {
+    const from = ((rect.y + y) * pixels.width + rect.x) * pixels.channels;
+    data.set(pixels.data.subarray(from, from + span), y * span);
+  }
+  return { width: rect.w, height: rect.h, channels: pixels.channels, data };
+}
 
 function parsePng(png: Buffer): Parsed {
   if (!png.subarray(0, 8).equals(SIGNATURE)) throw new Error("not a PNG");

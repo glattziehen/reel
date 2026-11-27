@@ -553,6 +553,7 @@ describe("media attributes", () => {
       expect.objectContaining({
         code: "module_markup_invalid",
         message: expect.stringContaining("no src"),
+        fix: "put the file in the <video>'s src attribute and remove its <source> children",
       }),
     ]);
   });

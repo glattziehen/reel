@@ -44,7 +44,15 @@ export type FrameSource = {
 export type FrameSources = Record<string, FrameSource | null>;
 
 /** Thrown for media markup reel cannot use: a `data-*` value that is not a number ≥ 0, a `<video>` without `src`. */
-export class MediaMarkupError extends Error {}
+/** Markup reel cannot use, with the change that fixes it. */
+export class MediaMarkupError extends Error {
+  readonly fix: string;
+
+  constructor(message: string, fix: string) {
+    super(message);
+    this.fix = fix;
+  }
+}
 
 let frameSources: FrameSources | undefined;
 let nextVideoId = 1;
@@ -100,6 +108,7 @@ export class ModuleMedia {
         if (element.querySelector("source") === null) continue;
         throw new MediaMarkupError(
           `<${element.localName}> has <source> children but no src; reel reads only src`,
+          `put the file in the <${element.localName}>'s src attribute and remove its <source> children`,
         );
       }
       const src = projectPath(element.src);
@@ -344,6 +353,7 @@ function numberAttribute(element: Element, name: string, fallback: number): numb
   if (!Number.isFinite(value) || value < 0) {
     throw new MediaMarkupError(
       `<${element.localName} ${name}="${raw}">: ${name} must be a number ≥ 0`,
+      "give data-start, data-offset and data-volume as plain numbers ≥ 0",
     );
   }
   return value;
