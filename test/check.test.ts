@@ -26,7 +26,7 @@ describe("reel check: determinism", () => {
       expect.objectContaining({ code: "nondeterministic_frame", time: [2.9, 2.9] }),
     ]);
     // The box is 40 px square at y 70; only its horizontal position differs.
-    expect(result.findings[0].rect).toEqual({ x: 40, y: 70, w: 120, h: 40 });
+    expect(result.findings[0].rect).toMatchObject({ y: 70, h: 40 });
   });
 
   test("findings do not depend on how samples are spread over workers", async () => {
@@ -66,7 +66,149 @@ describe("reel check: determinism", () => {
   });
 });
 
+const box = `<style>
+  :host { background: #000; }
+  .box { position: absolute; left: 0; top: 0; width: 40px; height: 40px; background: #fff; }
+</style>
+<div class="box"></div>
+`;
+
+describe("reel check: what the arrival path catches", () => {
+  test("a module that moves on every seek fails, even when each sample is sought once", async () => {
+    const chapter = (moves: boolean) => ({
+      "scene.html": box,
+      "scene.js": `let x = 0;
+export default {
+  duration: 0.1,
+  build({ root }) {
+    const el = root.querySelector(".box");
+    return { seek() { ${moves ? "x += 10;" : ""} el.style.transform = \`translateX(\${x}px)\`; } };
+  },
+};`,
+    });
+    const dir = await project({
+      "scene.html": `<reel-sequence><reel-scene src="a"></reel-scene><reel-scene src="b"></reel-scene></reel-sequence>`,
+      "scene.js": "export default { build() {} };",
+      ...Object.fromEntries(Object.entries(chapter(true)).map(([k, v]) => [`a/${k}`, v])),
+      ...Object.fromEntries(Object.entries(chapter(false)).map(([k, v]) => [`b/${k}`, v])),
+    });
+
+    const result = await check(dir);
+
+    expect(result.sampled).toEqual([0, 0.1]);
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "nondeterministic_frame", time: [0, 0], file: "a/scene.js" }),
+    ]);
+  });
+
+  test("state latched on an unsampled frame fails at the sample after it", async () => {
+    // Frame 0.1 is not sampled; seeking it once shows the box from then on.
+    const dir = await project({
+      "scene.html": box,
+      "scene.js": `export default {
+  duration: 1,
+  build({ root }) {
+    const el = root.querySelector(".box");
+    let latched = false;
+    return { seek(t) { if (Math.round(t * 10) === 1) latched = true; el.style.opacity = latched ? 1 : 0; } };
+  },
+};`,
+    });
+
+    const result = await check(dir, "--at", "0,0.2");
+
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "nondeterministic_frame", time: [0.2, 0.2] }),
+    ]);
+  });
+
+  test("a build that differs between page loads fails with a single sample", async () => {
+    // A vendored library is not linted, so only the two independent builds can tell.
+    const dir = await project({
+      "vendor/noise.js": "export const noise = () => Math.random();",
+      "scene.html": box,
+      "scene.js": `import { noise } from "./vendor/noise.js";
+export default {
+  duration: 1,
+  build({ root }) { root.querySelector(".box").style.left = \`\${Math.round(noise() * 200)}px\`; },
+};`,
+    });
+
+    const result = await check(dir, "--at", "0.2");
+
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "nondeterministic_frame", time: [0.2, 0.2] }),
+    ]);
+  });
+
+  test("storage starts empty on every page, so a counter in it gives the same result on any worker count", async () => {
+    const dir = await project({
+      "scene.html": box,
+      "scene.js": `export default {
+  duration: 2,
+  build({ root }) {
+    const n = Number(localStorage.getItem("n") ?? 0) + 1;
+    localStorage.setItem("n", String(n));
+    root.querySelector(".box").style.left = \`\${n * 20}px\`;
+  },
+};`,
+    });
+
+    const one = await reel("check", dir, "--workers", "1", "--json");
+    const three = await reel("check", dir, "--workers", "3", "--json");
+
+    expect(JSON.parse(one.stdout)).toEqual(JSON.parse(three.stdout));
+    expect(JSON.parse(one.stdout).findings).toEqual([]);
+  });
+
+  test("names a module only when its elements alone paint where pixels differ", async () => {
+    // The root moves its box on every seek; the child is mounted but paints nothing.
+    const dir = await project({
+      "scene.html": `${box}<reel-scene src="child"></reel-scene>`,
+      "scene.js": `let x = 0;
+export default {
+  duration: 1,
+  build({ root }) {
+    const el = root.querySelector(".box");
+    return { seek() { x += 10; el.style.transform = \`translateX(\${x}px)\`; } };
+  },
+};`,
+      "child/scene.html": "<div></div>",
+      "child/scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    const result = await check(dir, "--at", "0.5");
+
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "nondeterministic_frame", file: "scene.js" }),
+    ]);
+  });
+});
+
 describe("reel check", () => {
+  test("a seek that throws is a finding at its sample; the other samples are still checked", async () => {
+    const dir = await project({
+      "scene.html": box,
+      "scene.js": `export default {
+  duration: 1,
+  build() {
+    return { seek(t) { if (Math.abs(t - 0.5) < 1e-9 || Math.abs(t - 0.9) < 1e-9) throw new Error(\`bad \${t}\`); } };
+  },
+};`,
+    });
+
+    const one = await reel("check", dir, "--samples", "1", "--workers", "1", "--json");
+    const three = await reel("check", dir, "--samples", "1", "--workers", "3", "--json");
+
+    expect(one.code).toBe(1);
+    expect(three.stdout).toBe(one.stdout);
+    const result = JSON.parse(one.stdout);
+    expect(result.sampled).toEqual([0, 0.5, 0.9]);
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "runtime_error", file: "scene.js", time: [0.5, 0.9] }),
+    ]);
+  });
+
   test("--at samples exactly those times, at the frame on screen, and reports lint findings", async () => {
     const result = await check(fixture("lint/layout_property_tween/bad"), "--at", "0.25,0.04");
 

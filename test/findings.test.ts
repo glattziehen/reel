@@ -63,6 +63,32 @@ describe("mergeSamples", () => {
     expect(merged!.rect).toEqual({ x: 0, y: 10, w: 20, h: 25 });
   });
 
+  test("gives the same output for observations in any order", () => {
+    const observations = [
+      at(0.5, { selector: ".b", rect: { x: 0, y: 0, w: 1, h: 1 } }),
+      at(0.5, { selector: ".a", message: "z" }),
+      at(0.5, { selector: ".a", message: "y" }),
+      at(0.5, { selector: ".b", rect: { x: 5, y: 5, w: 1, h: 1 } }),
+      at(0.75, { selector: ".b" }),
+      at(0, { file: "other.js" }),
+    ];
+    const expected = JSON.stringify(mergeSamples(sampled, observations));
+
+    for (let i = 0; i < 20; i++) {
+      const shuffled = [...observations].sort(() => Math.random() - 0.5);
+      expect(JSON.stringify(mergeSamples(sampled, shuffled))).toBe(expected);
+    }
+    expect(mergeSamples(sampled, observations)).toEqual([
+      expect.objectContaining({ file: "other.js", time: [0, 0] }),
+      expect.objectContaining({ selector: ".a", message: "y", time: [0.5, 0.5] }),
+      expect.objectContaining({
+        selector: ".b",
+        time: [0.5, 0.75],
+        rect: { x: 0, y: 0, w: 6, h: 6 },
+      }),
+    ]);
+  });
+
   test("rejects an observation at a time that was not sampled", () => {
     expect(() => mergeSamples(sampled, [at(0.3)])).toThrow(/not sampled/);
   });

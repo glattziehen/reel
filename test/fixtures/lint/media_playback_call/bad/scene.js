@@ -1,6 +1,9 @@
+import { start } from "./helper.js";
+
 export default {
   duration: 1,
   build({ root, q }) {
+    start(root);
     const video = root.getElementById("clip");
     const [music] = q("audio");
     return {

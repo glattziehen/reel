@@ -35,6 +35,7 @@ export const catalog = {
   scene_export_invalid: { severity: "error" },
   module_cycle: { severity: "error" },
   module_markup_invalid: { severity: "error" },
+  inline_event_handler: { severity: "error" },
   host_animation: { severity: "warning" },
   font_not_declared: { severity: "warning" },
   layout_property_tween: { severity: "warning" },
@@ -74,56 +75,88 @@ export type Observation = Omit<Finding, "time"> & { t: number };
 
 /**
  * Merges per-sample observations into findings with time spans. Observations
- * of one code at one place (file, line, selector) on consecutive sampled times
- * form one span `[first, last]`; a sampled time without it ends the span. A
- * span shorter than its code's `persist` is dropped. The merged finding keeps
- * the first sample's message and fix and the union of the samples' rects.
- * Findings come out ordered by time, then by first appearance.
+ * of one code at one place (file, line, selector) on one sampled time are one
+ * sample, with the union of their rects; on consecutive sampled times they
+ * form one span `[first, last]`, and a sampled time without them ends it. A
+ * span shorter than its code's `persist` is dropped. The merged finding takes
+ * its message and fix from its first sample (the smallest message, when
+ * several) and its rect from the union of all. Findings are ordered by start
+ * time, then by place, so the output does not depend on the order of the
+ * observations.
  */
 export function mergeSamples(sampled: number[], observations: Observation[]): Finding[] {
   const index = new Map(sampled.map((t, i) => [t, i]));
-  const groups = new Map<string, Observation[]>();
+  const groups = new Map<string, Map<number, Observation[]>>();
   for (const observation of observations) {
     if (!index.has(observation.t)) {
       throw new Error(`observation at t=${observation.t}, which was not sampled`);
     }
-    const key = JSON.stringify([
-      observation.code,
-      observation.file,
-      observation.line,
-      observation.selector,
-    ]);
-    groups.set(key, [...(groups.get(key) ?? []), observation]);
+    const key = placeKey(observation);
+    const byTime = groups.get(key) ?? new Map<number, Observation[]>();
+    byTime.set(observation.t, [...(byTime.get(observation.t) ?? []), observation]);
+    groups.set(key, byTime);
   }
-  const spans: { at: number; finding: Finding }[] = [];
-  for (const group of groups.values()) {
-    group.sort((a, b) => a.t - b.t);
-    let run: Observation[] = [];
+  const spans: { key: string; finding: Finding }[] = [];
+  for (const [key, byTime] of groups) {
+    const samples = [...byTime.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([t, all]) => {
+        const first = [...all].sort((a, b) => compare(a.message, b.message))[0]!;
+        return {
+          t,
+          first,
+          rects: all.flatMap((one) => (one.rect === undefined ? [] : [one.rect])),
+        };
+      });
+    let run: typeof samples = [];
     const close = () => {
       if (run.length === 0) return;
-      const first = run[0]!;
-      const last = run.at(-1)!;
+      const { first } = run[0]!;
+      const t0 = run[0]!.t;
+      const t1 = run.at(-1)!.t;
       const persist = (catalog as Record<string, Entry>)[first.code]?.persist ?? 0;
       // Sampled times are frame times; the tolerance only absorbs float error.
-      if (last.t - first.t >= persist - 1e-9) {
+      if (t1 - t0 >= persist - 1e-9) {
         const { t: _, rect: __, ...rest } = first;
-        const rect = unionRects(run.flatMap((one) => (one.rect === undefined ? [] : [one.rect])));
+        const rect = unionRects(run.flatMap((one) => one.rects));
         spans.push({
-          at: first.t,
-          finding: { ...rest, time: [first.t, last.t], ...(rect === undefined ? {} : { rect }) },
+          key,
+          finding: { ...rest, time: [t0, t1], ...(rect === undefined ? {} : { rect }) },
         });
       }
       run = [];
     };
-    for (const observation of group) {
+    for (const sample of samples) {
       const previous = run.at(-1);
-      if (previous !== undefined && index.get(observation.t)! > index.get(previous.t)! + 1) close();
-      if (previous?.t !== observation.t) run.push(observation);
+      if (previous !== undefined && index.get(sample.t)! > index.get(previous.t)! + 1) close();
+      run.push(sample);
     }
     close();
   }
-  // Array.prototype.sort is stable, so ties keep first-appearance order.
-  return spans.sort((a, b) => a.at - b.at).map((span) => span.finding);
+  return spans
+    .sort((a, b) => a.finding.time![0] - b.finding.time![0] || compare(a.key, b.key))
+    .map((span) => span.finding);
+}
+
+/** Findings without times in a stable order: by place, then code and message. */
+export function sortFindings(findings: Finding[]): Finding[] {
+  return [...findings].sort(
+    (a, b) => compare(placeKey(a), placeKey(b)) || compare(a.message, b.message),
+  );
+}
+
+function placeKey(finding: Omit<Finding, "time">): string {
+  return JSON.stringify([
+    finding.code,
+    finding.file ?? "",
+    finding.line ?? 0,
+    finding.selector ?? "",
+  ]);
+}
+
+/** Code-unit order, the same on every machine; localeCompare depends on the locale. */
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** The smallest rect holding all `rects`; `undefined` when there are none. */

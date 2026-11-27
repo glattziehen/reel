@@ -1,4 +1,4 @@
-import { generate, parse, walk, type CssNode, type Declaration } from "css-tree";
+import { generate, parse, walk, type CssNode, type Declaration, type WalkContext } from "css-tree";
 import { finding, type Finding } from "../findings.ts";
 import type { EmbeddedCss } from "./markup.ts";
 import type { Ref } from "./refs.ts";
@@ -86,7 +86,11 @@ export function sheetImports(sheet: Sheet): Ref[] {
   return imports;
 }
 
-/** Every URL the sheet loads: `url()`s and `@import` strings. Custom properties keep raw text and are skipped. */
+/**
+ * Every URL the sheet loads: `url()`s, `@import` strings and `image-set()`
+ * strings. A custom property's value is raw text whose relative URLs resolve
+ * where it is used, so only its absolute URLs are taken, for `external_url`.
+ */
 export function sheetRefs(sheet: Sheet): Ref[] {
   // `@import url(…)` is a Url node and is found below; only string imports are added here.
   const refs: Ref[] = [];
@@ -99,10 +103,44 @@ export function sheetRefs(sheet: Sheet): Ref[] {
       }
     },
   });
+  const urls = (tree: CssNode, line: (node: CssNode) => number, keep: (url: string) => boolean) => {
+    walk(tree, {
+      enter(this: WalkContext, node: CssNode) {
+        if (node.type === "Url" && keep(node.value)) {
+          refs.push({
+            base: sheet.base,
+            file: sheet.file,
+            line: line(node),
+            url: node.value,
+            what: "url()",
+          });
+        } else if (node.type === "Function" && /^(-webkit-)?image-set$/i.test(node.name)) {
+          for (const child of node.children) {
+            if (child.type === "String" && keep(child.value)) {
+              refs.push({
+                base: sheet.base,
+                file: sheet.file,
+                line: line(child),
+                url: child.value,
+                what: "image-set()",
+              });
+            }
+          }
+        }
+      },
+    });
+  };
+  urls(sheet.ast, lineOf, () => true);
   walk(sheet.ast, {
-    visit: "Url",
+    visit: "Declaration",
     enter(node) {
-      refs.push({ ...at(sheet, node), url: node.value, what: "url()" });
+      if (!node.property.startsWith("--") || node.value.type !== "Raw") return;
+      const value = parse(node.value.value, { context: "value", onParseError: () => {} });
+      urls(
+        value,
+        () => lineOf(node),
+        (url) => /^\s*(https?:)?\/\//i.test(url),
+      );
     },
   });
   return refs;
@@ -127,7 +165,7 @@ export function declaredFonts(sheet: Sheet): string[] {
   return fonts;
 }
 
-/** Adds the sheet's custom property declarations to `vars`. */
+/** Adds the sheet's custom property declarations to `vars`, after any already there. */
 export function collectVars(sheet: Sheet, vars: Map<string, string[]>): void {
   walk(sheet.ast, {
     visit: "Declaration",
@@ -141,17 +179,24 @@ export function collectVars(sheet: Sheet, vars: Map<string, string[]>): void {
 /** `css_transition`, `host_animation` and `font_not_declared` in one sheet. */
 export function lintSheet(sheet: Sheet, context: StyleContext): Finding[] {
   const findings: Finding[] = [];
+  // Per enclosing rule: whether it selects the host, so `:host { & { … } }` counts too.
+  const host: boolean[] = [];
   walk(sheet.ast, {
-    visit: "Declaration",
-    enter(node) {
+    enter(this: WalkContext, node: CssNode) {
+      if (node.type === "Rule") {
+        host.push(targetsHost(node.prelude, host.at(-1) ?? false));
+        return;
+      }
+      if (node.type !== "Declaration") return;
       const property = node.property.toLowerCase();
       const where = { file: sheet.file, line: lineOf(node) };
       if (this.atrule?.name.toLowerCase() === "font-face") return;
+      const values = candidates(node.value, context);
       if (
         (property === "transition" ||
           property === "transition-duration" ||
           property === "transition-delay") &&
-        candidates(node.value, context).some(takesTime)
+        values.some(takesTime)
       ) {
         findings.push(
           finding("css_transition", {
@@ -163,8 +208,7 @@ export function lintSheet(sheet: Sheet, context: StyleContext): Finding[] {
       }
       if (
         (property === "animation" || property === "animation-name") &&
-        this.rule !== null &&
-        targetsHost(this.rule.prelude) &&
+        host.at(-1) === true &&
         generate(node.value).trim().toLowerCase() !== "none"
       ) {
         findings.push(
@@ -176,7 +220,7 @@ export function lintSheet(sheet: Sheet, context: StyleContext): Finding[] {
         );
       }
       if (property === "font-family" || property === "font") {
-        const missing = undeclared(node, context);
+        const missing = undeclared(node.property, values, context);
         if (missing.length > 0) {
           findings.push(
             finding("font_not_declared", {
@@ -188,35 +232,51 @@ export function lintSheet(sheet: Sheet, context: StyleContext): Finding[] {
         }
       }
     },
+    leave(node: CssNode) {
+      if (node.type === "Rule") host.pop();
+    },
   });
   return findings;
 }
 
 /**
- * The values a declaration can take: itself, or, when it is exactly one
- * `var()`, every value declared for that custom property. A `var()` mixed
- * with other tokens, or one never declared, gives nothing to judge.
+ * The values a declaration can take, with every `var()` replaced by each
+ * value the module sees for it, or by its fallback when it sees none. A
+ * `var()` with neither gives nothing to judge. At most 16 combinations.
  */
 function candidates(value: Declaration["value"], context: StyleContext): CssNode[] {
   if (value.type !== "Value") return [];
-  const only = value.children.first;
-  const isVar =
-    value.children.size === 1 && only?.type === "Function" && only.name.toLowerCase() === "var";
-  if (!isVar) {
-    let hasVar = false;
-    walk(value, {
-      visit: "Function",
-      enter(node) {
-        if (node.name.toLowerCase() === "var") hasVar = true;
-      },
-    });
-    return hasVar ? [] : [value];
-  }
-  const name = only.children.first;
-  if (name?.type !== "Identifier") return [];
-  return (context.vars.get(name.name) ?? []).map((text) =>
+  return expandVars(generate(value), context.vars, 0).map((text) =>
     parse(text, { context: "value", onParseError: () => {} }),
   );
+}
+
+function expandVars(text: string, vars: Map<string, string[]>, depth: number): string[] {
+  const at = text.search(/var\(/i);
+  if (at === -1) return [text];
+  if (depth > 8) return [];
+  let level = 0;
+  let comma = -1;
+  let end = -1;
+  for (let i = at + 3; i < text.length && end === -1; i++) {
+    if (text[i] === "(") level++;
+    else if (text[i] === ")" && --level === 0) end = i;
+    else if (text[i] === "," && level === 1 && comma === -1) comma = i;
+  }
+  if (end === -1) return [];
+  const name = text.slice(at + 4, comma === -1 ? end : comma).trim();
+  const values = vars.get(name) ?? (comma === -1 ? [] : [text.slice(comma + 1, end)]);
+  const out: string[] = [];
+  for (const one of values) {
+    for (const expanded of expandVars(
+      text.slice(0, at) + one + text.slice(end + 1),
+      vars,
+      depth + 1,
+    )) {
+      if (out.push(expanded) >= 16) return out;
+    }
+  }
+  return out;
 }
 
 /** Whether a transition value written as text, as scripts set it, takes time. */
@@ -236,17 +296,20 @@ function takesTime(value: CssNode): boolean {
   return time;
 }
 
-/** Whether a rule's selectors select the module's own host (or a pseudo-element of it). */
-function targetsHost(prelude: CssNode): boolean {
+/**
+ * Whether a rule's selectors select the module's own host (or a pseudo-element
+ * of it): `:host` or `:host(…)` without a combinator, or `&` without one
+ * inside a rule that does.
+ */
+function targetsHost(prelude: CssNode, parentTargetsHost: boolean): boolean {
   if (prelude.type !== "SelectorList") return false;
   return prelude.children.some((selector) => {
     if (selector.type !== "Selector") return false;
     const first = selector.children.first;
-    return (
-      first?.type === "PseudoClassSelector" &&
-      /^host(-context)?$/i.test(first.name) &&
-      !selector.children.some((part) => part.type === "Combinator")
-    );
+    const start =
+      (first?.type === "PseudoClassSelector" && /^host(-context)?$/i.test(first.name)) ||
+      (first?.type === "NestingSelector" && parentTargetsHost);
+    return start && !selector.children.some((part) => part.type === "Combinator");
   });
 }
 
@@ -255,11 +318,10 @@ function targetsHost(prelude: CssNode): boolean {
  * the machine: those before the first generic or declared family. Families
  * after it only fill in glyphs it lacks.
  */
-function undeclared(node: Declaration, context: StyleContext): string[] {
+function undeclared(property: string, values: CssNode[], context: StyleContext): string[] {
   const missing = new Set<string>();
-  for (const value of candidates(node.value, context)) {
-    const list =
-      node.property.toLowerCase() === "font" ? shorthandFamilies(value) : families(value);
+  for (const value of values) {
+    const list = property.toLowerCase() === "font" ? shorthandFamilies(value) : families(value);
     for (const family of list) {
       if (CSS_WIDE.has(family.name) && !family.quoted) break;
       if ((GENERIC_FAMILIES.has(family.name) && !family.quoted) || context.fonts.has(family.name)) {

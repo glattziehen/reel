@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { locateInside, type Root } from "../../project/paths.ts";
+import { locateFile, type Root } from "../../project/paths.ts";
 import { finding, type Finding } from "../findings.ts";
 
 /** A URL written in a project file, as markup, CSS or an import names it. */
@@ -46,14 +46,14 @@ export async function checkRef(project: Root, ref: Ref): Promise<Finding | undef
     });
   }
   if (target === "other") return undefined;
-  const located = await locateInside(project, target.path);
+  const located = await locateFile(project, target.path);
   if (typeof located !== "string") return undefined;
   return finding("missing_file", {
     ...at,
     message:
       located === "outside"
         ? `${ref.what} ${ref.url.trim()} points outside the project`
-        : `${ref.what} ${ref.url.trim()} does not exist (${target.path.slice(1)})`,
+        : `${ref.what} ${ref.url.trim()} is not a file in the project (${target.path.slice(1)})`,
     fix: "fix the path, relative to the file that references it, or add the file",
   });
 }

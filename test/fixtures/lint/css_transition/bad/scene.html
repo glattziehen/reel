@@ -1,9 +1,11 @@
 <style>
-  :host { --fade: opacity 1s; }
+  :host { --fade: opacity 1s; --speed: 0.4s; }
   .a { transition: opacity 0.3s; } /* expect */
   .b { transition-duration: 200ms; } /* expect */
   .c { transition: transform 0s ease 1s; } /* expect */
   .d { transition: var(--fade); } /* expect */
+  .e { transition: opacity var(--speed); } /* expect */
+  .f { transition: var(--undeclared, opacity 1s); } /* expect */
 </style>
 
 <p class="a" style="transition: color 1s">hello</p> <!-- expect -->

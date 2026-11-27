@@ -2,8 +2,17 @@ import { parseSync } from "oxc-parser";
 import { finding, type Finding } from "../findings.ts";
 import { gsapLoaded, isGsap } from "./markup.ts";
 import type { Ref } from "./refs.ts";
-import { Analysis, keyName, type Facts, type Node, type Scope } from "./scope.ts";
+import { Analysis, keyName, type Facts, type Node, type Scope, type Value } from "./scope.ts";
+import { lineOf, lineStarts } from "./lines.ts";
 import { transitionTakesTime } from "./style.ts";
+
+/** A parsed script, shared by every module that lints it. */
+export type ParsedScript = {
+  program: Node;
+  lines: number[];
+  /** The first syntax error: its message and offset. */
+  error?: { message: string; offset: number };
+};
 
 export type ScriptLint = {
   findings: Finding[];
@@ -30,47 +39,66 @@ const NONDETERMINISTIC = new Map([
 ]);
 const TIMERS = new Set(["setTimeout", "setInterval", "requestAnimationFrame"]);
 const LAYOUT = /^(top|left|width|height|margin(-?(top|right|bottom|left|Top|Right|Bottom|Left))?)$/;
+const TWEENS = new Set(["to", "from", "fromTo", "set"]);
 
-/** Lints one JavaScript file. */
-export function lintScript(source: string, options: ScriptOptions): ScriptLint {
+export function parseScript(file: string, source: string): ParsedScript {
+  const parsed = parseSync(file, source, { sourceType: "module", lang: "js" });
+  const error = parsed.errors[0];
+  return {
+    program: parsed.program as unknown as Node,
+    lines: lineStarts(source),
+    ...(error === undefined
+      ? {}
+      : { error: { message: error.message, offset: error.labels[0]?.start ?? 0 } }),
+  };
+}
+
+/**
+ * Lints one parsed JavaScript file for one module: what counts as a media
+ * element depends on that module's markup, so a file imported by several
+ * modules is linted once for each.
+ */
+export function lintScript(parsed: ParsedScript, options: ScriptOptions): ScriptLint {
   const result: ScriptLint = { findings: [], imports: [], external: [] };
-  const parsed = parseSync(options.file, source, { sourceType: "module", lang: "js" });
-  const lines = lineStarts(source);
-  const lineAt = (node: Node | number) =>
-    lineOf(lines, typeof node === "number" ? node : node.start);
-  const at = (node: Node) => ({ file: options.file, line: lineAt(node) });
+  const lineAt = (offset: number) => lineOf(parsed.lines, offset);
+  const at = (node: Node) => ({ file: options.file, line: lineAt(node.start) });
   const report = (one: Finding) => result.findings.push(one);
-  if (parsed.errors.length > 0) {
-    const error = parsed.errors[0]!;
+  if (parsed.error !== undefined) {
     report(
       finding("runtime_error", {
         file: options.file,
-        line: lineAt(error.labels[0]?.start ?? 0),
-        message: `the file does not parse: ${error.message}`,
+        line: lineAt(parsed.error.offset),
+        message: `the file does not parse: ${parsed.error.message}`,
         fix: "fix the syntax error",
       }),
     );
     return result;
   }
-  const program = parsed.program as unknown as Node;
+  const program = parsed.program;
   const sceneObject = defaultExport(program);
   if (options.scene !== undefined) {
     const problem = checkSceneExport(program, sceneObject, options.scene.hasChildren);
-    if (problem !== undefined) report({ ...problem, ...at(problem.node) } as Finding);
+    if (problem !== undefined) {
+      const { offset, ...rest } = problem;
+      report({ ...rest, file: options.file, line: lineAt(offset) });
+    }
   }
   const duration = sceneObject === undefined ? undefined : property(sceneObject, "duration");
-  const seconds = duration === undefined ? undefined : numberOf(duration);
+  const seconds = isNode(duration) ? numberOf(duration) : undefined;
   if (seconds !== undefined) result.duration = seconds;
   const build = sceneObject === undefined ? undefined : property(sceneObject, "build");
-  const analysis = new Analysis(options, isFunctionNode(build) ? build : undefined);
+  const analysis = new Analysis(
+    options,
+    isNode(build) && isFunctionNode(build) ? build : undefined,
+  );
 
-  const specifier = (node: Node, source: unknown) => {
-    if (typeof source !== "object" || source === null) return;
-    const literal = source as Node;
-    if (literal.type !== "Literal" || typeof literal["value"] !== "string") return;
-    const url = literal["value"];
+  const specifier = (node: Node, source: unknown, scope: Scope) => {
+    if (!isNode(source)) return;
+    const value = analysis.evaluate(source, scope);
+    if (value?.kind !== "string") return;
+    const url = value.value;
     const ref = { url, base: options.dir, ...at(node), what: "import" };
-    if (isGsap(url)) report(gsapLoaded(options.file, lineAt(node), url));
+    if (isGsap(url)) report(gsapLoaded(options.file, lineAt(node.start), url));
     else if (/^(https?:)?\/\//i.test(url)) result.external.push(ref);
     else if (url.startsWith("./") || url.startsWith("../")) result.imports.push(ref);
     else {
@@ -91,7 +119,7 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
         message: `${what} differs between runs and between seek paths`,
         fix:
           what === "Math.random()"
-            ? "use ctx.random(), seeded by the module path"
+            ? "draw the random values once in build with ctx.random(), which is seeded by the module path, and reuse them in seek; a call per seek would still differ by seek path"
             : "derive the value from t in seek, or from a constant; the clock does not move",
       }),
     );
@@ -111,18 +139,45 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
         fix: "remove it; reel shows the video frame for each t and mixes <audio> at render",
       }),
     );
-  /** Reports a global path when an expression reaches a banned API; true when it did. */
-  const banned = (node: Node, path: string | undefined): boolean => {
-    if (path === undefined) return false;
+  const transition = (node: Node, what: string) =>
+    report(
+      finding("css_transition", {
+        ...at(node),
+        message: `${what} animates on the wall clock, not on seek(t)`,
+        fix: "animate the change with a tween on ctx.tl instead",
+      }),
+    );
+  /** Reports a global path when an expression reaches a banned API. */
+  const banned = (node: Node, path: string | undefined) => {
+    if (path === undefined) return;
     const what = NONDETERMINISTIC.get(path);
     if (what !== undefined) nondeterministic(node, what);
     else if (TIMERS.has(path)) timer(node, path);
-    else return false;
-    return true;
   };
   const globalPath = (node: Node, scope: Scope) => {
     const value = analysis.evaluate(node, scope);
     return value?.kind === "global" ? value.path : undefined;
+  };
+  const stringIn = (node: Node | undefined, scope: Scope) => {
+    const value = node === undefined ? undefined : analysis.evaluate(node, scope);
+    return value?.kind === "string" ? value.value : undefined;
+  };
+  /** `x.style` where `x` may be an element; a plain object's `style` is just a property. */
+  const isStyle = (node: Node, scope: Scope) =>
+    node.type === "MemberExpression" &&
+    keyName(node, "property") === "style" &&
+    analysis.evaluate(node["object"] as Node, scope)?.kind !== "object";
+  /** `const { a: { b } } = x`: reports each banned global a pattern reaches. */
+  const destructured = (pattern: Node, value: Value | undefined) => {
+    if (pattern.type === "AssignmentPattern") return destructured(pattern["left"] as Node, value);
+    if (pattern.type !== "ObjectPattern") return;
+    for (const one of pattern["properties"] as Node[]) {
+      if (one.type !== "Property") continue;
+      const key = keyName(one);
+      const inner = key === undefined ? undefined : analysis.member(value, key);
+      if (inner?.kind === "global") banned(one, inner.path);
+      destructured(one["value"] as Node, inner);
+    }
   };
 
   analysis.walk(program, (node, _parent, scope) => {
@@ -131,7 +186,7 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
       case "ExportAllDeclaration":
       case "ExportNamedDeclaration":
       case "ImportExpression":
-        specifier(node, node["source"]);
+        specifier(node, node["source"], scope);
         break;
       case "MemberExpression":
         banned(node, globalPath(node, scope));
@@ -147,15 +202,8 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
         break;
       case "VariableDeclarator": {
         // `const { now } = performance` reaches performance.now without a member expression.
-        const id = node["id"] as Node;
         const init = node["init"] as Node | null;
-        if (id.type !== "ObjectPattern" || init === null) break;
-        const object = analysis.evaluate(init, scope);
-        for (const one of (id["properties"] as Node[]).filter((p) => p.type === "Property")) {
-          const key = keyName(one);
-          const value = key === undefined ? undefined : analysis.member(object, key);
-          if (value?.kind === "global") banned(one, value.path);
-        }
+        if (init !== null) destructured(node["id"] as Node, analysis.evaluate(init, scope));
         break;
       }
       case "NewExpression":
@@ -179,37 +227,26 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
         if (
           receiver?.kind === "media" &&
           method === "setAttribute" &&
-          stringOf(args[0]) === "autoplay"
+          stringIn(args[0], scope) === "autoplay"
         ) {
           playback(node, 'setAttribute("autoplay")');
         }
+        const property = stringIn(args[0], scope) ?? "";
+        const value = stringIn(args[1], scope);
         if (
           method === "setProperty" &&
-          isStyle(callee["object"] as Node) &&
-          /^transition(-duration|-delay)?$/.test(stringOf(args[0]) ?? "") &&
-          transitionTakesTime(stringOf(args[1]) ?? "")
+          isStyle(callee["object"] as Node, scope) &&
+          /^transition(-duration|-delay)?$/.test(property) &&
+          value !== undefined &&
+          transitionTakesTime(value)
         ) {
-          transition(node, `style.setProperty("${stringOf(args[0])}", "${stringOf(args[1])}")`);
+          transition(node, `style.setProperty("${property}", "${value}")`);
         }
         if (
           (receiver?.kind === "gsap" || receiver?.kind === "timeline") &&
-          (method === "to" || method === "from" || method === "fromTo")
+          TWEENS.has(method ?? "")
         ) {
-          const target = args[0] === undefined ? undefined : analysis.evaluate(args[0], scope);
-          // Tweening a plain object's `width` animates a number, not layout.
-          if (target?.kind === "object") break;
-          const varsArgs = method === "fromTo" ? args.slice(1, 3) : args.slice(1, 2);
-          const props = new Set<string>();
-          for (const vars of varsArgs) layoutProps(analysis, vars, scope, props);
-          if (props.size > 0) {
-            report(
-              finding("layout_property_tween", {
-                ...at(node),
-                message: `the tween animates ${[...props].join(", ")}, which re-runs layout on every frame and moves in whole pixels`,
-                fix: "animate x, y, scale or scaleX/scaleY (transforms) instead",
-              }),
-            );
-          }
+          tween(node, method!, args, scope);
         }
         break;
       }
@@ -218,17 +255,20 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
         if (left.type !== "MemberExpression") break;
         const name = keyName(left, "property");
         const object = analysis.evaluate(left["object"] as Node, scope);
-        if (object?.kind === "media" && name === "currentTime")
+        if (object?.kind === "media" && name === "currentTime") {
           playback(node, "writing currentTime");
+        }
         if (object?.kind === "media" && name === "autoplay" && !isFalse(node["right"] as Node)) {
           playback(node, "setting autoplay");
         }
+        const value = stringIn(node["right"] as Node, scope);
         if (
-          isStyle(left["object"] as Node) &&
+          isStyle(left["object"] as Node, scope) &&
           /^transition(Duration|Delay)?$/.test(name ?? "") &&
-          transitionTakesTime(stringOf(node["right"] as Node) ?? "")
+          value !== undefined &&
+          transitionTakesTime(value)
         ) {
-          transition(node, `style.${name} = "${stringOf(node["right"] as Node)}"`);
+          transition(node, `style.${name} = "${value}"`);
         }
         break;
       }
@@ -236,41 +276,61 @@ export function lintScript(source: string, options: ScriptOptions): ScriptLint {
   });
   return result;
 
-  function transition(node: Node, what: string) {
-    report(
-      finding("css_transition", {
-        ...at(node),
-        message: `${what} animates on the wall clock, not on seek(t)`,
-        fix: "animate the change with a tween on ctx.tl instead",
-      }),
-    );
+  /** A GSAP `to`/`from`/`fromTo`/`set` call: layout properties tweened, and CSS transitions set. */
+  function tween(node: Node, method: string, args: Node[], scope: Scope) {
+    const varsArgs = method === "fromTo" ? args.slice(1, 3) : args.slice(1, 2);
+    for (const vars of varsArgs) {
+      const value = analysis.evaluate(vars, scope);
+      if (value?.kind !== "object") continue;
+      const css = [value, analysis.member(value, "css")];
+      for (const one of css) {
+        const text = one === undefined ? undefined : analysis.member(one, "transition");
+        if (text?.kind === "string" && transitionTakesTime(text.value)) {
+          transition(node, `a GSAP ${method}() setting transition: "${text.value}"`);
+        }
+      }
+    }
+    if (method === "set") return;
+    const target = args[0] === undefined ? undefined : analysis.evaluate(args[0], scope);
+    // Tweening a plain object's `width` animates a number, not layout.
+    if (target?.kind === "object") return;
+    const props = new Set<string>();
+    for (const vars of varsArgs) layoutProps(analysis, analysis.evaluate(vars, scope), props);
+    if (props.size > 0) {
+      report(
+        finding("layout_property_tween", {
+          ...at(node),
+          message: `the tween animates ${[...props].join(", ")}, which re-runs layout on every frame and moves in whole pixels`,
+          fix: "animate x, y, scale or scaleX/scaleY (transforms) instead",
+        }),
+      );
+    }
   }
 }
 
 /** Adds the layout properties a GSAP vars object tweens, including in `css`, `startAt` and `keyframes`. */
-function layoutProps(analysis: Analysis, vars: Node, scope: Scope, props: Set<string>): void {
-  const value = analysis.evaluate(vars, scope);
+function layoutProps(analysis: Analysis, value: Value | undefined, props: Set<string>): void {
+  if (value?.kind === "array") {
+    // Keyframes as an array of vars, written in place or bound to a const.
+    for (const frame of value.node["elements"] as (Node | null)[]) {
+      if (frame !== null) layoutProps(analysis, analysis.evaluate(frame, value.scope), props);
+    }
+    return;
+  }
   if (value?.kind !== "object") return;
   for (const property of value.node["properties"] as Node[]) {
     if (property.type !== "Property") continue;
     const key = keyName(property);
-    const inner = property["value"] as Node;
     if (key === undefined) continue;
+    const inner = analysis.evaluate(property["value"] as Node, value.scope);
     if (LAYOUT.test(key)) props.add(key);
-    else if (key === "css" || key === "startAt") layoutProps(analysis, inner, value.scope, props);
-    else if (key === "keyframes") {
-      if (inner.type === "ArrayExpression") {
-        for (const frame of inner["elements"] as Node[]) {
-          if (frame !== null) layoutProps(analysis, frame, value.scope, props);
-        }
-      } else {
-        // `{ left: [0, 100] }`, or percentages: `{ "50%": { left: 100 } }`.
-        layoutProps(analysis, inner, value.scope, props);
-        const frames = analysis.evaluate(inner, value.scope);
-        if (frames?.kind !== "object") continue;
-        for (const frame of frames.node["properties"] as Node[]) {
+    else if (key === "css" || key === "startAt" || key === "keyframes") {
+      // Keyframes may also be `{ left: [0, 100] }`, or percentages: `{ "50%": { left: 100 } }`.
+      layoutProps(analysis, inner, props);
+      if (key === "keyframes" && inner?.kind === "object") {
+        for (const frame of inner.node["properties"] as Node[]) {
           if (frame.type === "Property" && (keyName(frame) ?? "").endsWith("%")) {
-            layoutProps(analysis, frame["value"] as Node, frames.scope, props);
+            layoutProps(analysis, analysis.evaluate(frame["value"] as Node, inner.scope), props);
           }
         }
       }
@@ -278,132 +338,148 @@ function layoutProps(analysis: Analysis, vars: Node, scope: Scope, props: Set<st
   }
 }
 
-/** `x.style`: an element's inline style. */
-function isStyle(node: Node): boolean {
-  return node.type === "MemberExpression" && keyName(node, "property") === "style";
-}
-
-function stringOf(node: Node | undefined): string | undefined {
-  if (node?.type === "Literal" && typeof node["value"] === "string") return node["value"];
-  if (node?.type === "TemplateLiteral" && (node["expressions"] as Node[]).length === 0) {
-    return ((node["quasis"] as Node[])[0]!["value"] as { cooked: string }).cooked;
-  }
-  return undefined;
-}
+const isNode = (value: unknown): value is Node =>
+  typeof value === "object" && value !== null && typeof (value as Node).type === "string";
 
 function isFalse(node: Node): boolean {
   return node.type === "Literal" && node["value"] === false;
 }
 
-function isFunctionNode(node: Node | undefined): node is Node {
-  return node?.type === "FunctionExpression" || node?.type === "ArrowFunctionExpression";
+function isFunctionNode(node: Node): boolean {
+  return node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression";
 }
 
-/** The object literal `scene.js` exports by default, directly or through a top-level `const`. */
-function defaultExport(program: Node): Node | undefined {
-  const body = program["body"] as Node[];
-  const exported = body.find((node) => node.type === "ExportDefaultDeclaration")?.[
-    "declaration"
-  ] as Node | undefined;
-  if (exported?.type === "ObjectExpression") return exported;
-  if (exported?.type !== "Identifier") return undefined;
-  for (const statement of body) {
+/** The top-level `const` initializer bound to `name`. */
+function topLevelConst(program: Node, name: string): Node | undefined {
+  for (const statement of program["body"] as Node[]) {
     if (statement.type !== "VariableDeclaration" || statement["kind"] !== "const") continue;
     for (const declarator of statement["declarations"] as Node[]) {
       const id = declarator["id"] as Node;
-      const init = declarator["init"] as Node | null;
-      if (
-        id.type === "Identifier" &&
-        id["name"] === exported["name"] &&
-        init?.type === "ObjectExpression"
-      ) {
-        return init;
+      if (id.type === "Identifier" && id["name"] === name) {
+        return (declarator["init"] as Node | null) ?? undefined;
       }
     }
   }
   return undefined;
 }
 
-/** The value of property `name` of an object literal; `undefined` when absent. */
-function property(object: Node, name: string): Node | undefined {
-  const found = (object["properties"] as Node[]).find(
-    (one) => one.type === "Property" && keyName(one) === name,
-  );
-  return found?.["value"] as Node | undefined;
+/**
+ * What `scene.js` exports as default: `export default x`, or
+ * `export { x as default }`, with a top-level `const` followed. `undefined`
+ * when there is none; `"elsewhere"` for a re-export from another file.
+ */
+function exportedDefault(program: Node): Node | "elsewhere" | undefined {
+  for (const statement of program["body"] as Node[]) {
+    if (statement.type === "ExportDefaultDeclaration") return statement["declaration"] as Node;
+    if (statement.type !== "ExportNamedDeclaration") continue;
+    for (const specifier of (statement["specifiers"] as Node[] | undefined) ?? []) {
+      const exported = specifier["exported"] as Node;
+      const name = exported.type === "Identifier" ? exported["name"] : exported["value"];
+      if (name !== "default") continue;
+      if (statement["source"] !== null) return "elsewhere";
+      const local = specifier["local"] as Node;
+      return topLevelConst(program, local["name"] as string) ?? local;
+    }
+  }
+  return undefined;
+}
+
+/** The object literal `scene.js` exports by default, directly or through a top-level `const`. */
+function defaultExport(program: Node): Node | undefined {
+  let exported = exportedDefault(program);
+  if (isNode(exported) && exported.type === "Identifier") {
+    exported = topLevelConst(program, exported["name"] as string);
+  }
+  return isNode(exported) && exported.type === "ObjectExpression" ? exported : undefined;
+}
+
+/**
+ * The value of property `name` of an object literal: the last one, as in
+ * JavaScript; `"unknown"` when a spread, getter or method after it could
+ * change it; `undefined` when surely absent.
+ */
+function property(object: Node, name: string): Node | "unknown" | undefined {
+  let found: Node | "unknown" | undefined;
+  for (const one of object["properties"] as Node[]) {
+    if (one.type === "SpreadElement") found = "unknown";
+    else if (keyName(one) === name || keyName(one) === undefined) {
+      found = one["kind"] === "init" && keyName(one) === name ? (one["value"] as Node) : "unknown";
+    }
+  }
+  return found;
 }
 
 /**
  * `scene_export_invalid` where the source decides it: no default export, a
  * default export that is not an object, a `duration` literal that is not a
  * positive number, a missing `duration` with no `<reel-scene>`, or a `build`
- * that is missing or not a function. Anything computed is left to the runtime.
+ * that is missing or not a function. Anything computed is left to the
+ * runtime. Returns the offset to report at, never a parser node.
  */
 function checkSceneExport(
   program: Node,
   object: Node | undefined,
   hasChildren: boolean,
-): (Omit<Finding, "file" | "line"> & { node: Node }) | undefined {
-  const invalid = (node: Node, message: string, fix: string) => ({
+): (Omit<Finding, "file" | "line"> & { offset: number }) | undefined {
+  const invalid = (offset: number, message: string, fix: string) => ({
     ...finding("scene_export_invalid", { message, fix }),
-    node,
+    offset,
   });
   const shape = "export default { duration, build(ctx) { … } }";
-  const body = program["body"] as Node[];
-  const declaration = body.find((node) => node.type === "ExportDefaultDeclaration");
-  if (declaration === undefined) {
-    return invalid(program, "scene.js has no default export", shape);
-  }
-  const exported = declaration["declaration"] as Node;
+  const exported = exportedDefault(program);
+  if (exported === undefined) return invalid(0, "scene.js has no default export", shape);
+  if (exported === "elsewhere") return undefined;
   if (object === undefined) {
-    const literal = [
-      "Literal",
-      "ArrayExpression",
-      "TemplateLiteral",
-      "ArrowFunctionExpression",
-      "FunctionDeclaration",
-      "FunctionExpression",
-      "ClassDeclaration",
-      "ClassExpression",
-    ];
-    return literal.includes(exported.type)
-      ? invalid(exported, "the default export must be { duration, build(ctx) }", shape)
+    const value =
+      exported.type === "Identifier"
+        ? (topLevelConst(program, exported["name"] as string) ?? exported)
+        : exported;
+    return NOT_SCENES.includes(value.type)
+      ? invalid(exported.start, "the default export must be { duration, build(ctx) }", shape)
       : undefined;
   }
-  const spread = (object["properties"] as Node[]).some((one) => one.type === "SpreadElement");
   const duration = property(object, "duration");
-  if (duration !== undefined) {
-    const seconds = numberOf(duration);
-    if (seconds !== undefined && !(seconds > 0 && Number.isFinite(seconds))) {
-      return invalid(
-        duration,
-        `duration must be a number of seconds > 0, got ${seconds}`,
-        "set duration to the module's length in seconds",
-      );
-    }
-    if (seconds === undefined && LITERALS.includes(duration.type)) {
-      return invalid(
-        duration,
-        "duration must be a number of seconds > 0",
-        "set duration to the module's length in seconds",
-      );
-    }
-  } else if (!spread && !hasChildren) {
+  const seconds = isNode(duration) ? numberOf(duration) : undefined;
+  if (seconds !== undefined && !(seconds > 0 && Number.isFinite(seconds))) {
     return invalid(
-      object,
+      (duration as Node).start,
+      `duration must be a number of seconds > 0, got ${seconds}`,
+      "set duration to the module's length in seconds",
+    );
+  }
+  if (isNode(duration) && seconds === undefined && LITERALS.includes(duration.type)) {
+    return invalid(
+      duration.start,
+      "duration must be a number of seconds > 0",
+      "set duration to the module's length in seconds",
+    );
+  }
+  if (duration === undefined && !hasChildren) {
+    return invalid(
+      object.start,
       "duration is missing, and there is no <reel-scene> to take it from",
       "export a duration in seconds, or mount child modules in a <reel-sequence>",
     );
   }
   const build = property(object, "build");
-  if (build === undefined && !spread) return invalid(object, "build is missing", shape);
-  if (build !== undefined && LITERALS.includes(build.type)) {
-    return invalid(build, "build must be a function", shape);
+  if (build === undefined) return invalid(object.start, "build is missing", shape);
+  if (isNode(build) && LITERALS.includes(build.type)) {
+    return invalid(build.start, "build must be a function", shape);
   }
   return undefined;
 }
 
 /** Expressions whose value is surely not a function or a number. */
 const LITERALS = ["Literal", "ObjectExpression", "ArrayExpression", "TemplateLiteral"];
+/** Default exports that are surely not a scene object. */
+const NOT_SCENES = [
+  ...LITERALS.filter((type) => type !== "ObjectExpression"),
+  "ArrowFunctionExpression",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ClassDeclaration",
+  "ClassExpression",
+];
 
 /** A numeric literal's value, including a negated one. */
 function numberOf(node: Node): number | undefined {
@@ -413,22 +489,4 @@ function numberOf(node: Node): number | undefined {
     return inner === undefined ? undefined : -inner;
   }
   return undefined;
-}
-
-/** Offsets where each line starts, for line numbers from offsets. */
-export function lineStarts(text: string): number[] {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
-  return starts;
-}
-
-export function lineOf(starts: number[], offset: number): number {
-  let low = 0;
-  let high = starts.length - 1;
-  while (low < high) {
-    const mid = (low + high + 1) >> 1;
-    if (starts[mid]! <= offset) low = mid;
-    else high = mid - 1;
-  }
-  return low + 1;
 }

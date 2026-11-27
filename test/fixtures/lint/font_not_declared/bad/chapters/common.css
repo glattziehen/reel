@@ -1,0 +1,2 @@
+/* Linked from chapters c and d; only c declares OnlyC, so in d it falls back. */
+.common { font-family: OnlyC, sans-serif; } /* expect */

@@ -2,22 +2,23 @@ import { firstFrameAtOrAfter, framesOf } from "../runtime/frames.ts";
 import type { ModuleInfo } from "../runtime/index.ts";
 
 export type SampleOptions = {
-  /** Uniform samples per second; default 4. */
+  /** Uniform samples per second, at most the fps; default 4. */
   samples?: number;
-  /** Exactly these times instead of the grid. */
+  /** Exactly these times instead of the grid; excludes `samples` and `range`. */
   at?: number[];
-  /** Only times in `[from, to)`. */
+  /** Only grid times in `[from, to)`, plus the first frame in it. */
   range?: [number, number];
 };
 
 export const SAMPLES_PER_SECOND = 4;
 
 /**
- * The times `check` samples, ascending: `samples` per second, plus each
- * module's first, middle and last visible frame; or exactly `at`. Every time
- * is a frame time `n / fps` (the frame on screen at the requested time), so
- * a sample shows exactly a frame `render` produces. `range` keeps the times in
- * `[from, to)` and adds the first frame in it.
+ * The times `check` samples, ascending. Either exactly `at`, or the grid:
+ * `samples` per second and each module's first, middle and last visible
+ * frame, kept to `range` when given, plus the range's first frame. Every time
+ * is a frame time `n / fps` (the frame on screen at the requested time), so a
+ * sample shows exactly a frame `render` produces. Work is bounded by the
+ * frames in the range, whatever the rate.
  */
 export function sampleTimes(
   duration: number,
@@ -26,34 +27,48 @@ export function sampleTimes(
   options: SampleOptions = {},
 ): number[] {
   const total = framesOf(duration, fps);
-  const [from, to] = options.range ?? [0, Infinity];
   const frames = new Set<number>();
   if (options.at !== undefined) {
+    if (options.samples !== undefined || options.range !== undefined) {
+      throw new Error("--at gives exact times; it cannot be combined with --samples or --range");
+    }
     for (const t of options.at) {
       if (!(t >= 0 && t < total / fps)) {
         throw new Error(`--at ${t} lies outside the module's ${total / fps} s`);
       }
       frames.add(frameAt(t, fps));
     }
-  } else {
-    const rate = options.samples ?? SAMPLES_PER_SECOND;
-    for (let k = 0; k / rate < total / fps; k++) frames.add(frameAt(k / rate, fps));
-    for (const { first, end } of visibleWindows(modules, fps, total)) {
-      frames.add(first);
-      frames.add(first + Math.floor((end - first) / 2));
-      frames.add(end - 1);
-    }
-    if (options.range !== undefined) frames.add(firstFrameAtOrAfter(from, fps));
+    return [...frames].sort((a, b) => a - b).map((frame) => frame / fps);
   }
-  const times = [...frames]
-    .filter((frame) => frame < total)
-    .sort((a, b) => a - b)
-    .map((frame) => frame / fps)
-    .filter((t) => t >= from && t < to);
-  if (times.length === 0) {
+  const rate = options.samples ?? SAMPLES_PER_SECOND;
+  if (!(rate > 0 && rate <= fps)) {
+    throw new Error(
+      `--samples must be more than 0 and at most the fps (${fps}: every frame), got ${rate}`,
+    );
+  }
+  const [from, to] = options.range ?? [0, Infinity];
+  const first = firstFrameAtOrAfter(from, fps);
+  const end = Math.min(total, to === Infinity ? total : firstFrameAtOrAfter(to, fps));
+  if (end <= first) {
     throw new Error(`--range ${from},${to} holds no frames of the module's ${total / fps} s`);
   }
-  return times;
+  // k / rate for the k whose frames lie in [first, end); rate <= fps keeps the count within the frames.
+  for (let k = Math.ceil((first / fps) * rate - 1e-9); ; k++) {
+    const frame = frameAt(k / rate, fps);
+    if (frame >= end) break;
+    if (frame >= first) frames.add(frame);
+  }
+  frames.add(first);
+  for (const window of visibleWindows(modules, fps, total)) {
+    for (const frame of [
+      window.first,
+      window.first + Math.floor((window.end - window.first) / 2),
+      window.end - 1,
+    ]) {
+      if (frame >= first && frame < end) frames.add(frame);
+    }
+  }
+  return [...frames].sort((a, b) => a - b).map((frame) => frame / fps);
 }
 
 /** The frame on screen at time `t`: the last `n` with `n / fps <= t`. */

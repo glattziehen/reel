@@ -2,6 +2,7 @@
   /* :host { animation: pulse 1s; } */
   :host { animation: none; --animation: pulse 1s; }
   :host .scene { animation: pulse 1s infinite; }
+  :host { & .scene { animation: pulse 2s; } }
   .scene { animation: pulse 1s infinite; }
   @keyframes pulse { to { opacity: 0.5; } }
 </style>

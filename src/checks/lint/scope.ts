@@ -24,7 +24,11 @@ export type Value =
   | { kind: "media" }
   | { kind: "mediaList" }
   /** An object literal, read in `scope`. */
-  | { kind: "object"; node: Node; scope: Scope };
+  | { kind: "object"; node: Node; scope: Scope }
+  /** An array literal, read in `scope`. */
+  | { kind: "array"; node: Node; scope: Scope }
+  /** A string known without evaluation: a literal, or a template without substitutions. */
+  | { kind: "string"; value: string };
 
 type Binding = () => Value | undefined;
 
@@ -289,6 +293,18 @@ export class Analysis {
       }
       case "ObjectExpression":
         return { kind: "object", node: expression, scope };
+      case "ArrayExpression":
+        return { kind: "array", node: expression, scope };
+      case "Literal":
+        return typeof expression["value"] === "string"
+          ? { kind: "string", value: expression["value"] }
+          : undefined;
+      case "TemplateLiteral": {
+        const quasis = nodes(expression["quasis"]);
+        return quasis.length === 1
+          ? { kind: "string", value: (quasis[0]!["value"] as { cooked: string }).cooked }
+          : undefined;
+      }
       case "ChainExpression":
       case "ParenthesizedExpression":
         return this.evaluate(expression["expression"] as Node, scope);
@@ -318,7 +334,8 @@ export class Analysis {
               ? { kind: "selector" }
               : undefined;
       case "object": {
-        const property = nodes(object.node["properties"]).find(
+        // A later duplicate key wins, as in JavaScript.
+        const property = nodes(object.node["properties"]).findLast(
           (one) => one.type === "Property" && one["kind"] === "init" && keyName(one) === name,
         );
         return property === undefined

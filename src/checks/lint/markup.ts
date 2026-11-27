@@ -1,6 +1,7 @@
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { finding, type Finding } from "../findings.ts";
 import type { Ref } from "./refs.ts";
+import { lineOf, lineStarts } from "./lines.ts";
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -31,6 +32,17 @@ const URL_ATTRIBUTES = new Set(["src", "poster", "data"]);
  */
 export function readMarkup(html: string, file: string, dir: string): Markup {
   const markup: Markup = { css: [], refs: [], mediaIds: new Set(), findings: [] };
+  const lines = lineStarts(html);
+  /** Line and column where an attribute's value starts in the file. */
+  const valueStart = (start: number, end: number) => {
+    const raw = html.slice(start, end);
+    const equals = raw.indexOf("=");
+    let offset = start + (equals === -1 ? 0 : equals + 1);
+    while (/\s/.test(html[offset] ?? "")) offset++;
+    if (html[offset] === '"' || html[offset] === "'") offset++;
+    const line = lineOf(lines, offset);
+    return { line, column: offset - lines[line - 1]! + 1 };
+  };
   const visit = (node: Node) => {
     if (!("tagName" in node)) return;
     const element = node as Element;
@@ -47,8 +59,22 @@ export function readMarkup(html: string, file: string, dir: string): Markup {
         what: `<${tag} ${name}>`,
         url: attribute.value,
       };
+      const where = location?.attrs?.[name];
       if (name === "style") {
-        markup.css.push({ text: attribute.value, line: line(name), column: 1, attribute: true });
+        const start =
+          where === undefined
+            ? { line: line(name), column: 1 }
+            : valueStart(where.startOffset, where.endOffset);
+        markup.css.push({ text: attribute.value, ...start, attribute: true });
+      } else if (/^on/i.test(attribute.name) && attribute.namespace === undefined) {
+        markup.findings.push(
+          finding("inline_event_handler", {
+            file,
+            line: line(name),
+            message: `<${tag} ${name}> runs code when the browser fires an event, outside build and seek`,
+            fix: "move this logic into build or seek",
+          }),
+        );
       } else if (name === "id" && media) {
         markup.mediaIds.add(attribute.value);
       } else if (name === "autoplay" && media) {

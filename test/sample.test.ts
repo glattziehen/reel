@@ -36,8 +36,19 @@ describe("sampleTimes", () => {
     expect(times).toEqual([0, 0.5, 0.7, 0.9]);
   });
 
-  test("--samples changes the rate", () => {
+  test("--samples changes the rate, up to every frame, and its cost is bounded by the frames", () => {
     expect(sampleTimes(1, 10, [mount("", null, 0, 1)], { samples: 10 })).toHaveLength(10);
+    expect(() => sampleTimes(1, 10, [mount("", null, 0, 1)], { samples: 1e20 })).toThrow(
+      /at most the fps/,
+    );
+    expect(() => sampleTimes(1, 10, [mount("", null, 0, 1)], { samples: 0 })).toThrow(
+      /more than 0/,
+    );
+    const started = performance.now();
+    expect(
+      sampleTimes(3600, 60, [mount("", null, 0, 3600)], { samples: 60, range: [10, 11] }),
+    ).toHaveLength(60);
+    expect(performance.now() - started).toBeLessThan(50);
   });
 
   test("--at gives exactly those times, at the frame on screen", () => {
@@ -45,7 +56,17 @@ describe("sampleTimes", () => {
     expect(() => sampleTimes(3, 10, [mount("", null, 0, 3)], { at: [3] })).toThrow(/outside/);
   });
 
+  test("--at excludes --samples and --range", () => {
+    expect(() =>
+      sampleTimes(1, 10, [mount("", null, 0, 1)], { at: [0.54], range: [0.3, 0.61] }),
+    ).toThrow(/cannot be combined/);
+    expect(() => sampleTimes(1, 10, [mount("", null, 0, 1)], { at: [0.5], samples: 2 })).toThrow(
+      /cannot be combined/,
+    );
+  });
+
   test("--range keeps times in [from, to) and adds the first frame in it", () => {
+    expect(sampleTimes(1, 10, [mount("", null, 0, 1)], { range: [0.3, 0.61] })).toEqual([0.3, 0.5]);
     expect(sampleTimes(3, 10, [mount("", null, 0, 3)], { range: [1.1, 2] })).toEqual([
       1.1, 1.2, 1.5, 1.7,
     ]);

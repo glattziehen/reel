@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
@@ -12,9 +12,9 @@ const lint = async (dir: string): Promise<Finding[]> => lintModule(await locateM
 /** Every `file:line` whose line carries an `expect` comment: where the bad fixture must be flagged. */
 async function expectedLines(dir: string): Promise<string[]> {
   const lines: string[] = [];
-  const files = (await readdir(dir, { recursive: true })).filter((file) =>
-    /\.(html|js|css)$/.test(file),
-  );
+  const files = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile() && /\.(html|js|css)$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1));
   for (const file of files) {
     const text = await readFile(join(dir, file), "utf8");
     text.split("\n").forEach((line, index) => {
@@ -35,6 +35,7 @@ describe("lint fixtures", () => {
       "font_not_declared",
       "gsap_loaded_by_module",
       "host_animation",
+      "inline_event_handler",
       "layout_property_tween",
       "media_playback_call",
       "missing_file",
@@ -69,7 +70,68 @@ describe("lint fixtures", () => {
   });
 });
 
+describe("findings", () => {
+  const allowed = [
+    "code",
+    "severity",
+    "time",
+    "file",
+    "line",
+    "selector",
+    "rect",
+    "message",
+    "fix",
+  ];
+
+  test.each(codes)("from the %s fixtures match the Finding schema exactly", async (code) => {
+    for (const side of ["bad", "clean"]) {
+      const findings = await lint(fixture(`lint/${code}/${side}`));
+      expect(JSON.parse(JSON.stringify(findings))).toEqual(findings);
+      for (const one of findings) {
+        expect(Object.keys(one).filter((key) => !allowed.includes(key))).toEqual([]);
+        expect(typeof one.code).toBe("string");
+        expect(["error", "warning", "info"]).toContain(one.severity);
+        expect(typeof one.message).toBe("string");
+        if (one.file !== undefined) expect(typeof one.file).toBe("string");
+        if (one.line !== undefined) expect(Number.isInteger(one.line)).toBe(true);
+        if (one.fix !== undefined) expect(typeof one.fix).toBe("string");
+      }
+    }
+  });
+});
+
 describe("reel lint", () => {
+  test("a scene.js symlinked outside the project is reported", async () => {
+    const outside = await project({ "scene.js": "export default { duration: 1, build() {} };" });
+    const dir = await project({ "scene.html": "<p>hello</p>" });
+    await symlink(join(outside, "scene.js"), join(dir, "scene.js"));
+
+    expect(await lint(dir)).toEqual([
+      expect.objectContaining({ code: "module_markup_invalid", file: "scene.js" }),
+    ]);
+  });
+
+  test("a style attribute's finding is on the line of its declaration, with CRLF line ends", async () => {
+    const dir = await project({
+      "scene.html":
+        '<p\r\n  class="a"\r\n  style="\r\n    color: red;\r\n    transition: color 1s;\r\n  ">hello</p>\r\n',
+      "scene.js": "export default { duration: 1, build() {} };",
+    });
+
+    expect(await lint(dir)).toEqual([expect.objectContaining({ code: "css_transition", line: 5 })]);
+  });
+
+  test("the Math.random fix says to draw values once in build", async () => {
+    const dir = await project({
+      "scene.html": "<p>hello</p>",
+      "scene.js": "export default { duration: 1, build() { return Math.random(); } };",
+    });
+
+    const [one] = await lint(dir);
+
+    expect(one!.fix).toMatch(/once in build with ctx\.random\(\)/);
+  });
+
   test("prints findings as JSON and exits 1 on an error", async () => {
     const result = await reel("lint", fixture("lint/timer_or_raf/bad"), "--json");
 
@@ -90,7 +152,7 @@ describe("reel lint", () => {
     const result = await reel("lint", fixture("lint/host_animation/bad"), "--json");
 
     expect(result.code).toBe(0);
-    expect(JSON.parse(result.stdout).findings).toHaveLength(2);
+    expect(JSON.parse(result.stdout).findings).toHaveLength(3);
   });
 
   test("lints only the module it is given and its children", async () => {

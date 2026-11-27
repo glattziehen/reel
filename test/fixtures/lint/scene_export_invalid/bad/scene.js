@@ -1,3 +1,7 @@
+import a from "./chapters/a/scene.js";
+
 export default {
-  build() {},
+  build() {
+    return a.build;
+  },
 };
