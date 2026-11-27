@@ -93,6 +93,13 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 
 **Chosen:** a module directory holds `scene.html` (markup and `<style>`) and `scene.js` (the seekable or `{ duration, build }`). Asset paths resolve relative to the module directory. A module may mount child modules, so chapters can contain scenes.
 
+A shadow root has no base URL of its own, and Chromium ignores the `baseURL` option of a constructed `CSSStyleSheet` (checked in slice 1: its `url()`s resolved against the page). So `mountModule` parses `scene.html` into an inert `<template>` and, before inserting it:
+- rewrites the `src`, `href`, `poster`, `data` and `xlink:href` attributes against the module's directory, and `srcset` by the HTML standard's candidate grammar;
+- rewrites `url()` in `style` attributes from the browser's canonical serialization of each declaration, so case, quoting, escapes and strings are the browser's to parse; custom properties keep their raw text and are not rewritten;
+- replaces each `<style>` with a `<link>` to the same CSS, which the server stores (`POST /__reel/style`) and serves as `.reel-style-<sha1>.css` from the module's directory. The browser resolves its `url()` and `@import` natively, and the cascade order is unchanged.
+
+Fragment-only references (`#id`, `url(#id)`) stay as written. Mounting waits for every stylesheet in the shadow root, imports included, before `build()` runs. The page has no `<base>`. URLs that `scene.js` builds at run time must be resolved explicitly, with `new URL(path, import.meta.url)`; a bare relative path resolves against the page and fails the same way in every module.
+
 **Rejected:**
 - A single `index.html` with ordinary JS and CSS files: no isolation or standalone checking; does not scale to large projects or parallel agents.
 - Each module a complete HTML page embedded in an iframe: perfect isolation and free standalone pages, but transitions across modules, layout checks across frames and shared fonts get hard, and many iframes are slow.
@@ -108,7 +115,7 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 { "width": 1920, "height": 1080, "fps": 30, "shared": ["shared/tokens.css"] }
 ```
 
-`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document).
+`shared` lists stylesheets loaded for every module, including `@font-face` rules (hoisted to the document). The runtime adds each one as a `<link rel="stylesheet">` to the document (for `@font-face` and `:root` tokens) and to every module's shadow root, ahead of the module's own styles, so `url()` and `@import` resolve against the stylesheet. The browser requests each file once for the document and once per shadow root.
 
 **Rejected:** a separate `index.html` entry page: the root would differ from other modules, and commands would behave differently at the top level.
 
@@ -136,7 +143,8 @@ A video is a tree of modules. Each module is a directory with markup, styles and
 - The browser enforces isolation, which parallel agents cannot break.
 
 **Constraint:**
-- `gsap.utils.selector` accepts any object with `querySelectorAll`, so a `ShadowRoot` works as scope (verified by reading `gsap` 3.15.1 `dist/gsap.js`, `selector`; not yet run).
+- `gsap.utils.selector` accepts any object with `querySelectorAll`, so a `ShadowRoot` works as scope (verified in Chromium in slice 1: it returns only the shadow root's matches).
+- `shadowRoot.getAnimations()` returns the CSS and Web Animations inside that root only; `document.getAnimations()` does not include them (verified in slice 1). The seek wrapper therefore positions each module's animations through its own root.
 - Document-level DOM queries stop at shadow hosts. The layout audit and `inspect` must walk shadow roots and use `shadowRoot.elementFromPoint` for occlusion.
 
 ### Children play back to back in a sequence
@@ -249,24 +257,41 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 **Why:**
 - Chunks are independent because every frame is a pure function of *t*; the determinism check guarantees it.
 
-**Constraint:** each chunk must start on a keyframe so stream-copy concat is exact; a fresh encoder per chunk does this by default.
+**Constraint:** each chunk must start on a keyframe so stream-copy concat is exact; a fresh encoder per chunk does this by default. The concat list gives each segment an explicit `duration`; otherwise the demuxer derives it from the packets, which x264's B-frame delay shortens, and frames after a boundary land early (measured in slice 1: 10 ticks of 1/15360 s at 8 workers). Each duration is the difference of the segment's end and start times, each rounded to whole microseconds, so rounding cannot accumulate over many segments.
+
+**Frame selection:** frame *n* shows *t* = *n* / fps. A module renders every frame with *t* in [0, duration), and at least frame 0. `--range a,b` is half-open: frames with *t* in [a, b). Each endpoint is found by estimating *n* from *t* × fps and then comparing *n* / fps with the endpoint directly, so float error never adds or drops a frame. A duration that is not finite, or a frame index beyond 2^53, is an error; with `--range`, only frames up to its end are counted, so a long module renders a short range.
 
 ### Encoder defaults, plus a draft mode
 
 **Chosen:**
-- Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires.
-- `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (Playwright `deviceScaleFactor: 0.5` with the same CSS viewport), so capture time also drops, not just disk.
+- Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires, with a minimum of 2×2 (a 1-pixel side is padded).
+- `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (see the constraint below), so capture time also drops, not just disk.
 
 **Rejected:** only one quality level: wastes render time and disk on intermediate renders.
 
 **Why:**
 - The defaults play everywhere and look clean; draft serves the user's speed requirement.
 
-**Constraint:** fractional `deviceScaleFactor` is unverified in headless Chromium; verify in slice 1. If it fails, capture at full size and scale in FFmpeg (saves disk, not capture time).
+**Constraint:** a draft must show the same layout as the full render, so the CSS viewport stays at the project size; a smaller viewport changes `vw`/`vh` units and width media queries. Measured in slice 1 on one worker at 1920×1080, with CSS layout unchanged unless noted:
+
+| Method | Capture | Output |
+|---|---|---|
+| Full size | 64 ms | 1920×1080 |
+| Playwright `deviceScaleFactor: 0.5`, CDP capture | 64–67 ms | 1920×1080: still rasters at full size |
+| CDP `Emulation.setDeviceMetricsOverride` with `deviceScaleFactor: 0.5` | 50 ms | 960×540 |
+| CDP capture `clip.scale: 0.5` | 50 ms | 960×540 |
+| Chromium flag `--force-device-scale-factor=0.5` | 36–40 ms | 960×540 |
+| Half-size viewport with a scaled stage | 36–48 ms | 960×540, but layout changes |
+
+Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the layout and is the fastest. On the scaffold it renders 150 fps at 8 workers against 86 fps at full size.
 
 ### Freeze time with Playwright's clock and paused animations
 
-**Chosen:** install Playwright's `page.clock` so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses and positions all `getAnimations()`. Before each capture, wait for `document.fonts.ready`, image decoding and two animation frames. Keep capture behind a renderer interface so the method can change.
+**Chosen:** install Playwright's `page.clock` and pause it, so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. It keeps every animation it has seen until the animation is cancelled or its element leaves the tree, because `getAnimations()` drops a finished animation without fill once *t* passes its end, and seeking back must find it again. Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` finding at its *t*. When one worker fails, the pool aborts the others through an `AbortSignal`: an in-flight capture closes its browser at once, its FFmpeg is killed and reaped, and the command reports the first failure. Before each capture, wait for `document.fonts.ready` and, from slice 6, image decoding (`src/runtime/media.ts`). No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
+
+Two settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels on the scaffold. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (slice 4) still has to verify:
+- Chromium runs with `--disable-partial-raster`, so a tile is rastered whole rather than only its invalidated part. No measured cost.
+- The runtime sets `gsap.config({ force3D: false })`. GSAP's default writes `translate3d()` mid-tween, which promotes the element to a compositor layer whose raster depends on earlier frames.
 
 **Rejected:** Chrome's `HeadlessExperimental.beginFrame` on a pinned chrome-headless-shell, as HyperFrames does. It guarantees the screenshot matches the seek and is faster, but it is Chromium-only, needs a pinned browser build and was a large source of complexity in HyperFrames.
 
@@ -275,9 +300,39 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 
 **Revisit when:** frames mismatch their seek in practice, or render speed matters more than simplicity.
 
+### Capture PNG through CDP and pipe it to FFmpeg
+
+**Chosen:** each frame is `Page.captureScreenshot({ format: "png", optimizeForSpeed: true })` over a CDP session, written to the stdin of a per-worker `ffmpeg -f image2pipe -c:v png`, which encodes the chunk's segment.
+
+Measured in slice 1 on a 16-core Intel Core Ultra 7 356H, 300 frames of the scaffold at 1920×1080, wall time including browser launch and concat:
+
+| Workers | PNG | PNG, `optimizeForSpeed` | JPEG q90 | JPEG q100 |
+|---|---|---|---|---|
+| 1 | 17 fps | 20 fps | 20 fps | 21 fps |
+| 2 | 35 fps | 46 fps | 42 fps | 44 fps |
+| 4 | 60 fps | 76 fps | 76 fps | 80 fps |
+| 8 | 85 fps | 86 fps | 90 fps | 89 fps |
+| 16 | 87 fps | 88 fps | 88 fps | 88 fps |
+
+With the determinism settings and network isolation above, the chosen method measures 20, 47, 75, 86, 91 and 85 fps at 1, 2, 4, 8, 12 and 16 workers; `--draft` measures 94 fps at 4 workers and 150 fps at 8. Browser launch and concat take about 0.5 s of each run.
+
+**Rejected:**
+- JPEG: no faster end to end once the CPU is busy, and lossy before the encoder.
+- WebP: about 500 ms per frame.
+- Playwright's `page.screenshot`: about 15% slower per frame than CDP directly.
+- Raw pixels: CDP offers no raw capture short of `HeadlessExperimental.beginFrame` (see above).
+
+**Why:**
+- Lossless input, and fastest at low worker counts; from 8 workers the machine's CPU is the limit (browser raster and x264 together), and every format converges near 90 fps. Limiting x264 threads or using preset `ultrafast` changed the result by under 10%.
+
 ### Only the project and the runtime are reachable
 
-**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle. Playwright request interception blocks every other request, and each blocked URL is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle, and only files whose real path (after symlinks) lies inside them. Playwright request interception blocks every other request, and each blocked URL is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+
+Interception does not see everything (checked in slice 1), so there are three layers:
+- `context.route` blocks HTTP requests from the page and its workers; `context.routeWebSocket` blocks the page's WebSockets. Both report findings.
+- Service workers are blocked in the context, so none can answer requests.
+- Chromium runs behind a proxy address that refuses connections, bypassed only for the server's host and port, and with WebRTC limited to proxied UDP. This catches what interception misses, such as a dedicated worker's WebSocket. Such attempts fail without a finding.
 
 **Rejected:** allowing the network: more forgiving, but frames can differ between runs and CDN fonts or images fail late.
 
@@ -535,7 +590,7 @@ Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`,
 
 ### CLI
 
-Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. Exit code 1 when any `error` finding exists, else 0.
+Every command takes an optional module directory (default: the current directory), walks up to the nearest `reel.json`, and accepts `--json`. Exit code 1 when any `error` finding exists, else 0. Exit code 2 when the command cannot run: bad flags, no `reel.json`, an invalid `reel.json`, FFmpeg missing; with `--json` it prints `{ error: string }`. A command that must stop because of findings (for example a module whose `build` throws) prints `{ findings: Finding[] }` and exits 1.
 
 | Command | Purpose | Key flags | `--json` output |
 |---|---|---|---|
@@ -547,7 +602,7 @@ Every command takes an optional module directory (default: the current directory
 | `reel snapshot [dir]` | Stills and contact sheets | `--at <t,…>`, `--range <a,b> --frames <n>`, `--review`, `--in-parent` | `{ stills: { t, path }[], sheets: string[] }` |
 | `reel diff [dir]` | Compare with a git revision | `--base <rev>` (default `HEAD`), `--at <t,…>` | `{ findings: Finding[] }` |
 | `reel watch [dir]` | Warm browser; re-check changed modules on save; live viewer | | one `{ phase, findings }` JSON line per batch |
-| `reel render [dir]` | Encode MP4 (root or module) | `-o <file>`, `--range <a,b>`, `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds }` |
+| `reel render [dir]` | Encode MP4 (root or module) | `-o <file>` (default `render.mp4` in the current directory), `--range <a,b>` (seconds, frames with *t* in [a, b)), `--workers <n>`, `--draft`, `--crf <n>`, `--preset <name>` | `{ path, frames, seconds, findings }`; `seconds` is the video's length |
 | `reel audio <file>` | Beats and word timestamps | | `{ tempo?, beats: number[], words?: { text, t0, t1 }[], findings }` |
 | `reel guide <topic>` | Print a brief for an agent (v1: `review`) | | Markdown on stdout; no `--json` |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp | | `{ tools: { name, found, version? }[] }` |
@@ -607,10 +662,13 @@ type FrameDump = {
 ## Files
 
 ```
-package.json, tsconfig.json                 NEW  single package, bin "reel"
-vite.config.ts                              NEW  bundles the CLI, src/runtime and src/viewer
+package.json, tsconfig.json                 NEW  single package, bin "reel" (dist/cli/reel.js)
+vite.config.ts                              NEW  bundles the CLI (dist/cli), src/runtime (dist/runtime) and src/viewer
+vitest.config.ts, .oxfmtrc.json             NEW  test and format settings; Markdown is not auto-formatted
 .github/workflows/ci.yml                    NEW  lint, types, tests
-src/cli/main.ts                             NEW  arg parsing, dispatch, --json output, exit codes
+src/assets.ts                               NEW  locates the package's templates/ and built runtime, and its version
+src/cli/main.ts                             NEW  dispatch, --json output, exit codes; lists every command
+src/cli/command.ts                          NEW  Command type, defineCommand (typed parseArgs), UsageError
 src/cli/commands/*.ts                       NEW  one file per command in the CLI table
 src/project/config.ts                       NEW  find and parse reel.json; module path resolution
 src/project/tree.ts                         NEW  static module tree from <reel-scene> markup (for lint, add, watch)
@@ -618,11 +676,14 @@ src/project/init.ts                         NEW  scaffold and refresh; ownership
 src/project/add.ts                          NEW  module scaffold + insertion into parent <reel-sequence>
 templates/                                  NEW  AGENTS.md block, scene.html/js, tokens.css, .gitignore block, types.d.ts
 src/runtime/index.ts                        NEW  boots the page; exposes window.__reel
-src/runtime/mount.ts                        NEW  <reel-scene>/<reel-sequence> custom elements, shadow roots, font hoisting
+src/runtime/mount.ts                        NEW  mountModule (shadow root, scene.html, scene.js, build, ctx); <reel-scene>/<reel-sequence> custom elements, font hoisting
 src/runtime/seek.ts                         NEW  GSAP timeline + getAnimations() wrapper; recursive child seek
+src/runtime/resolve.ts                      NEW  rewrites relative URLs in module markup attributes and style attributes against the module directory
+src/runtime/protocol.ts                     NEW  URL paths the server and the page share (page, runtime, stored inline styles); no imports
+src/abort.ts                                NEW  untilAborted: race a promise with an AbortSignal without retaining results
 src/runtime/probe.ts                        NEW  in-page measurement: layout geometry, FrameDump, assertion samples
 src/browser/server.ts                       NEW  local static server for project + runtime bundle
-src/browser/network.ts                      NEW  request interception; blocked requests become findings
+src/browser/network.ts                      NEW  request and WebSocket interception, service-worker block, proxy backstop; blocked requests become findings
 src/browser/session.ts                      NEW  Playwright launch, page.clock, seek → settle → screenshot
 src/browser/pool.ts                         NEW  worker pool of Chromium processes; distributes frames and sample times
 src/media/video.ts                          NEW  parallel frame extraction into .reel/cache/video, cache keys
@@ -648,6 +709,7 @@ src/audio/words.ts                          NEW  whisper-cli invocation and JSON
 src/guide/guide.ts                          NEW  `reel guide <topic>`
 templates/guides/review.md                  NEW  reviewer brief
 test/fixtures/                              NEW  small projects that exercise each finding code
+test/build.ts, test/reel.ts                 NEW  Vitest global setup that builds dist/; helpers that run the built CLI and ffprobe
 ```
 
 ## Delivery
