@@ -1,0 +1,189 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+const cli = fileURLToPath(new URL("../dist/cli/reel.js", import.meta.url));
+
+export const fixture = (name: string): string =>
+  fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
+
+export type Run = { code: number; stdout: string; stderr: string };
+
+/** Runs the built CLI and returns its exit code and output. */
+export function reel(...args: string[]): Promise<Run> {
+  return reelWith({}, ...args);
+}
+
+/** Runs the built CLI with extra Node flags or a replaced environment. */
+export async function reelWith(
+  options: { env?: NodeJS.ProcessEnv; nodeArgs?: string[] },
+  ...args: string[]
+): Promise<Run> {
+  try {
+    const { stdout, stderr } = await run(
+      process.execPath,
+      [...(options.nodeArgs ?? []), cli, ...args],
+      { env: options.env ?? process.env },
+    );
+    return { code: 0, stdout, stderr };
+  } catch (error) {
+    const failed = error as { code: number; stdout: string; stderr: string };
+    return { code: failed.code, stdout: failed.stdout, stderr: failed.stderr };
+  }
+}
+
+/**
+ * Writes a project into a new temporary directory and returns its path.
+ * `reel.json` defaults to a small 320x180 canvas at 10 fps with no shared styles.
+ */
+export async function project(files: Record<string, string | Buffer>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "reel-test-"));
+  const all = {
+    "reel.json": JSON.stringify({ width: 320, height: 180, fps: 10, shared: [] }),
+    ...files,
+  };
+  for (const [path, content] of Object.entries(all)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  return root;
+}
+
+/** An 8x8 PNG of one exact RGB colour, made by FFmpeg. */
+export async function solidPng(rgb: [number, number, number]): Promise<Buffer> {
+  const child = execFile(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-s",
+      "8x8",
+      "-i",
+      "-",
+      "-f",
+      "image2pipe",
+      "-c:v",
+      "png",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  const chunks: Buffer[] = [];
+  child.stdout!.on("data", (chunk: Buffer) => chunks.push(chunk));
+  child.stdin!.end(Buffer.alloc(8 * 8 * 3, Buffer.from(rgb)));
+  await new Promise((done) => child.on("close", done));
+  return Buffer.concat(chunks);
+}
+
+/** The RGB value of one pixel of a PNG. */
+export async function pixel(png: Buffer, x: number, y: number): Promise<[number, number, number]> {
+  const child = execFile(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      "-",
+      "-vf",
+      `crop=1:1:${x}:${y}`,
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  const chunks: Buffer[] = [];
+  child.stdout!.on("data", (chunk: Buffer) => chunks.push(chunk));
+  child.stdin!.end(png);
+  await new Promise((done) => child.on("close", done));
+  const [r, g, b] = Buffer.concat(chunks);
+  return [r!, g!, b!];
+}
+
+/** Presentation times of every video frame in seconds, and the stream's duration. */
+export async function frameTimes(path: string): Promise<{ times: number[]; duration: number }> {
+  const { stdout } = await run("ffprobe", [
+    "-v",
+    "error",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=time_base,duration:frame=pts",
+    "-of",
+    "json",
+    path,
+  ]);
+  const parsed = JSON.parse(stdout) as {
+    streams: { time_base: string; duration: string }[];
+    frames: { pts: number }[];
+  };
+  const [num, den] = parsed.streams[0]!.time_base.split("/").map(Number);
+  return {
+    times: parsed.frames.map((frame) => (frame.pts * num!) / den!),
+    duration: Number(parsed.streams[0]!.duration),
+  };
+}
+
+/** Frame count, size and rate of the first video stream, as ffprobe reports them. */
+export async function probe(
+  path: string,
+): Promise<{ frames: number; width: number; height: number; fps: string }> {
+  const { stdout } = await run("ffprobe", [
+    "-v",
+    "error",
+    "-count_frames",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=nb_read_frames,width,height,r_frame_rate",
+    "-of",
+    "json",
+    path,
+  ]);
+  const [stream] = (
+    JSON.parse(stdout) as {
+      streams: { nb_read_frames: string; width: number; height: number; r_frame_rate: string }[];
+    }
+  ).streams;
+  return {
+    frames: Number(stream!.nb_read_frames),
+    width: stream!.width,
+    height: stream!.height,
+    fps: stream!.r_frame_rate,
+  };
+}
+
+/** Frame `index` of a video as a PNG. */
+export async function videoFrame(path: string, index: number): Promise<Buffer> {
+  const { stdout } = await run(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      path,
+      "-vf",
+      `select=eq(n\\,${index})`,
+      "-frames:v",
+      "1",
+      "-f",
+      "image2pipe",
+      "-c:v",
+      "png",
+      "-",
+    ],
+    { encoding: "buffer" },
+  );
+  return stdout;
+}
