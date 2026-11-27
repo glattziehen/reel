@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
-const cli = fileURLToPath(new URL("../dist/cli/reel.js", import.meta.url));
+/** The built CLI. */
+export const cli = fileURLToPath(new URL("../dist/cli/reel.js", import.meta.url));
 
 export const fixture = (name: string): string =>
   fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
@@ -19,7 +20,10 @@ export function reel(...args: string[]): Promise<Run> {
   return reelWith({}, ...args);
 }
 
-/** Runs the built CLI with extra Node flags or a replaced environment. */
+/**
+ * Runs the built CLI with extra Node flags or a replaced environment. A
+ * replaced environment keeps the test file's `TMPDIR` unless it sets its own.
+ */
 export async function reelWith(
   options: { env?: NodeJS.ProcessEnv; nodeArgs?: string[] },
   ...args: string[]
@@ -28,7 +32,7 @@ export async function reelWith(
     const { stdout, stderr } = await run(
       process.execPath,
       [...(options.nodeArgs ?? []), cli, ...args],
-      { env: options.env ?? process.env },
+      { env: options.env ? { TMPDIR: process.env["TMPDIR"], ...options.env } : process.env },
     );
     return { code: 0, stdout, stderr };
   } catch (error) {
@@ -42,7 +46,7 @@ export async function reelWith(
  * `reel.json` defaults to a small 320x180 canvas at 10 fps with no shared styles.
  */
 export async function project(files: Record<string, string | Buffer>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "reel-test-"));
+  const root = await tempDir();
   const all = {
     "reel.json": JSON.stringify({ width: 320, height: 180, fps: 10, shared: [] }),
     ...files,
@@ -53,6 +57,14 @@ export async function project(files: Record<string, string | Buffer>): Promise<s
   }
   return root;
 }
+
+/**
+ * `args` with `--workers 2` unless they name a count. The CLI's default, half
+ * the CPUs, starts eight Chromium processes per command on a 16-core machine;
+ * tests whose assertion does not depend on the count use two.
+ */
+export const withWorkers = (args: string[]): string[] =>
+  args.includes("--workers") ? args : [...args, "--workers", "2"];
 
 /** An 8x8 PNG of one exact RGB colour, made by FFmpeg. */
 export async function solidPng(rgb: [number, number, number]): Promise<Buffer> {

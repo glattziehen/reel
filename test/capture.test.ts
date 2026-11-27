@@ -1,5 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { withPool, type Pool } from "../src/browser/pool.ts";
@@ -7,6 +6,7 @@ import { locateModule } from "../src/project/config.ts";
 import { initProject } from "../src/project/init.ts";
 import { chunks, frameSpan } from "../src/render/encode.ts";
 import { fixture, pixel, project, solidPng } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 /** Captures every frame, each worker taking one contiguous chunk, as `reel render` does. */
 async function captureAll(pool: Pool): Promise<Buffer[]> {
@@ -38,7 +38,7 @@ const noBuild = "export default { duration: 2, build() {} };";
 
 describe("capture", () => {
   test("1 and 4 workers capture byte-identical PNG frames of the scaffold", async () => {
-    const dir = join(await mkdtemp(join(tmpdir(), "reel-test-")), "p");
+    const dir = join(await tempDir(), "p");
     await initProject(dir);
     const ref = await locateModule(dir);
 
@@ -71,6 +71,38 @@ describe("capture", () => {
     const [cold, , back] = await captureSequence(dir, [0.5, 1.25, 0.5]);
 
     expect(back!.equals(cold!)).toBe(true);
+  });
+
+  test("CSS animations stand still from the start, before the first seek", async () => {
+    // One that had played, seeked onto an iteration boundary on a fresh page,
+    // was drawn about 12 ms off under load.
+    const dir = await project({
+      "scene.html": `<div class="box"></div><style>${blackHost}
+        .box { width: 40px; height: 40px; background: lime; animation: spin 1.5s linear infinite; }
+        .box::after { content: ""; animation: spin 1s infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }</style>`,
+      "scene.js": noBuild,
+    });
+
+    const states = await withPool(await locateModule(dir), { workers: 1, scale: 1 }, (pool) =>
+      pool.map([pool.modules[0]!.id], async (session, id) => {
+        const view = await session.open();
+        try {
+          return await view.evaluate(
+            (mount) =>
+              window
+                .__reel!.host(mount)!
+                .shadowRoot!.getAnimations()
+                .map((a) => a.playState),
+            id,
+          );
+        } finally {
+          await view.close();
+        }
+      }),
+    );
+
+    expect(states).toEqual([["paused", "paused"]]);
   });
 
   test("a draft keeps the project's CSS viewport: vw units and width media queries match the full render", async () => {

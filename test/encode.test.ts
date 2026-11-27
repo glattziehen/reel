@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { chunks, concatSegments, frameSpan } from "../src/render/encode.ts";
 import { frameTimes } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 describe("frameSpan", () => {
   test("holds one frame per 1/fps while t < duration", () => {
@@ -72,7 +72,7 @@ describe("chunks", () => {
 
 describe("concatSegments", () => {
   test("keeps 120 one-frame segments exactly one frame interval apart", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "reel-test-"));
+    const dir = await tempDir();
     await promisify(execFile)("ffmpeg", [
       "-v",
       "error",

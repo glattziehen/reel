@@ -1,12 +1,12 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { cp, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { WatchLine } from "../src/watch/watch.ts";
 import { fixture } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const cli = fileURLToPath(new URL("../dist/cli/reel.js", import.meta.url));
 
@@ -24,7 +24,7 @@ export type Watching = {
 
 /** A copy of fixture `name` in a new temporary directory, to edit freely. */
 export async function copyFixture(name: string): Promise<string> {
-  const dir = join(await mkdtemp(join(tmpdir(), "reel-watch-")), name);
+  const dir = join(await tempDir("watch"), name);
   await cp(fixture(name), dir, { recursive: true });
   return dir;
 }

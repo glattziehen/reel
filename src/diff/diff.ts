@@ -2,7 +2,7 @@
 // Captures the working tree and a git revision at the same sampled times and
 // sorts every changed pixel into expected (inside an edited module's window
 // and host box) or unexpected. See plan: Checks, `reel diff`.
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withPool, type Pool } from "../browser/pool.ts";
 import {
@@ -17,9 +17,11 @@ import { paints } from "../checks/determinism.ts";
 import { differingCells } from "../checks/png.ts";
 import { sampleTimes } from "../checks/sample.ts";
 import type { ModuleRef } from "../project/config.ts";
+import { withLock } from "../project/lock.ts";
 import type { ModuleInfo } from "../runtime/index.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { snapshotDir } from "../snapshot/snapshot.ts";
+import { makeTempDir, removeTempDir } from "../temp.ts";
 import { prepareBase, type BaseFrame, type BaseInfo } from "./base.ts";
 import { editedModules, isEdited, type Edits } from "./edits.ts";
 import { changedFiles, repoOf, resolveCommit } from "./git.ts";
@@ -337,7 +339,10 @@ function selectorFor(
 /**
  * One image per finding in the module's snapshot directory: the base frame
  * and the working frame side by side at the sample where the change is
- * largest, its rect outlined. Images of an earlier run are removed first.
+ * largest, its rect outlined. The images are written into a staging
+ * directory and published together under a lock, replacing an earlier run's,
+ * so two runs on one module never leave a mix of both or delete each other's
+ * half-written images: the last to finish wins whole.
  */
 async function writeImages(
   ref: ModuleRef,
@@ -351,20 +356,33 @@ async function writeImages(
 ): Promise<DiffImage[]> {
   const dir = snapshotDir(ref);
   await mkdir(dir, { recursive: true });
-  const old = (await readdir(dir)).filter((name) => /^diff-\d+\.png$/.test(name));
-  await Promise.all(old.map((name) => rm(join(dir, name), { force: true })));
   const digits = String(findings.length).length;
   const items = largest.map((sample, finding) => ({ ...sample, finding }));
-  return pool.map(items, async (session, { index, rect, finding }): Promise<DiffImage> => {
-    const t = times[index]!;
-    const path = join(dir, `diff-${String(finding + 1).padStart(digits, "0")}.png`);
-    const { html, width } = sideBySide(before[index]?.image, shots[index]!.image, rect, ref, [
-      `before: ${rev}`,
-      `after: working tree, t=${Number(t.toFixed(3))}s, ${findings[finding]!.code}`,
-    ]);
-    await writeFile(path, await session.screenshotHtml(html, width));
-    return { finding, t, path };
-  });
+  const name = (finding: number) => `diff-${String(finding + 1).padStart(digits, "0")}.png`;
+  const staging = await makeTempDir(".diff-", dir);
+  try {
+    const images = await pool.map(
+      items,
+      async (session, { index, rect, finding }): Promise<DiffImage> => {
+        const t = times[index]!;
+        const { html, width } = sideBySide(before[index]?.image, shots[index]!.image, rect, ref, [
+          `before: ${rev}`,
+          `after: working tree, t=${Number(t.toFixed(3))}s, ${findings[finding]!.code}`,
+        ]);
+        await writeFile(join(staging, name(finding)), await session.screenshotHtml(html, width));
+        return { finding, t, path: join(dir, name(finding)) };
+      },
+    );
+    const lock = { timeoutMs: 60_000, holder: "another reel diff of this module" };
+    await withLock(join(dir, ".diff.lock"), lock, async () => {
+      const old = (await readdir(dir)).filter((file) => /^diff-\d+\.png$/.test(file));
+      await Promise.all(old.map((file) => rm(join(dir, file), { force: true })));
+      for (const image of images) await rename(join(staging, name(image.finding)), image.path);
+    });
+    return images;
+  } finally {
+    await removeTempDir(staging);
+  }
 }
 
 /** Two panels at most 800 px wide each; the rect is outlined on both. */

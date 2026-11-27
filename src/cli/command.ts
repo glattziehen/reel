@@ -20,6 +20,8 @@ export type Command = {
   summary: string;
   /** Prints only text; `--json` is a usage error. */
   noJson?: boolean;
+  /** Shuts down on SIGINT, SIGTERM and SIGHUP itself (`watch`) instead of exiting at once. */
+  handlesSignals?: boolean;
   /** `json`: whether `--json` was given, for a command that prints as it goes. */
   run(argv: string[], json: boolean): Promise<CommandResult>;
 };
@@ -40,6 +42,7 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
   usage: string;
   summary: string;
   noJson?: boolean;
+  handlesSignals?: boolean;
   options: O;
   maxPositionals: number;
   run(args: Parsed<O>, json: boolean): Promise<CommandResult>;
@@ -49,6 +52,7 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
     usage: spec.usage,
     summary: spec.summary,
     ...(spec.noJson === undefined ? {} : { noJson: spec.noJson }),
+    ...(spec.handlesSignals === undefined ? {} : { handlesSignals: spec.handlesSignals }),
     async run(argv, json) {
       let args: Parsed<O>;
       try {

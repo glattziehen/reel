@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readdir, readFile, utimes, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { chmod, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import { insertScene } from "../src/project/add.ts";
 import { probe, project, reel } from "./reel.ts";
 import { readTree } from "../src/project/tree.ts";
+import { tempDir } from "./temp.ts";
 
 const root = "export default { build() {} };";
 
@@ -43,7 +44,15 @@ describe("reel add", () => {
     expect(await readFile(join(dir, "chapters/02 #b/scene.js"), "utf8")).toContain(
       "duration: 1.5,",
     );
-    const render = await reel("render", dir, "-o", join(dir, "out.mp4"), "--json");
+    const render = await reel(
+      "render",
+      dir,
+      "-o",
+      join(dir, "out.mp4"),
+      "--workers",
+      "2",
+      "--json",
+    );
     expect(JSON.parse(render.stdout)).toMatchObject({ frames: 25, findings: [] });
   });
 
@@ -243,12 +252,12 @@ describe("reel add under contention and failure", () => {
 
 describe("the scaffold", () => {
   test("reel init, then reel add, renders both chapters", async () => {
-    const dir = join(await mkdtemp(join(tmpdir(), "reel-test-")), "video");
+    const dir = join(await tempDir(), "video");
     await reel("init", dir);
 
     const added = await reel("add", join(dir, "chapters/02-next"), "--json");
     const output = join(dir, "out.mp4");
-    const render = await reel("render", dir, "-o", output, "--draft", "--json");
+    const render = await reel("render", dir, "-o", output, "--draft", "--workers", "2", "--json");
 
     expect(added.code).toBe(0);
     expect(JSON.parse(render.stdout)).toMatchObject({ frames: 180, seconds: 6, findings: [] });

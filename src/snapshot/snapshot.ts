@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Finding } from "../checks/findings.ts";
+import { makeTempDir, removeTempDir } from "../temp.ts";
 import type { ModuleRef } from "../project/config.ts";
 import { framesOf } from "../runtime/frames.ts";
 import { label, planReview, type ReviewFrame } from "./review.ts";
@@ -73,7 +74,7 @@ export async function snapshot(ref: ModuleRef, options: SnapshotOptions): Promis
   const tag = fileTag(ref.module);
   const suffix = options.inParent ? "-in-parent" : "";
   await mkdir(output, { recursive: true });
-  const staging = await mkdtemp(join(output, ".staging-"));
+  const staging = await makeTempDir(".staging-", output);
   try {
     const result = await withPool(page, { workers, scale: 1 }, async (pool) => {
       const placement = place(pool, ref, options.inParent);
@@ -166,7 +167,7 @@ export async function snapshot(ref: ModuleRef, options: SnapshotOptions): Promis
     }
     return result;
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    await removeTempDir(staging);
   }
 }
 

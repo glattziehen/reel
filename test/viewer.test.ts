@@ -13,6 +13,13 @@ describe("the live viewer", () => {
   let page: Page;
   const composition = (): Frame => page.frames().find((frame) => frame !== page.mainFrame())!;
   const time = () => page.locator(".time").textContent();
+  // Waits on the viewer's state, bounded only by the test's timeout: how
+  // fast an update lands is measured where it matters, not assumed here.
+  const showsTime = (text: string) =>
+    page.waitForFunction(
+      (part) => document.querySelector(".time")?.textContent?.includes(part) ?? false,
+      text,
+    );
 
   /** Saves `file` with `edit` applied and resolves when the open viewer shows the change, with the latency. */
   async function save(file: string, edit: (source: string) => string): Promise<number> {
@@ -87,10 +94,10 @@ describe("the live viewer", () => {
         'build() { throw new Error("no data"); },\n  x({ q, tl }) {',
       ),
     );
-    await expect.poll(() => page.locator(".stage-error").isVisible()).toBe(true);
+    await page.locator(".stage-error").waitFor();
     expect(await page.locator(".stage-error").textContent()).toContain("build threw: no data");
     await save(file, () => source);
-    expect(await page.locator(".stage-error").isVisible()).toBe(false);
+    await page.locator(".stage-error").waitFor({ state: "hidden" });
     expect(await page.evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
   });
 
@@ -99,16 +106,24 @@ describe("the live viewer", () => {
     const root = join(dir, "scene.html");
     const markup = await readFile(root, "utf8");
     await rename(chapter, `${chapter}.away`);
-    await expect.poll(() => page.locator(".stage-error").isVisible()).toBe(true);
-    await save("scene.html", (source) =>
-      source.replace('  <reel-scene src="chapters/03-outro"></reel-scene>\n', ""),
-    );
-    // `save` returns on any update after the write, which can be the rename's
-    // own; the root's update and its next batch follow.
-    await expect.poll(() => page.locator(".stage-error").isVisible()).toBe(false);
-    await expect.poll(() => page.locator(".finding", { hasText: "03-outro" }).count()).toBe(0);
-    await rename(`${chapter}.away`, chapter);
-    await save("scene.html", () => markup);
+    try {
+      await page.locator(".stage-error").waitFor();
+      await save("scene.html", (source) =>
+        source.replace('  <reel-scene src="chapters/03-outro"></reel-scene>\n', ""),
+      );
+      // `save` returns on any update after the write, which can be the
+      // rename's own; the root's update and its batches follow.
+      await page.locator(".stage-error").waitFor({ state: "hidden" });
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll(".finding")].every(
+          (finding) => !finding.textContent!.includes("03-outro"),
+        ),
+      );
+    } finally {
+      // Restored even when the test fails, so the next tests see the fixture.
+      await rename(`${chapter}.away`, chapter);
+      await save("scene.html", () => markup);
+    }
   });
 
   test("clicking a finding seeks to its time and outlines its module", async () => {
@@ -123,7 +138,7 @@ describe("the live viewer", () => {
     const at = (await finding.locator(".finding-time").textContent())!.split("–")[0]!;
     expect(Number(at)).toBeGreaterThan(2);
     await finding.click();
-    await expect.poll(time).toContain(`0:${Number(at).toFixed(2).padStart(5, "0")} /`);
+    await showsTime(`0:${Number(at).toFixed(2).padStart(5, "0")} /`);
     // The chart's host, measured in the composition's document: the whole canvas.
     const widths = await page
       .locator(".stage-mark")
@@ -170,7 +185,7 @@ describe("the live viewer", () => {
 
   test("a draft render of the selected module plays in the viewer", async () => {
     await page.locator(".picker").selectOption("chapters/03-outro");
-    await expect.poll(time).toContain("/ 0:02.00");
+    await showsTime("/ 0:02.00");
     const started = Date.now();
     await page.locator("button", { hasText: "Draft render" }).click();
     const video = page.locator(".draft-video");
@@ -191,11 +206,11 @@ describe("the live viewer", () => {
 
   test("a reload comes back to the same frame", async () => {
     await page.locator(".picker").selectOption("");
-    await expect.poll(time).toContain("/ 0:06.70");
+    await showsTime("/ 0:06.70");
     await page.keyboard.press("ArrowRight");
-    await expect.poll(time).toContain("f1");
-    await expect.poll(() => page.evaluate(() => location.hash)).toContain("f=1");
+    await showsTime("f1");
+    await page.waitForFunction(() => location.hash.includes("f=1"));
     await page.reload();
-    await expect.poll(time).toBe("0:00.03 / 0:06.70 · f1");
+    await showsTime("0:00.03 / 0:06.70 · f1");
   });
 });

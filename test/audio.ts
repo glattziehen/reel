@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { tempDir } from "./temp.ts";
 
 export const RATE = 44100;
 
@@ -80,7 +80,7 @@ export async function pathWith(
   tools: string[],
   scripts: Record<string, string> = {},
 ): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "reel-path-"));
+  const dir = await tempDir("path");
   for (const tool of tools) {
     const found = (process.env.PATH ?? "")
       .split(delimiter)

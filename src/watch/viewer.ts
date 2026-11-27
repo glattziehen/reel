@@ -235,6 +235,10 @@ export async function createHub(ref: () => ModuleRef): Promise<Hub> {
       broadcast({ type: "reload" });
     },
     batch(batch) {
+      // A check of a module that has since left the tree (its scene.html was
+      // removed while it ran) reports after the index dropped it; kept, its
+      // findings would stay on show until the tree changed again.
+      if (!modules.includes(batch.module)) return;
       // A module's own files are checked by its own batch now; earlier
       // batches of other modules (the first check of the whole tree) would
       // keep its old findings on show.

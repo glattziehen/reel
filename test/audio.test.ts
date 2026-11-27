@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -15,6 +14,7 @@ import {
   type ClickTrack,
 } from "./audio.ts";
 import { fixture, reel, reelWith } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
@@ -33,7 +33,7 @@ let dir: string;
 let plainPath: string;
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "reel-audio-"));
+  dir = await tempDir("audio");
   plainPath = await pathWith(["ffmpeg"]);
 });
 
@@ -172,7 +172,7 @@ describe("reel audio words", () => {
 
   /** A whisper-cli that records its arguments and writes the recorded jfk.json as its output. */
   async function fakeWhisper(): Promise<{ path: string; args: string }> {
-    const args = join(await mkdtemp(join(tmpdir(), "reel-whisper-")), "args");
+    const args = join(await tempDir("whisper"), "args");
     const path = await pathWith(["ffmpeg", "cat"], {
       "whisper-cli": [
         `if [ "$1" = "--version" ]; then echo "whisper.cpp version: 1.9.6"; exit 0; fi`,

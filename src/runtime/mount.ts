@@ -106,9 +106,13 @@ export type Parent = {
 // rules, which come later in the same tree. Children of a sequence stack on
 // the parent's whole box, so an overlap shows both, the later one on top.
 // They are set from inside the child: rules from the parent's tree would
-// beat the child's own `:host` rules.
+// beat the child's own `:host` rules. CSS animations start paused, so none
+// plays on the page's real clock before the first seek pauses it and sets
+// its time: one that had played, then was seeked onto an iteration boundary
+// on a fresh page under load, was drawn about 12 ms off in 16 of 200 tries.
 const MODULE_DEFAULTS = `:host { display: block; position: absolute; inset: 0; }
-reel-sequence { display: block; position: absolute; inset: 0; }`;
+reel-sequence { display: block; position: absolute; inset: 0; }
+:host, *, ::before, ::after { animation-play-state: paused !important; }`;
 
 // Hides an inactive module. It is adopted into the module's own shadow root,
 // after all its styles: `!important` from the inner tree beats any rule or
