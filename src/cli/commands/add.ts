@@ -22,7 +22,8 @@ export const add = defineCommand({
     });
     const parent = result.parent === "" ? "the root module" : result.parent;
     return {
-      json: result,
+      // The root module is "." wherever a person or agent reads it.
+      json: { ...result, parent: result.parent === "" ? "." : result.parent },
       text: [...result.created.map((file) => `created ${file}`), `mounted in ${parent}`].join("\n"),
       findings: [],
     };

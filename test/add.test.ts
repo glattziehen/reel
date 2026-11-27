@@ -32,7 +32,7 @@ describe("reel add", () => {
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       created: ["chapters/02 #b/scene.html", "chapters/02 #b/scene.js"],
-      parent: "",
+      parent: ".",
     });
     expect(await readFile(join(dir, "scene.html"), "utf8")).toBe(
       markup.replace(

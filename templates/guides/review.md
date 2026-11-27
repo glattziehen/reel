@@ -6,10 +6,10 @@ You are reviewing a short video for the agent that made it. You have not seen th
 
 The video is built from HTML and rendered frame by frame. It is a tree of modules (chapters, scenes), each named by its directory path, such as `chapters/02-problem`. The root module, the whole video, is named `.`. Modules play one after another; where one ends and the next begins is a cut.
 
-You get three contact sheets, made by `reel snapshot --review`. Every frame on them is labelled with its time `t` in seconds and the module it belongs to.
+You get three kinds of contact sheet, made by `reel snapshot --review`; a long video has several sheets of each kind, numbered. Every frame on them is labelled with its time `t` in seconds and the module on top in that frame. Each sheet's title gives the full frame size; the frames are shown smaller.
 
-1. **Module sheet.** For each module, two frames at full size: one just after it starts and one at its midpoint, in playing order.
-2. **Cut strip.** For each cut, a row of frames from 0.2 s before it to 0.2 s after it.
+1. **Module sheet.** For each module, in playing order, two large frames: one just after it starts (half a second in, or a quarter of the way through a short module) and one at its midpoint. A module made only of other modules shows through theirs.
+2. **Cut strip.** For each cut, a row of five frames from 0.2 s before it to 0.2 s after it; the first frame after the cut is outlined, and the row's heading names the modules that end and start there. A video without cuts has no cut strip.
 3. **Phone sheet.** The frames of the module sheet again, scaled to 360 px wide, as on a phone held upright.
 
 Stills cannot show motion, timing or sound. Do not comment on those. A frame just after a module starts may still be animating in: a half-built first frame is a problem only if the midpoint frame is also incomplete.
@@ -44,6 +44,6 @@ P2 · t=18.5s · . · logo sits 8 px lower than the title it is aligned with →
 - `t`: the label of the frame that shows the problem best. For a cut, the time of the cut.
 - Module: the module named in that frame's label. For a cut, the module after it.
 - Problem: name the element by its visible text or appearance, then what is wrong.
-- After `→`: the exact change. Give positions and sizes in pixels of the full-size frame, colours as hex, and text verbatim. The author cannot ask you what you meant.
+- After `→`: the exact change. Give positions and sizes in pixels of the full-size frame (scale what you read off a frame by the size in the sheet's title), colours as hex, and text verbatim. The author cannot ask you what you meant.
 
 If you find no problems, return the single line `no problems found`.

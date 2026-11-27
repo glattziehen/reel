@@ -1,7 +1,8 @@
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
 import type { ModuleInfo } from "../runtime/index.ts";
+import type { VisibleElement } from "../runtime/probe.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
 import { untilAborted } from "../abort.ts";
@@ -9,9 +10,12 @@ import { untilAborted } from "../abort.ts";
 /**
  * Draws the module at time `t` and returns the frame as an image. The capture
  * method lives behind this. When `signal` aborts, the capture stops at once:
- * the session closes and the call rejects with `signal.reason`.
+ * the session closes and the call rejects with `signal.reason`. `scale`
+ * shrinks the image (rastered at that scale, not resampled); default 1.
  */
-export type Renderer = { capture(t: number, signal?: AbortSignal): Promise<Buffer> };
+export type Renderer = {
+  capture(t: number, signal?: AbortSignal, scale?: number): Promise<Buffer>;
+};
 
 /** One Chromium process with one page that has booted the module. */
 export type Session = Renderer & {
@@ -21,6 +25,14 @@ export type Session = Renderer & {
   modules: ModuleInfo[];
   /** Problems seen after boot (blocked requests, page errors); boot problems throw instead. */
   findings: Finding[];
+  /** Seeks to `t` like `capture` and walks the visible tree; see `src/runtime/probe.ts`. */
+  probe(t: number, signal?: AbortSignal): Promise<VisibleElement[]>;
+  /**
+   * Screenshots a standalone HTML document, `width` CSS pixels wide and as
+   * tall as its content, in a second page of this browser. Contact sheets use
+   * it; images must be inline `data:` URLs, since the network is blocked.
+   */
+  screenshotHtml(html: string, width: number): Promise<Buffer>;
   close(): Promise<void>;
 };
 
@@ -108,7 +120,7 @@ export async function openSession(
     const { duration, fps, modules } = booted;
     const cdp = await context.newCDPSession(page);
 
-    const captureFrame = async (t: number): Promise<Buffer> => {
+    const seek = async (t: number): Promise<void> => {
       let failed: Finding | undefined;
       try {
         // A module's seek rejects with an error carrying its finding, which
@@ -128,47 +140,70 @@ export async function openSession(
         failed = runtimeError(error instanceof Error ? error.message : String(error));
       }
       if (failed !== undefined) throw new FindingsError([{ ...failed, time: [t, t] }]);
+    };
+
+    const captureFrame = async (t: number, scale: number): Promise<Buffer> => {
+      await seek(t);
       // CDP directly: Playwright's page.screenshot adds work per call that a
       // fixed viewport does not need. optimizeForSpeed trades PNG size for a
       // faster zlib level; it measured fastest end to end (see plan: Rendering).
       const { data } = await cdp.send("Page.captureScreenshot", {
         format: "png",
         optimizeForSpeed: true,
+        ...(scale === 1
+          ? {}
+          : { clip: { x: 0, y: 0, width: ref.config.width, height: ref.config.height, scale } }),
       });
       return Buffer.from(data, "base64");
     };
+
+    const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
+    /** Runs one seek-based step with the capture timeout, closing the browser when it overruns or `signal` aborts. */
+    const guarded = async <T>(t: number, step: Promise<T>, signal?: AbortSignal): Promise<T> => {
+      // One controller per step, fed by the timeout and by `signal`, with
+      // both detached afterwards so the long-lived `signal` retains nothing.
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), timeoutMs);
+      const forward = () => stop.abort();
+      signal?.addEventListener("abort", forward, { once: true });
+      if (signal?.aborted) forward();
+      try {
+        return await untilAborted(step, stop.signal);
+      } catch (error) {
+        if (!stop.signal.aborted) throw error;
+        // The page is stuck or no longer wanted; closing it ends the step.
+        await browser.close();
+        if (signal?.aborted) throw signal.reason;
+        throw new FindingsError([
+          {
+            ...runtimeError(`seek(${t}) did not settle within ${timeoutMs / 1000} s`),
+            time: [t, t],
+          },
+        ]);
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", forward);
+      }
+    };
+    let sheetPage: Page | undefined;
 
     return {
       duration,
       fps,
       modules,
       findings,
-      async capture(t, signal) {
-        const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
-        // One controller per capture, fed by the timeout and by `signal`, with
-        // both detached afterwards so the long-lived `signal` retains nothing.
-        const stop = new AbortController();
-        const timer = setTimeout(() => stop.abort(), timeoutMs);
-        const forward = () => stop.abort();
-        signal?.addEventListener("abort", forward, { once: true });
-        if (signal?.aborted) forward();
-        try {
-          return await untilAborted(captureFrame(t), stop.signal);
-        } catch (error) {
-          if (!stop.signal.aborted) throw error;
-          // The page is stuck or no longer wanted; closing it ends the capture.
-          await browser.close();
-          if (signal?.aborted) throw signal.reason;
-          throw new FindingsError([
-            {
-              ...runtimeError(`seek(${t}) did not settle within ${timeoutMs / 1000} s`),
-              time: [t, t],
-            },
-          ]);
-        } finally {
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", forward);
-        }
+      capture: (t, signal, scale = 1) => guarded(t, captureFrame(t, scale), signal),
+      probe: (t, signal) =>
+        guarded(
+          t,
+          seek(t).then(() => page.evaluate(() => window.__reel!.probe())),
+          signal,
+        ),
+      async screenshotHtml(html, width) {
+        sheetPage ??= await context.newPage();
+        await sheetPage.setViewportSize({ width, height: 1 });
+        await sheetPage.setContent(html);
+        return sheetPage.screenshot({ fullPage: true });
       },
       close: () => browser.close(),
     };

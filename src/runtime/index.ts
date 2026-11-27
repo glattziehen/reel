@@ -8,6 +8,7 @@ import {
   stylesheetLink,
   type Mounted,
 } from "./mount.ts";
+import { probe, type VisibleElement } from "./probe.ts";
 import { hostOf, mountOf, register } from "./registry.ts";
 
 /** Written into the page by the server as JSON in `#reel-boot`. */
@@ -55,6 +56,8 @@ export type ReelPage = {
   host(id: string): HTMLElement | undefined;
   /** The mount id of the module whose shadow tree holds `node`; a host belongs to its parent. */
   mountOf(node: Node): string | undefined;
+  /** Every element that paints something visible in the current frame, in paint order. */
+  probe(): VisibleElement[];
 };
 
 declare global {
@@ -86,6 +89,7 @@ async function boot(): Promise<void> {
       modules: describe(root, boot.fps),
       host: hostOf,
       mountOf,
+      probe: () => probe(stage, boot.width, boot.height),
     };
   } catch (error) {
     window.__reelFindings = [
