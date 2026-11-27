@@ -1,9 +1,10 @@
 import { constants } from "node:fs";
-import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, posix, relative, resolve, sep } from "node:path";
 import { templatesDir } from "../assets.ts";
 import { modulePath } from "../runtime/protocol.ts";
 import { locateProject } from "./config.ts";
+import { replaceFile } from "./files.ts";
 import { withLock } from "./lock.ts";
 import { locateInside, rootAt, wouldBeInside } from "./paths.ts";
 import { parseMarkup, type ModuleMarkup, type SceneTag } from "./tree.ts";
@@ -83,17 +84,6 @@ export async function addModule(dir: string, options: AddOptions): Promise<AddRe
     }
     return { created: files, parent };
   });
-}
-
-/** Writes `file` through a temporary file and a rename, keeping its mode, so no reader sees half of it. */
-async function replaceFile(file: string, content: string): Promise<void> {
-  const temporary = `${file}.reel-${process.pid}-${Date.now()}.tmp`;
-  try {
-    await writeFile(temporary, content, { mode: (await stat(file)).mode });
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
 }
 
 /** The nearest ancestor directory of `path` that is a module; the root is always one. */

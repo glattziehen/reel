@@ -1,3 +1,6 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { initProject } from "../src/project/init.ts";
 import { fixture, project, reel } from "./reel.ts";
@@ -56,7 +59,8 @@ describe("reel check: determinism", () => {
   });
 
   test("the reel init scaffold passes with no findings", async () => {
-    const dir = await project({});
+    // An empty directory: in one with a reel.json, init only refreshes and writes no example scaffold.
+    const dir = await mkdtemp(join(tmpdir(), "reel-test-"));
     await initProject(dir);
 
     const result = await check(dir);

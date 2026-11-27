@@ -24,6 +24,12 @@ export const templatesDir = join(root, "templates");
 /** The bundled in-page runtime, built by `npm run build`. */
 export const runtimeDir = join(root, "dist", "runtime");
 
-export const reelVersion: string = (
-  JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }
-).version;
+const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+  version: string;
+  devDependencies: { gsap: string };
+};
+
+export const reelVersion: string = manifest.version;
+
+/** The GSAP version bundled into the runtime; package.json pins it exactly. */
+export const gsapVersion: string = manifest.devDependencies.gsap;

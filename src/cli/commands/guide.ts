@@ -4,7 +4,8 @@ import { defineCommand, UsageError } from "../command.ts";
 export const guide = defineCommand({
   name: "guide",
   usage: "reel guide <topic>",
-  summary: "Print a Markdown brief to hand to an agent of your own (topics: review). No --json.",
+  summary:
+    "Print a Markdown brief to hand to an agent of your own (topics: findings, review). No --json.",
   options: {},
   maxPositionals: 1,
   noJson: true,
