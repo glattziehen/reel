@@ -1,7 +1,9 @@
 import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
-import type { ModuleInfo } from "../runtime/index.ts";
+import { videoClips, videoSources } from "../media/clips.ts";
+import { prepareVideos } from "../media/video.ts";
+import type { MediaInfo, ModuleInfo } from "../runtime/index.ts";
 import { startServer } from "./server.ts";
 import { openSession, type Session, type SessionOptions } from "./session.ts";
 
@@ -12,6 +14,8 @@ export type Pool = {
   fps: number;
   /** Every mounted module with its place in time; see `ReelPage.modules`. */
   modules: ModuleInfo[];
+  /** Every `<video>` and `<audio>` of the mounted modules; see `ReelPage.media`. */
+  media: MediaInfo[];
   /**
    * Runs `work` on every item; each worker takes the next item when it is
    * free. Results keep the order of `items`. On the first failure it stops
@@ -26,7 +30,11 @@ export type Pool = {
   findings(): Finding[];
 };
 
-export type PoolOptions = SessionOptions & { workers: number };
+export type PoolOptions = SessionOptions & {
+  workers: number;
+  /** Seconds `[from, to)` the work will capture; video frames are extracted only for these. */
+  range?: [number, number];
+};
 
 /** Half the logical CPUs, at least 1. */
 export function defaultWorkers(): number {
@@ -39,7 +47,7 @@ export async function withPool<T>(
   options: PoolOptions,
   use: (pool: Pool) => Promise<T>,
 ): Promise<T> {
-  const server = await startServer(ref);
+  const server = await startServer(ref, { capture: true });
   try {
     const opened = await Promise.allSettled(
       Array.from({ length: options.workers }, () => openSession(server, ref, options)),
@@ -51,13 +59,25 @@ export async function withPool<T>(
       const failed = opened.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
       const first = sessions[0]!;
+      // Every worker mounts the same tree, so one session's media stands for all.
+      const videos = await prepareVideos(
+        ref.projectRoot,
+        videoSources(first.media, first.modules),
+        videoClips(first.media, first.modules, first.fps, options.range),
+        first.fps,
+      );
+      // Every capture swaps frames in, even with nothing extracted: a clip
+      // outside the range must still hide, at its source's size.
+      await Promise.all(sessions.map((session) => session.useFrames(videos.sources)));
       return await use({
         size: sessions.length,
         duration: first.duration,
         fps: first.fps,
         modules: first.modules,
+        media: first.media,
         map: (items, work) => distribute(sessions, items, work),
-        findings: () => dedupe(sessions.flatMap((session) => session.findings)),
+        findings: () =>
+          dedupe([...videos.findings, ...sessions.flatMap((session) => session.findings)]),
       });
     } finally {
       await Promise.all(sessions.map((session) => session.close()));
@@ -93,13 +113,24 @@ async function distribute<I, O>(
   return results;
 }
 
-/** Every worker loads the same page, so each reports the same blocked request. */
+/**
+ * Every worker loads the same page, so each reports the same blocked
+ * request. The page reports some of them again with the module that made
+ * the request; that copy replaces the one without a file.
+ */
 function dedupe(findings: Finding[]): Finding[] {
+  const located = new Set(
+    findings.flatMap((finding) =>
+      finding.file === undefined ? [] : [JSON.stringify({ ...finding, file: undefined })],
+    ),
+  );
   const seen = new Set<string>();
   return findings.filter((finding) => {
     const key = JSON.stringify(finding);
     if (seen.has(key)) return false;
     seen.add(key);
-    return true;
+    return (
+      finding.file !== undefined || !located.has(JSON.stringify({ ...finding, file: undefined }))
+    );
   });
 }

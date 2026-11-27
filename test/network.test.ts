@@ -37,6 +37,35 @@ describe("network blocking", () => {
     ]);
   });
 
+  test("a dedicated worker's fetch to another host is blocked and reported", async () => {
+    const dir = await project({
+      "worker.js": `fetch("http://example.com/from-worker").catch(() => postMessage("failed"));`,
+      "scene.html": "<p>worker</p>",
+      "scene.js": `export default { duration: 1, async build() {
+        const worker = new Worker(new URL("worker.js", import.meta.url));
+        await new Promise((done) => (worker.onmessage = done));
+      } };`,
+    });
+
+    const result = await reel(
+      "render",
+      dir,
+      "-o",
+      join(dir, "out.mp4"),
+      "--workers",
+      "1",
+      "--json",
+    );
+
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).findings).toEqual([
+      expect.objectContaining({
+        code: "network_request_blocked",
+        message: expect.stringContaining("http://example.com/from-worker"),
+      }),
+    ]);
+  });
+
   test("a service worker never gets registered, so it cannot answer requests", async () => {
     const dir = await project({
       "sw.js": "",
@@ -63,7 +92,7 @@ describe("network blocking", () => {
     expect(JSON.parse(result.stdout).findings).toEqual([]);
   });
 
-  test("requests that request interception misses, like a worker's WebSocket, never reach another server", async () => {
+  test("a dedicated worker's WebSocket never reaches another server and is reported", async () => {
     const reached: string[] = [];
     const other = createServer((request, response) => {
       reached.push(request.url ?? "");
@@ -86,10 +115,51 @@ describe("network blocking", () => {
       } };`,
     });
 
-    await reel("render", dir, "-o", join(dir, "out.mp4"), "--workers", "1");
+    const result = await reel(
+      "render",
+      dir,
+      "-o",
+      join(dir, "out.mp4"),
+      "--workers",
+      "1",
+      "--json",
+    );
     other.close();
 
     expect(reached).toEqual([]);
+    expect(JSON.parse(result.stdout).findings).toEqual([
+      expect.objectContaining({
+        code: "network_request_blocked",
+        message: expect.stringContaining(`ws://${target}/worker-socket`),
+      }),
+    ]);
+  });
+
+  test("a blocked module stylesheet reports the blocked request along with the mount error", async () => {
+    const dir = await project({
+      "scene.html": `<style>@import "https://example.com/theme.css";</style><p>styled</p>`,
+      "scene.js": noBuild,
+    });
+
+    const result = await reel(
+      "render",
+      dir,
+      "-o",
+      join(dir, "out.mp4"),
+      "--workers",
+      "1",
+      "--json",
+    );
+
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "network_request_blocked",
+          message: expect.stringContaining("https://example.com/theme.css"),
+        }),
+      ]),
+    );
   });
 });
 

@@ -1,12 +1,10 @@
 import { constants } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { access, link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, posix, relative, resolve, sep } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { templatesDir } from "../assets.ts";
 import { modulePath } from "../runtime/protocol.ts";
 import { locateProject } from "./config.ts";
+import { withLock } from "./lock.ts";
 import { locateInside, rootAt, wouldBeInside } from "./paths.ts";
 import { parseMarkup, type ModuleMarkup, type SceneTag } from "./tree.ts";
 
@@ -26,8 +24,6 @@ export type AddResult = {
 
 const moduleTemplateDir = join(templatesDir, "module");
 const LOCK_TIMEOUT_MS = 10_000;
-/** A lock whose owner cannot be checked was left by a process that died once it is this old. */
-const STALE_LOCK_MS = 30_000;
 
 /**
  * Scaffolds a module in `dir` and inserts its `<reel-scene>` into the
@@ -59,7 +55,8 @@ export async function addModule(dir: string, options: AddOptions): Promise<AddRe
       ? undefined
       : relative(projectRoot, resolve(options.after)).split(sep).join("/");
 
-  return withLock(`${parentFile}.reel-lock`, async () => {
+  const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel add" };
+  return withLock(`${parentFile}.reel-lock`, lock, async () => {
     for (const file of files) {
       if ((await locateInside(project, file)) !== "missing")
         throw new Error(`${file} already exists`);
@@ -86,90 +83,6 @@ export async function addModule(dir: string, options: AddOptions): Promise<AddRe
     }
     return { created: files, parent };
   });
-}
-
-/**
- * Runs `work` while holding `lock`, a file that names its owner; waits for
- * another holder. A lock is stale when its owner's process has died, or,
- * where that cannot be checked (another host), after `STALE_LOCK_MS`.
- */
-async function withLock<T>(lock: string, work: () => Promise<T>): Promise<T> {
-  const owner = JSON.stringify({ host: hostname(), pid: process.pid, token: randomUUID() });
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  while (!(await take(lock, owner))) {
-    if (await isStale(lock)) await breakStale(lock);
-    else if (Date.now() > deadline) throw new Error(`${lock} is held by another reel add`);
-    else await sleep(10 + Math.random() * 20);
-  }
-  try {
-    return await work();
-  } finally {
-    // Only this owner's lock: a stale one is never removed while its owner lives.
-    if ((await readFile(lock, "utf8").catch(() => undefined)) === owner) await rm(lock);
-  }
-}
-
-/**
- * Creates `lock` holding `owner`, unless it exists. A link is created
- * atomically with its content, so no reader sees an empty lock.
- */
-async function take(lock: string, owner: string): Promise<boolean> {
-  const temporary = `${lock}.${randomUUID()}.tmp`;
-  await writeFile(temporary, owner);
-  try {
-    await link(temporary, lock);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    return false;
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-async function isStale(lock: string): Promise<boolean> {
-  const [text, info] = await Promise.all([
-    readFile(lock, "utf8").catch(() => undefined),
-    stat(lock).catch(() => undefined),
-  ]);
-  // Gone since: not stale, just free.
-  if (text === undefined || info === undefined) return false;
-  let owner: { host?: unknown; pid?: unknown } = {};
-  try {
-    owner = JSON.parse(text) as typeof owner;
-  } catch {}
-  if (owner.host === hostname() && typeof owner.pid === "number") return !isAlive(owner.pid);
-  return Date.now() - info.mtimeMs > STALE_LOCK_MS;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * Removes the stale `lock`. Contenders take turns on a second lock to break
- * it, and each checks again inside: without that, one could see the stale
- * lock, another remove it and take a fresh one, and the first remove that.
- * The second lock is held for microseconds; one left by a process that died
- * holding it is removed when it is stale in turn.
- */
-async function breakStale(lock: string): Promise<void> {
-  const breaker = `${lock}.break`;
-  const owner = JSON.stringify({ host: hostname(), pid: process.pid, token: randomUUID() });
-  if (!(await take(breaker, owner))) {
-    if (await isStale(breaker)) await rm(breaker, { force: true });
-    return;
-  }
-  try {
-    if (await isStale(lock)) await rm(lock, { force: true });
-  } finally {
-    await rm(breaker, { force: true });
-  }
 }
 
 /** Writes `file` through a temporary file and a rename, keeping its mode, so no reader sees half of it. */

@@ -1,7 +1,8 @@
 import { chromium, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ModuleRef } from "../project/config.ts";
-import type { ModuleInfo } from "../runtime/index.ts";
+import type { MediaInfo, ModuleInfo } from "../runtime/index.ts";
+import type { FrameSources } from "../runtime/media.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
@@ -23,6 +24,10 @@ export type Session = Renderer & {
   fps: number;
   /** Every mounted module with its place in time; see `ReelPage.modules`. */
   modules: ModuleInfo[];
+  /** Every `<video>` and `<audio>` of the mounted modules; see `ReelPage.media`. */
+  media: MediaInfo[];
+  /** Makes each `<video>` show extracted frames by time; see `src/media/video.ts`. */
+  useFrames(sources: FrameSources): Promise<void>;
   /** Problems seen after boot (blocked requests, page errors); boot problems throw instead. */
   findings: Finding[];
   /** Seeks to `t` like `capture` and walks the rendered tree; see `src/runtime/probe.ts`. */
@@ -76,10 +81,15 @@ export async function openSession(
       viewport: { width: ref.config.width, height: ref.config.height },
     });
     const findings: Finding[] = [];
-    await blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
+    blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
     const page = await context.newPage();
-    // Date, timers and requestAnimationFrame stand still: only seek(t) changes what the page shows.
-    await page.clock.install({ time: 0 });
+    // Date, timers and requestAnimationFrame stand still: only seek(t) changes
+    // what the page shows. An installed clock runs until it is paused, and
+    // pauseAt only moves forward, so installing at 0 failed under load
+    // ("Cannot fast-forward to the past"). Installed a minute early, it is
+    // still before 0 when paused. Nothing has loaded yet to see the early
+    // time. (On the context instead, CSS animations no longer seek back.)
+    await page.clock.install({ time: -60_000 });
     await page.clock.pauseAt(0);
     const pageError = new Promise<never>((_, reject) => {
       page.on("pageerror", (error) => {
@@ -114,10 +124,12 @@ export async function openSession(
             duration: window.__reel.duration,
             fps: window.__reel.fps,
             modules: window.__reel.modules,
+            media: window.__reel.media,
           },
     );
-    if ("findings" in booted) throw new FindingsError(booted.findings);
-    const { duration, fps, modules } = booted;
+    // A blocked stylesheet stops the mount; its request's finding says why.
+    if ("findings" in booted) throw new FindingsError([...findings, ...booted.findings]);
+    const { duration, fps, modules, media } = booted;
     const cdp = await context.newCDPSession(page);
 
     const seek = async (t: number): Promise<void> => {
@@ -125,17 +137,18 @@ export async function openSession(
       try {
         // A module's seek rejects with an error carrying its finding, which
         // names the module's file; page.evaluate would keep only the message.
-        failed = await page.evaluate(async (time) => {
+        const seeked = await page.evaluate(async (time) => {
           try {
             await window.__reel!.seek(time);
           } catch (error) {
             const finding = (error as { finding?: Finding }).finding;
-            if (finding !== undefined) return finding;
+            if (finding !== undefined) return { failed: finding };
             throw error;
           }
-          await document.fonts.ready;
-          return undefined;
+          return { problems: await window.__reel!.settle() };
         }, t);
+        if ("failed" in seeked) failed = seeked.failed;
+        else findings.push(...seeked.problems);
       } catch (error) {
         failed = runtimeError(error instanceof Error ? error.message : String(error));
       }
@@ -191,7 +204,11 @@ export async function openSession(
       duration,
       fps,
       modules,
+      media,
       findings,
+      async useFrames(sources) {
+        await page.evaluate((frames) => window.__reel!.useFrames(frames), sources);
+      },
       capture: (t, signal, scale = 1) => guarded(t, captureFrame(t, scale), signal),
       probe: (t, signal) =>
         guarded(
