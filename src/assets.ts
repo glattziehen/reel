@@ -17,3 +17,6 @@ function findPackageRoot(): string {
 }
 
 export const packageRoot = findPackageRoot();
+
+/** What `reel init` writes into a project. */
+export const templatesDir = join(packageRoot, "templates");

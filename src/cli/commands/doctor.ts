@@ -8,7 +8,7 @@ import { defineCommand } from "../command.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
 
-/** The project's `.reel/cache/`: extracted video frames, `reel diff` bases, draft renders. */
+/** The project's `.reel/`: Vite's cache, contact sheets, findings, later extracted video frames. */
 type Cache = { path: string; bytes: number };
 
 const INSTALL: Record<string, string> = {
@@ -93,14 +93,13 @@ function tool(name: string, required: boolean, line: string | undefined, pattern
 }
 
 /**
- * The cache of the project around `dir`, if any: Vite's pre-bundled
- * dependencies, later also extracted video frames, which are kept without a
- * bound; deleting the directory is always safe.
+ * The `.reel/` of the project around `dir`, if any. What reel writes there is
+ * kept without a bound, and deleting the directory is always safe.
  */
 async function projectCache(dir: string): Promise<Cache | undefined> {
   const root = await locateProject(dir).catch(() => undefined);
   if (root === undefined) return undefined;
-  const path = join(root, ".reel", "cache");
+  const path = join(root, ".reel");
   return { path, bytes: await sizeOf(path) };
 }
 
