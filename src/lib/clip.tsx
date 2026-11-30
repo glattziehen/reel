@@ -166,8 +166,14 @@ function place(clips: Elementish[]): Slot[] {
     const props = clip.props as ClipProps;
     const source = sourceOf(props);
     const frames = clipLength(props, source);
-    const enter = props.enter;
-    const overlap = enter === undefined ? 0 : transitionFrames(enter);
+    // A default length fits itself to short clips: at most the clip before,
+    // and one frame short of this one, which then shows whole at least once.
+    // Fitting nothing, the clips cut.
+    const enter =
+      props.enter === undefined || props.enter.frames !== undefined || i === 0
+        ? props.enter
+        : fitted(props.enter, Math.min(transitionFrames(props.enter), previous, frames - 1));
+    const overlap = enter?.frames ?? 0;
     if (enter !== undefined) {
       if (i === 0) {
         throw new TimelineError(
@@ -190,6 +196,11 @@ function place(clips: Elementish[]): Slot[] {
     previous = frames;
     return { start, frames, overlap, enter };
   });
+}
+
+/** `transition` lasting `frames`; none when that is 0. */
+function fitted(transition: Transition, frames: number): Transition | undefined {
+  return frames > 0 ? { ...transition, frames } : undefined;
 }
 
 /** A clip's `frames`, or the end of its last direct child `Clip` or `Sequence`. */

@@ -6,14 +6,23 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const runs = fileURLToPath(new URL("runs", import.meta.url));
-const scaffold = fileURLToPath(new URL("../../templates/project/src", import.meta.url));
+const templates = fileURLToPath(new URL("../../templates/project/src", import.meta.url));
 
 /**
  * The run's scripts the agent wrote or changed: a scaffold file left as
  * `reel init` wrote it is most likely not in the video, and its `appear`
- * calls would count for nothing.
+ * calls would count for nothing. The run's own copy of the scaffold is the
+ * baseline; runs from before it was kept compare with today's templates.
  */
-async function authored(src: string): Promise<string> {
+async function authored(run: string): Promise<string> {
+  const src = join(run, "src");
+  const kept = join(run, "scaffold");
+  const scaffold = (await readdir(kept).then(
+    () => true,
+    () => false,
+  ))
+    ? kept
+    : templates;
   const paths = (await readdir(src, { recursive: true }).catch(() => [])).filter((path) =>
     /\.[jt]sx?$/.test(path),
   );
@@ -73,7 +82,7 @@ for (const pass of passes) {
         return all;
       }, {});
     const codes = [...new Set(m.final.check.findings.map((f) => f.code))].join(", ");
-    const source = await authored(join(runs, pass, prompt, "src"));
+    const source = await authored(join(runs, pass, prompt));
     rows.push([
       m.pass,
       m.prompt,

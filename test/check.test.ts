@@ -137,12 +137,13 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
   });
 
   test("mostly_still: motion that repeats with the sampling period, under data-hold, is seen between samples", async () => {
-    // At 24 fps the samples fall every 6 frames, where the dot is always at x = 0.
+    // At 24 fps the samples fall every 6 frames, and so does every second
+    // frame halfway between them: the dot is always at x = 0 there.
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
 function Dot() {
   const frame = useFrame();
-  return <div style={{ position: "absolute", left: 100 + (frame % 6) * 20, top: 80, width: 20, height: 20, background: "#fff" }} />;
+  return <div style={{ position: "absolute", left: 100 + (frame % 3) * 20, top: 80, width: 20, height: 20, background: "#fff" }} />;
 }
 export default function Video() {
   return (
@@ -331,6 +332,55 @@ export default function Video() {
         message: expect.stringMatching(/^useReel\(\) was called outside <Reel>/),
       }),
     ]);
+  });
+
+  test("mostly_still: a flash every fifth frame of an otherwise still picture is 60% still", async () => {
+    // At 5 fps most samples are adjacent frames: those equal pairs are known still.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Flash() {
+  const frame = useFrame();
+  return <div style={{ position: "absolute", left: 100, top: 80, width: 40, height: 40, background: frame % 5 === 4 ? "#fff" : "#444" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={5}>
+      <Clip frames={51} style={{ background: "#000" }}>
+        <Flash />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings.map((one) => one.code)).toEqual(["mostly_still"]);
+    expect(result.findings[0]!.message).toMatch(/does not change for (5\d|6\d)% of the video/);
+  });
+
+  test("a transition without a length fits clips shorter than it, and a one-frame clip cuts", async () => {
+    // fade() is 18 frames at 30 fps: 9 frames into the 10-frame clip, then none into the 1-frame one.
+    const result = await checkFiles(
+      {
+        "src/video.tsx": `import { Clip, Reel, Sequence, fade } from "reel";
+const page = { background: "#000" };
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={30}>
+      <Sequence>
+        <Clip frames={10} style={page} />
+        <Clip frames={10} style={page} enter={fade()} />
+        <Clip frames={1} style={{ background: "#fff" }} enter={fade()} />
+      </Sequence>
+    </Reel>
+  );
+}`,
+      },
+      "--samples",
+      "30",
+    );
+
+    expect(result.findings.filter((one) => one.code === "timeline_invalid")).toEqual([]);
+    expect(result.sampled.at(-1)).toBe(11);
   });
 
   test("timeline_invalid when appear() is called in the component that returns <Reel>", async () => {

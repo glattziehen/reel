@@ -93,6 +93,8 @@ for (const file of prompts) {
 async function runOne(id: string, prompt: string, out: string) {
   const project = join(await mkdtemp(join(tmpdir(), `reel-eval-${id}-`)), id);
   await run(process.execPath, [cli, "init", project]);
+  // What the agent started from, so the summary can tell its own files apart.
+  await cp(join(project, "src"), join(out, "scaffold"), { recursive: true });
   await SETUP[id]?.(project);
   const log = join(out, "reel-commands.jsonl");
   await writeFile(log, "");

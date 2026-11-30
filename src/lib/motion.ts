@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import { lerp, progress } from "./math.ts";
 import { TimelineError } from "./timeline.ts";
 
@@ -54,7 +53,7 @@ export function framesOf(seconds: number, what: string): number {
  * is already showing on frame 0 and the video's first frame is not blank.
  * Spread it before the element's own style; it sets `opacity` and `translate`.
  */
-export function appear(frame: number, order = 0): CSSProperties {
+export function appear(frame: number, order = 0): { opacity: number; translate: string } {
   const { fps, short } = scale("appear()");
   const start = (order - 1) * STAGGER_SECONDS;
   const p = progress(frame / fps, start, start + ENTRANCE_SECONDS, EASE);
