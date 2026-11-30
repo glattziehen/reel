@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -7,11 +7,38 @@ import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
+/** The TypeScript compiler this checkout uses. */
+export const tsc = fileURLToPath(new URL("../node_modules/.bin/tsc", import.meta.url));
+
 /** The built CLI. */
 export const cli = fileURLToPath(new URL("../dist/cli/reel.js", import.meta.url));
 
 export const fixture = (name: string): string =>
   fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * A copy of the fixture project `name` in a new temporary directory, with
+ * what `npm install` would put in its `node_modules`: this checkout as
+ * `reel`, and its React. Commands write `.reel/` into the copy, never into
+ * the shared fixture.
+ */
+export async function fixtureProject(name: string): Promise<string> {
+  const root = await tempDir();
+  await cp(fixture(name), root, { recursive: true });
+  await linkModules(root);
+  return root;
+}
+
+/** Links this checkout as `reel`, and its React and React's types, into `root/node_modules`. */
+export async function linkModules(root: string): Promise<void> {
+  await mkdir(join(root, "node_modules", "@types"), { recursive: true });
+  await symlink(repo, join(root, "node_modules", "reel"), "dir");
+  for (const name of ["react", "react-dom", "@types/react", "@types/react-dom"]) {
+    await symlink(join(repo, "node_modules", name), join(root, "node_modules", name), "dir");
+  }
+}
 
 export type Run = { code: number; stdout: string; stderr: string };
 
@@ -20,19 +47,27 @@ export function reel(...args: string[]): Promise<Run> {
   return reelWith({}, ...args);
 }
 
+/** Runs the built CLI in the project at `cwd`. */
+export function reelIn(cwd: string, ...args: string[]): Promise<Run> {
+  return reelWith({ cwd }, ...args);
+}
+
 /**
  * Runs the built CLI with extra Node flags or a replaced environment. A
  * replaced environment keeps the test file's `TMPDIR` unless it sets its own.
  */
 export async function reelWith(
-  options: { env?: NodeJS.ProcessEnv; nodeArgs?: string[] },
+  options: { env?: NodeJS.ProcessEnv; nodeArgs?: string[]; cwd?: string },
   ...args: string[]
 ): Promise<Run> {
   try {
     const { stdout, stderr } = await run(
       process.execPath,
       [...(options.nodeArgs ?? []), cli, ...args],
-      { env: options.env ? { TMPDIR: process.env["TMPDIR"], ...options.env } : process.env },
+      {
+        env: options.env ? { TMPDIR: process.env["TMPDIR"], ...options.env } : process.env,
+        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      },
     );
     return { code: 0, stdout, stderr };
   } catch (error) {
@@ -42,13 +77,13 @@ export async function reelWith(
 }
 
 /**
- * Writes a project into a new temporary directory and returns its path.
- * `reel.json` defaults to a small 320x180 canvas at 10 fps with no shared styles.
+ * Writes a project into a new temporary directory and returns its path. Its
+ * `package.json` depends on reel unless `files` gives its own.
  */
 export async function project(files: Record<string, string | Buffer>): Promise<string> {
   const root = await tempDir();
   const all = {
-    "reel.json": JSON.stringify({ width: 320, height: 180, fps: 10, shared: [] }),
+    "package.json": JSON.stringify({ private: true, dependencies: { reel: "file:" } }),
     ...files,
   };
   for (const [path, content] of Object.entries(all)) {

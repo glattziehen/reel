@@ -1,182 +1,90 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { withPool, type Pool } from "../src/browser/pool.ts";
-import { locateModule } from "../src/project/config.ts";
-import { initProject } from "../src/project/init.ts";
-import { chunks, frameSpan } from "../src/render/encode.ts";
-import { fixture, pixel, project, solidPng } from "./reel.ts";
-import { tempDir } from "./temp.ts";
+import { withPool } from "../src/browser/pool.ts";
+import { chunks } from "../src/render/encode.ts";
+import { fixtureProject, pixel } from "./reel.ts";
 
-/** Captures every frame, each worker taking one contiguous chunk, as `reel render` does. */
-async function captureAll(pool: Pool): Promise<Buffer[]> {
-  const span = frameSpan(pool.duration, pool.fps);
-  const perChunk = await pool.map(chunks(span, pool.size), async (session, chunk) => {
-    const images: Buffer[] = [];
-    for (let frame = chunk.first; frame < chunk.end; frame++) {
-      images.push(await session.capture(frame / pool.fps));
-    }
-    return images;
+/** Every frame of the project's video as PNG, each worker capturing one contiguous chunk. */
+async function captureAll(root: string, workers: number): Promise<Buffer[]> {
+  return withPool(root, { workers, scale: 1 }, async (pool) => {
+    const parts = await pool.map(
+      chunks({ first: 0, end: pool.info.frames }, pool.size),
+      async (session, chunk, signal) => {
+        const images: Buffer[] = [];
+        for (let frame = chunk.first; frame < chunk.end; frame++) {
+          images.push(await session.capture(frame, signal));
+        }
+        return images;
+      },
+    );
+    return parts.flat();
   });
-  return perChunk.flat();
 }
-
-/** Captures the module in `dir` at each time in order, in one session. */
-async function captureSequence(dir: string, times: number[], scale = 1): Promise<Buffer[]> {
-  const ref = await locateModule(dir);
-  return withPool(ref, { workers: 1, scale }, (pool) =>
-    pool.map([times], async (session, sequence) => {
-      const images: Buffer[] = [];
-      for (const t of sequence) images.push(await session.capture(t));
-      return images;
-    }),
-  ).then((results) => results[0]!);
-}
-
-const blackHost = ":host { display: block; width: 100%; height: 100%; background: #000; }";
-const noBuild = "export default { duration: 2, build() {} };";
 
 describe("capture", () => {
-  test("1 and 4 workers capture byte-identical PNG frames of the scaffold", async () => {
-    const dir = join(await tempDir(), "p");
-    await initProject(dir);
-    const ref = await locateModule(dir);
+  test("captures byte-identical PNGs with 1 and 4 workers", async () => {
+    const root = await fixtureProject("two-clips");
 
-    const one = await withPool(ref, { workers: 1, scale: 1 }, captureAll);
-    const four = await withPool(ref, { workers: 4, scale: 1 }, captureAll);
+    const [one, four] = await Promise.all([captureAll(root, 1), captureAll(root, 4)]);
 
-    expect(one).toHaveLength(90);
-    expect(four).toHaveLength(90);
-    const mismatched = one.flatMap((image, frame) => (image.equals(four[frame]!) ? [] : [frame]));
-    expect(mismatched).toEqual([]);
-    // The scaffold animates: frames across its length differ.
-    expect(new Set([0, 15, 45, 89].map((frame) => one[frame]!.toString("base64"))).size).toBe(4);
+    expect(one).toHaveLength(60);
+    const differing = one.flatMap((image, frame) => (image.equals(four[frame]!) ? [] : [frame]));
+    expect(differing).toEqual([]);
   });
 
-  test("a module whose build returns its own seek draws the state for each t", async () => {
-    const [start, again, later] = await captureSequence(fixture("custom-seek"), [0, 0, 0.5]);
+  test("a seek leaves effects run, canvases drawn and CSS animations at the clip's time", async () => {
+    const root = await fixtureProject("two-clips");
 
-    expect(start!.equals(again!)).toBe(true);
-    expect(start!.equals(later!)).toBe(false);
-  });
-
-  test("a finished CSS animation shows again after seeking back into it", async () => {
-    const dir = await project({
-      "scene.html": `<div class="box"></div><style>${blackHost}
-        .box { position: absolute; width: 40px; height: 40px; background: lime; animation: slide 1s linear; }
-        @keyframes slide { to { transform: translateX(200px); } }</style>`,
-      "scene.js": noBuild,
-    });
-
-    const [cold, , back] = await captureSequence(dir, [0.5, 1.25, 0.5]);
-
-    expect(back!.equals(cold!)).toBe(true);
-  });
-
-  test("CSS animations stand still from the start, before the first seek", async () => {
-    // One that had played, seeked onto an iteration boundary on a fresh page,
-    // was drawn about 12 ms off under load.
-    const dir = await project({
-      "scene.html": `<div class="box"></div><style>${blackHost}
-        .box { width: 40px; height: 40px; background: lime; animation: spin 1.5s linear infinite; }
-        .box::after { content: ""; animation: spin 1s infinite; }
-        @keyframes spin { to { transform: rotate(360deg); } }</style>`,
-      "scene.js": noBuild,
-    });
-
-    const states = await withPool(await locateModule(dir), { workers: 1, scale: 1 }, (pool) =>
-      pool.map([pool.modules[0]!.id], async (session, id) => {
-        const view = await session.open();
-        try {
-          return await view.evaluate(
-            (mount) =>
-              window
-                .__reel!.host(mount)!
-                .shadowRoot!.getAnimations()
-                .map((a) => a.playState),
-            id,
-          );
-        } finally {
-          await view.close();
-        }
-      }),
+    const [mover, canvas] = await withPool(root, { workers: 1, scale: 1 }, (pool) =>
+      pool.map([15, 35], (session, frame, signal) => session.capture(frame, signal)),
     );
 
-    expect(states).toEqual([["paused", "paused"]]);
+    // The mover runs 10 px per frame from x = 0: at frame 15 it covers 150–169.
+    expect(await pixel(mover!, 160, 10)).toEqual([225, 29, 72]);
+    expect(await pixel(mover!, 140, 10)).not.toEqual([225, 29, 72]);
+    // Frame 35 is the chart's frame 15, after its fade: the effect painted the
+    // canvas background, and the first bar (hsl(0 70% 60%)) at x = 10–37.
+    expect(await pixel(canvas!, 300, 5)).toEqual([11, 16, 32]);
+    expect(await pixel(canvas!, 20, 165)).toEqual([224, 82, 82]);
   });
 
-  test("a draft keeps the project's CSS viewport: vw units and width media queries match the full render", async () => {
-    const dir = await project({
-      "scene.html": `<div class="box"></div><style>${blackHost}
-        .box { position: absolute; width: 50vw; height: 20vh; background: red; }
-        @media (min-width: 300px) { .box { background: lime; } }</style>`,
-      "scene.js": noBuild,
-    });
+  test("a later clip paints over an earlier one's positioned, z-indexed content", async () => {
+    const root = await fixtureProject("two-clips");
 
-    const [full] = await captureSequence(dir, [0]);
-    const [draft] = await captureSequence(dir, [0], 0.5);
-
-    expect(await pixel(full!, 150, 10)).toEqual([0, 255, 0]);
-    expect(await pixel(full!, 170, 10)).toEqual([0, 0, 0]);
-    expect(await pixel(draft!, 75, 5)).toEqual([0, 255, 0]);
-    expect(await pixel(draft!, 85, 5)).toEqual([0, 0, 0]);
-  });
-
-  test("an @font-face in a shared stylesheet loads its font relative to the stylesheet", async () => {
-    const font = await readFile(fixture("fonts/loma.otf"));
-    const files = (family: string) => ({
-      "reel.json": JSON.stringify({
-        width: 320,
-        height: 180,
-        fps: 10,
-        shared: ["shared/fonts.css"],
-      }),
-      "shared/fonts.css": "@font-face { font-family: Label; src: url('./label.otf'); }",
-      "shared/label.otf": font,
-      "scene.html": `<p style="margin: 0; font: 64px ${family}">Wg</p>`,
-      "scene.js": noBuild,
-    });
-
-    const [withFont] = await captureSequence(await project(files("Label, monospace")), [0]);
-    const [fallback] = await captureSequence(await project(files("monospace")), [0]);
-
-    expect(withFont!.equals(fallback!)).toBe(false);
-  });
-
-  test("a module's markup and styles load assets relative to its own directory, even one named 'chapter #1'", async () => {
-    const dir = await project({
-      "scene.html": "<p>the parent</p>",
-      "scene.js": noBuild,
-      "chapter #1/scene.html": `<img src="red.png"><div class="b"></div><style>${blackHost}
-        img, .b { position: absolute; top: 0; width: 20px; height: 20px; }
-        img { left: 0; }
-        .b { left: 40px; background: url("blue.png"); }</style>`,
-      "chapter #1/scene.js": noBuild,
-      "chapter #1/red.png": await solidPng([255, 0, 0]),
-      "chapter #1/blue.png": await solidPng([0, 0, 255]),
-    });
-
-    const [frame] = await captureSequence(join(dir, "chapter #1"), [0]);
-
-    expect(await pixel(frame!, 10, 10)).toEqual([255, 0, 0]);
-    expect(await pixel(frame!, 50, 10)).toEqual([0, 0, 255]);
-  });
-
-  test("a seek that never settles fails with runtime_error at its time", async () => {
-    const dir = await project({
-      "scene.html": "<p>hangs</p>",
-      "scene.js": `export default { duration: 1, build() {
-        return { seek(t) { return t >= 0.5 ? new Promise(() => {}) : undefined; } };
-      } };`,
-    });
-    const ref = await locateModule(dir);
-
-    const capture = withPool(ref, { workers: 1, scale: 1, captureTimeoutMs: 500 }, (pool) =>
-      pool.map([0, 0.5], (session, t) => session.capture(t)),
+    const [overlap] = await withPool(root, { workers: 1, scale: 1 }, (pool) =>
+      pool.map([29], (session, frame, signal) => session.capture(frame, signal)),
     );
 
-    await expect(capture).rejects.toMatchObject({
-      findings: [expect.objectContaining({ code: "runtime_error", time: [0.5, 0.5] })],
-    });
+    // The intro's mover (red, z-index 1) is at x = 290–309 on frame 29, under
+    // the chart, which is at 90% opacity there.
+    const [red] = await pixel(overlap!, 300, 10);
+    expect(red).toBeLessThan(60);
+  });
+
+  test("the first render sees the video's viewport", async () => {
+    const root = await fixtureProject("viewport");
+
+    const [first] = await withPool(root, { workers: 1, scale: 1 }, (pool) =>
+      pool.map([0], (session, frame, signal) => session.capture(frame, signal)),
+    );
+
+    expect(await pixel(first!, 10, 10)).toEqual([0, 255, 0]);
+  });
+
+  test("a seek waits for suspended content, at boot and when a frame first needs it", async () => {
+    const root = await fixtureProject("suspense");
+
+    const [clips, first, later] = await withPool(root, { workers: 1, scale: 1 }, async (pool) => [
+      pool.info.clips.map((clip) => clip.name),
+      ...(await pool.map([0, 10], (session, frame, signal) => session.capture(frame, signal))),
+    ]);
+
+    // The clip is known only once the inner boundary has shown it.
+    expect(clips).toEqual(["card"]);
+
+    // The video suspends on a fetch before it renders <Reel>, and the title
+    // takes its colour from it; the badge is a lazy import from frame 5 on.
+    expect(await pixel(first as Buffer, 100, 25)).toEqual([22, 163, 74]);
+    expect(await pixel(first as Buffer, 290, 150)).toEqual([255, 255, 255]);
+    expect(await pixel(later as Buffer, 290, 150)).toEqual([37, 99, 235]);
   });
 });

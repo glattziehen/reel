@@ -41,7 +41,7 @@ export function blockExternalRequests(
     code: "network_request_blocked",
     severity: "error",
     message: `blocked a request to ${url}; renders may only load files from the project`,
-    fix: "download the file into the project (assets/ or vendor/) and reference it by a relative path",
+    fix: "download the file into the project (public/, or next to the component that imports it) and reference it from there",
   });
   // Covers the page and its dedicated workers.
   context.on("requestfailed", (request) => {

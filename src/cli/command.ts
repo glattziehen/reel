@@ -93,13 +93,19 @@ export function parseNumber(
   return number;
 }
 
-/** Parses `--range <from,to>` in seconds, `to` after `from`. */
+/** Parses `--range <a-b>`: whole frames `a` to `b` inclusive, `b` not before `a`. */
 export function parseRange(value: string): [number, number] {
-  const parts = value.split(",");
-  if (parts.length !== 2)
-    throw new UsageError(`--range must be <from,to> in seconds, got "${value}"`);
-  const from = parseNumber("range", parts[0]!, { min: 0 });
-  const to = parseNumber("range", parts[1]!, { min: 0 });
-  if (to <= from) throw new UsageError(`--range end must be after its start, got "${value}"`);
-  return [from, to];
+  const match = /^(\d+)-(\d+)$/.exec(value);
+  if (match === null) {
+    throw new UsageError(`--range must be <a-b>, two whole frame numbers, got "${value}"`);
+  }
+  const range: [number, number] = [Number(match[1]), Number(match[2])];
+  if (range[1] < range[0])
+    throw new UsageError(`--range must not end before it starts, got "${value}"`);
+  return range;
+}
+
+/** Parses `--at <f,…>`: whole frame numbers. */
+export function parseFrames(value: string): number[] {
+  return value.split(",").map((part) => parseNumber("at", part, { integer: true, min: 0 }));
 }

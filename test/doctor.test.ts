@@ -65,7 +65,7 @@ describe("reel doctor", () => {
   });
 
   test("reports the size of the project's cache, and none outside a project", async () => {
-    const dir = await project({ "scene.html": "", "scene.js": "" });
+    const dir = await project({});
     await mkdir(join(dir, ".reel/cache/video/abc"), { recursive: true });
     await writeFile(join(dir, ".reel/cache/video/abc/0.jpg"), Buffer.alloc(1500));
     await writeFile(join(dir, ".reel/cache/video/abc/1.jpg"), Buffer.alloc(500));
