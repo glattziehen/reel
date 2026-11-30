@@ -17,6 +17,8 @@ export function fade(frames?: number): Transition {
 }
 
 /** Moves the incoming clip in from `from` over `frames`: `slide()`, `slide("left")`, `slide(20, "left")`. */
+export function slide(from?: Side): Transition;
+export function slide(frames: number, from?: Side): Transition;
 export function slide(frames?: number | Side, from: Side = "right"): Transition {
   return typeof frames === "string"
     ? { kind: "slide", frames: undefined, from: frames }
@@ -24,6 +26,8 @@ export function slide(frames?: number | Side, from: Side = "right"): Transition 
 }
 
 /** Reveals the incoming clip from `from` over `frames`: `wipe()`, `wipe("top")`, `wipe(20, "top")`. */
+export function wipe(from?: Side): Transition;
+export function wipe(frames: number, from?: Side): Transition;
 export function wipe(frames?: number | Side, from: Side = "left"): Transition {
   return typeof frames === "string"
     ? { kind: "wipe", frames: undefined, from: frames }
@@ -32,7 +36,7 @@ export function wipe(frames?: number | Side, from: Side = "left"): Transition {
 
 /** The transition's length in frames: its own, or the default at the video's fps. */
 export function transitionFrames(transition: Transition): number {
-  return transition.frames ?? framesOf(TRANSITION_SECONDS);
+  return transition.frames ?? framesOf(TRANSITION_SECONDS, `${transition.kind}() without a length`);
 }
 
 /**

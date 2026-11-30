@@ -158,13 +158,6 @@ async function runOne(id: string, prompt: string, out: string) {
     .map((line) => JSON.parse(line) as ReelCommand);
   const final = await finish(project, out);
   await cp(join(project, "src"), join(out, "src"), { recursive: true });
-  const source = (
-    await Promise.all(
-      (await readdir(join(project, "src"), { recursive: true }))
-        .filter((path) => /\.[jt]sx?$/.test(path))
-        .map((path) => readFile(join(project, "src", path), "utf8")),
-    )
-  ).join("\n");
   return {
     prompt: id,
     pass,
@@ -179,10 +172,8 @@ async function runOne(id: string, prompt: string, out: string) {
     reelExit1: reelCommands.filter((c) => c.exitCode === 1).length,
     reelExit2: reelCommands.filter((c) => c.exitCode === 2).length,
     final,
-    // How much the video moves, and whether it uses the defaults that make it move.
+    // How much the video moves; summary.ts reads the source for how.
     stillShare: final.render.ok ? await stillShare(join(out, "render.mp4")) : null,
-    usesAppear: /\bappear\(/.test(source),
-    transitions: source.match(/\benter=\{/g)?.length ?? 0,
   };
 }
 

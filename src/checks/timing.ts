@@ -34,6 +34,8 @@ const DEAD_STRETCH = 3;
 const SAME_COLOUR = 2;
 /** At most this many frames between samples confirm one still stretch. */
 const CONFIRM = 16;
+/** At most this many midpoints between equal samples confirm how still the whole video is. */
+const CONFIRM_SHARE = 16;
 /** Above this share of the video unchanged between neighbouring captures, it is `mostly_still`. */
 const MOSTLY_STILL = 0.4;
 /** A video longer than this, in seconds, with no sound is `silent_film`. */
@@ -106,7 +108,15 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       return { observations, data: { held } };
     },
     // Hand-picked frames (--at) say nothing of the frames between them.
-    refine: (frames) => (context.exact ? [] : between(stillRuns(frames.map(point), context.fps))),
+    refine: (frames) =>
+      context.exact
+        ? []
+        : [
+            ...new Set([
+              ...between(stillRuns(frames.map(point), context.fps)),
+              ...(judgesVideo(frames, context) ? midpoints(frames) : []),
+            ]),
+          ].sort((a, b) => a - b),
     sequence: (frames, extra) =>
       context.exact
         ? []
@@ -216,39 +226,69 @@ function deadStretches(
   });
 }
 
+/** `mostly_still` judges the whole video: not a `--scene`, nor a `--range` that leaves some out. */
+function judgesVideo(frames: FrameRecord<StillData>[], context: CheckContext): boolean {
+  return (
+    context.video &&
+    frames.length > 1 &&
+    frames[0]!.frame === context.first &&
+    frames.at(-1)!.frame === context.end - 1
+  );
+}
+
+/**
+ * The frame halfway between each pair of neighbouring samples with equal
+ * pixels, at most `CONFIRM_SHARE`, spread over the video: motion that
+ * repeats with the sampling period looks still at every sample and moves
+ * between them. A video that moves on every sample needs none.
+ */
+function midpoints(frames: FrameRecord<StillData>[]): number[] {
+  const all = frames.slice(1).flatMap((one, i) => {
+    const before = frames[i]!;
+    const frame = Math.floor((before.frame + one.frame) / 2);
+    return before.hash === one.hash && frame > before.frame ? [frame] : [];
+  });
+  const step = Math.max(1, Math.ceil(all.length / CONFIRM_SHARE));
+  return all.filter((_, i) => i % step === 0);
+}
+
 /**
  * `mostly_still`: the share of the video whose frames show no change, from
- * the captures the sweep already has: the frames between two neighbouring
- * captures with equal pixels count as still, the others as moving. That
- * undercounts a cut or a stepped value (the frames around the step are
- * still too) and costs no capture. `data-hold` does not count: it excuses
- * a stretch, and this judges the whole video, so only on the whole video.
+ * the captures: the frames between two neighbouring samples with equal
+ * pixels count as still, the others as moving. A frame captured between
+ * two equal samples confirms them (equal too) or refutes them; equal pairs
+ * nobody looked between count as still in the share the confirmed ones
+ * hold. A cut or a stepped value counts its whole sample interval as
+ * moving, so the share leans low. `data-hold` does not count: it excuses a
+ * stretch, and this judges the whole video.
  */
 function mostlyStill(
   frames: FrameRecord<StillData>[],
   extra: ExtraFrame[],
   context: CheckContext,
 ): Observation[] {
-  if (!context.video || frames.length < 2) return [];
-  // A failed capture is unknown: the frames on either side of it count as moving.
-  const points = [
-    ...frames.map((one) => ({
-      frame: one.frame,
-      hash: one.data === undefined ? undefined : one.hash,
-    })),
-    ...extra,
-  ].sort((a, b) => a.frame - b.frame);
-  let still = 0;
-  for (let i = 1; i < points.length; i++) {
-    const [a, b] = [points[i - 1]!, points[i]!];
-    if (a.hash !== undefined && a.hash === b.hash) still += b.frame - a.frame;
+  if (!judgesVideo(frames, context)) return [];
+  let confirmed = 0;
+  let refuted = 0;
+  let unconfirmed = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const [a, b] = [frames[i - 1]!, frames[i]!];
+    // A failed sample is unknown: the frames on either side of it count as moving.
+    if (a.data === undefined || b.data === undefined || a.hash !== b.hash) continue;
+    const length = b.frame - a.frame;
+    const inside = extra.filter((one) => one.frame > a.frame && one.frame < b.frame);
+    if (inside.length === 0) unconfirmed += length;
+    else if (inside.every((one) => one.hash === a.hash)) confirmed += length;
+    else refuted += length;
   }
-  const span = points.at(-1)!.frame - points[0]!.frame;
+  const looked = confirmed + refuted;
+  const still = confirmed + (looked === 0 ? unconfirmed : (unconfirmed * confirmed) / looked);
+  const span = frames.at(-1)!.frame - frames[0]!.frame;
   const share = still / span;
   // A short video still for under `DEAD_STRETCH` in all is a sting, not a slideshow.
   if (!(share > MOSTLY_STILL) || !(still / context.fps > DEAD_STRETCH)) return [];
   const percent = Math.round(share * 100);
-  const message = `the picture does not change for ${percent}% of the video (${px(still / context.fps)} s of ${px(span / context.fps)} s, between neighbouring frames checked), more than ${MOSTLY_STILL * 100}%: it plays like a slideshow. This is a warning: if the user asked for a still look, keep it and tell them`;
+  const message = `the picture does not change for ${percent}% of the video (${px(still / context.fps)} s of ${px(span / context.fps)} s), more than ${MOSTLY_STILL * 100}%: it plays like a slideshow. This is a warning: if the user asked for a still look, keep it and tell them`;
   // One observation per sample, so the span is the whole video.
   return frames.map((one) => ({
     ...finding("mostly_still", {

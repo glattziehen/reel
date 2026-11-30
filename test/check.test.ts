@@ -132,6 +132,30 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
       /does not change for 9\d% of the video .* if the user asked for a still look, keep it/,
     );
     expect(moving.findings).toEqual([]);
+    // fade() at 10 fps lasts 6 frames: 3 × 30 − 2 × 6.
+    expect(moving.sampled.at(-1)).toBe(77);
+  });
+
+  test("mostly_still: motion that repeats with the sampling period, under data-hold, is seen between samples", async () => {
+    // At 24 fps the samples fall every 6 frames, where the dot is always at x = 0.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Dot() {
+  const frame = useFrame();
+  return <div style={{ position: "absolute", left: 100 + (frame % 6) * 20, top: 80, width: 20, height: 20, background: "#fff" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={24}>
+      <Clip frames={120} style={{ background: "#000" }} data-hold>
+        <Dot />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings).toEqual([]);
   });
 
   test("first_frame_empty: a video that fades in from black, and one that shows its title at frame 0", async () => {
@@ -305,6 +329,30 @@ export default function Video() {
       expect.objectContaining({
         code: "timeline_invalid",
         message: expect.stringMatching(/^useReel\(\) was called outside <Reel>/),
+      }),
+    ]);
+  });
+
+  test("timeline_invalid when appear() is called in the component that returns <Reel>", async () => {
+    const root = await project({
+      "src/video.tsx": `import { appear, Clip, Reel } from "reel";
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Clip frames={10}><p style={appear(0)}>Too early</p></Clip>
+    </Reel>
+  );
+}`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).findings).toEqual([
+      expect.objectContaining({
+        code: "timeline_invalid",
+        message: expect.stringMatching(/^appear\(\) was used before <Reel> rendered/),
       }),
     ]);
   });

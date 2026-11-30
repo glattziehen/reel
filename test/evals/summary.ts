@@ -6,6 +6,26 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const runs = fileURLToPath(new URL("runs", import.meta.url));
+const scaffold = fileURLToPath(new URL("../../templates/project/src", import.meta.url));
+
+/**
+ * The run's scripts the agent wrote or changed: a scaffold file left as
+ * `reel init` wrote it is most likely not in the video, and its `appear`
+ * calls would count for nothing.
+ */
+async function authored(src: string): Promise<string> {
+  const paths = (await readdir(src, { recursive: true }).catch(() => [])).filter((path) =>
+    /\.[jt]sx?$/.test(path),
+  );
+  const texts = await Promise.all(
+    paths.map(async (path) => {
+      const text = await readFile(join(src, path), "utf8");
+      const original = await readFile(join(scaffold, path), "utf8").catch(() => null);
+      return text === original ? "" : text;
+    }),
+  );
+  return texts.join("\n");
+}
 const wanted = process.argv.slice(2);
 
 type Manifest = {
@@ -22,8 +42,6 @@ type Manifest = {
   reelExit2: number;
   skillFilesRead: string[];
   stillShare?: number | null;
-  usesAppear?: boolean;
-  transitions?: number;
   final: {
     check: {
       exitCode: number;
@@ -55,6 +73,7 @@ for (const pass of passes) {
         return all;
       }, {});
     const codes = [...new Set(m.final.check.findings.map((f) => f.code))].join(", ");
+    const source = await authored(join(runs, pass, prompt, "src"));
     rows.push([
       m.pass,
       m.prompt,
@@ -74,8 +93,8 @@ for (const pass of passes) {
       m.stillShare === undefined || m.stillShare === null
         ? "–"
         : `${Math.round(m.stillShare * 100)}%`,
-      m.usesAppear === undefined ? "–" : m.usesAppear ? "yes" : "no",
-      m.transitions === undefined ? "–" : String(m.transitions),
+      /\bappear\(/.test(source) ? "yes" : "no",
+      /\benter=\{/.test(source) ? "yes" : "no",
     ]);
   }
 }

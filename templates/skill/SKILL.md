@@ -53,12 +53,12 @@ Write plain HTML elements, styled inline or with imported CSS files. Import the 
 
 ## Direction
 
-Make it move like a video, not a slideshow. These are defaults: when the user asks for something else, do what they ask.
+Make it move like a video, not a slideshow. These are defaults; when the user asks for something else, follow the user.
 
-- Enter every element with `appear(frame, i)`: it fades in and rises over 0.8 s, each sibling 0.2 s after the one before.
-- Join every scene to the next with a transition: `enter={fade()}`, `slide()` or `wipe()`, 0.6 s without a number.
+- Bring content in with an eased entrance: `appear(frame, i)` fades it in and rises it over 0.8 s, each sibling 0.2 s after the one before. A scale-in of your own works too.
+- Join scenes with a transition: `enter={fade()}`, `slide()` or `wipe()`, 0.6 s without a number.
 - Keep something moving through each scene, such as a slow push-in (`scale: 1 + frame * 0.0004`); `mostly_still` warns when the picture rests for over 40% of the video.
-- Interpolate a value that changes with `progress` and `lerp`; never jump it between steps.
+- Interpolate a value that changes with `progress` and `lerp` rather than jumping it between steps.
 - Show one idea per scene, in type larger than a slide's: headings of 100 px or more at 1080p.
 
 ## The eleven names from `reel`
@@ -66,8 +66,8 @@ Make it move like a video, not a slideshow. These are defaults: when the user as
 - `Reel`: the video; `width`, `height`, `fps`, and optional `frames`.
 - `Clip`: shows its children for `frames` frames from `start`; `name` labels it.
 - `Sequence`: plays its `Clip` children back to back.
-- `fade(n?)`, `slide(n?, from?)`, `wipe(n?, from?)`: transitions for a clip's `enter`, over `n` frames or 0.6 s; `slide("left")` names only the side.
-- `appear(frame, order?)`: the style of an element entering; spread it first in `style`, as it sets `opacity` and `translate`. Order 0 is already partly in on frame 0, so the first frame is not blank.
+- `fade(n?)`, `slide(n?, from?)`, `wipe(n?, from?)`: transitions for a clip's `enter`, over `n` frames or 0.6 s; `slide("left")` gives only the side.
+- `appear(frame, order?)`: the style of an element entering, spread first in its `style`; see [animation.md](animation.md).
 - `useFrame()`: the frame, from 0 at the enclosing clip's start; outside any clip, the video's frame.
 - `useReel()`: the video's `{ width, height, fps, frames }`, in a component rendered inside `<Reel>` (not in the one that returns it).
 - `progress(frame, from, to, ease?)`: 0 until `from`, 1 from `to`.

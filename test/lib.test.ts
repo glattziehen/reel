@@ -75,7 +75,7 @@ describe("transitions", () => {
   });
 
   test("without a length, a transition lasts 0.6 s at the video's fps", () => {
-    motionScale.fps = 30;
+    Object.assign(motionScale, { fps: 30, short: 1080 });
     expect(transitionFrames(fade())).toBe(18);
     motionScale.fps = 60;
     expect(transitionFrames(slide())).toBe(36);
@@ -85,6 +85,14 @@ describe("transitions", () => {
 });
 
 describe("appear", () => {
+  test("is refused before <Reel> has rendered: the fps is not known", () => {
+    const saved = { ...motionScale };
+    delete motionScale.fps;
+    expect(() => appear(0)).toThrow(/appear\(\) was used before <Reel> rendered/);
+    expect(() => transitionFrames(fade())).toThrow(/fade\(\) without a length was used before/);
+    Object.assign(motionScale, saved);
+  });
+
   test("fades in and rises 2.6% of the short side over 0.8 s, the first already a step in at frame 0", () => {
     Object.assign(motionScale, { fps: 30, short: 1080 });
     // Order 0 starts 6 frames (0.2 s) before frame 0: a quarter of its 24 frames.
