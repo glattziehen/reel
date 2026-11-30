@@ -1,203 +1,222 @@
-// First: the viewer's page freezes time before GSAP or a module can read it.
-import "./live.ts";
-import type { Finding } from "../checks/findings.ts";
-import {
-  loaded,
-  messageOf,
-  ModuleError,
-  mountModule,
-  remount,
-  runtimeError,
-  stylesheetLink,
-  type Mounted,
-} from "./mount.ts";
-import { setPlaying, useFrames, type FrameSources, type MediaTag } from "./media.ts";
-import { probe, type ProbedElement } from "./probe.ts";
-import { clearRegistry, hostOf, mountOf, register, resolve } from "./registry.ts";
+// The page runtime: mounts the project's video, and exposes the page
+// contract the renderer drives as `window.__reel`.
+import { createElement, type ComponentType } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { setSourceRoot } from "../lib/jsx-dev-runtime.ts";
+import { stage } from "../lib/reel.tsx";
+import { TimelineError } from "../lib/timeline.ts";
+import { createSeek } from "./seek.ts";
 
-/** Written into the page by the server as JSON in `#reel-boot`. */
-export type Boot = {
+/** A finding as the page reports it; see `Finding` in `src/checks/findings.ts`. */
+export type PageFinding = {
+  code: "runtime_error" | "timeline_invalid" | "timeline_cut";
+  severity: "error" | "warning";
+  file?: string;
+  line?: number;
+  message: string;
+  fix?: string;
+};
+
+export type ClipInfo = {
+  /** Stable: its position in the clip tree, as `0`, `0.1`, `0.1.2`. */
+  id: string;
+  parentId: string | null;
+  name?: string;
+  /** First frame in the video's frames. */
+  start: number;
+  frames: number;
+  /** Frames shared with the previous clip of its sequence (its `enter`), else 0. */
+  overlap: number;
+};
+
+/** The page contract; see the plan's Interfaces: Page contract. */
+export type ReelPage = {
   width: number;
   height: number;
   fps: number;
-  /** URL paths of the project's shared stylesheets. */
-  shared: string[];
-  /** Project-relative module directory; `""` for the root. */
-  module: string;
-  /** Pages that capture frames never load `<video>` files; see `src/runtime/media.ts`. */
-  capture: boolean;
-  /** The viewer's page: time stands still and blocked URLs are collected; see `src/runtime/live.ts`. */
-  live: boolean;
-};
-
-/** One mount of a module, placed in the time of the module the page renders. */
-export type ModuleInfo = {
-  /**
-   * Stable mount id: the module's path with `%` and `#` escaped as `%25` and
-   * `%23`, then `#2`, `#3`… for its second and later mounts in document
-   * order. `""` for the project root.
-   */
-  id: string;
-  /** The parent mount's id; `null` for the module the page renders. */
-  parentId: string | null;
-  /** Project-relative directory; `""` for the project root. */
-  path: string;
-  /** Second of the rendered module's time on which this mount's frame 0 falls; a whole frame. */
-  start: number;
-  /** End of the frames it shows: `start` plus its frame count / fps. */
-  end: number;
-  /** The module's own duration, declared or derived. */
-  duration: number;
-  /** Seconds its window shares with the previous sibling's; whole frames, 0 if none. */
-  overlap: number;
-  /** `scene.js`'s `expect` export as written, when it has one; see `src/checks/assertions.ts`. */
-  expect?: unknown;
-};
-
-/** A `<video>` or `<audio>` of one mount. */
-export type MediaInfo = MediaTag & {
-  /** The mount it belongs to; see `ModuleInfo.id`. */
-  mount: string;
-};
-
-/** The page contract the renderer drives. */
-export type ReelPage = {
-  duration: number;
-  fps: number;
-  /** Rejects with an error carrying `finding` when a module's seek throws. */
-  seek(t: number): Promise<void>;
-  /** Every mount: parents before children, siblings in document order. */
-  modules: ModuleInfo[];
-  /** The element whose shadow root holds mount `id`. */
-  host(id: string): HTMLElement | undefined;
-  /** The mount id of the module whose shadow tree holds `node`; a host belongs to its parent. */
-  mountOf(node: Node): string | undefined;
-  /** Every rendered element of the current frame, in flat-tree order; see `src/runtime/probe.ts`. */
-  probe(): ProbedElement[];
-  /** The elements a `(module, selector)` pair names; see `resolve` in `src/runtime/registry.ts`. */
-  resolve(id: string, selector: string): Element[];
-  /** Every `<video>` and `<audio>` found once each module was built, in mount order. */
-  media: MediaInfo[];
-  /** Turns on capture's frame swap: each `<video>` shows extracted frames by time. */
-  useFrames(sources: FrameSources): void;
-  /** Waits until what the last seek shows can be painted: fonts and images. Returns new problems. */
-  settle(): Promise<Finding[]>;
-  /**
-   * Viewer: re-mounts every mount of the modules at these paths from URLs
-   * carrying `version`, then updates `duration`, `modules` and `media`.
-   * Rejects with an error carrying `finding` when one cannot mount; its host
-   * stays empty until a later update replaces it.
-   */
-  update(paths: string[], version: number): Promise<void>;
-  /** Viewer: whether `<video>` elements play natively between seeks. */
-  setPlaying(playing: boolean): void;
+  frames: number;
+  /** Renders `frame`, positions CSS animations, resolves when nothing is suspended; rejects with an error carrying `finding`. */
+  seek(frame: number): Promise<void>;
+  /** Waits for fonts and the visible images. */
+  settle(): Promise<void>;
+  /** Every clip, parents before children. */
+  clips: ClipInfo[];
+  /** Warnings found at boot (`timeline_cut`). */
+  findings: PageFinding[];
 };
 
 declare global {
   interface Window {
     __reel?: ReelPage;
-    /** Set instead of `__reel` when the module tree cannot mount. */
-    __reelFindings?: Finding[];
+    /** Set instead of `__reel` when the video cannot mount. */
+    __reelFindings?: PageFinding[];
   }
 }
 
-async function boot(): Promise<void> {
-  const boot = JSON.parse(document.getElementById("reel-boot")?.textContent ?? "null") as Boot;
-  const stage = document.getElementById("reel-stage");
-  if (stage === null) throw new Error("reel: the page has no #reel-stage");
-  // In the document, shared stylesheets provide @font-face rules and :root tokens.
-  const links = boot.shared.map((path) => stylesheetLink(path));
-  document.head.append(...links);
-  await Promise.all(links.map(loaded));
-  // The module mounts on a scene host in the stage, as it would in a parent,
-  // so its :host rules size it the same alone and mounted.
-  const host = document.createElement("reel-scene");
-  stage.append(host);
+/**
+ * Loads the video module and mounts its default export. `root` is the
+ * project directory with a trailing `/`, cut from source positions.
+ */
+export async function boot(
+  load: () => Promise<{ default?: ComponentType }>,
+  root: string,
+): Promise<void> {
+  setSourceRoot(root);
   try {
-    let root = await mountModule(host, boot.module, boot);
-    const media: MediaInfo[] = [];
-    const page: ReelPage = {
-      duration: root.duration,
-      fps: boot.fps,
-      seek: (t) => root.seek(t),
-      modules: describe(root, boot.fps, media),
-      host: hostOf,
-      mountOf,
-      probe: () => probe(stage, boot.width, boot.height),
-      resolve,
-      media,
-      useFrames,
-      settle: () => settle(root),
-      async update(paths, version) {
-        try {
-          root = await remount(root, new Set(paths), { ...boot, version });
-        } finally {
-          // Also after a failure: the mounts that did succeed are in the tree.
-          clearRegistry();
-          media.length = 0;
-          page.modules = describe(root, boot.fps, media);
-          page.duration = root.duration;
-        }
+    const Video = (await load()).default;
+    if (typeof Video !== "function") {
+      throw new TimelineError(
+        "src/video.tsx has no default export",
+        "export the video component: export default function Video() { return <Reel …> }",
+        "src/video.tsx",
+      );
+    }
+    const container = document.getElementById("reel-root")!;
+    // React reports a render error here and unmounts the tree; the seek that
+    // caused it rejects with it.
+    let failed: PageFinding | undefined;
+    const react = createRoot(container, {
+      onUncaughtError: (error) => (failed ??= findingOf(error)),
+    });
+    flushSync(() => react.render(createElement(Video)));
+    if (failed !== undefined) throw failedWith(failed);
+    if (stage.info === undefined) {
+      throw new TimelineError(
+        "the video's default export did not render a <Reel>",
+        "return <Reel width={…} height={…} fps={…}> from the default export of src/video.tsx",
+        "src/video.tsx",
+      );
+    }
+    await stage.ready();
+    if (failed !== undefined) throw failedWith(failed);
+    const { clips, findings } = readClips(container, stage.info.frames);
+    const invalid = findings.find((finding) => finding.severity === "error");
+    if (invalid !== undefined) throw failedWith(invalid);
+    const seek = createSeek(stage.info.fps, container);
+    await seek(0);
+    window.__reel = {
+      ...stage.info,
+      async seek(frame) {
+        await seek(frame);
+        if (failed !== undefined) throw failedWith(failed);
       },
-      setPlaying,
+      settle,
+      clips,
+      findings,
     };
-    window.__reel = page;
   } catch (error) {
-    window.__reelFindings = [
-      error instanceof ModuleError ? error.finding : runtimeError(undefined, messageOf(error)),
-    ];
+    window.__reelFindings = [findingOf(error)];
   }
 }
 
-/** Fonts, and the images of every module the last seek left visible. */
-async function settle(root: Mounted): Promise<Finding[]> {
-  const visible: Mounted[] = [];
-  const visit = (module: Mounted) => {
-    if (module.isHidden()) return;
-    visible.push(module);
-    for (const child of module.children) visit(child.module);
-  };
-  visit(root);
-  const [, ...problems] = await Promise.all([
-    document.fonts.ready,
-    ...visible.map((module) => module.media.settle()),
-  ]);
-  return problems.flat();
+function failedWith(finding: PageFinding): Error {
+  return Object.assign(new Error(finding.message), { finding });
 }
 
-/** Lists every mount in document order, assigning and registering its id, and collects its media. */
-function describe(root: Mounted, fps: number, media: MediaInfo[]): ModuleInfo[] {
-  const seen = new Map<string, number>();
-  const modules: ModuleInfo[] = [];
-  const visit = (
-    module: Mounted,
-    parentId: string | null,
-    startFrame: number,
-    overlapFrames: number,
-  ) => {
-    const count = (seen.get(module.path) ?? 0) + 1;
-    seen.set(module.path, count);
-    // Escaped, a path has no `#`, so no directory name can pass for a repeat mount.
-    const escaped = module.path.replaceAll("%", "%25").replaceAll("#", "%23");
-    const id = count === 1 ? escaped : `${escaped}#${count}`;
-    register(id, module.host);
-    for (const tag of module.media.tags) media.push({ ...tag, mount: id });
-    modules.push({
-      id,
-      parentId,
-      path: module.path,
-      start: startFrame / fps,
-      end: (startFrame + module.frames) / fps,
-      duration: module.duration,
-      overlap: overlapFrames / fps,
-      ...(module.expect === undefined ? {} : { expect: module.expect }),
-    });
-    for (const child of module.children) {
-      visit(child.module, id, startFrame + child.startFrame, child.overlapFrames);
+function findingOf(error: unknown): PageFinding {
+  const carried = (error as { finding?: PageFinding } | null)?.finding;
+  if (carried !== undefined) return carried;
+  if (error instanceof TimelineError) {
+    return {
+      code: "timeline_invalid",
+      severity: "error",
+      ...location(error.source),
+      message: error.message,
+      fix: error.fix,
+    };
+  }
+  return {
+    code: "runtime_error",
+    severity: "error",
+    message: `the page threw: ${error instanceof Error ? error.message : String(error)}`,
+    fix: "fix the error in the component that threw",
+  };
+}
+
+function location(source: string | undefined): { file?: string; line?: number } {
+  const match = source === undefined ? null : /^(.*):(\d+)$/.exec(source);
+  if (match === null) return source === undefined ? {} : { file: source };
+  return { file: match[1]!, line: Number(match[2]) };
+}
+
+/**
+ * Every clip from the DOM, in document order, which puts parents before
+ * children; with duplicate names (`timeline_invalid`) and clips that end
+ * before a clip inside them (`timeline_cut`).
+ */
+function readClips(
+  container: HTMLElement,
+  videoFrames: number,
+): { clips: ClipInfo[]; findings: PageFinding[] } {
+  const clips: ClipInfo[] = [];
+  const findings: PageFinding[] = [];
+  const ids = new Map<Element, ClipInfo>();
+  const counts = new Map<string | null, number>();
+  const names = new Set<string>();
+  for (const element of container.querySelectorAll<HTMLElement>("[data-reel-clip]")) {
+    const parentElement = element.parentElement?.closest("[data-reel-clip]");
+    const parent = parentElement == null ? null : ids.get(parentElement)!;
+    const index = counts.get(parent?.id ?? null) ?? 0;
+    counts.set(parent?.id ?? null, index + 1);
+    const data = element.dataset;
+    const name = data["reelName"];
+    const clip: ClipInfo = {
+      id: parent === null ? String(index) : `${parent.id}.${index}`,
+      parentId: parent?.id ?? null,
+      ...(name === undefined ? {} : { name }),
+      start: Number(data["reelStart"]),
+      frames: Number(data["reelFrames"]),
+      overlap: Number(data["reelOverlap"]),
+    };
+    ids.set(element, clip);
+    clips.push(clip);
+    if (name !== undefined) {
+      if (names.has(name)) {
+        findings.push({
+          code: "timeline_invalid",
+          severity: "error",
+          ...location(data["reelSrc"]),
+          message: `two clips are named "${name}"`,
+          fix: "give each named clip a name of its own",
+        });
+      }
+      names.add(name);
     }
-  };
-  visit(root, null, 0, 0);
-  return modules;
+    const end = clip.start + clip.frames;
+    const outer =
+      parentElement == null
+        ? {
+            end: videoFrames,
+            what: "the video",
+            source: container.querySelector<HTMLElement>("[data-reel-stage]")?.dataset["reelSrc"],
+          }
+        : {
+            end: parent!.start + parent!.frames,
+            what: `its enclosing clip`,
+            source: (parentElement as HTMLElement).dataset["reelSrc"],
+          };
+    if (end > outer.end) {
+      findings.push({
+        code: "timeline_cut",
+        severity: "warning",
+        ...location(outer.source),
+        message: `${name === undefined ? "a clip" : `clip "${name}"`} runs to frame ${end}, but ${outer.what} ends at frame ${outer.end}: its last ${end - outer.end} frames never show`,
+        fix: `lengthen ${outer.what} to ${end} frames, or shorten the clip inside it`,
+      });
+    }
+  }
+  return { clips, findings };
 }
 
-await boot();
+/** Fonts, and every image the current frame shows. */
+async function settle(): Promise<void> {
+  const images: Promise<void>[] = [];
+  for (const image of document.images) {
+    if (!image.checkVisibility()) continue;
+    // decode() waits for a lazy image forever.
+    if (image.loading === "lazy") image.loading = "eager";
+    images.push(image.decode().catch(() => {}));
+  }
+  await Promise.all([document.fonts.ready, ...images]);
+}

@@ -8,48 +8,40 @@ import { frameTimes } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 describe("frameSpan", () => {
-  test("holds one frame per 1/fps while t < duration", () => {
-    expect(frameSpan(3, 30)).toEqual({ first: 0, end: 90 });
-    expect(frameSpan(3.01, 30)).toEqual({ first: 0, end: 91 });
+  // intro 0–29; outro 25–74 inside "body", which is cut at 60.
+  const info = {
+    frames: 90,
+    clips: [
+      { id: "0", parentId: null, name: "intro", start: 0, frames: 30, overlap: 0 },
+      { id: "1", parentId: null, name: "body", start: 20, frames: 40, overlap: 0 },
+      { id: "1.0", parentId: "1", name: "outro", start: 25, frames: 50, overlap: 0 },
+    ],
+  };
+
+  test("holds every frame of the video", () => {
+    expect(frameSpan(info)).toEqual({ first: 0, end: 90 });
   });
 
-  test("ignores float error in duration * fps", () => {
-    expect(frameSpan(0.1, 30)).toEqual({ first: 0, end: 3 });
+  test("takes a range of frames a to b inclusive", () => {
+    expect(frameSpan(info, [10, 19])).toEqual({ first: 10, end: 20 });
+    expect(frameSpan(info, [89, 89])).toEqual({ first: 89, end: 90 });
   });
 
-  test("limits a range to the frames whose t lies in [from, to) and inside the module", () => {
-    expect(frameSpan(3, 30, [1, 2])).toEqual({ first: 30, end: 60 });
-    expect(frameSpan(3, 30, [2.5, 10])).toEqual({ first: 75, end: 90 });
+  test("rejects a range past the last frame", () => {
+    expect(() => frameSpan(info, [80, 90])).toThrow("ends after the last frame, 89");
   });
 
-  test("excludes a frame that lies a hair before the range start", () => {
-    expect(frameSpan(3, 30, [1.00000001, 2])).toEqual({ first: 31, end: 60 });
+  test("holds a scene's frames, cut by its ancestors, with the range local to it", () => {
+    expect(frameSpan(info, undefined, "intro")).toEqual({ first: 0, end: 30 });
+    expect(frameSpan(info, undefined, "outro")).toEqual({ first: 25, end: 60 });
+    expect(frameSpan(info, [0, 4], "outro")).toEqual({ first: 25, end: 30 });
+    expect(() => frameSpan(info, [0, 35], "outro")).toThrow('last frame, 34 of "outro"');
   });
 
-  test("excludes the frame at the range end", () => {
-    expect(frameSpan(3, 30, [1, 1.9999999])).toEqual({ first: 30, end: 60 });
-    expect(frameSpan(3, 30, [1, 2])).toEqual({ first: 30, end: 60 });
-  });
-
-  test("gives a scene shorter than one frame its first frame", () => {
-    expect(frameSpan(1e-8, 30)).toEqual({ first: 0, end: 1 });
-  });
-
-  test("needs no arithmetic past the range end, however long the module", () => {
-    expect(frameSpan(1e18, 30, [0, 1])).toEqual({ first: 0, end: 30 });
-  });
-
-  test("rejects a module with more frames than can be counted exactly", () => {
-    expect(() => frameSpan(1e18, 30)).toThrow("more frames than reel can count");
-  });
-
-  test("rejects a duration that is not a finite positive number", () => {
-    expect(() => frameSpan(Number.POSITIVE_INFINITY, 30)).toThrow("finite number of seconds");
-    expect(() => frameSpan(Number.NaN, 30)).toThrow("finite number of seconds");
-  });
-
-  test("rejects a range past the module's end", () => {
-    expect(() => frameSpan(3, 30, [4, 5])).toThrow("holds no frames");
+  test("names the named clips when the scene does not exist", () => {
+    expect(() => frameSpan(info, undefined, "nope")).toThrow(
+      'no clip is named "nope"; named clips: intro, body, outro',
+    );
   });
 });
 

@@ -1,26 +1,27 @@
 import { defaultWorkers } from "../../browser/pool.ts";
-import { locateModule } from "../../project/config.ts";
+import { locateVideo } from "../../project/config.ts";
 import { renderVideo } from "../../render/encode.ts";
 import { defineCommand, parseNumber, parseRange } from "../command.ts";
 
 export const render = defineCommand({
   name: "render",
   usage:
-    "reel render [dir] [-o <file>] [--range <a,b>] [--workers <n>] [--draft] [--crf <n>] [--preset <name>] [--json]",
-  summary: "Encode the module (default: the current directory) to an MP4.",
+    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--draft] [--crf <n>] [--preset <name>] [--json]",
+  summary: "Encode the project's video to an MP4.",
   options: {
     output: { type: "string", short: "o", default: "render.mp4" },
     range: { type: "string" },
+    scene: { type: "string" },
     workers: { type: "string" },
     draft: { type: "boolean", default: false },
     crf: { type: "string" },
     preset: { type: "string" },
   },
-  maxPositionals: 1,
-  async run({ positionals, values }) {
-    const ref = await locateModule(positionals[0] ?? ".");
+  maxPositionals: 0,
+  async run({ values }) {
+    const root = await locateVideo(".");
     const started = performance.now();
-    const result = await renderVideo(ref, {
+    const result = await renderVideo(root, {
       output: values.output,
       draft: values.draft,
       workers:
@@ -28,6 +29,7 @@ export const render = defineCommand({
           ? defaultWorkers()
           : parseNumber("workers", values.workers, { integer: true, min: 1 }),
       ...(values.range === undefined ? {} : { range: parseRange(values.range) }),
+      ...(values.scene === undefined ? {} : { scene: values.scene }),
       ...(values.crf === undefined
         ? {}
         : { crf: parseNumber("crf", values.crf, { integer: true, min: 0 }) }),

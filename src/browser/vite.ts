@@ -1,0 +1,122 @@
+import react from "@vitejs/plugin-react";
+import { join } from "node:path";
+import { createLogger, createServer, type Plugin, type ViteDevServer } from "vite";
+import { packageRoot } from "../assets.ts";
+
+/** URL of the module that boots the runtime on the project's video. */
+export const ENTRY_PATH = "/__reel/entry.js";
+const ENTRY_ID = "\0reel-entry";
+
+/**
+ * Vite's development server in middleware mode for the project at `root`:
+ * files are transformed on request, compiled against reel's JSX runtime so
+ * every host element carries its source line, and dependencies are
+ * pre-bundled into `.reel/cache/vite/`, so a second run starts warm. No
+ * hot module replacement and no WebSocket: the page is driven by seeks.
+ * Every error Vite logs, such as a module that does not compile, goes to
+ * `onError`; nothing is printed.
+ *
+ * `root` must be a real path: source positions carry real paths, and the
+ * prefix cut from them must match.
+ */
+export async function startVite(
+  root: string,
+  onError: (error: unknown) => void,
+): Promise<ViteDevServer> {
+  return createServer({
+    root,
+    configFile: false,
+    envFile: false,
+    customLogger: errorsTo(onError),
+    clearScreen: false,
+    appType: "custom",
+    cacheDir: join(root, ".reel", "cache", "vite"),
+    server: {
+      middlewareMode: true,
+      hmr: false,
+      ws: false,
+      // The reel package is linked into the project from outside it.
+      fs: { strict: true, allow: [root, packageRoot] },
+    },
+    // One React for the video and reel's library, whichever directory
+    // imports it: a linked reel would otherwise bring its own.
+    resolve: { dedupe: ["react", "react-dom"] },
+    optimizeDeps: {
+      entries: ["src/video.tsx"],
+      include: ["react", "react/jsx-runtime", "react-dom", "react-dom/client"],
+      // reel's modules hold the page's state (the frame, the source root):
+      // a pre-bundled copy would be a second instance beside the one the
+      // runtime imports. See also `entry`.
+      exclude: ["reel"],
+    },
+    plugins: [react({ jsxImportSource: "reel" }), entry(root)],
+  });
+}
+
+/**
+ * A logger that hands errors to `onError` and drops the rest. In middleware
+ * mode Vite answers a module it cannot transform with a 500 and only logs
+ * the error, with its file and line, so the log is where it can be read.
+ */
+function errorsTo(onError: (error: unknown) => void) {
+  const logger = createLogger("silent");
+  logger.error = (message, options) => onError(options?.error ?? message);
+  return logger;
+}
+
+/** Serves the module the page loads: the runtime, booting the project's video. */
+function entry(root: string): Plugin {
+  return {
+    name: "reel:entry",
+    // The React plugin asks to pre-bundle the JSX runtime it compiles
+    // against; for reel's that would be the second instance `exclude` avoids.
+    config(config) {
+      const include = config.optimizeDeps?.include;
+      if (include !== undefined) {
+        config.optimizeDeps!.include = include.filter((id) => !/^reel(\/|$)/.test(id));
+      }
+    },
+    resolveId: (id) => (id === ENTRY_PATH ? ENTRY_ID : undefined),
+    load(id) {
+      if (id !== ENTRY_ID) return undefined;
+      return [
+        `import { boot } from "reel/runtime";`,
+        `boot(() => import("/src/video.tsx"), ${JSON.stringify(`${root}/`)});`,
+      ].join("\n");
+    },
+  };
+}
+
+/** The URL Vite's transformed modules import its browser client from. */
+export const CLIENT_PATH = "/@vite/client";
+
+/**
+ * Stands in for Vite's browser client when there is no hot module
+ * replacement: every CSS import and every module that touches
+ * `import.meta.hot` imports the client, and the real one opens a WebSocket
+ * to the server, which capture's network rules block. These are the exports
+ * transformed modules use: CSS modules add and remove their `<style>`.
+ */
+export const CLIENT_STUB = `const styles = new Map();
+export function updateStyle(id, css) {
+  let style = styles.get(id);
+  if (style === undefined) {
+    style = document.createElement("style");
+    style.setAttribute("data-vite-dev-id", id);
+    document.head.append(style);
+    styles.set(id, style);
+  }
+  style.textContent = css;
+}
+export function removeStyle(id) {
+  styles.get(id)?.remove();
+  styles.delete(id);
+}
+export function injectQuery(url) {
+  return url;
+}
+export function createHotContext() {
+  const ignore = () => {};
+  return { data: {}, accept: ignore, acceptExports: ignore, dispose: ignore, prune: ignore, decline: ignore, invalidate: ignore, on: ignore, off: ignore, send: ignore };
+}
+`;

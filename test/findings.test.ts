@@ -1,155 +1,82 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { catalog, mergeSamples, type Observation } from "../src/checks/findings.ts";
-import { decodePng, decodeRegion } from "../src/checks/png.ts";
-import { project, reel } from "./reel.ts";
+import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 
-const at = (t: number, extra: Partial<Observation> = {}): Observation => ({
-  code: "nondeterministic_frame",
-  severity: "error",
-  file: "scene.js",
-  message: "differs",
-  t,
-  ...extra,
-});
+/** `reel render --json` in a copy of the fixture: exit code and findings. */
+async function render(name: string) {
+  const root = await fixtureProject(name);
+  const run = await reelIn(root, "render", ...withWorkers(["--json"]));
+  return { code: run.code, findings: JSON.parse(run.stdout).findings };
+}
 
-describe("mergeSamples", () => {
-  const sampled = [0, 0.25, 0.5, 0.75, 1, 1.25];
-
-  test("merges consecutive samples into one span and splits at a gap", () => {
-    const findings = mergeSamples(sampled, [at(0.25), at(0.5), at(0.75), at(1.25)]);
-
-    expect(findings.map((one) => one.time)).toEqual([
-      [0.25, 0.75],
-      [1.25, 1.25],
-    ]);
-    expect(findings[0]).not.toHaveProperty("t");
+describe("findings from the page", () => {
+  test("a clean project yields none", async () => {
+    expect(await render("two-clips")).toEqual({ code: 0, findings: [] });
   });
 
-  test("keeps findings at different places apart and orders spans by time", () => {
-    const findings = mergeSamples(sampled, [
-      at(0.5, { file: "b/scene.js" }),
-      at(0, { file: "a/scene.js" }),
-      at(0.25, { file: "a/scene.js" }),
-      at(0.75, { file: "b/scene.js" }),
-    ]);
-
-    expect(findings.map((one) => [one.file, one.time])).toEqual([
-      ["a/scene.js", [0, 0.25]],
-      ["b/scene.js", [0.5, 0.75]],
-    ]);
-  });
-
-  test("drops spans shorter than the code's persistence", () => {
-    // text_overlap must persist 0.5 s; text_overflow 0.2 s.
-    const findings = mergeSamples(sampled, [
-      at(0, { code: "text_overlap" }),
-      at(0.25, { code: "text_overlap" }),
-      at(1, { code: "text_overflow" }),
-      at(1.25, { code: "text_overflow" }),
-      at(0.5, { code: "text_overflow", selector: ".lone" }),
-    ]);
-
-    expect(findings.map((one) => [one.code, one.time])).toEqual([["text_overflow", [1, 1.25]]]);
-  });
-
-  test("a code without persistence reports a single sample", () => {
-    expect(mergeSamples(sampled, [at(1)]).map((one) => one.time)).toEqual([[1, 1]]);
-  });
-
-  test("unites the rects of a span", () => {
-    const [merged] = mergeSamples(sampled, [
-      at(0, { rect: { x: 10, y: 10, w: 10, h: 10 } }),
-      at(0.25, { rect: { x: 0, y: 15, w: 5, h: 20 } }),
-    ]);
-
-    expect(merged!.rect).toEqual({ x: 0, y: 10, w: 20, h: 25 });
-  });
-
-  test("gives the same output for observations in any order", () => {
-    const observations = [
-      at(0.5, { selector: ".b", rect: { x: 0, y: 0, w: 1, h: 1 } }),
-      at(0.5, { selector: ".a", message: "z" }),
-      at(0.5, { selector: ".a", message: "y" }),
-      at(0.5, { selector: ".b", rect: { x: 5, y: 5, w: 1, h: 1 } }),
-      at(0.75, { selector: ".b" }),
-      at(0, { file: "other.js" }),
-    ];
-    const expected = JSON.stringify(mergeSamples(sampled, observations));
-
-    for (let i = 0; i < 20; i++) {
-      const shuffled = [...observations].sort(() => Math.random() - 0.5);
-      expect(JSON.stringify(mergeSamples(sampled, shuffled))).toBe(expected);
-    }
-    expect(mergeSamples(sampled, observations)).toEqual([
-      expect.objectContaining({ file: "other.js", time: [0, 0] }),
-      expect.objectContaining({ selector: ".a", message: "y", time: [0.5, 0.5] }),
-      expect.objectContaining({
-        selector: ".b",
-        time: [0.5, 0.75],
-        rect: { x: 0, y: 0, w: 6, h: 6 },
-      }),
-    ]);
-  });
-
-  test("rejects an observation at a time that was not sampled", () => {
-    expect(() => mergeSamples(sampled, [at(0.3)])).toThrow(/not sampled/);
-  });
-});
-
-describe("the catalog table", () => {
-  test("holds exactly the plan's finding catalog", async () => {
-    const plan = await readFile(new URL("../plans/reel.md", import.meta.url), "utf8");
-    const section = plan.slice(
-      plan.indexOf("### Finding catalog"),
-      plan.indexOf("## Agent surface"),
-    );
-    const codes = [...section.matchAll(/^\| `([a-z_]+)`(?: \/ `([a-z_]+)`)? \|/gm)].flatMap((m) =>
-      m.slice(1).filter(Boolean),
-    );
-
-    expect(Object.keys(catalog).sort()).toEqual([...new Set(codes)].sort());
-  });
-
-  test("holds every code the source can emit", async () => {
-    const src = new URL("../src/", import.meta.url).pathname;
-    const files = (await readdir(src, { recursive: true })).filter((file) => file.endsWith(".ts"));
-    const emitted = new Set<string>();
-    for (const file of files) {
-      const text = await readFile(join(src, file), "utf8");
-      // Object literals with a code, and the helpers that take one first.
-      for (const match of text.matchAll(
-        /\bcode: "([a-z]+_[a-z_]+)"|\b(?:finding|add)\("([a-z]+_[a-z_]+)"/g,
-      )) {
-        emitted.add(match[1] ?? match[2]!);
-      }
-    }
-
-    expect(emitted.size).toBeGreaterThan(30);
-    expect([...emitted].filter((code) => !(code in catalog))).toEqual([]);
-  });
-});
-
-describe("decodeRegion", () => {
-  test("gives the same pixels as cutting the rect from a full decode", async () => {
-    const dir = await project({
-      "scene.html": `<style>:host { background: linear-gradient(90deg, #123, #fa0); }</style><p style="position: absolute; left: 50px; top: 60px; margin: 0; color: #fff">Region</p>`,
-      "scene.js": "export default { duration: 0.1, build() {} };",
+  test("timeline_invalid names the clip's JSX line and stops the render", async () => {
+    expect(await render("timeline-invalid")).toEqual({
+      code: 1,
+      findings: [
+        {
+          code: "timeline_invalid",
+          severity: "error",
+          file: "src/video.tsx",
+          line: 8,
+          message: "a clip in a <Sequence> takes no start: the sequence places it",
+          fix: "remove start, or move the clip out of the <Sequence>",
+        },
+      ],
     });
-    const out = await reel("snapshot", dir, "--at", "0", "--workers", "2", "--json");
-    const png = await readFile(JSON.parse(out.stdout).stills[0].path);
-    const full = decodePng(png);
-    const rect = { x: 40, y: 50, w: 120, h: 40 };
+  });
 
-    const region = decodeRegion(png, rect);
+  test("timeline_cut warns at the clip that cuts, and the render goes on", async () => {
+    expect(await render("timeline-cut")).toEqual({
+      code: 0,
+      findings: [
+        {
+          code: "timeline_cut",
+          severity: "warning",
+          file: "src/video.tsx",
+          line: 6,
+          message:
+            'clip "inner" runs to frame 30, but its enclosing clip ends at frame 20: its last 10 frames never show',
+          fix: "lengthen its enclosing clip to 30 frames, or shorten the clip inside it",
+        },
+      ],
+    });
+  });
 
-    const expected: number[] = [];
-    for (let y = rect.y; y < rect.y + rect.h; y++) {
-      const from = (y * full.width + rect.x) * full.channels;
-      expected.push(...full.data.subarray(from, from + rect.w * full.channels));
-    }
-    expect([...region.data]).toEqual(expected);
-    expect(region).toMatchObject({ width: 120, height: 40, channels: full.channels });
+  test("runtime_error at the frame whose render threw", async () => {
+    expect(await render("runtime-error")).toEqual({
+      code: 1,
+      findings: [
+        {
+          code: "runtime_error",
+          severity: "error",
+          frames: [5, 5],
+          message: "the page threw: no frame 5",
+          fix: "fix the error in the component that threw",
+        },
+      ],
+    });
+  });
+
+  test("runtime_error at the file and line of each error in a module that does not compile", async () => {
+    const at = (line: number, message: string) => ({
+      code: "runtime_error",
+      severity: "error",
+      file: "src/scenes/broken.tsx",
+      line,
+      message: `the page could not load src/scenes/broken.tsx: ${message}`,
+      fix: "fix the error at the file and line named",
+    });
+
+    expect(await render("syntax-error")).toEqual({
+      code: 1,
+      findings: [
+        at(5, "Expected corresponding JSX closing tag for 'p'."),
+        at(7, "Unexpected token. Did you mean `{'}'}` or `&rbrace;`?"),
+      ],
+    });
   });
 });

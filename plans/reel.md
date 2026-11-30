@@ -130,7 +130,7 @@ A clip that ends before a sequence or clip inside it does, cutting it short, is 
 
 ### Clips stay mounted; an inactive clip is hidden and still
 
-**Chosen:** every clip is mounted when the page loads and stays mounted. Outside its frames a clip is `display: none`, and the frame its children read does not change, so they do not render again. Media in the tree are therefore known before the first capture (see Media), fonts and images load once, and a hidden clip costs no layout, paint or render time.
+**Chosen:** every clip is mounted when the page loads and stays mounted. Outside its frames a clip is `display: none`, and the frame its children read does not change, so they do not render again: before the clip starts they read its first frame (0), after it ends its last. Media in the tree are therefore known before the first capture (see Media), fonts and images load once, and a hidden clip costs no layout, paint or render time.
 
 **Rejected:** unmounting inactive clips: simplest, but the renderer could not know the video's media up front, and every clip would mount, load and decode again on each worker when its turn came.
 
@@ -268,10 +268,9 @@ Music, voice and effects are `<audio>` tags with start times, mixed by FFmpeg at
 
 ## Rendering
 
+The renderer splits the frame range across parallel workers. Each worker loads the page in its own headless Chromium; the page mounts the video once, and for each of its frames the worker calls `seek(frame)`, waits until the page has settled, and screenshots it into its own FFmpeg segment. The segments are concatenated, and audio, mixed separately from `<audio>` and `<video>` tags (slice R5), is muxed in at the end. Every command that captures frames (`check`, `frames`, `diff`, `render`) uses the same worker pool.
 
-> **First version.** The notes below describe the first version and stand except where the Authoring model changes them: read *module* and *mount* as *clip*, `scene.html` and `scene.js` as the source file, and seconds as frames ÷ fps. Slice R1 rewrites this section.
-
-The renderer splits the frame range across parallel workers. Each worker loads the root in its own headless Chromium, and for each of its frames seeks to *t*, waits until the page has settled, and screenshots it into its own FFmpeg segment. The segments are concatenated, and audio, mixed separately from `<audio>` and `<video>` tags, is muxed in at the end. Every command that captures frames (`check`, `snapshot`, `diff`, `render`) uses the same worker pool.
+Measurements marked slice 1 or slice 6 were taken on the first version. The path from a seeked page to FFmpeg is unchanged, so they stand; slice R1's measurements of the React page are in Implementation: Vite serves the project to the page.
 
 ### Speed is a requirement
 
@@ -285,7 +284,7 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 **Chosen:**
 - `src/browser/pool.ts` runs N workers, each a separate Chromium process with one page (default N = half the logical CPUs, at least 1; `--workers <n>` overrides).
 - `render` splits `[0, frames)` into N contiguous chunks. Each worker encodes its chunk into its own segment with identical encoder settings; FFmpeg's concat demuxer joins the segments with stream copy, then the mixed audio is muxed in.
-- `check`, `snapshot` and `diff` distribute their sample times across the same pool.
+- `check`, `frames` and `diff` distribute their frames across the same pool.
 - Video frame extraction (see Media) runs in parallel per file before capture starts.
 
 **Rejected:**
@@ -297,7 +296,7 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 
 **Constraint:** each chunk must start on a keyframe so stream-copy concat is exact; a fresh encoder per chunk does this by default. The concat list gives each segment an explicit `duration`; otherwise the demuxer derives it from the packets, which x264's B-frame delay shortens, and frames after a boundary land early (measured in slice 1: 10 ticks of 1/15360 s at 8 workers). Each duration is the difference of the segment's end and start times, each rounded to whole microseconds, so rounding cannot accumulate over many segments.
 
-**Frame selection:** frame *n* shows *t* = *n* / fps. A module renders every frame with *t* in [0, duration), and at least frame 0. `--range a,b` is half-open: frames with *t* in [a, b). Each endpoint is found by estimating *n* from *t* × fps and then comparing *n* / fps with the endpoint directly, so float error never adds or drops a frame. A duration that is not finite, or a frame index beyond 2^53, is an error; with `--range`, only frames up to its end are counted, so a long module renders a short range.
+**Frame selection:** frames are whole numbers; the video has frames `[0, frames)`. `--range a-b` renders frames *a* to *b* inclusive and fails (exit 2) when *b* is past the last frame. `--scene <name>` renders only the frames on which that clip shows: its window cut by its ancestors' and the video's; with it, `--range` counts from the clip's first frame. No float arithmetic decides a frame, so the first version's rules for rounding seconds to frames are gone.
 
 ### Encoder defaults, plus a draft mode
 
@@ -323,18 +322,24 @@ The renderer splits the frame range across parallel workers. Each worker loads t
 
 Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the layout and is the fastest. On the scaffold it renders 150 fps at 8 workers against 86 fps at full size.
 
-### Freeze time with Playwright's clock and paused animations
+### Seek by rendering, fix the clock, pause animations
 
-**Chosen:** install Playwright's `page.clock` a minute before 0 and pause it at 0, before the page loads (an installed clock runs until paused, and `pauseAt` only moves forward: installed at 0, it had already passed 0 under load and failed with "Cannot fast-forward to the past"; installed on the context instead, CSS animations no longer seeked back correctly), so `Date`, timers and `requestAnimationFrame` advance only on command. The seek wrapper pauses all `getAnimations()` and sets their `currentTime` to *t*, so CSS animations run on module time from 0. They also start paused (`animation-play-state: paused !important` in every module's defaults), so none plays on the page's real clock before its first seek: one that had played, then was seeked onto an iteration boundary on a fresh page under load, was drawn about 12 ms off (16 of 200 tries, 0 of 200 paused from the start). It keeps every animation it has seen until the animation is cancelled or its element leaves the tree, because `getAnimations()` drops a finished animation without fill once *t* passes its end, and seeking back must find it again. Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` finding at its *t*. When one worker fails, the pool aborts the others through an `AbortSignal`: an in-flight capture closes its browser at once, its FFmpeg is killed and reaped, and the command reports the first failure. Before each capture, `window.__reel.settle()` waits for `document.fonts.ready` and the images of the visible modules (see Media: Images); a video's frame is loaded and decoded inside the seek. No animation-frame wait: the paused clock would never deliver one, and CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Keep capture behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
+**Chosen:**
+- `seek(frame)` (`src/runtime/seek.ts`) sets the frame in `<Reel>`'s store inside `flushSync`, so React renders and commits the frame before it returns, layout and passive effects included: React flushes the passive effects of a synchronous render before `flushSync` returns. Checked in slice R1: a chart drawn on a canvas in `useEffect` is captured right on every frame and byte-identical at 1 and 4 workers.
+- It then waits until the video's Suspense boundary shows no fallback. The fallback is a component of `reel`'s that counts itself while mounted; `seek` resolves when the count is 0. Checked in slice R1 with data fetched through `use()` at boot and a `lazy()` component first rendered on frame 5.
+- Last, it pauses every CSS and Web Animation in the video and sets its `currentTime` to the local frame of the clip enclosing its target, divided by the fps. Animations also start paused (`animation-play-state: paused !important` on every element, in the page's stylesheet), so none plays on the page's clock before its first seek; the first version measured an animation that had played being drawn about 12 ms off. It keeps every animation it has seen until the animation is cancelled or its element leaves the tree, because `getAnimations()` drops a finished animation without fill once its time passes its end, and seeking back must find it again.
+- Before each capture, `settle()` waits for `document.fonts.ready` and decodes every visible `<img>` (a lazy one is switched to eager first). Media findings and CSS background images return with slice R5 (see Media).
+- The page's clock is fixed with Playwright's `page.clock.setFixedTime(0)` before load: `Date` stands at 0, so a video that reads it draws the same on every worker; timers and `requestAnimationFrame` keep running.
+- Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` at its frame. A render error during a seek is a `runtime_error` at that frame (React unmounts the tree after it, so the command stops). When one worker fails, the pool aborts the others through an `AbortSignal`: an in-flight capture closes its browser at once, its FFmpeg is killed and reaped, and the command reports the first failure. No animation-frame wait: CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Capture stays behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
 
-Two settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels on the scaffold. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (slice 4) still has to verify:
-- Chromium runs with `--disable-partial-raster`, so a tile is rastered whole rather than only its invalidated part. No measured cost.
-- The runtime sets `gsap.config({ force3D: false })`. GSAP's default writes `translate3d()` mid-tween, which promotes the element to a compositor layer whose raster depends on earlier frames.
+Two Chromium settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels: `--disable-partial-raster` (a tile is rastered whole rather than only its invalidated part; no measured cost) and `--disable-lcd-text`. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (R4) verifies.
 
-**Rejected:** Chrome's `HeadlessExperimental.beginFrame` on a pinned chrome-headless-shell, as HyperFrames does. It guarantees the screenshot matches the seek and is faster, but it is Chromium-only, needs a pinned browser build and was a large source of complexity in HyperFrames.
+**Rejected:**
+- Playwright's clock installed and paused, as the first version did: React schedules the reveal of suspended content on a `setTimeout` (throttled to 300 ms after the fallback appeared), which a paused clock never fires. Measured in slice R1: a video that suspends at boot never finished mounting (the 30 s boot timeout); with the fixed clock it renders in 1.2 s. Timers and `requestAnimationFrame` in a video are lint errors (`timer_or_raf`), and the determinism check sees their effect.
+- Chrome's `HeadlessExperimental.beginFrame` on a pinned chrome-headless-shell, as HyperFrames does. It guarantees the screenshot matches the seek and is faster, but it is Chromium-only, needs a pinned browser build and was a large source of complexity in HyperFrames.
 
 **Why:**
-- Portable and simple; lint and the determinism check cover animations nothing controls.
+- A frame is a pure function of the frame number, rendered synchronously: nothing is left to wait for except data the video asked for, which Suspense announces.
 
 **Revisit when:** frames mismatch their seek in practice, or render speed matters more than simplicity.
 
@@ -365,17 +370,17 @@ With the determinism settings and network isolation above, the chosen method mea
 
 ### Only the project and the runtime are reachable
 
-**Chosen:** the local server (`src/browser/server.ts`) serves the project directory and the runtime bundle, and only files whose real path (after symlinks) lies inside them. Chromium can reach nothing else, and each request to another host is an `error` finding (`network_request_blocked`) in `check`, `snapshot` and `render`.
+**Chosen:** the local server (`src/browser/server.ts`) answers the page itself and hands every other request to Vite's middleware (see Implementation: Vite serves the project to the page), which serves only files inside the project and the `reel` package (`server.fs.allow`, `strict`). Chromium can reach nothing else, and each request to another host is an `error` finding (`network_request_blocked`) in `check`, `frames` and `render`.
 
 Two layers block, and Playwright's events report (slice 6; slices 1 and 2 routed every request through Node):
 - Chromium runs behind a proxy address that refuses connections, bypassed only for the server's host and port, with `<-loopback>` removing the implicit loopback bypass and WebRTC limited to proxied UDP. Every request to another host, from the page, a worker or anything else, fails at once.
 - Service workers are blocked in the context, so none can answer requests.
 - Reporting: `requestfailed` on the context and `websocket` on the page, for `http(s)` and `ws(s)` URLs whose host is not the server's. Reported: HTTP requests from the page and its dedicated workers (scripts, stylesheets and their `@import`s, images, fonts, `fetch`, XHR), and WebSockets from the page and its dedicated workers. Only blocked, without a finding: requests and WebSockets from a shared worker, which Playwright does not report, and anything else the proxy refuses (WebRTC, preconnects).
-- Where the page knows the requester, it reports the blocked request itself with the module's `scene.html` as `file`, and that copy replaces the one without a file: images (see Media: Images). A blocked module stylesheet stops the mount; the blocked request's finding is reported with the mount error, which names the module.
+- Images name the clip and file that requested them again from slice R5 (see Media: Images).
 
-The server binds to loopback only and answers only requests whose `Host` is its own address (`127.0.0.1:<port>` or `localhost:<port>`), so a site that rebinds its DNS name to 127.0.0.1 cannot read the project through the user's browser (slice 8, for `reel watch`, whose server lives as long as the user lets it). It answers a single `Range` per request, which the viewer's `<video>`, `<audio>` and draft player need to seek.
+The server binds to loopback only and answers only requests whose `Host` is its own address (`127.0.0.1:<port>` or `localhost:<port>`), so a site that rebinds its DNS name to 127.0.0.1 cannot read the project through the user's browser.
 
-Routing every request through Node with `context.route` cost more than it bought: with 111 modules, Node spent about 1.6 s of CPU during a 0.9 s boot across 8 workers (slice 2), and every extracted video frame is a request. Measured in slice 6, a one-frame render (boot, one capture, encode) of a 111-module project at 8 workers takes 1.10 s against 1.57 s with routing (best of 4, interleaved, on a shared machine at load 10–35). A warm 300-frame render with a full-frame video, about 600 frame requests per worker, measured the same either way (8.7 s against 8.4 s, within noise). Lost: a request's finding now arrives as an event after it failed, not before; findings are read when the command ends, long after.
+Routing every request through Node with `context.route` cost more than it bought: with 111 modules, Node spent about 1.6 s of CPU during a 0.9 s boot across 8 workers (slice 2), and every extracted video frame is a request. Measured in slice 6, a one-frame render (boot, one capture, encode) of a 111-module project at 8 workers takes 1.10 s against 1.57 s with routing (best of 4, interleaved, on a shared machine at load 10–35). Lost: a request's finding arrives as an event after it failed, not before; findings are read when the command ends, long after.
 
 **Rejected:** allowing the network: more forgiving, but frames can differ between runs and CDN fonts or images fail late.
 
@@ -495,7 +500,7 @@ Findings from a sweep merge into spans and are reported only if they persist pas
 - A source transform that rewrites the JSX: an AST pass per file for what the compiler already provides.
 - Generated CSS selectors: a round trip from a selector to the line that the agent has to make itself.
 
-**Constraint:** to verify in slice 1 against the bundler Vite ships: that its development JSX transform passes source positions to a custom `jsxImportSource`.
+**Checked in slice R1:** Vite 8's development JSX transform (Oxc, through `@vitejs/plugin-react` 6 with `jsxImportSource: "reel"`) imports `jsxDEV` from `reel/jsx-dev-runtime` and passes `{ fileName, lineNumber, columnNumber }` for every element. `fileName` is the module's real path; the runtime cuts the project root from it, so the attribute reads `src/scenes/intro.tsx:9`. `reel`'s own `Reel` and `Clip` receive it too, so a `timeline_*` finding names the line of the offending element. The factory hands over to React's `jsx`, not `jsxDEV`, so it works with either React build.
 
 ### Types are the first check
 
@@ -881,25 +886,36 @@ Measured in slice 8 in headless Chromium through Playwright on the multi-chapter
 
 ### One npm package; FFmpeg and Chromium from the system
 
-**Chosen:** a single npm package, which is also the library projects import (`src/lib`). The viewer is bundled with Vite; the project and the library are served to the page by Vite's development server (see below). FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp and the size of the project's cache. Runtime dependencies: Playwright, and parse5, the HTML standard's parser, so markup read without a browser parses as Chromium parses it (a hand-written scanner diverged in slice 2's review). Lint adds `oxc-parser` (JavaScript AST, the Oxc parser the toolchain already uses) and `css-tree` (a fast, tolerant CSS parser with source positions).
+**Chosen:** a single npm package, which is also the library projects import (`src/lib`). The viewer is bundled with Vite; the project and the library are served to the page by Vite's development server (see below). FFmpeg must be on `PATH`; Chromium comes from `npx playwright install chromium`. `reel doctor` reports both, plus optional whisper.cpp and the size of the project's cache. Runtime dependencies: Playwright, Vite, `@vitejs/plugin-react` and TypeScript; React and React DOM are peers the project installs. Lint (slice R4) adds `oxc-parser` (JavaScript AST, the Oxc parser the toolchain already uses) and `css-tree` (a fast, tolerant CSS parser with source positions). parse5, which read the first version's `scene.html`, went with it in slice R1.
 
 **Rejected:** a monorepo of runtime, checks and CLI packages: pays off only if someone consumes the runtime without the CLI.
 
 ### Vite serves the project to the page
 
-**Chosen:** every command that opens the page (`check`, `frames`, `inspect`, `render`, `preview`, `diff`) starts Vite's development server in middleware mode inside the `reel` process, behind the existing local server and its rules (see Rendering: Only the project and the runtime are reachable). Files are transformed on request and dependencies pre-bundled into Vite's cache, so a second run is warm. `preview` turns hot module replacement on; the others leave it off. The project is compiled with `reel`'s JSX runtime in development mode (see Checks: Measured findings point at the JSX line). `reel` therefore depends on `vite`, `@vitejs/plugin-react` and `typescript` at run time, and on `react` and `react-dom` as peers the project installs.
+**Chosen:** every command that opens the page (`check`, `frames`, `inspect`, `render`, `preview`, `diff`) starts Vite's development server in middleware mode inside the `reel` process (`src/browser/vite.ts`), behind the existing local server and its rules (see Rendering: Only the project and the runtime are reachable). Files are transformed on request and dependencies pre-bundled into `.reel/cache/vite/`, so a second run is warm. `preview` turns hot module replacement on; the others leave it off. The project is compiled with `reel`'s JSX runtime in development mode (see Checks: Measured findings point at the JSX line). `reel` therefore depends on `vite`, `@vitejs/plugin-react` and `typescript` at run time, and on `react` and `react-dom` as peers the project installs.
+
+How it is set up (slice R1):
+- The page (`/__reel/page`) loads one module, `/__reel/entry.js`, which a plugin serves: it imports `boot` from `reel/runtime` and passes it `() => import("/src/video.tsx")` and the project root. The import is dynamic so a video that fails to load becomes a finding, not a page that never boots.
+- The project's own `vite.config` is not read: the configuration is `reel`'s.
+- One instance of everything that holds state. React and React DOM are deduplicated (`resolve.dedupe`), so the copy `reel` imports from a linked checkout is the project's. `reel` is never pre-bundled (`optimizeDeps.exclude`, and the plugin drops the `reel/jsx-*-runtime` entries the React plugin adds to `optimizeDeps.include`): a pre-bundled copy of the JSX runtime was a second instance, and its source root was never set, so every `data-reel-src` held an absolute path.
+- `reel`'s modules (`dist/lib/`) are one build with four entries (`index`, `jsx-runtime`, `jsx-dev-runtime`, `runtime`) that share chunks, so the library, the JSX runtime and the page runtime share one frame store.
+- Without hot module replacement, Vite's transformed modules still import its browser client (`/@vite/client`: every CSS import does), which opens a WebSocket to the server; the network rules block it and the page reported `network_request_blocked` and a `runtime_error`. The local server answers that URL with a stand-in that adds and removes `<style>` elements and ignores hot-update calls. `preview` (R6) serves the real client.
+- In middleware mode Vite answers a module it cannot transform with a 500 and only logs the error. `reel` gives Vite a logger that turns each logged module error into a `runtime_error` with its file and line (one per error of a failed parse); when the page then fails to boot, these replace the browser's "Failed to fetch dynamically imported module".
+- React's development build, Vite's default. Measured in slice R1, a seek takes 0.26 ms on average with it and 0.07 ms with the production build (pre-bundled with `NODE_ENV=production`), 0.5% of a 45 ms capture; the development build's error messages are readable, where the production build's are numbered links.
 
 **Rejected:** a production build per command: one bundling pass before the first frame of every command, and no source positions.
 
-**Budgets**, on the scaffold at 1920×1080 on the machine of the Rendering section, measured in slice R1 and stated in its PR. The first version's numbers are the baseline: `reel snapshot --review` 0.8 s, `reel check` 2.2 s, render 86 fps at 8 workers.
+**Budgets**, measured in slice R1 on the machine of the Rendering section (16-core Intel Core Ultra 7 356H, load under 2) at 1920×1080. There is no scaffold before slice R2, so "scaffold" is the first version's scaffold ported to React: its intro scene (a title, 24 dots, a CSS spinner, a progress bar) as one 300-frame clip. "Heavier" is a 395-frame project of five clips joined by `fade`, `slide` and `wipe`, with gradients, a full-frame canvas drawn in an effect, and 96 animated tiles. Times are wall time of the CLI, including Node start, Vite, Chromium launch and boot. The first version's numbers are the baseline: `reel snapshot --review` 0.8 s, `reel check` 2.2 s, render 86 fps at 8 workers.
 
-| Measure | Budget |
-|---|---|
-| `reel frames --at 0`, warm cache | ≤ 1.2 s |
-| `reel frames --at 0`, cold cache (first run after install) | ≤ 3 s |
-| `reel check`, warm, types included | ≤ 3 s |
-| Render, 8 workers | ≥ 75 fps |
-| Seek of one frame in the page (React render and commit) | ≤ 2 ms median |
+| Measure | Budget | Measured |
+|---|---|---|
+| `reel frames --at 0`, warm cache | ≤ 1.2 s | 0.72–0.75 s (scaffold) |
+| `reel frames --at 0`, cold cache (first run after install) | ≤ 3 s | 0.74 s (scaffold), `.reel/cache/vite/` removed first: pre-bundling React takes tens of milliseconds |
+| `reel check`, warm, types included | ≤ 3 s | not measurable before `check` exists (R4). Its parts: `tsc --noEmit` on the scaffold 0.13–0.22 s; boot as in `frames --at 0`, beside which types run |
+| Render, 8 workers | ≥ 75 fps | 83 fps (scaffold, 300 frames, 3.6 s, four runs); 68–70 fps (heavier, 395 frames) |
+| Seek of one frame in the page (React render and commit) | ≤ 2 ms median | median 0.1 ms (heavier, 1,185 seeks) and 0.2 ms (scaffold, 900), at the page timer's 0.1 ms resolution; mean 0.26–0.27 ms; slowest 2.4–9 ms |
+
+Capture, not React, sets the render rate: a PNG capture of the heavier project's frames takes 62–64 ms at one worker, against 47 ms for the scaffold, and the seek is under 1% of either. The heavier project's 68–70 fps is below the budget, which is stated for the scaffold; content that costs more to raster and encode renders slower, as in the first version (see Media: the table of slice 6).
 
 A missed budget is an open question for the user before slice R2 starts, with the measurements; the fallbacks are a production build cached by content hash, and a server kept alive between commands.
 
@@ -979,7 +995,7 @@ Every command accepts `--json` and runs in the project of the current directory 
 
 ### Page contract (for the renderer)
 
-Set by the runtime once the video is mounted and ready (types in `src/runtime/index.ts`):
+Set by the runtime once the video is mounted and ready (types in `src/runtime/index.ts`). Slice R1 implements `width`, `height`, `fps`, `frames`, `seek`, `settle` (without findings, which come with media in R5), `clips` and `findings`; `probe` comes with R3, `media` and `useFrames` with R5, `setPlaying` with R6. A video that cannot mount sets `window.__reelFindings` instead.
 
 ```ts
 window.__reel = {
@@ -988,6 +1004,7 @@ window.__reel = {
   seek(frame: number): Promise<void>;      // renders the frame synchronously, positions CSS animations, resolves when nothing is suspended
   settle(): Promise<Finding[]>;            // fonts and visible images ready; new media findings
   clips: ClipInfo[];                       // every Clip, parents before children
+  findings: Finding[];                     // warnings found at boot: timeline_cut
   media: MediaInfo[];                      // every <video> and <audio> in the tree at boot
   probe(): ProbedElement[];                // the current frame's rendered elements, each with its data-reel-src
   useFrames(sources: FrameSources): void;  // capture only: each <video> shows extracted frames
@@ -1013,7 +1030,7 @@ type MediaInfo = {
 };
 ```
 
-A clip is visible on `[start, start + frames)`, cut by its ancestors' windows.
+A clip is visible on `[start, start + frames)`, cut by its ancestors' windows. Clips are read from the DOM after the first render: each `Clip` renders one `<div data-reel-clip>` carrying its first frame, length, overlap and name, so a clip inside a component is found as well as one written in `video.tsx`.
 
 ### `FrameDump` (`reel inspect`)
 
@@ -1037,7 +1054,7 @@ Which elements are rows, how `rect`, `z` and text are computed, and how the text
 
 ## Files
 
-Relative to the first version's tree. A file not listed keeps its role; `REMOVED` files go in the slice that replaces them.
+Relative to the first version's tree. A file not listed keeps its role; `REMOVED` files go in the slice that replaces them. Slice R1 removed, with the old runtime, every file only its removed commands used (checks, media, diff, snapshot, watch, viewer, project tree, templates); a later slice that modifies one restores it from `main` before the R1 merge and ports it.
 
 ```
 src/lib/index.ts                 NEW       the "reel" package entry: the ten names
@@ -1047,13 +1064,15 @@ src/lib/transitions.ts           NEW       fade, slide, wipe
 src/lib/frame.ts                 NEW       useFrame, useReel
 src/lib/math.ts                  NEW       progress, lerp, ease, random
 src/lib/jsx-dev-runtime.ts       NEW       JSX factory that stamps host elements with data-reel-src
+src/lib/jsx-runtime.ts           NEW       React's production factory, re-exported: the React plugin and tsc expect it beside the development one
+src/lib/timeline.ts              NEW       TimelineError (timeline_invalid), count checks, the marker that gives Reel and Clip their JSX line
 src/runtime/index.ts             MODIFIED  loads src/video.tsx, mounts it, exposes window.__reel (see Interfaces: Page contract)
 src/runtime/seek.ts              MODIFIED  seek(frame): set the frame, render synchronously, position CSS animations, wait for Suspense
-src/runtime/probe.ts             MODIFIED  walks one document; reads data-reel-src and the enclosing clip
+src/runtime/probe.ts             MODIFIED  walks one document; reads data-reel-src and the enclosing clip (removed in R1, back in R3)
 src/runtime/media.ts, images.ts  MODIFIED  discovery over the whole tree at boot; clip instead of mount; #t=, muted; media_added_late
 src/runtime/frames.ts            MODIFIED  frame arithmetic that remains (source frame of a video at a frame)
 src/runtime/mount.ts, fonts.ts, scenes.ts, registry.ts, resolve.ts, protocol.ts   REMOVED
-src/browser/server.ts            MODIFIED  mounts Vite's middleware; no module <style> routes
+src/browser/server.ts            MODIFIED  mounts Vite's middleware; no module <style> routes; the Vite client stand-in; Vite's module errors as findings
 src/browser/vite.ts              NEW       Vite server in middleware mode: config, JSX runtime, HMR on for preview only
 src/project/config.ts            MODIFIED  finds the project by package.json; no reel.json
 src/project/init.ts, blocks.ts, files.ts   MODIFIED  new scaffold, skill directory, npm install
@@ -1066,7 +1085,7 @@ src/checks/assertions.ts         REMOVED
 src/checks/findings.ts           MODIFIED  frames instead of time, clip, the catalog below; writes .reel/findings.json
 src/checks/sample.ts, check.ts, layout.ts, contrast.ts, timing.ts, determinism.ts   MODIFIED  frames; clips for modules
 src/snapshot/snapshot.ts → src/frames/frames.ts   MODIFIED  `reel frames`: overview, --at, --range, --cuts, --scene
-src/snapshot/sheets.ts, review.ts, inspect.ts → src/frames/   MODIFIED  labels in frames; no phone sheet; source lines
+src/snapshot/sheets.ts, review.ts, inspect.ts → src/frames/   MODIFIED  labels in frames; no phone sheet; source lines (sheets.ts moved in R1, for `frames --at`)
 src/media/clips.ts, render/audio.ts, render/encode.ts   MODIFIED  placement by clip, in frames
 src/watch/watch.ts, deps.ts, check.ts   REMOVED
 src/watch/viewer.ts, socket.ts → src/preview/   MODIFIED  serves the viewer; pushes findings.json changes

@@ -1,53 +1,43 @@
 import { describe, expect, test } from "vitest";
-import { captureAll, rows } from "./capture.ts";
-import { project } from "./reel.ts";
+import { join } from "node:path";
+import { fixtureProject, probe, reelIn, withWorkers } from "./reel.ts";
 
-const CHAPTERS = 100;
-const WIDTH = 3 * CHAPTERS;
+describe("reel frames --at", () => {
+  test("writes one frame at full size", async () => {
+    const root = await fixtureProject("two-clips");
 
-/**
- * A root that plays one module 100 times in a sequence at 30 fps. The root
- * places mount `i` as a 2-pixel white column at x = 3i on black, so the row
- * of a frame shows exactly which mounts are visible.
- */
-function columns(duration: string) {
-  const scenes = Array.from(
-    { length: CHAPTERS },
-    (_, i) => `<reel-scene src="c" style="left: ${3 * i}px; width: 2px; right: auto"></reel-scene>`,
-  );
-  return project({
-    "reel.json": JSON.stringify({ width: WIDTH, height: 2, fps: 30, shared: [] }),
-    "scene.html": `<style>:host { background: #000; }</style><reel-sequence>${scenes.join("")}</reel-sequence>`,
-    "scene.js": "export default { build() {} };",
-    "c/scene.html": "<style>:host { background: #fff; }</style>",
-    "c/scene.js": `export default { duration: ${duration}, build() {} };`,
+    const run = await reelIn(root, "frames", ...withWorkers(["--at", "45", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const path = join(root, ".reel/frames/frame-45.png");
+    expect(JSON.parse(run.stdout)).toEqual({ sheets: [path], frames: [45], findings: [] });
+    expect(await probe(path)).toMatchObject({ width: 320, height: 180 });
   });
-}
 
-/** For each frame, the mounts whose column is lit. */
-async function visible(frames: Buffer[]): Promise<number[][]> {
-  return (await rows(frames, WIDTH, 0)).map((row) =>
-    Array.from({ length: CHAPTERS }, (_, i) => i).filter((i) => row[3 * i * 3]! > 128),
-  );
-}
+  test("writes several frames as one contact sheet, in frame order", async () => {
+    const root = await fixtureProject("two-clips");
+    const output = join(root, "out");
 
-describe("cuts land on whole frames", () => {
-  test.each([
-    // 0.1 + 0.2 is 0.30000000000000004: frame 9 (0.3 s) is still before its end, so it renders 10 frames.
-    ["0.1 + 0.2", 10],
-    // 0.3 × 100 sums to 30.00000000000005 in seconds, but to exactly 900 frames.
-    ["0.3", 9],
-  ])(
-    "a %s s module repeated 100 times shows exactly one module on every frame",
-    async (duration, each) => {
-      const dir = await columns(duration);
+    const run = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--at", "59,0,25,0", "-o", output, "--json"]),
+    );
 
-      const { frames, pool } = await captureAll(dir, 8);
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual({
+      sheets: [join(output, "sheet-1.png")],
+      frames: [0, 25, 59],
+      findings: [],
+    });
+  });
 
-      expect(frames).toHaveLength(CHAPTERS * each);
-      expect(pool.duration).toBe((CHAPTERS * each) / 30);
-      const expected = frames.map((_, frame) => [Math.floor(frame / each)]);
-      expect(await visible(frames)).toEqual(expected);
-    },
-  );
+  test("fails with exit 2 on a frame past the end", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const run = await reelIn(root, "frames", ...withWorkers(["--at", "10,60", "--json"]));
+
+    expect(run.code).toBe(2);
+    expect(JSON.parse(run.stdout)).toEqual({ error: "--at 60 lies past the last frame, 59" });
+  });
 });

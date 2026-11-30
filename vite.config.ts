@@ -1,11 +1,16 @@
 import { defineConfig } from "vite";
 
 // `vite build --app` builds every environment: `ssr` is the CLI for Node,
-// `client` the runtime for the page, `viewer` the live viewer `reel watch`
-// serves. They write to separate directories so no build empties another's
+// `client` the library projects import as "reel" together with the page
+// runtime. They write to separate directories so no build empties another's
 // output.
 export default defineConfig({
   builder: {},
+  // The library's own JSX compiles to React's `jsx`, which every React
+  // build has, however the build is started: the test setup builds in
+  // development mode, which would emit `jsxDEV`, absent from React's
+  // production build.
+  oxc: { jsx: { runtime: "automatic", development: false } },
   environments: {
     ssr: {
       build: {
@@ -21,26 +26,27 @@ export default defineConfig({
         },
       },
     },
-    viewer: {
-      consumer: "client",
-      build: {
-        outDir: "dist/viewer",
-        emptyOutDir: true,
-        target: "chrome120",
-        rolldownOptions: {
-          input: { viewer: "src/viewer/app.ts" },
-          output: { entryFileNames: "[name].js" },
-        },
-      },
-    },
     client: {
       build: {
-        outDir: "dist/runtime",
+        outDir: "dist/lib",
         emptyOutDir: true,
         target: "chrome120",
+        minify: false,
+        // One build of all entries, so the library, the JSX runtime and the
+        // page runtime share one copy of the frame store.
+        lib: {
+          entry: {
+            index: "src/lib/index.ts",
+            "jsx-runtime": "src/lib/jsx-runtime.ts",
+            "jsx-dev-runtime": "src/lib/jsx-dev-runtime.ts",
+            runtime: "src/runtime/index.ts",
+          },
+          formats: ["es"],
+        },
         rolldownOptions: {
-          input: { runtime: "src/runtime/index.ts" },
-          output: { entryFileNames: "[name].js" },
+          // The project's own React; one copy for the video and the library.
+          external: [/^react(-dom)?(\/|$)/],
+          output: { entryFileNames: "[name].js", chunkFileNames: "chunks/[name]-[hash].js" },
         },
       },
     },

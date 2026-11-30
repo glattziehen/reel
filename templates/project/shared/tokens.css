@@ -1,7 +1,0 @@
-/* Design tokens shared by every module. Custom properties on :root reach every shadow root. */
-:root {
-  --color-background: #0f172a;
-  --color-text: #f8fafc;
-  --color-accent: #f97316;
-  --font-display: system-ui, sans-serif;
-}
