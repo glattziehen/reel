@@ -54,7 +54,10 @@ export class Annotator {
   private primary: Element | null = null;
   private picks: Element[] = [];
   private quote: string | undefined;
-  private readonly drafts = new WeakMap<Element, Map<string, Draft>>();
+  /** Unsaved comments by `draftKey`, in memory only. */
+  private readonly drafts = new Map<string, Draft>();
+  /** The open box's `draftKey`, taken when it opened: the element may be gone by the time it closes. */
+  private openKey = "";
   /** The frame the box opened at: another frame closes it. */
   private openFrame = -1;
 
@@ -287,23 +290,27 @@ export class Annotator {
     this.marksLayer.replaceChildren(...marks);
   }
 
-  /** A draft belongs to its element, quote and frame: its picks may not show at another. */
-  private draftKey(): string {
-    return `${this.openFrame}|${this.quote ?? ""}`;
+  /**
+   * A draft belongs to its element, quote and frame: its picks may not show at
+   * another. The element is told by its JSX line and box, which a hot update
+   * that remounts it keeps, unlike the node itself.
+   */
+  private draftKey(target: Element): string {
+    const { source, path } = sourceOf(target);
+    const { x, y, w, h } = this.boxOf(target);
+    return JSON.stringify([source, path, x, y, w, h, this.openFrame, this.quote ?? ""]);
   }
 
   /** Closing keeps the open comment as a draft; an emptied box drops it. */
   private close(): void {
     if (this.anchor !== null) {
-      const drafts = this.drafts.get(this.anchor) ?? new Map<string, Draft>();
       if (this.input.value.trim() !== "" && this.primary !== null) {
-        drafts.set(this.draftKey(), {
+        this.drafts.set(this.openKey, {
           note: this.input.value,
           primary: this.primary,
           picks: this.picks,
         });
-      } else drafts.delete(this.draftKey());
-      this.drafts.set(this.anchor, drafts);
+      } else this.drafts.delete(this.openKey);
     }
     this.anchor = null;
     this.primary = null;
@@ -344,7 +351,8 @@ export class Annotator {
     this.anchor = target;
     this.quote = quote;
     this.openFrame = this.host.frame();
-    const draft = this.drafts.get(target)?.get(this.draftKey());
+    this.openKey = this.draftKey(target);
+    const draft = this.drafts.get(this.openKey);
     if (draft !== undefined) {
       this.picks = [...draft.picks, ...this.picks.filter((pick) => !draft.picks.includes(pick))];
     }

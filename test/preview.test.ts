@@ -740,6 +740,23 @@ describe("reel preview: review comments", () => {
     await page.keyboard.press("Space");
   });
 
+  test("Esc keeps a draft for its element; Cancel drops it", async () => {
+    await page.locator('.comment-card[data-comment="1"] .comment-jump').click();
+    await showsTime("f45 /");
+    // Away from the numbered marks at its top left corner.
+    const headline = (await video().locator(".headline").boundingBox())!;
+    await page.mouse.click(headline.x + 60, headline.y + headline.height * 0.75);
+    await page.locator(".comment-input").fill("Half a thought");
+    await page.keyboard.press("Escape");
+    await page.locator(".comment-pop").waitFor({ state: "hidden" });
+    await page.mouse.click(headline.x + 60, headline.y + headline.height * 0.75);
+    expect(await page.locator(".comment-input").inputValue()).toBe("Half a thought");
+    await page.locator(".comment-pop button", { hasText: "Cancel" }).click();
+    await page.mouse.click(headline.x + 60, headline.y + headline.height * 0.75);
+    expect(await page.locator(".comment-input").inputValue()).toBe("");
+    await page.keyboard.press("Escape");
+  });
+
   test("two tabs of one project keep each other's comments and numbers", async () => {
     const other = await page.context().newPage();
     try {
