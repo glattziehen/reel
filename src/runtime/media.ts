@@ -231,7 +231,7 @@ export class PageMedia {
         this.changed.add(element);
         this.late(
           element,
-          `changed its src, muted, data-volume, data-speed or data-hold after the video mounted, but plays on as at boot, with ${placement}`,
+          `changed its src, muted, data-volume, data-speed or (on a <video>) data-hold after the video mounted, but plays on as at boot, with ${placement}`,
         );
       }
     }
@@ -245,7 +245,7 @@ export class PageMedia {
       severity: "error",
       ...elementOrigin(element),
       message: `<${tag}${src === null ? "" : ` src="${src}"`}> ${what}: reel reads media once, at boot`,
-      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-speed and data-hold, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
+      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-speed${tag === "video" ? " and data-hold" : ""}, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
     });
   }
 }
@@ -411,7 +411,7 @@ type Placement = { start: number; window: Window; trim: Trim };
 /** What reel reads from a medium at boot; a change after it is not followed. */
 function placementOf(element: HTMLMediaElement): string {
   const speed = element.getAttribute("data-speed");
-  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${speed === null ? "" : ` data-speed="${speed}"`}${element.hasAttribute("data-hold") ? " data-hold" : ""}`;
+  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${speed === null ? "" : ` data-speed="${speed}"`}${element instanceof HTMLVideoElement && element.hasAttribute("data-hold") ? " data-hold" : ""}`;
 }
 
 /** One decoded placeholder per size, shared by every video of that size. */
@@ -476,11 +476,12 @@ class VideoSwap {
   async show(frame: number): Promise<void> {
     // Marks a held picture, so `data-hold` silences dead_stretch only while
     // the picture holds, not while the footage plays (src/runtime/probe.ts).
-    const held = this.heldAt(frame);
+    const index = this.indexAt(frame);
+    // Only a picture that shows holds: a fragment before the stream starts shows none.
+    const held = index >= 0 && this.heldAt(frame);
     if (this.element.hasAttribute("data-reel-held") !== held) {
       this.element.toggleAttribute("data-reel-held", held);
     }
-    const index = this.indexAt(frame);
     if (index === this.shown) return;
     this.shown = index;
     const url = index < 0 ? this.placeholder : this.frameUrl(index);

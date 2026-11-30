@@ -333,10 +333,10 @@ describe("media findings", () => {
         late(5, "appeared after the video mounted"),
         late(
           10,
-          'changed its src, muted, data-volume, data-speed or data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
+          'changed its src, muted, data-volume, data-speed or (on a <video>) data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
         ),
-        late(15, "changed its src, muted, data-volume, data-speed or data-hold"),
-        late(20, "changed its src, muted, data-volume, data-speed or data-hold"),
+        late(15, "changed its src, muted, data-volume, data-speed or (on a <video>) data-hold"),
+        late(20, "changed its src, muted, data-volume, data-speed or (on a <video>) data-hold"),
         late(25, "left the tree after the video mounted"),
       ]),
     );
