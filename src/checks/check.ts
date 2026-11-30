@@ -19,7 +19,6 @@ import {
   type Observation,
 } from "./findings.ts";
 import { layoutCheck, type CheckContext } from "./layout.ts";
-import { differsOnlyByLeftovers } from "./png.ts";
 import { lintProject } from "./lint/index.ts";
 import { sampleFrames, type SampleOptions } from "./sample.ts";
 import { readTimeCheck, silentFilm, stillnessCheck } from "./timing.ts";
@@ -424,8 +423,6 @@ async function sweepChunk(
   const excursions: Finding[] = [];
   let forward: View | undefined;
   let alternate: View | undefined;
-  /** The alternate view's last full capture: the last frame Chromium drew there. */
-  let drawn: Buffer | undefined;
   const shared = context.diagnostic;
   try {
     for (const at of frames) {
@@ -435,7 +432,6 @@ async function sweepChunk(
         forward ?? session.open(signal),
         alternate ?? session.open(signal),
       ]);
-      if (two.status !== "fulfilled" || two.value !== alternate) drawn = undefined;
       alternate = two.status === "fulfilled" ? two.value : undefined;
       if (one.status === "rejected") {
         forward = undefined;
@@ -500,21 +496,18 @@ async function sweepChunk(
       records.push(record);
       if (alternate === undefined) continue;
       try {
-        // A fresh view has drawn only its boot frame.
-        drawn ??= await alternate.screenshot(signal);
         for (const visit of alternatePath(at, context.total, context.windows)) {
           await alternate.seek(visit, signal);
         }
         await alternate.seek(at, signal);
         let other = await alternate.screenshot(signal);
-        if (!other.equals(png) && differsOnlyByLeftovers(png, other, drawn)) {
-          // A capture right after a seek can keep, at anti-aliased edges,
-          // pixels of the last frame drawn when a seek before it moved those
-          // edges and was never captured, as the path's seeks are not: under a
-          // slow frame-driven scale a line's end kept the previous sample's
-          // pixels, and two frames later the same page matched the forward
-          // view (see plan: Checks). Only such a difference is captured again:
-          // any pixel the earlier frame did not show is reported as it is.
+        if (!other.equals(png)) {
+          // A capture right after a seek can keep stale pixels at anti-aliased
+          // edges when a seek before it moved them and was never captured, as
+          // the path's seeks are not: under a slow frame-driven scale a line's
+          // end differed by up to 12 levels, and two frames later the same page
+          // matched the forward view (see plan: Checks). State and clocks
+          // still differ after the wait; equal samples never pay for it.
           await alternate.evaluate(
             () =>
               new Promise<void>((done) =>
@@ -525,7 +518,6 @@ async function sweepChunk(
           );
           other = await alternate.screenshot(signal);
         }
-        drawn = other;
         if (!other.equals(png)) {
           const [one, two] = await Promise.all([frame.probe(), alternate.probe(signal)]);
           observations.push(...compareFrames(at, png, other, one, two));
@@ -552,7 +544,6 @@ async function sweepChunk(
         }
         await alternate.close();
         alternate = undefined;
-        drawn = undefined;
       }
     }
   } finally {

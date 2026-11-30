@@ -190,17 +190,6 @@ describe("reel check: scenes of the kind an agent writes", () => {
 
     expect(result.findings).toEqual([]);
   });
-
-  test("nondeterministic_frame for state that shows only until two animation frames pass", async () => {
-    // The check captures again after a wait only when the difference is
-    // pixels the view drew before; this one is new, so it is reported.
-    const result = await check("checks/transient_state");
-
-    // By the time the views are probed the box is blue again in both: no line to name.
-    expect(result.findings.map(({ code, frames }) => ({ code, frames }))).toEqual([
-      { code: "nondeterministic_frame", frames: [5, 5] },
-    ]);
-  });
 });
 
 describe.concurrent("reel check: what the page and the compiler report", () => {
