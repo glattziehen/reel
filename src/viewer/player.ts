@@ -3,6 +3,7 @@
 // playback rate. Positions are in the video's frames; at a rate above the
 // video's fps, playback shows the frames between them, as a render at that
 // rate does.
+import { sampleAt, sampleIndices, type Samples } from "../runtime/frames.ts";
 import type { Soundtrack } from "./audio.ts";
 import type { Stage } from "./stage.ts";
 
@@ -39,15 +40,21 @@ export class Player {
     return Math.min(this.end, Math.floor(this.position));
   }
 
-  /** Video frames between two pictures while playing. */
-  private get interval(): number {
-    return this.fps / (this.rate ?? this.fps);
+  /** Pictures per second while playing. */
+  private get playbackRate(): number {
+    return this.rate ?? this.fps;
   }
 
-  /** The sample under the playhead: the last one at or before it on the playback rate's grid. */
+  /** The pictures playback shows: the whole video on the playback rate's grid, as a render at that rate samples it. */
+  private get samples(): Samples {
+    const grid = { origin: 0, fps: this.fps, rate: this.playbackRate };
+    return { first: 0, end: this.frames, grid };
+  }
+
+  /** The index of the sample under the playhead: the last one at or before it. */
   private get sample(): number {
     // A position a float error short of a sample is on it.
-    return Math.floor(this.position / this.interval + 1e-9) * this.interval;
+    return Math.floor((this.position * this.playbackRate) / this.fps + 1e-9);
   }
 
   play(): void {
@@ -110,21 +117,25 @@ export class Player {
 
   private readonly tick = (now: number) => {
     if (!this.playing) return;
+    const samples = this.samples;
+    const count = sampleIndices(samples).to;
     if (this.exact) {
       // The next sample only once the last one is drawn and its time is up.
-      if (!this.stage.busy && now - this.lastStep >= (1000 * this.interval) / this.fps - 1) {
+      if (!this.stage.busy && now - this.lastStep >= 1000 / this.playbackRate - 1) {
         this.lastStep = now;
-        this.position = this.sample + this.interval;
-        if (this.position < this.frames) this.stage.seek(this.sample);
+        const next = this.sample + 1;
+        this.position = sampleAt(samples, next);
+        if (next < count) this.stage.seek(this.position);
       }
     } else {
       const shown = this.sample;
       this.position = this.anchor.position + ((now - this.anchor.wall) / 1000) * this.fps;
       // A display faster than the playback rate sees one sample several times.
-      if (this.position < this.frames && this.sample !== shown) this.stage.seek(this.sample);
+      const index = this.sample;
+      if (index < count && index !== shown) this.stage.seek(sampleAt(samples, index));
     }
     // The last sample shows for its whole duration, its sound included; paused, a whole frame.
-    if (this.position >= this.frames) {
+    if (this.sample >= count) {
       this.position = this.end;
       this.pause();
       return;

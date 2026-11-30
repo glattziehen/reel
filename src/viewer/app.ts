@@ -100,6 +100,16 @@ exactLabel.append(exact, " Frame-exact");
 // Playback and draft renders at another rate than the video's fps sample
 // between its frames, as `reel render --fps` does.
 const rate = el("select", "rate");
+const videoRate = el("option", "", "Video rate");
+videoRate.value = "";
+rate.append(
+  videoRate,
+  ...[30, 60].map((one) => {
+    const option = el("option", "", `${one} fps`);
+    option.value = String(one);
+    return option;
+  }),
+);
 rate.title = "Pictures per second for playback and draft renders; the video's timing stays";
 const rateLabel = el("label", "toggle");
 rateLabel.append(rate);
@@ -215,35 +225,13 @@ async function updated(): Promise<void> {
   });
 }
 
-/**
- * The playback rates to choose from: the video's own, which follows its fps
- * through hot updates, and 30 and 60, which stay chosen when the fps changes.
- */
-function showRates(fps: number): void {
-  const chosen = player.rate;
-  const own = el("option", "", `${fps} fps (video)`);
-  own.value = "";
-  own.selected = chosen === undefined || chosen === fps;
-  const others = [...new Set([30, 60, chosen ?? 30])].filter((one) => one !== fps);
-  rate.replaceChildren(
-    own,
-    ...others
-      .sort((a, b) => a - b)
-      .map((one) => {
-        const option = el("option", "", `${one} fps`);
-        option.value = String(one);
-        option.selected = one === chosen;
-        return option;
-      }),
-  );
-}
-
 /** Everything that follows from the page: length, timeline, sound, error card, findings. */
 function refresh(): void {
   if (page !== undefined) {
     player.frames = page.frames;
     player.fps = page.fps;
-    showRates(page.fps);
+    // The video's own rate follows its fps through hot updates; 30 and 60 stay chosen.
+    videoRate.textContent = `Video rate (${page.fps} fps)`;
     stage.resize(page.width, page.height);
     sound.set(page);
   }

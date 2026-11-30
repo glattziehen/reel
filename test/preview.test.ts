@@ -472,9 +472,8 @@ describe("reel preview: the live viewer", () => {
     expect(size.slice(1)).toEqual([160, 90]);
   });
 
-  test("at 60 fps, playback shows the frames between and the draft renders at 60", async () => {
-    await page.keyboard.press("Escape");
-    await page.locator("select.rate").selectOption("60");
+  /** Records every seek the viewer asks of the page from now on; returns a reader. */
+  async function recordSeeks(): Promise<() => Promise<number[]>> {
     await video().evaluate(() => {
       const reel = window.__reel!;
       const seek = reel.seek.bind(reel);
@@ -485,18 +484,33 @@ describe("reel preview: the live viewer", () => {
         return seek(frame);
       };
     });
+    return () => video().evaluate(() => (window as { asked?: number[] }).asked!);
+  }
+
+  /** Plays from the frame shown until playback stops on its own. */
+  async function playToEnd(): Promise<void> {
+    await page.locator(".play").click();
+    await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
+  }
+
+  test("at 60 fps, playback shows the frames between and the draft renders at 60", async () => {
+    await page.locator("select.rate").selectOption("60");
+    const asked = await recordSeeks();
     await page.keyboard.press("Home");
     await page.locator(".play").click();
     await page.waitForFunction(() =>
       /f(1\d|[2-9]\d) \//.test(document.querySelector(".time")!.textContent!),
     );
     await page.locator(".play").click();
-    const asked = await video().evaluate(() => (window as { asked?: number[] }).asked!);
-    expect(asked.some((frame) => frame % 1 === 0.5)).toBe(true);
-    expect(asked.every((frame) => (frame * 2) % 1 === 0)).toBe(true);
+    const seeks = await asked();
+    expect(seeks.some((frame) => frame % 1 === 0.5)).toBe(true);
+    expect(seeks.every((frame) => (frame * 2) % 1 === 0)).toBe(true);
     // Paused, a whole frame.
-    expect(Number.isInteger(asked.at(-1))).toBe(true);
+    expect(Number.isInteger(seeks.at(-1))).toBe(true);
 
+    // The previous test's draft is closed first, so the one shown is this one's.
+    await page.keyboard.press("Escape");
+    await page.locator(".draft-video").waitFor({ state: "hidden" });
     await page.locator("button", { hasText: "Draft render" }).click();
     await page.locator(".draft-video").waitFor({ state: "visible", timeout: 60_000 });
     expect(await probe(join(root, ".reel/cache/drafts/draft.mp4"))).toMatchObject({
@@ -504,20 +518,52 @@ describe("reel preview: the live viewer", () => {
       frames: 160,
     });
     await page.keyboard.press("Escape");
+    await page.locator("select.rate").selectOption("");
   });
 
   test("frame-exact at 60 fps plays the last frame's second half, then stops on the last frame", async () => {
-    await video().evaluate(() => ((window as { asked?: number[] }).asked!.length = 0));
+    await page.locator("select.rate").selectOption("60");
     await page.keyboard.press("End");
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
     await showsTime("f76 /");
+    const asked = await recordSeeks();
     await page.locator(".toggle input[type=checkbox]").check();
-    await page.locator(".play").click();
-    await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
-    const asked = await video().evaluate(() => (window as { asked?: number[] }).asked!);
-    expect(asked.slice(asked.indexOf(76.5))).toEqual([76.5, 77, 77.5, 78, 78.5, 79, 79.5, 79]);
+    await playToEnd();
+    expect(await asked()).toEqual([76.5, 77, 77.5, 78, 78.5, 79, 79.5, 79]);
     await showsTime("f79 / f79");
     await page.locator(".toggle input[type=checkbox]").uncheck();
+    await page.locator("select.rate").selectOption("");
+  });
+
+  test("a one-frame video at 10 fps plays six pictures at 60 and never seeks past its end; 60 stays chosen", async () => {
+    await page.locator("select.rate").selectOption("60");
+    const source = await readFile(join(root, "src/video.tsx"), "utf8");
+    await save("src/video.tsx", () =>
+      [
+        'import { Clip, Reel } from "reel";',
+        "export default function Video() {",
+        '  return <Reel width={320} height={180} fps={10}><Clip frames={1} style={{ background: "#123" }}>{null}</Clip></Reel>;',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    try {
+      expect(await page.locator("select.rate").inputValue()).toBe("60");
+      expect(await page.locator("select.rate option").first().textContent()).toBe(
+        "Video rate (10 fps)",
+      );
+      await page.keyboard.press("Home");
+      const asked = await recordSeeks();
+      await page.locator(".toggle input[type=checkbox]").check();
+      await playToEnd();
+      const seeks = await asked();
+      // Play starts over from frame 0, which is also the last; paused, frame 0 again.
+      expect(seeks).toEqual([0, 1, 2, 3, 4, 5, 0].map((i) => i / 6));
+    } finally {
+      await page.locator(".toggle input[type=checkbox]").uncheck();
+      await save("src/video.tsx", () => source);
+      await page.locator("select.rate").selectOption("");
+    }
   });
 });
 
