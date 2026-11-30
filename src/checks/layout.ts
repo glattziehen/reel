@@ -144,8 +144,11 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
 /** Ink, opacity, size and filters, rounded, so that equal strings mean the block did not move. */
 function blockState(block: TextBlock): string {
   const all = union(block.all.map((word) => word.ink)) ?? block.rect;
+  // What clipping leaves of it too: a wipe moves the edge, not the text.
+  const shown = union(block.all.map((word) => word.shown)) ?? block.rect;
   return JSON.stringify([
     rounded(all),
+    rounded(shown),
     block.all.length,
     Math.round(block.opacity * 50),
     Math.round(block.fontSize * 10),
@@ -265,11 +268,17 @@ function inkOverlap(one: Rect, two: Rect): Rect | undefined {
 
 /**
  * Whether two words of one block sit on different lines: their content
- * areas start a third of a line or more apart. Lines set at half their
- * font size are still a quarter of a content area apart.
+ * areas start and end a third of a line or more apart. Lines set at half
+ * their font size are still a quarter of a content area apart; words of
+ * two sizes on one line share a baseline, so their content areas end
+ * close together though they start apart.
  */
 function differentLines(one: Word, two: Word): boolean {
-  return Math.abs(one.box.y - two.box.y) > Math.min(one.box.h, two.box.h) / 3;
+  const third = Math.min(one.box.h, two.box.h) / 3;
+  return (
+    Math.abs(one.box.y - two.box.y) > third &&
+    Math.abs(one.box.y + one.box.h - (two.box.y + two.box.h)) > third
+  );
 }
 
 /**

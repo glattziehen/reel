@@ -132,15 +132,16 @@ function stillRuns(points: Point[], fps: number): Point[][] {
  * Frames between the samples of each candidate stretch, off the sampling
  * phase: something that repeats with the sampling period (a pulse every
  * 0.25 s) looks still at every sample and moves between them. The frames a
- * third and two thirds of the way between consecutive samples, at most
+ * third, half and two thirds of the way between consecutive samples, at most
  * `CONFIRM` per stretch, spread evenly.
  */
 function between(runs: Point[][]): number[] {
   return runs.flatMap((run) => {
-    // Thirds, not halves: a motion symmetric about the sampling phase (a sine
-    // pulse) repeats itself at the midpoint.
+    // Thirds, for a motion symmetric about the sampling phase (a sine pulse
+    // repeats itself at the midpoint), and the midpoint, for one that moves
+    // only there.
     const mids = run.slice(1).flatMap((one, i) =>
-      [1 / 3, 2 / 3].flatMap((part) => {
+      [1 / 3, 1 / 2, 2 / 3].flatMap((part) => {
         const from = run[i]!.frame;
         const frame = Math.round(from + (one.frame - from) * part);
         return frame > from && frame < one.frame ? [frame] : [];
@@ -179,7 +180,7 @@ function deadStretches(
       .filter((one) => one.sampled)
       .map((one) => ({
         ...finding("dead_stretch", {
-          message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, also between the samples), longer than ${DEAD_STRETCH} s`,
+          message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, on every frame checked there, samples and frames between them), longer than ${DEAD_STRETCH} s`,
           fix: "add motion in that stretch (a slow drift or scale on the background, a new element, a cut) or shorten it; put data-hold on the clip or the held element if the stillness is meant",
         }),
         frame: one.frame,

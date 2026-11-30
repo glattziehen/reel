@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { withPool, type Pool } from "../browser/pool.ts";
-import type { Session, View } from "../browser/session.ts";
+import type { Session, VideoInfo, View } from "../browser/session.ts";
 import { scopeOf, Timeline } from "../frames/pick.ts";
 import { audioTracks } from "../media/clips.ts";
 import { planMix } from "../render/audio.ts";
 import { shift, type FrameSpan } from "../render/encode.ts";
+import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { textPixelsCheck } from "./contrast.ts";
 import { alternatePath, compareFrames } from "./determinism.ts";
@@ -155,17 +156,28 @@ function bootFindings(findings: Finding[], statics: Finding[]): Finding[] {
 /** The browser part of `reel check`: the sweep and the pages' own findings. */
 async function sweepProject(root: string, options: CheckOptions): Promise<CheckResult> {
   let offset = 0;
+  // Planned once from the booted video: footage is extracted for these frames only.
+  const plans = new WeakMap<VideoInfo, ReturnType<typeof plan>>();
+  const planOf = (info: VideoInfo) => {
+    let one = plans.get(info);
+    if (one === undefined) {
+      one = plan(info, options);
+      plans.set(info, one);
+    }
+    return one;
+  };
   try {
     return await withPool(
       root,
-      { workers: Math.min(options.workers, FIRST_WORKERS), scale: 1 },
+      {
+        workers: Math.min(options.workers, FIRST_WORKERS),
+        scale: 1,
+        captures: (info) => planOf(info).captures,
+      },
       async (pool) => {
         const { info } = pool;
-        const scope = scopeOf(info, options.scene);
+        const { scope, windows, sampled } = planOf(info);
         offset = scope.first;
-        const timeline = new Timeline(info);
-        const windows = [...timeline.windows.values()];
-        const sampled = sampleFrames(scope, info.fps, windows, options);
         const context: CheckContext = {
           width: info.width,
           height: info.height,
@@ -215,6 +227,32 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
 }
 
 /**
+ * What the sweep seeks: the scope, the clips' windows, the sampled frames,
+ * and the frames whose footage must be extracted. Every frame from the first
+ * sample to the last (the frames `dead_stretch` looks at between samples lie
+ * there) and every frame the alternate path visits; a `--at 0` check of a
+ * long video extracts a few frames, not all of them.
+ */
+function plan(info: VideoInfo, options: CheckOptions) {
+  const scope = scopeOf(info, options.scene);
+  const windows = [...new Timeline(info).windows.values()];
+  const sampled = sampleFrames(scope, info.fps, windows, options);
+  const first = sampled[0]!;
+  const last = sampled.at(-1)!;
+  const visited = new Set<number>();
+  for (const frame of sampled) {
+    for (const one of alternatePath(frame, info.frames, windows)) {
+      if (one < first || one > last) visited.add(one);
+    }
+  }
+  const captures: Window[] = [
+    { first, end: last + 1 },
+    ...[...visited].map((frame) => ({ first: frame, end: frame + 1 })),
+  ];
+  return { scope, windows, sampled, captures };
+}
+
+/**
  * Runs `checks` on every sampled frame and compares two captures of it.
  * Samples are cut into chunks of `CHUNK` by index, whatever the worker
  * count, and each chunk is one unit of work with fresh views (own context,
@@ -239,6 +277,7 @@ async function sweep(
     sampled.slice(i * CHUNK, (i + 1) * CHUNK),
   );
   const diagnostics = new Map<Session, Diagnostic>();
+  const sampledSet = new Set(sampled);
   let done: Awaited<ReturnType<typeof sweepChunk>>[];
   try {
     done = await pool.map(chunks, (session, frames, signal) => {
@@ -251,7 +290,7 @@ async function sweep(
         checks,
         windows,
         total: pool.info.frames,
-        sampled: new Set(sampled),
+        sampled: sampledSet,
         offset,
         diagnostic,
       });

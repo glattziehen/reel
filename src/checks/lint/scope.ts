@@ -19,6 +19,7 @@ export type Value =
   /** A ref object whose `current` is such an element. */
   | { kind: "elementRef" }
   | { kind: "boolean"; value: boolean }
+  | { kind: "null" }
   | { kind: "mediaList" }
   /** A ref object whose `current` is a media element. */
   | { kind: "mediaRef" }
@@ -380,6 +381,7 @@ export class Analysis {
       case "ArrayExpression":
         return { kind: "array", node: expression, scope };
       case "Literal":
+        if (expression["value"] === null && expression["raw"] === "null") return { kind: "null" };
         if (typeof expression["value"] === "boolean") {
           return { kind: "boolean", value: expression["value"] };
         }

@@ -1,8 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { join, relative, resolve } from "node:path";
+import { join, relative } from "node:path";
 import type { Finding } from "../findings.ts";
-import { checkRef, type Ref } from "./refs.ts";
+import { checkRef, packageFile, type Ref } from "./refs.ts";
 import { lintScript, parseScript, type ScriptLint } from "./script.ts";
 import {
   collectVars,
@@ -97,16 +96,10 @@ async function sourceFiles(root: string): Promise<string[]> {
  * package that does not resolve to CSS is skipped.
  */
 async function packageSheets(root: string, specifiers: string[]): Promise<Sheet[]> {
-  const require = createRequire(join(resolve(root), "package.json"));
   const sheets: Sheet[] = [];
   for (const specifier of new Set(specifiers)) {
-    let path: string;
-    try {
-      path = require.resolve(specifier);
-    } catch {
-      continue;
-    }
-    if (!STYLE.test(path)) continue;
+    const path = packageFile(root, specifier);
+    if (path === undefined || !STYLE.test(path)) continue;
     const text = await readFile(path, "utf8").catch(() => undefined);
     if (text !== undefined) sheets.push(parseSheet(text, specifier));
   }

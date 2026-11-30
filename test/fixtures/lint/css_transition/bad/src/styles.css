@@ -13,3 +13,7 @@
 .line {
   transition-delay: var(--speed); /* expect */
 }
+
+:root {
+  --fade: opacity 2s;
+}

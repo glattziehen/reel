@@ -14,7 +14,8 @@ const SAMPLES_PER_SECOND = 4;
 /**
  * The frames `check` samples, in the video's frames, ascending. Either
  * exactly `at`, or the grid: `samples` per second from the scope's first
- * frame, and each clip's first, middle and last frame on screen (`windows`),
+ * frame, and the first, middle and last frame of the scope and of each clip
+ * on screen (`windows`),
  * kept to the scope and to `range` when given, plus the range's first frame.
  * Work is bounded by the frames in the range, whatever the rate.
  */
@@ -58,7 +59,8 @@ export function sampleFrames(
     if (frame >= first) frames.add(frame);
   }
   frames.add(first);
-  for (const window of windows) {
+  // The scope itself is a window: a video without clips is sampled to its end.
+  for (const window of [scope, ...windows]) {
     for (const frame of [
       window.first,
       window.first + Math.floor((window.end - window.first) / 2),

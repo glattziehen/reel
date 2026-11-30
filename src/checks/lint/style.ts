@@ -72,13 +72,17 @@ const lineOf = (node: CssNode): number => node.loc?.start.line ?? 1;
  * where it is used, so only its absolute URLs are taken, for `external_url`.
  */
 export function sheetRefs(sheet: Sheet): Ref[] {
-  // `@import url(…)` is a Url node and is found below; only string imports are added here.
+  // An `@import`, with a string or `url()`, is reported as an import: a bare
+  // name may be a package's CSS. Its Url node is skipped below.
   const refs: Ref[] = [];
   walk(sheet.ast, {
     visit: "Atrule",
     enter(node) {
       const first = node.prelude?.type === "AtrulePrelude" ? node.prelude.children.first : null;
-      if (node.name.toLowerCase() === "import" && first?.type === "String") {
+      if (
+        node.name.toLowerCase() === "import" &&
+        (first?.type === "String" || first?.type === "Url")
+      ) {
         refs.push({ ...at(sheet, node), url: first.value, what: "@import", from: "file" });
       }
     },
@@ -86,6 +90,7 @@ export function sheetRefs(sheet: Sheet): Ref[] {
   const urls = (tree: CssNode, line: (node: CssNode) => number, keep: (url: string) => boolean) => {
     walk(tree, {
       enter(this: WalkContext, node: CssNode) {
+        if (node.type === "Url" && this.atrule?.name.toLowerCase() === "import") return;
         if (node.type === "Url" && keep(node.value)) {
           refs.push({
             file: sheet.file,
@@ -273,11 +278,6 @@ function expandVars(text: string, vars: Map<string, string[]>, depth: number): s
     }
   }
   return out;
-}
-
-/** Whether a transition value written as text, as scripts set it, takes time. */
-export function transitionTakesTime(text: string): boolean {
-  return takesTime(parse(text, { context: "value", onParseError: () => {} }));
 }
 
 /** Whether a transition value has a duration or delay other than zero; without one nothing animates. */

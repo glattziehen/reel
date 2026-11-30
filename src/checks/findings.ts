@@ -219,6 +219,8 @@ export function formatFinding(finding: Finding): string {
         : `f${finding.frames[0]}–f${finding.frames[1]}`,
     finding.clip,
   ].filter((part) => part !== undefined);
-  const head = `${finding.severity} ${finding.code}${where.length > 0 ? ` (${where.join(", ")})` : ""}: ${finding.message}`;
-  return finding.fix === undefined ? head : `${head}\n  fix: ${finding.fix}`;
+  // One line each, whatever the page put in an error's message; JSON keeps it whole.
+  const line = (text: string) => text.replace(/\s*\n\s*/g, " ");
+  const head = `${finding.severity} ${finding.code}${where.length > 0 ? ` (${where.join(", ")})` : ""}: ${line(finding.message)}`;
+  return finding.fix === undefined ? head : `${head}\n  fix: ${line(finding.fix)}`;
 }

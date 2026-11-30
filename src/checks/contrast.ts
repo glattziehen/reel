@@ -276,27 +276,30 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, state.sheets[arg.mode]];
   const want = arg.mode === "hide" ? "rgba(0, 0, 0, 0)" : "rgb(255, 255, 255)";
   const missed: { source: string; text: string }[] = [];
-  const texts: HTMLElement[] = [];
-  for (const element of document.querySelectorAll<HTMLElement>("[data-reel-stage] *")) {
-    for (const node of element.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "") {
-        texts.push(element);
-        break;
-      }
+  const keep = (element: HTMLElement) => {
+    if (!state.styles.some(([one]) => one === element)) {
+      state.styles.push([element, element.getAttribute("style")]);
     }
-  }
-  for (const element of texts) {
-    const style = getComputedStyle(element);
-    const clipsText = /\btext\b/.test(style.backgroundClip);
-    if (style.webkitTextFillColor === want && !clipsText) continue;
-    // The author's cascade won (an important inline style, a layer): set it inline, here only.
-    state.styles.push([element, element.getAttribute("style")]);
-    element.style.setProperty(
-      "-webkit-text-fill-color",
-      arg.mode === "hide" ? "transparent" : "#fff",
-      "important",
+  };
+  for (const element of document.querySelectorAll<HTMLElement>("[data-reel-stage] *")) {
+    const hasText = [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "",
     );
+    const style = getComputedStyle(element);
+    // Text may be painted by an ancestor's background clipped to it.
+    const clipsText = /\btext\b/.test(style.backgroundClip);
+    // M paints nothing but text: a background the author's cascade keeps (an
+    // important declaration) would otherwise read as ink.
+    const painted =
+      arg.mode === "mask" &&
+      (style.backgroundImage !== "none" ||
+        !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor));
+    if (painted && !clipsText) {
+      keep(element);
+      element.style.setProperty("background", "transparent", "important");
+    }
     if (clipsText) {
+      keep(element);
       // Drop only the layers clipped to the text; a padding-box layer behind it stays.
       const clips = style.backgroundClip.split(/,\s*/);
       const layers: string[] = [];
@@ -320,6 +323,14 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
         element.style.setProperty("background-color", "transparent", "important");
       }
     }
+    if (!hasText || (style.webkitTextFillColor === want && !clipsText)) continue;
+    // The author's cascade won (an important inline style, a layer): set it inline, here only.
+    keep(element);
+    element.style.setProperty(
+      "-webkit-text-fill-color",
+      arg.mode === "hide" ? "transparent" : "#fff",
+      "important",
+    );
     if (getComputedStyle(element).webkitTextFillColor !== want) {
       missed.push({
         source: element.closest("[data-reel-src]")?.getAttribute("data-reel-src") ?? "",
@@ -383,15 +394,23 @@ function occluded(
     const expected = 255 * opacity;
     // A solid fill that would look like what is behind it shows nothing
     // either way: such a pixel is no evidence of a cover.
-    const fill = rgb(own.fill);
+    const fill = rgba(own.fill);
     forPixels(images, word.shown, (x, y, at) => {
       if (maxChannel(images.mask, at) < expected * INK) return;
-      if (fill !== undefined && fillDifference(fill, images.hidden, at) * opacity < UNCHANGED) {
+      if (
+        fill !== undefined &&
+        fillDifference(fill, images.hidden, at) * opacity * fill[3]! < UNCHANGED
+      ) {
         return;
       }
       inked++;
       if (difference(images.shown, images.hidden, at) >= UNCHANGED) return;
-      const under = over.find((index) => inside(elements[index]!.visible, x, y));
+      // The topmost cover there is the one that hides the pixel.
+      let under: number | undefined;
+      for (const index of over) {
+        if (!inside(elements[index]!.visible, x, y)) continue;
+        if (under === undefined || elements[index]!.z > elements[under]!.z) under = index;
+      }
       if (under === undefined) return;
       gone++;
       if (word.allows.overlap || elements[under]!.allows.overlap) return;
@@ -419,10 +438,16 @@ function occluded(
   };
 }
 
-/** An opaque computed colour, `rgb(r, g, b)`; `undefined` for anything with transparency. */
-function rgb(color: string): number[] | undefined {
-  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
-  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+/**
+ * A computed colour, `rgb(r, g, b)` or `rgba(r, g, b, a)`, as red, green,
+ * blue and alpha; `undefined` for a fully transparent fill (text painted by
+ * a clipped background) or a form not read here.
+ */
+function rgba(color: string): number[] | undefined {
+  const match = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(color);
+  if (match === null) return undefined;
+  const alpha = match[4] === undefined ? 1 : Number(match[4]);
+  return alpha === 0 ? undefined : [Number(match[1]), Number(match[2]), Number(match[3]), alpha];
 }
 
 function fillDifference(fill: number[], image: Pixels, at: number): number {

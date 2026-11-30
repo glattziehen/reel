@@ -11,7 +11,7 @@ import {
   type Scope,
   type Value,
 } from "./scope.ts";
-import { selectsMedia, transitionTakesTime, valueUrls } from "./style.ts";
+import { selectsMedia, valueUrls } from "./style.ts";
 
 /** A parsed script; `undefined` program when it does not parse (TypeScript reports why). */
 export type ParsedScript = { program: Node | undefined; lines: number[] };
@@ -98,14 +98,6 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         fix: "remove it; reel shows the video's frame for each frame and mixes <audio> at render",
       }),
     );
-  const transition = (node: Node, what: string) =>
-    report(
-      finding("css_transition", {
-        ...at(node),
-        message: `${what} animates on the wall clock, not on the frame`,
-        fix: "remove the transition and compute the changing value from useFrame(), e.g. opacity: progress(frame, 0, 15)",
-      }),
-    );
   /** Reports a global path when an expression reaches a banned API. */
   const banned = (node: Node, path: string | undefined) => {
     if (path === undefined) return;
@@ -128,9 +120,17 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
     return kind === "element" || kind === "media";
   };
   /** Whether an expression is surely `false`, through a binding too. */
-  const isFalse = (node: Node | undefined, scope: Scope) => {
-    const value = node === undefined ? undefined : analysis.evaluate(node, scope);
-    return value?.kind === "boolean" && !value.value;
+  /** Whether a value is surely falsy (`false`, `null`, `undefined`, `0`, `""`), through bindings too. */
+  const isFalsy = (value: Value | undefined) =>
+    (value?.kind === "boolean" && !value.value) ||
+    value?.kind === "null" ||
+    (value?.kind === "global" && value.path === "undefined") ||
+    ((value?.kind === "string" || value?.kind === "number") && !value.value);
+  const isFalse = (node: Node | undefined, scope: Scope) =>
+    node !== undefined && isFalsy(analysis.evaluate(node, scope));
+  /** A write to an element's style, judged by the style rules as an inline declaration is. */
+  const styleWrite = (node: Node, property: string, value: string | undefined) => {
+    if (value !== undefined) result.styles.push({ property, value, line: lineAt(node.start) });
   };
   /** `const { a: { b } } = x`: reports each banned global a pattern reaches. */
   const destructured = (pattern: Node, value: Value | undefined) => {
@@ -191,6 +191,52 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
     }
   };
 
+  /**
+   * A host element's props as React receives them: attributes and spreads
+   * of object literals in order, a later one overriding. A bare attribute is
+   * `true`. A spread lint cannot read may set anything, so it drops what
+   * came before it.
+   */
+  const props = (element: Node, scope: Scope) => {
+    const found = new Map<string, { node: Node; value: Value | undefined }>();
+    for (const attribute of nodes(element["attributes"])) {
+      if (attribute.type === "JSXSpreadAttribute") {
+        const spread = analysis.evaluate(attribute["argument"] as Node, scope);
+        if (spread?.kind !== "object") {
+          found.clear();
+          continue;
+        }
+        for (const property of nodes(spread.node["properties"])) {
+          const key = property.type === "Property" ? keyName(property) : undefined;
+          if (key === undefined) {
+            found.clear();
+            continue;
+          }
+          found.delete(key);
+          found.set(key, {
+            node: attribute,
+            value: analysis.evaluate(property["value"] as Node, spread.scope),
+          });
+        }
+        continue;
+      }
+      const name = jsxName(attribute);
+      if (name === undefined) continue;
+      const value = attributeValue(attribute);
+      found.delete(name);
+      found.set(name, {
+        node: attribute,
+        value:
+          value === undefined
+            ? attribute["value"] === null
+              ? { kind: "boolean", value: true }
+              : undefined
+            : analysis.evaluate(value, scope),
+      });
+    }
+    return found;
+  };
+
   analysis.walk(program, (node, _parent, scope) => {
     switch (node.type) {
       case "ImportDeclaration":
@@ -246,14 +292,8 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         }
         const property = stringIn(args[0], scope) ?? "";
         const value = stringIn(args[1], scope);
-        if (
-          method === "setProperty" &&
-          isStyle(callee["object"] as Node, scope) &&
-          /^transition(-duration|-delay)?$/.test(property) &&
-          value !== undefined &&
-          transitionTakesTime(value)
-        ) {
-          transition(node, `style.setProperty("${property}", "${value}")`);
+        if (method === "setProperty" && isStyle(callee["object"] as Node, scope)) {
+          styleWrite(node, property, value);
         }
         break;
       }
@@ -272,14 +312,8 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         ) {
           playback(node, "setting autoplay");
         }
-        const value = stringIn(node["right"] as Node, scope);
-        if (
-          isStyle(left["object"] as Node, scope) &&
-          /^(Webkit|Moz|ms)?[Tt]ransition(Duration|Delay)?$/.test(name ?? "") &&
-          value !== undefined &&
-          transitionTakesTime(value)
-        ) {
-          transition(node, `style.${name} = "${value}"`);
+        if (isStyle(left["object"] as Node, scope) && name !== undefined) {
+          styleWrite(node, cssName(name), stringIn(node["right"] as Node, scope));
         }
         break;
       }
@@ -287,23 +321,22 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         const tag = jsxName(node);
         // Components take props of their own; only host elements load URLs and take CSS.
         if (tag === undefined || !/^[a-z]/.test(tag)) break;
-        for (const attribute of nodes(node["attributes"])) {
-          if (attribute.type !== "JSXAttribute") continue;
-          const name = jsxName(attribute);
-          if (name === undefined) continue;
-          const value = attributeValue(attribute);
-          if (MEDIA_TAGS.has(tag) && name.toLowerCase() === "autoplay" && !isFalse(value, scope)) {
-            playback(attribute, `<${tag} ${name}>`);
+        for (const [name, prop] of props(node, scope)) {
+          if (MEDIA_TAGS.has(tag) && name.toLowerCase() === "autoplay" && !isFalsy(prop.value)) {
+            playback(prop.node, `<${tag} ${name}>`);
           }
           const on = URL_ATTRIBUTES.get(name);
           if (on !== undefined && (on === "*" || on.split(" ").includes(tag))) {
-            const url = value === undefined ? undefined : stringIn(value, scope);
-            if (url !== undefined) {
-              result.refs.push({ url, ...at(attribute), what: `<${tag} ${name}>`, from: "page" });
+            if (prop.value?.kind === "string") {
+              result.refs.push({
+                url: prop.value.value,
+                ...at(prop.node),
+                what: `<${tag} ${name}>`,
+                from: "page",
+              });
             }
           }
-          if (name === "style" && value !== undefined)
-            styleAttribute(analysis.evaluate(value, scope));
+          if (name === "style") styleAttribute(prop.value);
         }
         break;
       }

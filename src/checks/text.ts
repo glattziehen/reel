@@ -167,9 +167,16 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
       }
     };
     collect(block.root);
+    // Text counts where its element is readable and some of its words show:
+    // a span clipped out of sight adds nothing to read.
+    const shownIn = new Set(block.words.map((word) => word.element));
     const readable = (index: number) => {
       const element = elements[index]!;
-      return element.visibility && element.opacity >= READABLE_OPACITY;
+      return (
+        element.visibility &&
+        element.opacity >= READABLE_OPACITY &&
+        (element.words.length === 0 || shownIn.has(index))
+      );
     };
     const textOf = (index: number): string =>
       elements[index]!.content.map((part) => {
