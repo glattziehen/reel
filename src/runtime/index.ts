@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { setSourceRoot } from "../lib/jsx-dev-runtime.ts";
 import { Pending, stage } from "../lib/reel.tsx";
 import { TimelineError } from "../lib/timeline.ts";
+import { probe, type ProbedElement } from "./probe.ts";
 import { createSeek } from "./seek.ts";
 
 /** A finding as the page reports it; see `Finding` in `src/checks/findings.ts`. */
@@ -44,6 +45,8 @@ export type ReelPage = {
   clips: ClipInfo[];
   /** Warnings found at boot (`timeline_cut`). */
   findings: PageFinding[];
+  /** The current frame's rendered elements, each with its JSX line and clip; see `src/runtime/probe.ts`. */
+  probe(): ProbedElement[];
 };
 
 declare global {
@@ -114,6 +117,10 @@ export async function boot(
       settle,
       clips,
       findings,
+      probe: () => {
+        const { width, height } = stage.info!;
+        return probe(container.querySelector<HTMLElement>("[data-reel-stage]")!, width, height);
+      },
     };
   } catch (error) {
     window.__reelFindings = [findingOf(error)];

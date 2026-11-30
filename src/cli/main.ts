@@ -9,6 +9,7 @@ import { UsageError, type Command } from "./command.ts";
 const commands: Record<string, () => Promise<Command>> = {
   init: async () => (await import("./commands/init.ts")).init,
   frames: async () => (await import("./commands/frames.ts")).frames,
+  inspect: async () => (await import("./commands/inspect.ts")).inspect,
   render: async () => (await import("./commands/render.ts")).render,
   audio: async () => (await import("./commands/audio.ts")).audio,
   doctor: async () => (await import("./commands/doctor.ts")).doctor,

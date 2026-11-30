@@ -1,6 +1,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { ClipInfo, PageFinding } from "../runtime/index.ts";
+import type { ProbedElement } from "../runtime/probe.ts";
 import { untilAborted } from "../abort.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
@@ -31,6 +32,8 @@ export type Session = Renderer & {
   findings: Finding[];
   /** Warnings the page found at boot (`timeline_cut`). */
   bootFindings: Finding[];
+  /** Seeks to `frame` as `capture` does and walks the rendered tree; see `src/runtime/probe.ts`. */
+  probe(frame: number, signal?: AbortSignal): Promise<ProbedElement[]>;
   /**
    * Screenshots a standalone HTML document, `width` CSS pixels wide and as
    * tall as its content, in a second page of this browser. Contact sheets use
@@ -233,6 +236,18 @@ async function boot(
         timeoutMs,
         frame,
         seek(frame).then(() => screenshot(scale)),
+        close,
+        signal,
+      ),
+    probe: (frame, signal) =>
+      guarded(
+        timeoutMs,
+        frame,
+        seek(frame).then(async () =>
+          // One JSON string: Playwright's value serializer took ten times
+          // longer than the walk on a frame of a thousand elements.
+          JSON.parse(await page.evaluate(() => JSON.stringify(window.__reel!.probe()))),
+        ),
         close,
         signal,
       ),
