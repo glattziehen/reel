@@ -204,6 +204,12 @@ function onKey(event: KeyboardEvent): void {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) player.pause();
 });
+// Another tab of this project changed the comments.
+addEventListener("storage", (event) => {
+  if (event.key !== store.key) return;
+  store.sync();
+  commentsChanged();
+});
 connect();
 renderFindings();
 
@@ -243,7 +249,7 @@ function booted(result: Booted): void {
   failedBoot = "findings" in result;
   if ("findings" in result) {
     page = undefined;
-    stage.interactive = false;
+    annotator.detach();
     broken = [...result.findings];
     refresh();
     return;
@@ -475,6 +481,8 @@ async function draftRender(): Promise<void> {
       player.pause();
       draftVideo.src = reply.url;
       draft.hidden = false;
+      // The draft covers the live frame a comment would name.
+      frameComment.disabled = true;
       void draftVideo.play().catch(() => {});
     } else {
       seen.push(...(reply.findings ?? []));
@@ -493,6 +501,7 @@ function closeDraft(): void {
   draftVideo.pause();
   draftVideo.removeAttribute("src");
   draft.hidden = true;
+  frameComment.disabled = false;
 }
 
 let hashTimer: ReturnType<typeof setTimeout> | undefined;

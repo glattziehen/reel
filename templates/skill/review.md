@@ -6,7 +6,7 @@ The user's review from `reel preview` opens with a line stating its units, then 
 
 - Edit the element at the target's line. When one line draws several elements (a list), the text and box tell which. A `› svg > path` after the line names an element inside what that line drew; `the whole frame` is a note about the frame as a whole.
 - Read a comment with several targets as one note about them together, such as aligning them.
-- Fix every comment. Then run `npx reel check`, then `npx reel frames --at` with the commented frames, and look at each. Tell the user what you changed per comment number, and which you left and why.
+- Fix every comment. Then run `npx reel check`, then `npx reel frames --at` with the commented frames (`--at 45,150`), and look at each. Tell the user what you changed per comment number, and which you left and why.
 
 
 # Review

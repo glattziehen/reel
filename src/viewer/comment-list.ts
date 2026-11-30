@@ -119,7 +119,7 @@ export class CommentList {
       "Delete",
       () => "Delete?",
       () => {
-        this.store.remove(comment);
+        this.store.remove(comment.id);
         this.changed();
         this.notify(`Deleted comment ${comment.id}`, () => {
           this.store.restore([comment]);
@@ -139,8 +139,7 @@ export class CommentList {
     note.value = comment.note;
     // Grows with its text (`field-sizing` in the stylesheet).
     note.addEventListener("input", () => {
-      comment.note = note.value;
-      this.store.save();
+      this.store.setNote(comment.id, note.value);
     });
     item.append(note);
     return item;
@@ -156,7 +155,6 @@ export class CommentList {
     }
     button.textContent = "Copied";
     setTimeout(() => (button.textContent = label), 1500);
-    this.notify(`Copied ${countLabel(comments.length)}`);
   }
 
   /** A short notice under the stage, with Undo when `undo` is given. */

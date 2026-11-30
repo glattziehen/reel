@@ -35,65 +35,106 @@ export type VideoSize = { width: number; height: number; fps: number };
 
 type Stored = { next: number; comments: Comment[] };
 
-/** The project's comments in `localStorage`, under its path. */
+/**
+ * The project's comments in `localStorage`, under its path. Two tabs of one
+ * project share them: every change starts from what is stored now, so one
+ * tab never writes over another's comments or reuses its numbers.
+ */
 export class CommentStore {
-  comments: Comment[];
-  private next: number;
-  private readonly key: string;
+  comments: Comment[] = [];
+  private next = 1;
+  readonly key: string;
 
   constructor(
     project: string,
-    private readonly storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
+    /** Default `localStorage`, read when used: a browser may deny it. */
+    private readonly storage?: Pick<Storage, "getItem" | "setItem">,
   ) {
     this.key = `reel-comments:${project}`;
-    const stored = this.read();
-    this.comments = sortComments(stored.comments);
+    this.sync();
     // A list emptied and reopened starts again at 1.
-    const highest = Math.max(0, ...this.comments.map((comment) => comment.id));
-    this.next = this.comments.length === 0 ? 1 : Math.max(stored.next, highest + 1);
+    if (this.comments.length === 0) this.next = 1;
   }
 
-  private read(): Stored {
+  /** Reads what is stored, as another tab may have changed it; keeps this page's copy if storage fails. */
+  sync(): void {
     try {
-      const parsed = JSON.parse(this.storage.getItem(this.key) ?? "null") as Partial<Stored> | null;
-      return { next: parsed?.next ?? 1, comments: parsed?.comments ?? [] };
+      const parsed = JSON.parse(
+        (this.storage ?? localStorage).getItem(this.key) ?? "null",
+      ) as unknown;
+      if (parsed === null || typeof parsed !== "object") return;
+      const { next, comments } = parsed as Partial<Stored>;
+      if (!Array.isArray(comments)) return;
+      this.comments = sortComments(comments.filter(isComment));
+      const highest = Math.max(0, ...this.comments.map((comment) => comment.id));
+      this.next = Math.max(typeof next === "number" ? next : 1, highest + 1, this.next);
     } catch {
-      return { next: 1, comments: [] };
+      // Denied or unreadable: the comments live on in this page.
     }
   }
 
-  save(): void {
+  private write(): void {
     try {
-      this.storage.setItem(this.key, JSON.stringify({ next: this.next, comments: this.comments }));
+      (this.storage ?? localStorage).setItem(
+        this.key,
+        JSON.stringify({ next: this.next, comments: this.comments }),
+      );
     } catch {
       // Storage full or denied: the comments live on in this page.
     }
   }
 
   add(comment: Omit<Comment, "id">): Comment {
+    this.sync();
     const added = { id: this.next++, ...comment };
     this.comments = sortComments([...this.comments, added]);
-    this.save();
+    this.write();
     return added;
   }
 
-  remove(comment: Comment): void {
-    this.comments = this.comments.filter((other) => other !== comment);
-    this.save();
+  setNote(id: number, note: string): void {
+    this.sync();
+    const comment = this.comments.find((one) => one.id === id);
+    if (comment === undefined) return;
+    comment.note = note;
+    this.write();
+  }
+
+  remove(id: number): void {
+    this.sync();
+    this.comments = this.comments.filter((other) => other.id !== id);
+    this.write();
   }
 
   /** Puts back comments a delete or Clear all removed, beside any written since. */
   restore(comments: Comment[]): void {
-    this.comments = sortComments([...comments, ...this.comments]);
-    this.save();
+    this.sync();
+    const kept = new Set(this.comments.map((comment) => comment.id));
+    this.comments = sortComments([
+      ...comments.filter((comment) => !kept.has(comment.id)),
+      ...this.comments,
+    ]);
+    this.write();
   }
 
   clear(): Comment[] {
+    this.sync();
     const cleared = this.comments;
     this.comments = [];
-    this.save();
+    this.write();
     return cleared;
   }
+}
+
+/** Whether a stored entry has what the list and the Markdown read. */
+function isComment(value: unknown): value is Comment {
+  const comment = value as Partial<Comment> | null;
+  return (
+    typeof comment?.id === "number" &&
+    typeof comment.frame === "number" &&
+    typeof comment.note === "string" &&
+    Array.isArray(comment.targets)
+  );
 }
 
 /** Frame order, then number. */

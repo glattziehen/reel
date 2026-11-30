@@ -734,6 +734,35 @@ describe("reel preview: review comments", () => {
     await page.waitForFunction(() => document.querySelector(".play")?.textContent === "Pause");
     await page.keyboard.press("Space");
   });
+
+  test("two tabs of one project keep each other's comments and numbers", async () => {
+    const other = await page.context().newPage();
+    try {
+      await other.goto(`${preview.url}#f=45`);
+      await other.waitForFunction(() =>
+        document.querySelector(".time")?.textContent?.includes("f45 / f79"),
+      );
+      const frame = other.frames().find((one) => one !== other.mainFrame())!;
+      const label = (await frame.locator(".label").boundingBox())!;
+      await other.mouse.click(label.x + 10, label.y + 10);
+      await other.locator(".comment-input").fill("From the second tab");
+      await other.locator(".comment-add").click();
+      // The first tab sees it, and its next comment takes the next number.
+      await page.waitForFunction(
+        () => document.querySelector('.comment-card[data-comment="6"]') !== null,
+      );
+      await page.locator(".frame-comment").click();
+      await page.locator(".comment-input").fill("From the first tab");
+      await page.locator(".comment-add").click();
+      await other.waitForFunction(
+        () => document.querySelector(".comments-tab")?.textContent === "Comments 7",
+      );
+      // In frame order: the first tab's note is on an earlier frame.
+      expect((await ids()).sort()).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    } finally {
+      await other.close();
+    }
+  });
 });
 
 describe("reel preview: media", () => {

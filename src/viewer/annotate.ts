@@ -114,42 +114,61 @@ export class Annotator {
     // browser from extending the selection. A double click selects a word
     // and reopens the box with it as the quote.
     let swallowed = false;
-    doc.addEventListener("mousedown", (event) => {
-      swallowed = false;
-      if (event.button !== 0) return;
-      if (this.host.playing()) {
+    // Capture phase: a handler in the video that stops propagation must not hide a click.
+    doc.addEventListener(
+      "mousedown",
+      (event) => {
+        swallowed = false;
+        if (event.button !== 0) return;
+        if (this.host.playing()) {
+          swallowed = true;
+          event.preventDefault();
+          this.host.pause();
+          return;
+        }
+        if (event.shiftKey && this.inStage(event.target)) return event.preventDefault();
+        if (this.pop.hidden || event.detail > 1) return;
         swallowed = true;
+        this.close();
+      },
+      true,
+    );
+    doc.addEventListener(
+      "click",
+      (event) => {
+        // A link in the video never navigates the stage.
         event.preventDefault();
-        this.host.pause();
-        return;
-      }
-      if (event.shiftKey && this.inStage(event.target)) return event.preventDefault();
-      if (this.pop.hidden || event.detail > 1) return;
-      swallowed = true;
-      this.close();
-    });
-    doc.addEventListener("click", (event) => {
-      // A link in the video never navigates the stage.
-      event.preventDefault();
-      const target = this.inStage(event.target);
-      if (swallowed || event.button !== 0 || target === null) return;
-      if (event.shiftKey) {
-        this.picks = this.picks.includes(target)
-          ? this.picks.filter((pick) => pick !== target)
-          : [...this.picks, target];
-        this.drawPicks();
-        return;
-      }
-      const selection = win.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-      const text = range && !range.collapsed ? collapse(selection!.toString()) : "";
-      const container = range?.commonAncestorContainer;
-      const holder = this.inStage(
-        container?.nodeType === Node.ELEMENT_NODE ? container : (container?.parentElement ?? null),
-      );
-      if (text !== "" && holder !== null) this.open(holder, text);
-      else this.open(target, undefined);
-    });
+        const target = this.inStage(event.target);
+        if (swallowed || event.button !== 0 || target === null) return;
+        if (event.shiftKey) {
+          this.picks = this.picks.includes(target)
+            ? this.picks.filter((pick) => pick !== target)
+            : [...this.picks, target];
+          this.drawPicks();
+          return;
+        }
+        const selection = win.getSelection();
+        const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        const text = range && !range.collapsed ? collapse(selection!.toString()) : "";
+        const container = range?.commonAncestorContainer;
+        const holder = this.inStage(
+          container?.nodeType === Node.ELEMENT_NODE
+            ? container
+            : (container?.parentElement ?? null),
+        );
+        if (text !== "" && holder !== null) this.open(holder, text);
+        else this.open(target, undefined);
+      },
+      true,
+    );
+  }
+
+  /** A document that failed to boot: nothing to comment on until the next one loads. */
+  detach(): void {
+    this.close();
+    this.hover(null);
+    this.doc = undefined;
+    this.host.stage.interactive = false;
   }
 
   /** Opens the box on the whole video, for a note about the frame. */
@@ -170,6 +189,8 @@ export class Annotator {
   /** Play, or a hot update: the elements may change under the box. */
   reset(): void {
     this.hover(null);
+    // Marks would take clicks meant to pause.
+    if (this.host.playing() && this.marksLayer.childElementCount > 0) this.drawMarks();
     if (!this.pop.hidden || this.picks.length > 0) this.close();
   }
 
@@ -244,6 +265,7 @@ export class Annotator {
     const frame = this.host.frame();
     const zoom = this.host.stage.zoom;
     const marks: HTMLElement[] = [];
+    if (this.host.playing()) return this.marksLayer.replaceChildren();
     /** Marks already at a corner: the next one there sits beside them. */
     const taken = new Map<string, number>();
     for (const comment of this.store.comments) {
@@ -264,17 +286,22 @@ export class Annotator {
     this.marksLayer.replaceChildren(...marks);
   }
 
+  /** A draft belongs to its element, quote and frame: its picks may not show at another. */
+  private draftKey(): string {
+    return `${this.openFrame}|${this.quote ?? ""}`;
+  }
+
   /** Closing keeps the open comment as a draft; an emptied box drops it. */
   private close(): void {
     if (this.anchor !== null) {
       const drafts = this.drafts.get(this.anchor) ?? new Map<string, Draft>();
       if (this.input.value.trim() !== "" && this.primary !== null) {
-        drafts.set(this.quote ?? "", {
+        drafts.set(this.draftKey(), {
           note: this.input.value,
           primary: this.primary,
           picks: this.picks,
         });
-      } else drafts.delete(this.quote ?? "");
+      } else drafts.delete(this.draftKey());
       this.drafts.set(this.anchor, drafts);
     }
     this.anchor = null;
@@ -316,7 +343,7 @@ export class Annotator {
     this.anchor = target;
     this.quote = quote;
     this.openFrame = this.host.frame();
-    const draft = this.drafts.get(target)?.get(quote ?? "");
+    const draft = this.drafts.get(target)?.get(this.draftKey());
     if (draft !== undefined) {
       this.picks = [...draft.picks, ...this.picks.filter((pick) => !draft.picks.includes(pick))];
     }
