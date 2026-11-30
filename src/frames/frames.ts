@@ -90,7 +90,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         ...(scope.clip === undefined ? [] : [`clip ${scope.clip.name}`]),
         `${info.width}×${info.height} at ${info.fps} fps`,
       ].join(" · ");
-      const files: { name: string; image?: Buffer; sheet?: Sheet }[] = [];
+      const files: ({ name: string; image: Buffer } | { name: string; sheet: Sheet })[] = [];
       if (single) {
         const local = gridFrames[0]! - scope.first;
         files.push({ name: frameFile(local, options.scene), image: images.get(gridFrames[0]!)! });
@@ -119,8 +119,9 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
       }
       await pool.map(files, async (session, file) => {
         const image =
-          file.image ??
-          (await session.screenshotHtml(sheetHtml(file.sheet!), sheetWidth(file.sheet!)));
+          "image" in file
+            ? file.image
+            : await session.screenshotHtml(sheetHtml(file.sheet), sheetWidth(file.sheet));
         await writeFile(join(staging, file.name), image);
       });
       return {
