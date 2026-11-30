@@ -1,16 +1,16 @@
-import { ease, lerp, progress, useFrame } from "reel";
+import { appear, ease, progress, useFrame } from "reel";
 
 export function Intro() {
   const frame = useFrame();
-  const title = progress(frame, 0, 20, ease.out);
-  const line = progress(frame, 15, 45, ease.inOut);
-  // The title shows from frame 0: the first frame is the video's thumbnail.
+  // Each element enters in turn; a slow push-in keeps the picture moving after they settle.
   return (
-    <div className="intro">
-      <h1 style={{ scale: lerp(0.9, 1, title), translate: `0 ${lerp(40, 0, title)}px` }}>
-        Hello, reel
-      </h1>
-      <div className="line" style={{ scale: `${line} 1` }} />
+    <div className="intro" style={{ scale: 1 + frame * 0.0004 }}>
+      <h1 style={appear(frame)}>Hello, reel</h1>
+      <p style={appear(frame, 1)}>Every frame is a function of its number</p>
+      <div
+        className="line"
+        style={{ ...appear(frame, 2), scale: `${progress(frame, 12, 42, ease.out)} 1` }}
+      />
     </div>
   );
 }

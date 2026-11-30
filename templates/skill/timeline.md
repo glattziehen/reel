@@ -6,31 +6,44 @@ Two components place content in time. A `Clip` shows its children on a window of
 
 ```tsx
 // src/video.tsx
-import { Clip, Reel, Sequence, fade, slide, wipe } from "reel";
+import { appear, Clip, Reel, Sequence, fade, slide, useFrame, wipe } from "reel";
 import "./styles.css";
 
-const scene = { display: "grid", placeItems: "center", color: "white", fontSize: 96 } as const;
+// One idea per scene: a heading that enters over a slow push-in.
+function Scene({ title, background }: { title: string; background: string }) {
+  const frame = useFrame();
+  return (
+    <div style={{ height: "100%", display: "grid", placeItems: "center", background, scale: 1 + frame * 0.0004 }}>
+      <h1 style={{ ...appear(frame), color: "white", fontSize: 120 }}>{title}</h1>
+    </div>
+  );
+}
+
+function Caption({ text }: { text: string }) {
+  const frame = useFrame();
+  return <p style={{ ...appear(frame), color: "white", fontSize: 48, marginBottom: 160 }}>{text}</p>;
+}
 
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
       <Sequence>
-        <Clip name="problem" frames={90} style={{ ...scene, background: "#7f1d1d" }}>
-          <h1>The problem</h1>
+        <Clip name="problem" frames={90}>
+          <Scene title="The problem" background="#7f1d1d" />
         </Clip>
-        <Clip name="idea" frames={90} enter={slide(20, "right")} style={{ ...scene, background: "#1e3a8a" }}>
-          <h1>The idea</h1>
+        <Clip name="idea" frames={90} enter={slide()}>
+          <Scene title="The idea" background="#1e3a8a" />
         </Clip>
-        <Clip name="result" enter={wipe(20, "left")}>
-          <Clip frames={120} style={{ ...scene, background: "#14532d" }}>
-            <h1>The result</h1>
+        <Clip name="result" enter={wipe()}>
+          <Clip frames={120}>
+            <Scene title="The result" background="#14532d" />
           </Clip>
           <Clip name="caption" start={30} frames={90} style={{ display: "grid", alignItems: "end", justifyItems: "center" }}>
-            <p style={{ color: "white", fontSize: 48, marginBottom: 160 }}>Shipped in a week</p>
+            <Caption text="Shipped in a week" />
           </Clip>
         </Clip>
-        <Clip name="end" frames={60} enter={fade(15)} style={{ ...scene, background: "#0f172a" }}>
-          <h1>Thanks</h1>
+        <Clip name="end" frames={60} enter={fade()}>
+          <Scene title="Thanks" background="#0f172a" />
         </Clip>
       </Sequence>
     </Reel>
@@ -51,13 +64,13 @@ export default function Video() {
 
 - Its children must be `Clip` elements written right there or produced by a `map` (with a `key`). A component that returns a clip is not a clip to the sequence: wrap it, `<Clip frames={90}><Scene /></Clip>`.
 - Its clips take no `start`; the sequence places them.
-- `enter={fade(n)}`, `slide(n, from)` or `wipe(n, from)` on a clip other than the first starts it `n` frames before the previous clip ends and transitions it in over those frames: `fade` raises its opacity, `slide` moves it in from a side (default `"right"`), `wipe` reveals it from a side (default `"left"`). The outgoing clip stays as it is underneath, so during a `fade` both clips show at once and their text mixes. With `slide` or `wipe`, the outgoing clip shows through the incoming clip's transparent areas: give the incoming clip an opaque, full-frame background to replace the picture. `n` may not exceed either clip's `frames`. The incoming clip's own frame 0 is the transition's first frame, so its entrance plays while it comes in.
+- `enter={fade()}`, `slide()` or `wipe()` on a clip other than the first starts it 0.6 s (18 frames at 30 fps) before the previous clip ends and transitions it in over those frames, easing out; `fade(n)`, `slide(n, from)` and `wipe(n, from)` take `n` frames instead, and `slide("left")` names only the side. Between short clips the default shortens so each clip shows whole for at least one frame, down to a cut. `fade` raises its opacity, `slide` moves it in from a side (default `"right"`), `wipe` reveals it from a side (default `"left"`). The outgoing clip stays as it is underneath, so during a `fade` both clips show at once and their text mixes. With `slide` or `wipe`, the outgoing clip shows through the incoming clip's transparent areas: give the incoming clip an opaque, full-frame background to replace the picture. The transition may not be longer than either clip. The incoming clip's own frame 0 is the transition's first frame, so its entrance plays while it comes in.
 
 ## Lengths
 
 - `<Reel>` without `frames` ends where the latest-ending of its direct child clips and sequences ends.
 - A `Clip` without `frames` lasts until the latest end among its direct child clips and sequences, as `result` does above. A clip whose content is a component (`<Clip><Scene /></Clip>`) needs `frames`: reel cannot look inside a component before it renders.
-- A sequence lasts the sum of its clips' frames minus each transition's `n`. The example lasts 90 + 90 + 120 + 60 − 20 − 20 − 15 = 305 frames.
+- A sequence lasts the sum of its clips' frames minus each transition's length. The example lasts 90 + 90 + 120 + 60 − 3 × 18 = 306 frames.
 
 ## Findings
 

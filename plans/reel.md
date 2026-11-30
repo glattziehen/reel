@@ -1,6 +1,6 @@
 # reel: an agent video harness
 
-A minimal framework for coding agents to make videos with React. A video is a React component whose output is a pure function of the current frame; `reel` captures it frame by frame in headless Chromium and encodes an MP4. The aim is that an agent writes little, predictable code and gets it right on the first try: the authoring surface is plain React, plain HTML elements and ten names from `reel`, and everything else is the web platform. Around that sit fast deterministic rendering, machine-readable checks, and cheap ways for the agent to look at frames. The first version of `reel` used its own module format (`scene.html` and `scene.js` in shadow roots, mounted by `<reel-scene>`, animated by GSAP); agents had to learn it and its pitfalls, so it is replaced (see Delivery). Out of scope: visual editors, style guidance, asset catalogs, hosted rendering, and any command that searches, downloads or synthesises assets. `reel` is to be a standalone open-source project: it depends on no other video framework and copies nothing from one (see Scope: Borrow ideas, copy nothing).
+A minimal framework for coding agents to make videos with React. A video is a React component whose output is a pure function of the current frame; `reel` captures it frame by frame in headless Chromium and encodes an MP4. The aim is that an agent writes little, predictable code and gets it right on the first try: the authoring surface is plain React, plain HTML elements and eleven names from `reel`, and everything else is the web platform. Around that sit fast deterministic rendering, machine-readable checks, and cheap ways for the agent to look at frames. The first version of `reel` used its own module format (`scene.html` and `scene.js` in shadow roots, mounted by `<reel-scene>`, animated by GSAP); agents had to learn it and its pitfalls, so it is replaced (see Delivery). Out of scope: visual editors, style guidance beyond the motion defaults (see Authoring model: Motion defaults), asset catalogs, hosted rendering, and any command that searches, downloads or synthesises assets. `reel` is to be a standalone open-source project: it depends on no other video framework and copies nothing from one (see Scope: Borrow ideas, copy nothing).
 
 ## Scope
 
@@ -55,7 +55,7 @@ export default function Video() {
     <Reel width={1920} height={1080} fps={30}>
       <Sequence>
         <Clip name="intro" frames={90}><Intro /></Clip>
-        <Clip name="problem" frames={120} enter={fade(15)}><Problem /></Clip>
+        <Clip name="problem" frames={120} enter={fade()}><Problem /></Clip>
       </Sequence>
     </Reel>
   );
@@ -64,22 +64,22 @@ export default function Video() {
 
 ```tsx
 // src/scenes/intro.tsx
-import { useFrame, progress, lerp, ease } from "reel";
+import { appear, useFrame } from "reel";
 
 export function Intro() {
   const frame = useFrame();
-  const p = progress(frame, 0, 20, ease.out);
   return (
-    <h1 style={{ fontSize: 120, opacity: p, translate: `0 ${lerp(40, 0, p)}px` }}>
-      Costs rise every year
-    </h1>
+    <div style={{ height: "100%", display: "grid", placeContent: "center", scale: 1 + frame * 0.0004 }}>
+      <h1 style={{ ...appear(frame), fontSize: 120 }}>Costs rise every year</h1>
+      <p style={{ ...appear(frame, 1), fontSize: 56 }}>and nobody notices</p>
+    </div>
   );
 }
 ```
 
-### Plain React and HTML, ten names from `reel`
+### Plain React and HTML, eleven names from `reel`
 
-**Chosen:** the agent writes TSX with ordinary HTML elements, inline styles or plain CSS files, and imports only what the Interfaces section lists: `Reel`, `Clip`, `Sequence`, `fade`/`slide`/`wipe`, `useFrame`, `useReel`, `progress`, `lerp`, `ease`, `random`. Anything the web platform already does is done its way: media are native tags, assets are bundler imports, async work is Suspense (see below).
+**Chosen:** the agent writes TSX with ordinary HTML elements, inline styles or plain CSS files, and imports only what the Interfaces section lists: `Reel`, `Clip`, `Sequence`, `fade`/`slide`/`wipe`, `appear`, `useFrame`, `useReel`, `progress`, `lerp`, `ease`, `random`. Anything the web platform already does is done its way: media are native tags, assets are bundler imports, async work is Suspense (see below).
 
 **Rejected:**
 - The module format of the first version (`scene.html` + `scene.js`, `<reel-scene>`, shadow roots, `build(ctx)` adding tweens to a GSAP timeline): every part was something to learn, and each came with pitfalls that needed a rule and a lint code (self-closed `<reel-scene />`, `:host` animations, URLs built at run time, overlapping tweens).
@@ -106,7 +106,7 @@ export function Intro() {
 **Chosen:**
 - `<Clip start? frames name?>` shows its children on `frames` frames, starting `start` frames into the enclosing clip (default 0). Inside it, `useFrame()` counts from 0 at the clip's first frame. Clips nest. A clip is a block that fills its parent (`position: absolute; inset: 0`) and a stacking context of its own (`isolation: isolate`), later ones on top, so no `z-index` inside an earlier clip reaches above a later one; `style` and `className` pass through to it.
 - `<Sequence>` plays its `Clip` children back to back. Its children must be clips, and a clip in a sequence takes no `start`.
-- `enter={fade(n)}` on a clip in a sequence starts it `n` frames before the previous clip ends and applies the transition to the incoming clip over those frames. `fade` raises its opacity to its own (1 unless its `style` sets one), `slide(n, from)` moves it in from a side, `wipe(n, from)` reveals it from a side. The outgoing clip is untouched. Not on the first clip, and `n` no more than either neighbour's `frames`.
+- `enter={fade(n)}` on a clip in a sequence starts it `n` frames before the previous clip ends and applies the transition to the incoming clip over those frames, eased as entrances are (see Motion defaults). Without `n` (`fade()`, `slide("left")`) the transition lasts the default length, shortened to fit: it leaves the previous clip at least one frame after that clip's own transition and stops a frame short of its own clip, so every clip shows whole at least once and a short clip does not fail `timeline_invalid` over a number the author did not write; when nothing fits, the clips cut. `fade` raises its opacity to its own (1 unless its `style` sets one), `slide(n, from)` moves it in from a side, `wipe(n, from)` reveals it from a side. The outgoing clip is untouched. Not on the first clip, and `n` no more than either neighbour's `frames`.
 - `name` labels the clip in sheets, `inspect`, findings and the viewer's timeline, and `--scene <name>` selects it (see Interfaces: CLI). Names of clips that carry one are unique.
 - A clip is parallel by default: two sibling clips outside a sequence both start at 0. Only `Sequence` chains.
 
@@ -127,6 +127,35 @@ A clip that ends before a sequence or clip inside it does, cutting it short, is 
 
 **Why:**
 - Nobody sums a video's length by hand, and a transition's overlap is never forgotten in it.
+
+### Motion defaults: one entrance, one transition
+
+**Chosen** (an agent's slideshow, below): the library holds one default for each part of motion, as a named constant in `src/lib/motion.ts`, and `appear` and the transitions use them when given no number.
+
+| Constant | Value | Used by |
+|---|---|---|
+| `ENTRANCE_SECONDS` | 0.8 s | `appear` |
+| `STAGGER_SECONDS` | 0.2 s between siblings | `appear` |
+| `TRAVEL` | 2.6% of the frame's short side (28 px at 1080) | `appear` |
+| `TRANSITION_SECONDS` | 0.6 s | `fade()`, `slide()`, `wipe()` without a length |
+| `EASE` | quadratic ease-out, `1 − (1 − p)²` | `appear` and every transition |
+
+- `appear(frame, order = 0)` returns a style, `{ opacity, translate }`: the element fades in and rises `TRAVEL` into place over `ENTRANCE_SECONDS`, starting `order × STAGGER_SECONDS` after order 0. Order 0 starts one step before frame 0, so on frame 0 it is a quarter of the way through its entrance (opacity 0.44): the video's first frame is not blank (`first_frame_empty`) and needs no special case. An element that enters later in a scene shifts the frame, `appear(frame - 60)`: ordinary arithmetic, no third argument. It wraps nothing, so layout is unchanged; it is a pure function of its arguments and the video's fps and size.
+- Time stays in frames in the API (`frame` in, `n` frames for a transition), but the defaults are seconds, converted at the video's fps (a transition's default rounded to whole frames, at least 1), so a default lasts as long at 24 fps as at 60. Both are continuous in the frame, so a fractional frame (a render at an output rate above the authoring `fps`, built separately) draws the state in between; `mostly_still` counts frames at the authoring rate. Travel scales with the short side, so a 4K video moves as a 1080p one does. `<Reel>` writes its fps and short side to a module value (`motionScale`) as it renders, before its children: `appear` then needs neither a hook nor an fps argument. One video per page, as the runtime already assumes. `fade()` and the others only record that no length was given, so they can be called anywhere, at module scope included; the length resolves when the sequence places its clips, inside `<Reel>`. `appear` resolves on every call. Called while no `<Reel>` has rendered yet (in the component that returns it, on its first render), it throws `timeline_invalid`: there is no value to read. Later calls there read the mounted video's values, which do not change while it is mounted; a hot update that changes `fps` in the preview can draw such a call once with the old value until the page reloads.
+- The measured checks need nothing new: an entrance of 0.8 s moves on every sample and is shorter than the 1.5 s after which moving text is judged, and text below half opacity is not judged.
+- The router skill opens with direction defaults (every element enters, siblings stagger, scenes join with a transition, something moves throughout, values interpolate, one idea per scene in large type), stated as defaults the user's wishes override, and every example, the scaffold included, follows them.
+
+**Rejected:**
+- An exit beside the entrance: a scene leaves through the next clip's transition, and an exit needs the clip's last frame, which a scene component does not know; `1 - progress(…)` covers the rare mid-scene exit.
+- A wrapper component (`<Appear>`): it adds an element, which changes layout (grid and flex items, `gap`) and source lines in findings.
+- A hook (`useAppear`): it cannot be called inside `map`, where staggered siblings are written.
+- `appear(frame, delayFrames)`: every author picks a stagger, so they differ; an order index makes the stagger one constant.
+- Defaults in frames: they would halve in seconds at 60 fps.
+- Starting order 0 at frame 0: the first frame of a video whose elements all enter is one colour.
+
+**Why:**
+- Evidence (2026-11-30): an agent that read the skill wrote a 20 s talk-style video as a slideshow: hard cuts, no entrances, a value stepped between three positions, and `data-hold` on every scene, which the skill advertised beside `dead_stretch`. FFmpeg `freezedetect` found 16.0 s frozen; after two rounds of user feedback (staggered fade-and-rise text, crossfades: 0.86 s, 28 px, which the user liked), 13.0 s, then 9.7 s. A good entrance took a `@keyframes` rule and four delay classes, so no entrance was the cheap path. Agents copy examples more than rules.
+- User requirement: one entrance duration, travel, ease, stagger and transition length, so a video is consistent; the entrance a little slower than 12–20 frames.
 
 ### Clips stay mounted; an inactive clip is hidden and still
 
@@ -208,7 +237,7 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 
 **Chosen:** `reel init` writes two things.
 - An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, render when asked), and where the skill is.
-- A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the ten names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
+- A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the eleven names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
 All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a `video.tsx` get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
 
@@ -223,9 +252,9 @@ All text is written for `reel`; none is taken from another tool. Sources are `te
 
 ### Instructions teach only verifiable rules
 
-**Chosen:** the skill covers the authoring model, the commands, how to read findings, and only those craft rules a check enforces or that follow from how rendering works. Each rule names its finding code.
+**Chosen:** the skill covers the authoring model, the commands, how to read findings, the direction defaults of Authoring model: Motion defaults, and only those craft rules a check enforces or that follow from how rendering works. Each rule names its finding code; the direction defaults are measured by `mostly_still` and the still share of the evals.
 
-**Rejected:** motion-craft guidance on easing, pacing and style: the taste layer this project drops.
+**Rejected:** guidance on style (palettes, typefaces, layout taste): the taste layer this project drops. Motion was rejected with it at first; the slideshow evidence in Motion defaults showed that without it agents make slideshows.
 
 ## Audio
 
@@ -640,6 +669,7 @@ B and M are captured in the worker's *diagnostic view*, a third fresh view seeke
 **Timing.**
 - `line_too_brief`: each text block's line (its readable text, from the elements with words that show: a span clipped out of sight adds none; all of a block's lines are read together) is followed across samples while it shows readable text that equals the last, contains it, or lies within it once digits are ignored, so a counter, a typewriter and a per-letter entrance or exit are each one line. A line shows at least from its first to its last sample and at most on the frames strictly between the samples around those (the video's first and last frames also bound it). It is reported only when even that longest extent is shorter than 0.75 × (0.5 s + 0.3 s per word): no line that might have been long enough is reported. Lines at the edge of a `--range` or `--scene` are not judged, unless that edge is the video's: they may show on beyond it, also in another clip that carries the same text on (with `--scene` the R7 evals saw the scaffold's next clip, fading in over the scene's last frames, reported as brief). A line also continues across a cut when the next sample shows the same text from the same JSX line, where it was, in another clip: clips mapped from one line that repeat a caption hold one line. Inside the checked frames a line is also bounded by the windows of the clips it was seen in, where a carrying cut would have been seen. Each run of one line is its own finding: two captions shown one after the other from one JSX line are judged apart. Words are `Intl.Segmenter` word-like segments plus each emoji: a number with separators is one word, Chinese and Japanese are split by the ICU dictionary, and any text counts at least one.
 - `dead_stretch`: a run of samples with equal capture hashes (equal pixels) and no `data-hold` marker showing, lasting more than 3 s from its first to its last sample. Equal samples can hide motion in step with the sampling (a dot pulsing every 0.25 s at 24 fps), so before reporting, the sweep captures the frames a third, half and two thirds of the way between the run's samples (at most 6 per offset and run, spread over it, through `FrameCheck.refine`) and the run is split wherever one differs. With `--at`, `dead_stretch` is not judged: hand-picked frames say nothing of the frames between them, and only they (and their alternate paths) are extracted from footage. This bounds, it does not prove, stillness: a change only on frames none of these lands on passes unseen (a dot moving on every sixth frame's midpoint at 24 fps, missed by thirds alone, is why the half is checked), and the message says the frames checked were still. A frame whose capture fails there ends the run as a held one does, and its failure is reported at its own frame; the sweep's findings stand. A `data-hold` marker counts while something it covers shows: visible, and painting a box on the canvas inside its clipping or text whose ink shows there; one on a hidden or off-canvas element silences nothing.
+- `mostly_still`: the share of the video's frames that lie between two neighbouring samples with equal hashes, when it is above 40% and those frames add up to more than 3 s (a sting still for under 3 s is not a slideshow). Equal samples can hide motion in step with the sampling (a dot that repeats every 6 frames at 24 fps, sampled every 6), so `refine` also captures the frames a third, half and two thirds of the way between equal neighbours, for at most 8 pairs, one from each of 8 strata of the equal pairs at a position that varies between strata (several phases: a single midpoint lands in step with a motion repeating every 3 frames; one fixed position per stratum can land on every resting interval of a motion in every other one). It reads only the frames it asked for, as `dead_stretch` does, so a `data-hold`, which changes what `dead_stretch` asks for, cannot change the share. A pair whose frames between all match is confirmed, one where any differs is refuted, adjacent equal samples are known still, and the pairs nobody looked between count as still in the proportion the confirmed ones hold. A video that changes between every two samples asks for no capture; a slideshow asks for up to 24. Measured 2026-11-30 (wall time of `reel check`, load average 13–21, so noisy): the new scaffold 2.77–2.88 s, no extra capture; the previous scaffold, which rests after its entrance, 2.35–2.90 s against 2.14–2.47 s on `main`. A cut or a stepped value counts its whole sample interval as moving although all its frames but one are still, so the share leans low. One finding spanning the video, with the share and seconds in its message, which says it is a warning to keep, telling the user, when they asked for a still look; exit status stays 0. `data-hold` does not exempt it and there is no opt-out: `data-hold` excuses a stretch, and the agent that put it on every scene of a slideshow silenced `dead_stretch` entirely. Judged on the whole video only: not with `--scene`, `--at`, or a `--range` that leaves frames out. Threshold (measured 2026-11-30 on the slideshow evidence of Motion defaults; the same sampled measure, of the MP4s at a tolerance of 2 levels, as the sources were gone): 76%, 49% and 44%; `reel check` on the third version's source: 46%; the scaffold and the clean fixture 0%. 40% flags all three versions, the third included: by the defaults it still rests for half its length. No threshold separates the second from the third with a margin.
 - `first_frame_empty` and `silent_film` judge the video, so not with `--scene`: a clip's first frame is usually mid-transition, and its music is usually placed around it. A single colour allows 2 levels per channel. Audio is any `<audio>`, or `<video>` without `muted`, in the tree (`window.__reel.media`).
 
 **Rejected:**
@@ -721,6 +751,7 @@ type View = {                           // src/browser/session.ts, from Session.
 | `low_contrast` | contrast | warning | WCAG ratio < 4.5 (< 3 for text ≥ 0.04 *S*) between the glyphs as shown and the background measured from a capture with the text hidden | 0.5 s |
 | `line_too_brief` | timing | warning | text readable < 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow | – |
 | `dead_stretch` | timing | warning | no pixel change for > 3 s, also between samples, with no visible `data-hold` marker | – |
+| `mostly_still` | timing | warning | the picture is unchanged between neighbouring samples, confirmed between them, for more than 40% of the video and more than 3 s in all; `data-hold` does not exempt it (only on the whole video: not with `--scene`, `--at` or a partial `--range`) | – |
 | `first_frame_empty` | timing | warning | the video's frame 0 is a single colour (not judged with `--scene`) | – |
 | `silent_film` | timing | info | the video is longer than 15 s with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – |
 | `unexpected_change` / `expected_change` | diff | warning / info | see Checks: `reel diff` compares against a git revision | – |
@@ -729,7 +760,7 @@ type View = {                           // src/browser/session.ts, from Session.
 
 Text on the two sides of a transition (`enter`) is not compared for `text_overlap` or `text_occluded` while the transition shows; a transition is meant to show both.
 
-Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas`, `outside_safe_zone`; `data-allow-overlap` silences `text_overlap`, `text_occluded`; `data-hold` silences `dead_stretch` while what it marks shows. Each applies to the element and everything inside it; a `Clip` passes them to its own element (`<Clip data-hold>`); on either text of a pair, or on the covering element, it silences the pair.
+Opt-outs: `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas`, `outside_safe_zone`; `data-allow-overlap` silences `text_overlap`, `text_occluded`; `data-hold` silences `dead_stretch` while what it marks shows, and never `mostly_still`. Each applies to the element and everything inside it; a `Clip` passes them to its own element (`<Clip data-hold>`); on either text of a pair, or on the covering element, it silences the pair.
 
 The measured codes are decided as described in What the measured checks measure.
 
@@ -970,9 +1001,14 @@ function Sequence(props: { children: ReactNode }): ReactElement;   // children: 
 
 // Transitions, for Clip's `enter`
 type Side = "left" | "right" | "top" | "bottom";
-function fade(frames: number): Transition;
-function slide(frames: number, from?: Side): Transition;   // default "right"
-function wipe(frames: number, from?: Side): Transition;    // default "left"
+function fade(frames?: number): Transition;                       // default length: 0.6 s at the video's fps
+function slide(from?: Side): Transition;                          // default length and side ("right")
+function slide(frames: number, from?: Side): Transition;
+function wipe(from?: Side): Transition;                           // default length and side ("left")
+function wipe(frames: number, from?: Side): Transition;
+
+// Entrance: a style to spread first in an element's `style`
+function appear(frame: number, order?: number): { opacity: number; translate: string };  // see Authoring model: Motion defaults
 
 // Time
 function useFrame(): number;   // current frame, 0 at the enclosing clip's first frame; the video's frame outside any clip
@@ -986,7 +1022,7 @@ const ease: { linear: Ease; in: Ease; out: Ease; inOut: Ease; back: Ease; spring
 function random(seed: number | string): number;                                   // in [0, 1), the same for the same seed
 ```
 
-`ease.back` and `ease.spring` overshoot 1 before settling on it. All ten names are also declared for `tsc` by the package's own types.
+`ease.back` and `ease.spring` overshoot 1 before settling on it. All eleven names are also declared for `tsc` by the package's own types.
 
 ### Markup
 
@@ -1086,10 +1122,11 @@ type FrameDump = {
 Relative to the first version's tree. A file not listed keeps its role; `REMOVED` files go in the slice that replaces them. Slice R1 removed, with the old runtime, every file only its removed commands used (checks, media, diff, snapshot, watch, viewer, project tree, templates); a later slice that modifies one restores it from `main` before the R1 merge and ports it.
 
 ```
-src/lib/index.ts                 NEW       the "reel" package entry: the ten names
+src/lib/index.ts                 NEW       the "reel" package entry: the eleven names
 src/lib/reel.tsx                 NEW       <Reel>: stage, root frame store, Suspense boundary, length derivation
 src/lib/clip.tsx                 NEW       <Clip>, <Sequence>: placement, hiding, local frame, clip registry, timeline_invalid / timeline_cut
 src/lib/transitions.ts           NEW       fade, slide, wipe
+src/lib/motion.ts                NEW       the motion defaults (entrance, stagger, travel, transition, ease), appear, the fps and size they scale by
 src/lib/frame.ts                 NEW       useFrame, useReel
 src/lib/math.ts                  NEW       progress, lerp, ease, random
 src/lib/jsx-dev-runtime.ts       NEW       JSX factory that stamps host elements with data-reel-src
@@ -1143,16 +1180,17 @@ src/viewer/*                     MODIFIED  frames; timeline from clips; findings
 src/cli/commands/check.ts        MODIFIED  (R6) records --scene in .reel/findings.json
 src/guide/guide.ts               REMOVED
 src/cli/commands/                MODIFIED  init, check, frames, inspect, preview, render, audio, doctor, diff; add, lint, guide, watch, snapshot removed
-templates/project/               MODIFIED  tsconfig.json, src/video.tsx, src/scenes/intro.tsx, src/styles.css
+templates/project/               MODIFIED  tsconfig.json, src/video.tsx, src/scenes/intro.tsx, src/scenes/end.tsx, src/styles.css
 templates/skill/                 NEW       SKILL.md and one file per topic
 templates/blocks/AGENTS.md, gitignore   MODIFIED  the short block; the .gitignore block
 templates/module/, templates/reel/, templates/config/, templates/guides/   REMOVED
 test/fixtures/                   MODIFIED  React projects; each finding code keeps a fixture that yields it and one that does not
 test/skill.test.ts               NEW       the skill's examples pass reel check; findings.md lists the catalog; the router links every topic
-test/evals/prompts/*.md          NEW       five fixed requests a user would type, without reel's vocabulary
+test/evals/prompts/*.md          NEW       six fixed requests a user would type, without reel's vocabulary; the sixth asks for a slide-like talk explainer, the case that came out a slideshow
 test/evals/run.ts                NEW       per prompt: reel init in a temporary directory, Claude Code headless, then the runner's own check, frames and render; writes runs/<pass>/<prompt>/manifest.json
 test/evals/hook.ts               NEW       loaded into the agent's Node processes (NODE_OPTIONS): logs every run of reel's CLI with its arguments, exit code and duration
-test/evals/summary.ts            NEW       one Markdown table over all runs
+test/evals/summary.ts            NEW       one Markdown table over all runs, with each render's still share and whether the source the agent wrote uses appear and transitions; run.ts keeps each run's scaffold as the baseline; run.ts keeps each run.s scaffold as the baseline
+test/evals/still.ts              NEW       the still share of an MP4: frames within 2 levels of the frame before, as FFmpeg decodes them
 ```
 
 ## Delivery
@@ -1181,7 +1219,7 @@ Design for that agent:
 
 The measure of success is the evals of slice R7: fewer tokens, fewer commands and fewer failed commands per finished video than the first version needed, with no `error` finding at the end.
 
-**How the evals run** (slice R7, `test/evals/`). `node test/evals/run.ts --pass <name>` builds reel, then per prompt runs `reel init` in a new temporary directory and Claude Code headless in it: `claude -p <prompt> --output-format stream-json --verbose --setting-sources project --strict-mcp-config --no-session-persistence --permission-mode auto --permission-prompts none`. Project settings only, so the user's own instructions, memory and MCP servers stay out; the agent sees the project's `AGENTS.md` block and reaches the skill through it. `auto`, not `bypassPermissions`: a managed policy can disable bypass, and `--allowedTools Bash` did not stop Bash from asking (Claude Code 2.1.332). A run is stopped after 20 minutes. Commands are counted by `hook.ts`, loaded into every Node process of the agent through `NODE_OPTIONS`, which logs each run of reel's CLI however it was started; a log in `node_modules/.bin` would be lost when the agent runs `npm install`. After the agent stops, the runner runs `check`, `frames` and `render` itself, so every run ends with the same evidence. Runs are written to `test/evals/runs/` (ignored by git and by `tsc`).
+**How the evals run** (slice R7, `test/evals/`). `node test/evals/run.ts --pass <name>` builds reel, then per prompt runs `reel init` in a new temporary directory and Claude Code headless in it: `claude -p <prompt> --output-format stream-json --verbose --setting-sources project --strict-mcp-config --no-session-persistence --permission-mode auto --permission-prompts none`. Project settings only, so the user's own instructions, memory and MCP servers stay out; the agent sees the project's `AGENTS.md` block and reaches the skill through it. `auto`, not `bypassPermissions`: a managed policy can disable bypass, and `--allowedTools Bash` did not stop Bash from asking (Claude Code 2.1.332). A run is stopped after 20 minutes. Commands are counted by `hook.ts`, loaded into every Node process of the agent through `NODE_OPTIONS`, which logs each run of reel's CLI however it was started; a log in `node_modules/.bin` would be lost when the agent runs `npm install`. After the agent stops, the runner runs `check`, `frames` and `render` itself, so every run ends with the same evidence. It also records the render's still share (`still.ts`: the share of frames within 2 levels of the frame before, decoded by FFmpeg at 480×270 in grey, so a change to `reel check` does not move it) and `summary.ts` reports whether the source the agent wrote or changed (a scaffold file left as `reel init` wrote it does not count) calls `appear` and gives a clip an `enter`: later changes to the skill are measured by them. Runs are written to `test/evals/runs/` (ignored by git and by `tsc`).
 
 ## Follow-ups
 

@@ -3,4 +3,5 @@ export { Reel } from "./reel.tsx";
 export { Clip, Sequence } from "./clip.tsx";
 export { fade, slide, wipe, type Side, type Transition } from "./transitions.ts";
 export { useFrame, useReel } from "./frame.ts";
+export { appear } from "./motion.ts";
 export { progress, lerp, ease, random, type Ease } from "./math.ts";

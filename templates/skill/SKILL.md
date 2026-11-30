@@ -17,11 +17,11 @@ export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
       <Sequence>
-        <Clip name="title" frames={90}>
-          <Title />
+        <Clip name="title" frames={105}>
+          <Title heading="Hello" lines={["Made of frames", "Rendered by reel"]} />
         </Clip>
-        <Clip name="end" frames={60} enter={fade(15)} style={{ display: "grid", placeItems: "center", background: "#0f172a" }}>
-          <p style={{ color: "white", fontSize: 72 }}>Thanks for watching</p>
+        <Clip name="end" frames={75} enter={fade()}>
+          <Title heading="Thanks for watching" lines={[]} />
         </Clip>
       </Sequence>
     </Reel>
@@ -31,16 +31,19 @@ export default function Video() {
 
 ```tsx
 // src/scenes/title.tsx
-import { ease, lerp, progress, useFrame } from "reel";
+import { appear, useFrame } from "reel";
 
-export function Title() {
+export function Title({ heading, lines }: { heading: string; lines: string[] }) {
   const frame = useFrame(); // 0 on the first frame of the enclosing clip
-  const p = progress(frame, 0, 20, ease.out); // 0 → 1 over frames 0–20
   return (
-    <div style={{ height: "100%", display: "grid", placeItems: "center", background: "#0f172a" }}>
-      <h1 style={{ color: "white", fontSize: 140, scale: lerp(0.9, 1, p), translate: `0 ${lerp(40, 0, p)}px` }}>
-        Hello
-      </h1>
+    // A slow push-in keeps the picture moving once the entrances settle.
+    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 24, textAlign: "center", background: "#0f172a", color: "white", scale: 1 + frame * 0.0004 }}>
+      <h1 style={{ ...appear(frame), fontSize: 140, margin: 0 }}>{heading}</h1>
+      {lines.map((line, i) => (
+        <p key={line} style={{ ...appear(frame, i + 1), fontSize: 56, margin: 0 }}>
+          {line}
+        </p>
+      ))}
     </div>
   );
 }
@@ -48,12 +51,23 @@ export function Title() {
 
 Write plain HTML elements, styled inline or with imported CSS files. Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
 
-## The ten names from `reel`
+## Direction
+
+Make it move like a video, not a slideshow. These are defaults; when the user asks for something else, follow the user.
+
+- Bring content in with an eased entrance: `appear(frame, i)` fades it in and rises it over 0.8 s, each sibling 0.2 s after the one before. A scale-in of your own works too.
+- Join scenes with a transition: `enter={fade()}`, `slide()` or `wipe()`, 0.6 s without a number.
+- Keep something moving through each scene, such as a slow push-in (`scale: 1 + frame * 0.0004`); `mostly_still` warns when the picture rests for over 40% of the video.
+- Interpolate a value that changes with `progress` and `lerp` rather than jumping it between steps.
+- Show one idea per scene, in type larger than a slide's: headings of 100 px or more at 1080p.
+
+## The eleven names from `reel`
 
 - `Reel`: the video; `width`, `height`, `fps`, and optional `frames`.
 - `Clip`: shows its children for `frames` frames from `start`; `name` labels it.
 - `Sequence`: plays its `Clip` children back to back.
-- `fade(n)`, `slide(n, from?)`, `wipe(n, from?)`: transitions for a clip's `enter`.
+- `fade(n?)`, `slide(n?, from?)`, `wipe(n?, from?)`: transitions for a clip's `enter`, over `n` frames or 0.6 s; `slide("left")` gives only the side.
+- `appear(frame, order?)`: the style of an element entering, spread first in its `style`; see [animation.md](animation.md).
 - `useFrame()`: the frame, from 0 at the enclosing clip's start; outside any clip, the video's frame.
 - `useReel()`: the video's `{ width, height, fps, frames }`, in a component rendered inside `<Reel>` (not in the one that returns it).
 - `progress(frame, from, to, ease?)`: 0 until `from`, 1 from `to`.
@@ -72,7 +86,7 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 
 ## Topics, read when the task needs one
 
-- [animation.md](animation.md): before animating anything beyond a fade.
+- [animation.md](animation.md): before animating anything beyond `appear` and a transition.
 - [timeline.md](timeline.md): placing clips, layers, transitions, and lengths.
 - [media.md](media.md): images, footage or audio files, timing to music beats.
 - [fonts.md](fonts.md): any typeface other than the system default.

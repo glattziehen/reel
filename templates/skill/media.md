@@ -27,7 +27,7 @@ export default function Video() {
         <Clip name="photo" frames={90}>
           <img src="/photo.jpg" style={fill} />
         </Clip>
-        <Clip name="footage" frames={120} enter={fade(15)}>
+        <Clip name="footage" frames={120} enter={fade()}>
           <video src={`${footage}#t=1,5`} muted style={fill} />
         </Clip>
       </Sequence>
