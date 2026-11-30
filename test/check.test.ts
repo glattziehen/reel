@@ -420,6 +420,31 @@ export default function Video() {
     expect(result.findings).toEqual([]);
   });
 
+  test("clips mapped from one JSX line, each entering with a slide, are each read as one line", async () => {
+    // During a slide two of the clips' headings show at once; the incoming
+    // one is the line's second element there and its first after.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, Sequence, slide } from "reel";
+const words = ["One", "Two", "Three"];
+const page = { background: "#222", color: "#fff", display: "grid", placeContent: "center" } as const;
+export default function Video() {
+  return (
+    <Reel width={1920} height={1080} fps={30}>
+      <Sequence>
+        {words.map((word, i) => (
+          <Clip key={word} name={word} frames={30} enter={i > 0 ? slide(10) : undefined} style={page}>
+            <h1 style={{ fontSize: 120 }}>{word}</h1>
+          </Clip>
+        ))}
+      </Sequence>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings).toEqual([]);
+  });
+
   test("line_too_brief for a title at the end of a video without clips; words clipped out of sight are not read", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Reel, useFrame } from "reel";
