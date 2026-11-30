@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startServer } from "../src/browser/server.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { colourVideo } from "./media.ts";
-import { cli, fixtureProject, reelIn, withWorkers } from "./reel.ts";
+import { cli, fixtureProject, probe, reelIn, withWorkers } from "./reel.ts";
 
 /** A running `reel preview --json` in `root`. */
 type Preview = { url: string; origin: string; child: ChildProcess; stop(): Promise<number | null> };
@@ -136,6 +136,15 @@ describe("reel preview: the server", () => {
       403,
     );
     expect(await status(`${preview.origin}/__reel/render`, own, "POST")).toBe(403);
+    // A rate the viewer never asks for is refused before any render starts.
+    for (const fps of [0, 29.97, "60"]) {
+      const refused = await fetch(`${preview.origin}/__reel/render`, {
+        method: "POST",
+        headers: { ...json, ...own },
+        body: JSON.stringify({ fps }),
+      });
+      expect(refused.status, String(fps)).toBe(400);
+    }
   });
 
   test("--port picks the port, and a signal shuts it down cleanly", async () => {
@@ -461,6 +470,39 @@ describe("reel preview: the live viewer", () => {
     ]);
     expect(size[0]).toBeCloseTo(80 / 30, 1);
     expect(size.slice(1)).toEqual([160, 90]);
+  });
+
+  test("at 60 fps, playback shows the frames between and the draft renders at 60", async () => {
+    await page.keyboard.press("Escape");
+    await page.locator("select.rate").selectOption("60");
+    await video().evaluate(() => {
+      const reel = window.__reel!;
+      const seek = reel.seek.bind(reel);
+      const asked: number[] = [];
+      Object.assign(window, { asked });
+      reel.seek = (frame) => {
+        asked.push(frame);
+        return seek(frame);
+      };
+    });
+    await page.keyboard.press("Home");
+    await page.locator(".play").click();
+    await page.waitForFunction(() =>
+      /f(1\d|[2-9]\d) \//.test(document.querySelector(".time")!.textContent!),
+    );
+    await page.locator(".play").click();
+    const asked = await video().evaluate(() => (window as { asked?: number[] }).asked!);
+    expect(asked.some((frame) => frame % 1 === 0.5)).toBe(true);
+    expect(asked.every((frame) => (frame * 2) % 1 === 0)).toBe(true);
+    // Paused, a whole frame.
+    expect(Number.isInteger(asked.at(-1))).toBe(true);
+
+    await page.locator("button", { hasText: "Draft render" }).click();
+    await page.locator(".draft-video").waitFor({ state: "visible", timeout: 60_000 });
+    expect(await probe(join(root, ".reel/cache/drafts/draft.mp4"))).toMatchObject({
+      fps: "60/1",
+      frames: 160,
+    });
   });
 });
 

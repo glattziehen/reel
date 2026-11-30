@@ -24,7 +24,16 @@ import {
   renderJson,
   rows,
 } from "./media.ts";
-import { fixtureProject, pixel, reelIn, solidPng, withWorkers } from "./reel.ts";
+import {
+  audioOf,
+  fixtureProject,
+  linkModules,
+  pixel,
+  project,
+  reelIn,
+  solidPng,
+  withWorkers,
+} from "./reel.ts";
 
 const run = promisify(execFile);
 
@@ -164,6 +173,37 @@ describe("video", () => {
     expect(expected.filter((index) => index >= 0).length).toBeGreaterThanOrEqual(12);
     expect(expected.at(-1)).toBe(-1);
     expect(Math.max(...errors)).toBeLessThanOrEqual(4);
+  });
+
+  test("a 60 fps recording in a 30 fps video rendered at 60 shows every one of its frames", async () => {
+    const fast = await project({
+      "src/video.tsx": `import { Clip, Reel } from "reel";
+import clip from "./fast.mp4";
+
+export default function Video() {
+  return (
+    <Reel width={64} height={36} fps={30}>
+      <Clip frames={30}>
+        <video src={clip} muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+      </Clip>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(fast);
+    await colourVideo(join(fast, "src/fast.mp4"), { frames: 60, size: "64x36", pts: "N/60" });
+
+    const { code } = await renderJson(fast, "--fps", "60");
+
+    expect(code).toBe(0);
+    const [source, rendered] = await Promise.all([
+      decodedFrames(join(fast, "src/fast.mp4"), 32, 18),
+      decodedFrames(join(fast, "out.mp4"), 32, 18),
+    ]);
+    const shown = rendered.colours.map((rgb) => nearest(rgb, source.colours));
+    expect(shown.map((one) => one.index)).toEqual(Array.from({ length: 60 }, (_, i) => i));
+    expect(Math.max(...shown.map((one) => one.error))).toBeLessThanOrEqual(12);
   });
 
   test("a VP9 WebM at 29.97 fps in public/, with a fragment's in-point, shows FFmpeg's frame at each frame", async () => {
@@ -501,6 +541,21 @@ describe("audio mix", () => {
       expect.closeTo(2.5, 2),
       expect.closeTo(2.84, 2),
     ]);
+  });
+
+  test("a render at twice the fps carries the same sound and lasts as long", async () => {
+    const [at20, at40] = await Promise.all([
+      reelIn(root, "render", "-o", "at20.mp4", ...withWorkers([])),
+      reelIn(root, "render", "-o", "at40.mp4", "--fps", "40", ...withWorkers([])),
+    ]);
+
+    expect(at20.code, at20.stderr).toBe(0);
+    expect(at40.code, at40.stderr).toBe(0);
+    const [a, b] = await Promise.all([
+      audioOf(join(root, "at20.mp4")),
+      audioOf(join(root, "at40.mp4")),
+    ]);
+    expect(b).toEqual(a);
   });
 
   test("--range starts the mix at its first frame", async () => {

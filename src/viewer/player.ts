@@ -1,6 +1,8 @@
 // The transport: real-time playback that drops frames a slow seek cannot
-// keep up with, or, frame-exact, every frame in turn at most at the video's
-// rate. Positions are in the video's frames.
+// keep up with, or, frame-exact, every sample in turn at most at the
+// playback rate. Positions are in the video's frames; at a rate above the
+// video's fps, playback shows the frames between them, as a render at that
+// rate does.
 import type { Soundtrack } from "./audio.ts";
 import type { Stage } from "./stage.ts";
 
@@ -10,6 +12,8 @@ export class Player {
   /** The video's length in frames. */
   frames = 0;
   fps = 30;
+  /** Pictures per second while playing; the video's fps unless chosen. */
+  rate: number | undefined;
   playing = false;
   /** Shows every frame in turn instead of the frame for the wall clock. */
   exact = false;
@@ -33,6 +37,18 @@ export class Player {
   /** The frame shown, or under the playhead while playing. */
   get frame(): number {
     return Math.min(this.end, Math.floor(this.position));
+  }
+
+  /** Video frames between two pictures while playing. */
+  private get interval(): number {
+    return this.fps / (this.rate ?? this.fps);
+  }
+
+  /** The sample under the playhead: the last one at or before it on the playback rate's grid. */
+  private get sample(): number {
+    const interval = this.interval;
+    // A position a float error short of a sample is on it.
+    return Math.min(this.end, Math.floor(this.position / interval + 1e-9) * interval);
   }
 
   play(): void {
@@ -96,17 +112,17 @@ export class Player {
   private readonly tick = (now: number) => {
     if (!this.playing) return;
     if (this.exact) {
-      // The next frame only once the last one is drawn and its time is up.
-      if (!this.stage.busy && now - this.lastStep >= 1000 / this.fps - 1) {
+      // The next sample only once the last one is drawn and its time is up.
+      if (!this.stage.busy && now - this.lastStep >= (1000 * this.interval) / this.fps - 1) {
         this.lastStep = now;
-        this.position = this.frame + 1;
-        this.stage.seek(Math.min(this.position, this.end));
+        this.position = this.sample + this.interval;
+        this.stage.seek(Math.min(this.sample, this.end));
       }
     } else {
-      const shown = this.frame;
+      const shown = this.sample;
       this.position = this.anchor.position + ((now - this.anchor.wall) / 1000) * this.fps;
-      // A display faster than the video's rate sees one frame several times.
-      if (this.frame !== shown) this.stage.seek(this.frame);
+      // A display faster than the playback rate sees one sample several times.
+      if (this.sample !== shown) this.stage.seek(this.sample);
     }
     // The last frame shows for its whole duration, its sound included.
     if (this.position >= this.frames) {

@@ -92,10 +92,16 @@ exact.type = "checkbox";
 const exactLabel = el("label", "toggle");
 exactLabel.title = "Show every frame in turn instead of keeping real time";
 exactLabel.append(exact, " Frame-exact");
+// Playback and draft renders at another rate than the video's fps sample
+// between its frames, as `reel render --fps` does.
+const rate = el("select", "rate");
+rate.title = "Pictures per second for playback and draft renders; the video's timing stays";
+const rateLabel = el("label", "toggle");
+rateLabel.append(rate);
 const render = el("button", "button", "Draft render");
 render.title = "Render the video with reel render --draft and play the MP4";
 const controls = el("div", "controls");
-controls.append(play, time, exactLabel, el("span", "spacer"), render);
+controls.append(play, time, exactLabel, rateLabel, el("span", "spacer"), render);
 const timeline = new Timeline((frame) => player.seek(frame));
 const footer = el("footer", "transport");
 footer.append(controls, timeline.element);
@@ -107,6 +113,10 @@ document.body.append(app, sounds);
 // Behaviour.
 play.addEventListener("click", () => player.toggle());
 exact.addEventListener("change", () => player.setExact(exact.checked));
+rate.addEventListener("change", () => {
+  const chosen = Number(rate.value);
+  player.rate = chosen === player.fps ? undefined : chosen;
+});
 copy.addEventListener("click", () => void copyReference());
 render.addEventListener("click", () => void draftRender());
 draftClose.addEventListener("click", closeDraft);
@@ -201,11 +211,27 @@ async function updated(): Promise<void> {
   });
 }
 
+/** The playback rates to choose from: the video's fps, 30 and 60, keeping the choice. */
+function showRates(fps: number): void {
+  const chosen = player.rate ?? fps;
+  const rates = [...new Set([fps, 30, 60, chosen])].sort((a, b) => a - b);
+  rate.replaceChildren(
+    ...rates.map((one) => {
+      const option = el("option", "", `${one} fps${one === fps ? " (video)" : ""}`);
+      option.value = String(one);
+      option.selected = one === chosen;
+      return option;
+    }),
+  );
+  player.rate = chosen === fps ? undefined : chosen;
+}
+
 /** Everything that follows from the page: length, timeline, sound, error card, findings. */
 function refresh(): void {
   if (page !== undefined) {
     player.frames = page.frames;
     player.fps = page.fps;
+    showRates(page.fps);
     stage.resize(page.width, page.height);
     sound.set(page);
   }
@@ -378,7 +404,7 @@ async function draftRender(): Promise<void> {
     const response = await fetch(RENDER_PATH, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(player.rate === undefined ? {} : { fps: player.rate }),
     });
     const reply = (await response.json()) as RenderReply;
     if ("url" in reply) {

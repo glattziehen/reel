@@ -6,13 +6,14 @@ import { defineCommand, parseNumber, parseRange, UsageError } from "../command.t
 export const render = defineCommand({
   name: "render",
   usage:
-    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--draft | --supersample] [--crf <n>] [--preset <name>] [--json]",
+    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --supersample] [--crf <n>] [--preset <name>] [--json]",
   summary: "Encode the project's video to an MP4.",
   options: {
     output: { type: "string", short: "o", default: "render.mp4" },
     range: { type: "string" },
     scene: { type: "string" },
     workers: { type: "string" },
+    fps: { type: "string" },
     draft: { type: "boolean", default: false },
     supersample: { type: "boolean", default: false },
     crf: { type: "string" },
@@ -34,6 +35,9 @@ export const render = defineCommand({
           : parseNumber("workers", values.workers, { integer: true, min: 1 }),
       ...(values.range === undefined ? {} : { range: parseRange(values.range) }),
       ...(values.scene === undefined ? {} : { scene: values.scene }),
+      ...(values.fps === undefined
+        ? {}
+        : { fps: parseNumber("fps", values.fps, { integer: true, min: 1 }) }),
       ...(values.crf === undefined
         ? {}
         : { crf: parseNumber("crf", values.crf, { integer: true, min: 0 }) }),
@@ -42,7 +46,7 @@ export const render = defineCommand({
     const wall = (performance.now() - started) / 1000;
     return {
       json: result,
-      text: `wrote ${result.path}: ${result.frames} frames, ${result.seconds} s, rendered in ${wall.toFixed(1)} s (${(result.frames / wall).toFixed(0)} fps)`,
+      text: `wrote ${result.path}: ${result.frames} frames at ${result.fps} fps, ${result.seconds} s, rendered in ${wall.toFixed(1)} s (${(result.frames / wall).toFixed(0)} frames/s)`,
       findings: result.findings,
     };
   },

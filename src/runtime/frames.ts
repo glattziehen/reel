@@ -6,6 +6,39 @@ import type { ClipInfo } from "./index.ts";
 export type Window = { first: number; end: number };
 
 /**
+ * Frames a command captures: `first`, then every `step` frames while below
+ * `end`. `step` is 1 unless a render samples the video at another rate than
+ * its fps: 0.5 at twice it, so frames 0, 0.5, 1, … are captured.
+ */
+export type Samples = Window & { step?: number };
+
+/**
+ * Samples closer than this to a window's edge count as on it: `n * step`
+ * and a whole frame differ by float error only.
+ */
+const SAMPLE_EPSILON = 1e-9;
+
+/** How many samples `samples` holds. */
+export function sampleCount(samples: Samples): number {
+  const step = samples.step ?? 1;
+  return Math.max(0, Math.ceil((samples.end - samples.first) / step - SAMPLE_EPSILON));
+}
+
+/** The samples of `samples` inside `window`, starting on the first of them; empty when none. */
+export function samplesIn(samples: Samples, window: Window): Samples {
+  const step = samples.step ?? 1;
+  const skipped = Math.max(0, Math.ceil((window.first - samples.first) / step - SAMPLE_EPSILON));
+  const first = samples.first + skipped * step;
+  const end = Math.min(samples.end, window.end);
+  return { first, end: Math.max(first, end), step };
+}
+
+/** The last sample of `samples`, which must hold one. */
+export function lastSample(samples: Samples): number {
+  return samples.first + (sampleCount(samples) - 1) * (samples.step ?? 1);
+}
+
+/**
  * The frames on which each clip shows: its own `[start, start + frames)` cut
  * by every ancestor's window and by the video's `[0, frames)`.
  */

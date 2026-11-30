@@ -94,7 +94,7 @@ export function Intro() {
 
 ### Time is counted in frames
 
-**Chosen:** every time in code and in the CLI is a whole frame number: `frames`, `start`, `useFrame()`, `--at`, `--range`, finding spans. Output that a person reads shows seconds beside it (`f45 · 1.50s`). Thresholds that are about perception (read time, persistence) are defined in seconds in the finding catalog and converted with the fps.
+**Chosen:** every time in code and in the CLI is a frame number at `<Reel fps>`, the authoring rate: `frames`, `start`, transition lengths, `useFrame()`, `--at`, `--range`, finding spans. All of them are whole numbers except `useFrame()` in a render at another rate (see Rendering: Output frame rate): a 30 fps video rendered at 60 fps samples the same timeline twice as densely, so `useFrame()` returns 0, 0.5, 1, … and every length keeps its seconds. Output that a person reads shows seconds beside it (`f45 · 1.50s`). Thresholds that are about perception (read time, persistence) are defined in seconds in the finding catalog and converted with the fps.
 
 **Rejected:** seconds, as the first version used: every boundary had to be rounded to a frame, and the plan carried a page of rules on how.
 
@@ -395,6 +395,27 @@ The largest process grew from about 535 MB to 815 MB on the scaffold.
 - Only turning hinting off: it is free and gets most of the gain, so reel does it for every render; 2× on top still roughly halves the remaining change on the zoom and the push-in.
 - Downsampling in Chromium (CDP `clip.scale: 0.5` at device scale 2): not measured; FFmpeg's scaler already runs on every frame for the colour conversion and lets the filter be chosen by measurement.
 - A larger factor or a flag that takes one: not measured to be needed, and 2× already halves throughput.
+
+### Output frame rate: sample the timeline, not rewrite it
+
+**Chosen:** `reel render --fps <n>` sets the MP4's frame rate; default the video's fps. Any whole rate from 1 works, above or below the video's and not only a multiple: MP4 frame *i* shows the video at frame `first + i × fps / n`, computed as one division of whole products, so a sample on a whole frame is exactly that frame. A span of *F* video frames gives `⌈F × n / fps⌉` MP4 frames; at a multiple of the fps the MP4 lasts exactly as long, otherwise up to one MP4 frame longer. `--json` reports `fps` and `frames` of the MP4.
+- The page seeks fractional frames. `useFrame()` returns them, so `progress`, `lerp`, eases, `appear`, transitions and CSS animations (whose time is the local frame divided by the fps) move smoothly between whole frames with no change to the author's code. Clip windows hold for fractional frames as for whole ones: a clip with `frames={30}` from 0 shows up to 29.5.
+- Code that needs a whole frame (an index, `frame === 30`, a seed meant to change once per frame) must take `Math.floor(frame)`; the skill's animation topic says so. No check: a lint rule for `items[frame]` or `frame ===` would fire on code that is right at the authoring rate, and the determinism check cannot see it, since both captures of a frame agree.
+- Footage picks its source frame by time, so a 60 fps recording in a 30 fps video rendered at 60 shows every one of its frames. Capture spans carry the sample step (`Samples` in `src/runtime/frames.ts`), and extraction plans each clip's needed source range from its first and last sample, and the page loads the next sample's frame ahead, not the next whole frame's.
+- Sound is unaffected: the mix covers the video's frames in seconds, whatever rate the pictures are sampled at.
+- Workers split the MP4's frames, not the video's, into contiguous chunks; each segment and the concat run at the output rate.
+- Everything else speaks in whole authoring frames: `check` (and its determinism re-capture), `frames` and its sheet labels, `inspect`, `diff`, `--at`, `--range` and `--scene`, and finding spans. A render failing at a fractional sample reports the whole frame it falls in.
+- `reel preview` offers the same choice: a rate menu (the video's fps, 30 and 60) samples real-time and frame-exact playback on that grid and passes `--fps` to its draft render. Paused, the viewer shows a whole frame.
+
+**Rejected:**
+- Changing `<Reel fps>`: every length is in frames, so 30 → 60 halves every duration and forces a rewrite.
+- A `<Reel>` prop for the output rate as a durable default: one more place to look when the render's rate is unexpected. Add it if users ask for the rate to travel with the project.
+- Interpolating frames in FFmpeg (`minterpolate`): guesses motion and smears text, where sampling the timeline renders it exactly.
+
+**Why:** the user wants to compare 30 and 60 fps smoothness without rewriting the video. Measured on a 16-core machine at the default 8 workers, best of 3 at load 6 to 13:
+- `test/fixtures/moving-text`, clip `sweep` (a heading eased 600 px across in a second): the heading's left edge moves at most 56 px between MP4 frames at 30 fps and 29 px at 60.
+- The scaffold, 162 frames at 30 fps: 2.4 s (66 frames/s) at its own rate; with `--fps 60`, 324 frames in 3.9 s (82 frames/s); with `--fps 60 --supersample`, 8.5 s (38 frames/s). Boot and concat are paid once, so twice the frames cost 1.6 times the wall time.
+- Lossless renders (`--crf 0`) of the scaffold at 30 and 60 fps: every even frame of the 60 fps render is byte-identical to the 30 fps render's frame (`test/render.test.ts`). The audio-mix fixture at 20 and 40 fps: identical AAC packets and duration (`test/media.test.ts`).
 
 ### Seek by rendering, fix the clock, pause animations
 
@@ -951,6 +972,7 @@ Signals: SIGINT, SIGTERM and SIGHUP close the sockets (an open viewer's included
 - Copy-reference button: copies `f126 · problem` for pasting into feedback to the agent.
 - Audio: `<audio>`, and `<video>` without `muted`, play in sync with playback and resync on every scrub.
 - Draft render: plays `reel render --draft` of the video over the stage, for videos too heavy to play live.
+- Rate menu: plays and draft-renders at the video's fps, 30 or 60, to compare smoothness.
 
 **Rejected:** a bare player without findings or copy-reference: the user's feedback would be less precise than the agent's own checks.
 
@@ -1128,8 +1150,8 @@ Every command accepts `--json` and runs in the project of the current directory 
 | `reel frames` | Contact sheets; see Agent surface: Eyes | `--at <f,…>`, `--range <a-b> --count <n>`, `--cuts`, `--scene <name>`, `-o <dir>` (default `.reel/frames/`), `--workers <n>` | `{ sheets: string[], frames: number[], findings: Finding[] }`; paths absolute |
 | `reel frames <file>` | A source file's sheet with a pixel grid, and where its picture changes; times in seconds of the file | `--at <s,…>`, `--range <a-b> --count <n>`, `-o <dir>` (default `.reel/frames/` in a project, else `./.reel/frames/`) | `{ sheets: string[], times: number[], width, height, duration, changes?: { t0, t1, box: Rect }[], findings }`; `changes` only without `--at` and `--range`; paths absolute |
 | `reel inspect` | Text dump of one frame | `--at <f>` (required), `--scene <name>` | `FrameDump` |
-| `reel preview` | The live viewer; runs until interrupted | `--port <n>` | `{ viewer }` |
-| `reel render` | Encode an MP4 | `-o <file>` (default `render.mp4`), `--range <a-b>` (frames *a* to *b* inclusive), `--scene <name>`, `--draft`, `--supersample` (2× capture, scaled down once; not with `--draft`), `--crf <n>`, `--preset <name>`, `--workers <n>` | `{ path, quality, frames, seconds, findings }`; `quality` is `"draft"`, `"full"` or `"supersample"` |
+| `reel preview` | The live viewer; runs until interrupted; its rate menu plays and draft-renders at another rate (see Rendering: Output frame rate) | `--port <n>` | `{ viewer }` |
+| `reel render` | Encode an MP4 | `-o <file>` (default `render.mp4`), `--range <a-b>` (frames *a* to *b* inclusive), `--scene <name>`, `--fps <n>` (the MP4's rate; default the video's fps; samples between frames, timing unchanged), `--draft`, `--supersample` (2× capture, scaled down once; not with `--draft`), `--crf <n>`, `--preset <name>`, `--workers <n>` | `{ path, quality, fps, frames, seconds, findings }`; `fps` and `frames` are the MP4's; `quality` is `"draft"`, `"full"` or `"supersample"` |
 | `reel audio <file>` | Duration, peak, loudness, beats and word timestamps, with times in seconds and, in a project, in frames at its fps | `--model <path>` | `{ duration, frames?, fps?, peak?: { t, frame?, db }, loudness?, tempo?, beats: number[], beatFrames?: number[], words?: { text, t0, t1, f0?, f1? }[], findings }`; the frame keys only in a project |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp, and the size of `.reel/` | | `{ tools: { name, found, version?, required }[], cache?: { path, bytes } }` |
 | `reel diff` | Compare frames with a git revision; see Checks: `reel diff` compares against a git revision | `--base <rev>` (default `HEAD`), `--at <f,…>`, `--workers <n>` | `{ findings, images: { finding, frame, path }[] }`; paths absolute |
@@ -1142,7 +1164,7 @@ Set by the runtime once the video is mounted and ready (types in `src/runtime/in
 window.__reel = {
   width: number; height: number; fps: number;
   frames: number;                          // the video's length
-  seek(frame: number): Promise<void>;      // renders the frame synchronously, positions CSS animations, resolves when nothing is suspended
+  seek(frame: number): Promise<void>;      // frame may be fractional (a render at another rate); renders the frame synchronously, positions CSS animations, resolves when nothing is suspended
   settle(): Promise<Finding[]>;            // fonts and visible images ready; new media findings
   clips: ClipInfo[];                       // every Clip, parents before children
   findings: Finding[];                     // warnings found at boot: timeline_cut
@@ -1222,7 +1244,7 @@ src/runtime/index.ts             MODIFIED  loads src/video.tsx, mounts it, expos
 src/runtime/seek.ts              MODIFIED  seek(frame): set the frame, render synchronously, position CSS animations, wait for Suspense
 src/runtime/probe.ts             MODIFIED  walks one document; reads data-reel-src and the enclosing clip (removed in R1, back in R3)
 src/runtime/media.ts, images.ts  MODIFIED  discovery over the whole tree at boot; clip instead of mount; #t=, muted; media_added_late
-src/runtime/frames.ts            MODIFIED  frame arithmetic the page and CLI share: clip windows, source time and frame of a medium at a frame, #t= parsing
+src/runtime/frames.ts            MODIFIED  frame arithmetic the page and CLI share: clip windows, capture samples, source time and frame of a medium at a frame, #t= parsing
 src/runtime/mount.ts, fonts.ts, scenes.ts, registry.ts, resolve.ts, protocol.ts   REMOVED
 src/browser/server.ts            MODIFIED  mounts Vite's middleware; no module <style> routes; the Vite client stand-in; Vite's module errors as findings; extracted video frames from the cache; with R6 the preview's routes, vetted WebSocket upgrades and the live page's policy
 src/browser/vite.ts              NEW       Vite server in middleware mode: config, JSX runtime, HMR on for preview only, React Refresh's preamble in its entry

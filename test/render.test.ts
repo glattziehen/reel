@@ -1,6 +1,16 @@
 import { describe, expect, test } from "vitest";
 import { join } from "node:path";
-import { fixtureProject, pixel, probe, project, reelIn, videoFrame, withWorkers } from "./reel.ts";
+import {
+  fixtureProject,
+  frameHashes,
+  pixel,
+  probe,
+  project,
+  reelIn,
+  scaffoldProject,
+  videoFrame,
+  withWorkers,
+} from "./reel.ts";
 
 describe("reel render", () => {
   test("renders two clips with a transition at the derived length", async () => {
@@ -13,6 +23,7 @@ describe("reel render", () => {
     expect(JSON.parse(run.stdout)).toEqual({
       path: join(root, "render.mp4"),
       quality: "full",
+      fps: 10,
       frames: 60,
       seconds: 6,
       findings: [],
@@ -103,6 +114,43 @@ describe("reel render", () => {
     expect(JSON.parse(run.stdout)).toEqual({
       error: "--draft and --supersample cannot be combined",
     });
+  });
+
+  test("--fps 60 renders a 30 fps video as long, with twice the frames, every other one the 30 fps frame", async () => {
+    const root = await scaffoldProject();
+    // Lossless, so equal captures decode to equal frames.
+    const render = (...args: string[]) =>
+      reelIn(root, "render", ...withWorkers(["--range", "0-29", "--crf", "0", "--json", ...args]));
+
+    const [at30, at60] = await Promise.all([
+      render("-o", "30.mp4"),
+      render("--fps", "60", "-o", "60.mp4"),
+    ]);
+
+    expect(at30.code, at30.stdout + at30.stderr).toBe(0);
+    expect(at60.code, at60.stdout + at60.stderr).toBe(0);
+    expect(JSON.parse(at30.stdout)).toMatchObject({ fps: 30, frames: 30, seconds: 1 });
+    expect(JSON.parse(at60.stdout)).toMatchObject({ fps: 60, frames: 60, seconds: 1 });
+    expect(await probe(join(root, "60.mp4"))).toMatchObject({ frames: 60, fps: "60/1" });
+    const [hashes30, hashes60] = await Promise.all([
+      frameHashes(join(root, "30.mp4")),
+      frameHashes(join(root, "60.mp4")),
+    ]);
+    expect(hashes60.filter((_, i) => i % 2 === 0)).toEqual(hashes30);
+    // The frames between show the motion between, not a copy of a neighbour.
+    const between = hashes60.filter(
+      (hash, i) => i % 2 === 1 && hash !== hashes60[i - 1] && hash !== hashes60[i + 1],
+    );
+    expect(between.length).toBeGreaterThan(20);
+  });
+
+  test("fails with exit 2 on a --fps that is not a whole number from 1", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const run = await reelIn(root, "render", "--fps", "29.97", "--json");
+
+    expect(run.code).toBe(2);
+    expect(JSON.parse(run.stdout).error).toContain("--fps");
   });
 
   test("renders an inclusive range of a scene's own frames", async () => {

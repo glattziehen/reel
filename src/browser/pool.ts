@@ -1,7 +1,7 @@
 import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
 import { prepareVideos } from "../media/video.ts";
-import type { Window } from "../runtime/frames.ts";
+import type { Samples } from "../runtime/frames.ts";
 import type { FrameSources } from "../runtime/media.ts";
 import { startServer } from "./server.ts";
 import { openSession, type Session, type SessionOptions, type VideoInfo } from "./session.ts";
@@ -42,7 +42,7 @@ export type PoolOptions = SessionOptions & {
    * footage are extracted for these only. Default: every frame; none
    * leaves footage alone, for a command that only reads the video's info.
    */
-  captures?: (info: VideoInfo) => Window[];
+  captures?: (info: VideoInfo) => Samples[];
   /**
    * A project the served one lives inside and borrows from (`reel diff`'s
    * base tree): its footage cache serves extracted frames, and its files,

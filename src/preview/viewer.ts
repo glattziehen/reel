@@ -16,6 +16,7 @@ import {
   VIEWER_SCRIPT,
   type FindingsReport,
   type RenderReply,
+  type RenderRequest,
   type ViewerMessage,
 } from "../viewer/protocol.ts";
 import { accept, type Client } from "./socket.ts";
@@ -89,6 +90,7 @@ export async function createHub(root: string): Promise<Hub> {
     // Taken before the first await, so two requests cannot both pass, and
     // released only by its own render.
     if (rendering !== undefined) {
+      request.resume();
       reply(409, { error: "a draft is already rendering", busy: true });
       return;
     }
@@ -97,6 +99,11 @@ export async function createHub(root: string): Promise<Hub> {
     rendering = slot;
     let work: string | undefined;
     try {
+      const fps = await requestedFps(request);
+      if (fps === null) {
+        reply(400, { error: "fps must be a whole number from 1 to 240" });
+        return;
+      }
       const drafts = await realDirectory(root, DRAFTS);
       // A directory only this render knows, so no file it writes can be a
       // link placed in advance; the draft then replaces the old one by rename.
@@ -109,7 +116,15 @@ export async function createHub(root: string): Promise<Hub> {
       const result = await new Promise<{ code: number | null; stdout: string }>((done) => {
         const child = spawn(
           process.execPath,
-          [cliPath, "render", "--draft", "-o", output, "--json"],
+          [
+            cliPath,
+            "render",
+            "--draft",
+            ...(fps === undefined ? [] : ["--fps", String(fps)]),
+            "-o",
+            output,
+            "--json",
+          ],
           { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
         );
         slot.child = child;
@@ -332,3 +347,28 @@ const VIEWER_HTML = `<!doctype html>
 <body></body>
 </html>
 `;
+
+/** Above this, a render request's body is not one the viewer sends. */
+const REQUEST_BYTES = 1024;
+
+/**
+ * The frame rate a draft render request asks for: `undefined` for the
+ * video's own, `null` when the body is not a `RenderRequest` with a whole
+ * `fps` from 1 to 240.
+ */
+async function requestedFps(request: IncomingMessage): Promise<number | undefined | null> {
+  let body = "";
+  for await (const chunk of request) {
+    body += String(chunk);
+    if (body.length > REQUEST_BYTES) return null;
+  }
+  let parsed: RenderRequest;
+  try {
+    parsed = JSON.parse(body === "" ? "{}" : body) as RenderRequest;
+  } catch {
+    return null;
+  }
+  const { fps } = parsed;
+  if (fps === undefined) return undefined;
+  return Number.isInteger(fps) && fps >= 1 && fps <= 240 ? fps : null;
+}

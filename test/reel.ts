@@ -93,6 +93,46 @@ export async function project(files: Record<string, string | Buffer>): Promise<s
   return root;
 }
 
+/** The project `reel init` scaffolds, set up as `fixtureProject` sets up a fixture. */
+export async function scaffoldProject(): Promise<string> {
+  const root = await project({
+    "package.json": JSON.stringify({ private: true, type: "module", dependencies: { reel: "*" } }),
+  });
+  await cp(fileURLToPath(new URL("../templates/project", import.meta.url)), root, {
+    recursive: true,
+  });
+  await linkModules(root);
+  return root;
+}
+
+/** The MD5 of each decoded frame of a video, in order. */
+export async function frameHashes(path: string): Promise<string[]> {
+  const { stdout } = await run("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    path,
+    "-map",
+    "0:v",
+    "-f",
+    "framemd5",
+    "-",
+  ]);
+  return stdout
+    .split("\n")
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => line.split(",").at(-1)!.trim());
+}
+
+/** The MD5 of a file's audio packets and its container's duration in seconds. */
+export async function audioOf(path: string): Promise<{ md5: string; duration: number }> {
+  const [{ stdout: md5 }, { stdout: duration }] = await Promise.all([
+    run("ffmpeg", ["-v", "error", "-i", path, "-map", "0:a", "-c", "copy", "-f", "md5", "-"]),
+    run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]),
+  ]);
+  return { md5: md5.trim(), duration: Number(duration) };
+}
+
 /**
  * `args` with `--workers 2` unless they name a count. The CLI's default, half
  * the CPUs, starts eight Chromium processes per command on a 16-core machine;

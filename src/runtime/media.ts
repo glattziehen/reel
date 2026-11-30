@@ -6,6 +6,7 @@ import {
   parseTrim,
   sourceFrameAt,
   sourceTime,
+  type Samples,
   type Trim,
   type Window,
 } from "./frames.ts";
@@ -125,7 +126,7 @@ export class PageMedia {
   private readonly images: PageImages;
   private swaps: VideoSwap[] | undefined;
   private sources: FrameSources | undefined;
-  private captures: Window[] = [];
+  private captures: Samples[] = [];
   /** Findings made while seeking, returned by the next settle. */
   private readonly findings: PageFinding[] = [];
 
@@ -161,7 +162,7 @@ export class PageMedia {
    * `captures` are the frames the command captures, whose source frames
    * were extracted; only those are loaded ahead.
    */
-  useFrames(sources: FrameSources, captures: Window[]): void {
+  useFrames(sources: FrameSources, captures: Samples[]): void {
     this.sources = sources;
     this.captures = captures;
   }
@@ -194,7 +195,7 @@ export class PageMedia {
         placement,
         sources[info.src] ?? null,
         this.fps,
-        (frame) => this.captures.some((span) => frame >= span.first && frame < span.end),
+        (frame) => this.captures.find((span) => frame >= span.first && frame < span.end),
         (finding) => this.findings.push(finding),
       );
     });
@@ -444,7 +445,8 @@ class VideoSwap {
     private readonly placement: Placement,
     private readonly source: FrameSource | null,
     private readonly fps: number,
-    private readonly captured: (frame: number) => boolean,
+    /** The captures that hold `frame`, if any. */
+    private readonly captured: (frame: number) => Samples | undefined,
     private readonly report: (finding: PageFinding) => void,
   ) {
     // A transparent image of the frame's size keeps the element's intrinsic
@@ -502,11 +504,13 @@ class VideoSwap {
     // Showing no frame, the element paints nothing, its box included.
     if (index < 0) style.setProperty("visibility", "hidden", "important");
     else style.removeProperty("visibility");
-    // Capture usually asks for the following frames next; a slower source holds a frame for several.
+    // Capture usually asks for the following samples next; a slower source holds a frame for several.
+    const step = this.captured(frame)?.step ?? 1;
     let following = index;
     for (let ahead = 1; ahead <= 3 && following === index; ahead++) {
       // A frame that is not captured may not have been extracted.
-      following = this.captured(frame + ahead) ? this.indexAt(frame + ahead) : -1;
+      const next = frame + ahead * step;
+      following = this.captured(next) === undefined ? -1 : this.indexAt(next);
     }
     this.next = following >= 0 && following !== index ? load(this.frameUrl(following)) : undefined;
   }

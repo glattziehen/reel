@@ -5,7 +5,7 @@ description: Write, check, look at and render this project's video with reel. Us
 
 # reel
 
-A video is a React component, the default export of `src/video.tsx`. reel renders each frame on its own, in any order and in several browsers at once, so compute everything shown from the frame number, which `useFrame()` returns. Time is counted in whole frames, in code and on the command line.
+A video is a React component, the default export of `src/video.tsx`. reel renders each frame on its own, in any order and in several browsers at once, so compute everything shown from the frame number, which `useFrame()` returns. Lengths and positions in time are whole frames at `<Reel fps>`, in code and on the command line.
 
 ```tsx
 // src/video.tsx
@@ -68,7 +68,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - `Sequence`: plays its `Clip` children back to back.
 - `fade(n?)`, `slide(n?, from?)`, `wipe(n?, from?)`: transitions for a clip's `enter`, over `n` frames or 0.6 s; `slide("left")` gives only the side.
 - `appear(frame, order?)`: the style of an element entering, spread first in its `style`; see [animation.md](animation.md).
-- `useFrame()`: the frame, from 0 at the enclosing clip's start; outside any clip, the video's frame.
+- `useFrame()`: the frame, from 0 at the enclosing clip's start; outside any clip, the video's frame. A render at a higher rate than `fps` returns the frames between, such as 12.5; see [animation.md](animation.md).
 - `useReel()`: the video's `{ width, height, fps, frames }`, in a component rendered inside `<Reel>` (not in the one that returns it).
 - `progress(frame, from, to, ease?)`: 0 until `from`, 1 from `to`.
 - `lerp(a, b, p)`: from `a` to `b` as `p` goes from 0 to 1.
@@ -81,7 +81,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 1. Write or edit the components.
 2. Run `npx reel check` until it reports no error. Fix each warning too, or keep it on purpose and tell the user why.
 3. Run `npx reel frames` and look at the sheets whose paths it prints.
-4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`. If text moves or scales slowly, add `--supersample`: words hold their spacing better, and the render takes about twice as long.
+4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`. For smoother motion, `--fps 60` renders a 30 fps video at 60 with the same timing and twice the frames. Add `--supersample` only when the user reports text that shimmers or jiggles, or asks for the best quality: it takes about twice as long.
 
 Every command takes `--json`; it exits 1 when it reports an error finding (`reel doctor`: when FFmpeg or Chromium is missing), 2 when it could not run. `npx reel inspect --at <frame>` prints a frame as text (each element's clip, source line, box and text) for exact positions; the text view groups repeated elements, which `--json` lists one by one; both cut text at 80 characters. If the user wants to watch, start `npx reel preview` in the background and give them its URL.
 

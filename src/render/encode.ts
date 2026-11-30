@@ -5,6 +5,7 @@ import { withPool } from "../browser/pool.ts";
 import type { Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { audioTracks } from "../media/clips.ts";
+import { sampleCount } from "../runtime/frames.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, type MixPlan } from "./audio.ts";
@@ -17,6 +18,12 @@ export type RenderOptions = {
   scene?: string;
   workers: number;
   quality: Quality;
+  /**
+   * Frames per second of the MP4; default the video's fps. Another rate
+   * samples the same timeline more or less densely: at twice the fps, video
+   * frames 0, 0.5, 1, …
+   */
+  fps?: number;
   crf?: number;
   preset?: string;
 };
@@ -36,6 +43,9 @@ const CAPTURE_SCALE: Record<Quality, number> = { draft: 0.5, full: 1, supersampl
 export type RenderResult = {
   path: string;
   quality: Quality;
+  /** Frames per second of the MP4. */
+  fps: number;
+  /** Frames in the MP4: the video's frames rendered, times `fps` over the video's fps. */
   frames: number;
   /** Length of the encoded video. */
   seconds: number;
@@ -46,13 +56,17 @@ export type RenderResult = {
 export type FrameSpan = { first: number; end: number };
 
 type Encoding = {
+  /** Frames per second of the MP4. */
   fps: number;
+  /** The video frame, possibly fractional, that MP4 frame `index` shows. */
+  frameAt: (index: number) => number;
   crf: number;
   preset: string;
   /** The video's size, when frames are captured larger and must be scaled down to it. */
   downscale?: { width: number; height: number };
 };
 
+/** `chunk`: the MP4 frames `[first, end)` one worker encodes. */
 type Segment = { chunk: FrameSpan; path: string };
 
 /**
@@ -134,26 +148,41 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       : Math.min(options.workers, options.range[1] - options.range[0] + 1);
   let offset = 0;
   try {
-    const captures = (info: VideoInfo) => [frameSpan(info, options.range, options.scene)];
+    // Every MP4 frame shows the video at its own time: frame `index / rate`
+    // seconds in, so a rate other than the video's fps samples between frames.
+    const samples = (info: VideoInfo) => {
+      const span = frameSpan(info, options.range, options.scene);
+      return { ...span, step: info.fps / (options.fps ?? info.fps) };
+    };
+    const captures = (info: VideoInfo) => [samples(info)];
     return await withPool(root, { workers, scale, captures }, async (pool) => {
       const { fps } = pool.info;
-      const span = frameSpan(pool.info, options.range, options.scene);
+      const rate = options.fps ?? fps;
+      const span = samples(pool.info);
       // Finding frames count from the scene's first frame, not the range's.
       if (options.scene !== undefined)
         offset = frameSpan(pool.info, undefined, options.scene).first;
-      const frames = span.end - span.first;
-      // Files are checked while frames are captured.
-      const mix = planMix(root, audioTracks(pool.info, span, pool.sources), frames / fps, 1);
+      const frames = sampleCount(span);
+      // Files are checked while frames are captured. The sound covers the
+      // video's frames, whatever rate their pictures are sampled at.
+      const mix = planMix(
+        root,
+        audioTracks(pool.info, span, pool.sources),
+        (span.end - span.first) / fps,
+        1,
+      );
       mix.catch(() => {});
       const encoding: Encoding = {
-        fps,
+        fps: rate,
+        // Whole products before one division, so a sample on a whole frame is exactly it.
+        frameAt: (index) => span.first + (index * fps) / rate,
         crf: options.crf ?? (draft ? 28 : 18),
         preset: options.preset ?? (draft ? "ultrafast" : "medium"),
         ...(options.quality === "supersample"
           ? { downscale: { width: pool.info.width, height: pool.info.height } }
           : {}),
       };
-      const segments = chunks(span, pool.size).map((chunk, index) => ({
+      const segments = chunks({ first: 0, end: frames }, pool.size).map((chunk, index) => ({
         chunk,
         path: join(work, `segment-${index}.mp4`),
       }));
@@ -162,12 +191,13 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       );
       const { plan, findings } = await mix;
       await mkdir(dirname(output), { recursive: true });
-      await concatSegments(segments, fps, output, plan);
+      await concatSegments(segments, rate, output, plan);
       return {
         path: output,
         quality: options.quality,
+        fps: rate,
         frames,
-        seconds: frames / fps,
+        seconds: frames / rate,
         findings: shift([...pool.findings(), ...findings], offset),
       };
     });
@@ -229,9 +259,9 @@ async function encodeChunk(
   // Stops the chunk when another worker fails or this FFmpeg dies.
   const signal = AbortSignal.any([poolSignal, ffmpeg.signal]);
   try {
-    for (let frame = segment.chunk.first; frame < segment.chunk.end; frame++) {
+    for (let index = segment.chunk.first; index < segment.chunk.end; index++) {
       signal.throwIfAborted();
-      const image = await session.capture(frame, signal);
+      const image = await session.capture(encoding.frameAt(index), signal);
       await ffmpeg.write(image, signal);
     }
     await ffmpeg.finish();
