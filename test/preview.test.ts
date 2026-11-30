@@ -90,6 +90,21 @@ describe("reel preview: the server", () => {
     // The live page may load nothing from other hosts.
     const page = await fetch(`${preview.origin}/__reel/page`);
     expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
+    // Only the viewer may frame the page, and nothing may frame the viewer.
+    expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    const viewer = await fetch(preview.url);
+    expect(viewer.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+  });
+
+  test("lets no other origin read the project, nor open an editor", async () => {
+    // Vite answers other origins' reads by default; another port of localhost is another site.
+    const read = await fetch(`${preview.origin}/src/video.tsx`, {
+      headers: { origin: "http://localhost:1" },
+    });
+    expect(read.status).toBe(200);
+    expect(read.headers.get("access-control-allow-origin")).toBeNull();
+    // Vite's editor launcher takes a file from its query and starts a program.
+    expect((await fetch(`${preview.origin}/__open-in-editor?file=/etc/passwd`)).status).toBe(403);
   });
 
   test("accepts WebSockets and draft renders only from its own origin", async () => {
@@ -240,6 +255,25 @@ describe("reel preview: the live viewer", () => {
       await save("src/video.tsx", (source) => source.replace("frames={80}", "frames={60}"));
     }
     expect(await time()).toContain("f25 / f79");
+  });
+
+  test("an update that suspends shows its new length once it is revealed", async () => {
+    // The video suspends 50 ms each time its module runs, and grows by 20 frames.
+    const suspending = (source: string) =>
+      source
+        .replace("import { Clip", 'import { use } from "react";\nimport { Clip')
+        .replace(
+          "export default function Video() {",
+          "const wait = new Promise((done) => setTimeout(done, 50));\nexport default function Video() {\n  use(wait);",
+        )
+        .replace("frames={60}", "frames={80}");
+    const restore = await change("src/video.tsx", suspending);
+    try {
+      await showsTime("f25 / f99");
+    } finally {
+      await restore();
+    }
+    await showsTime("f25 / f79");
   });
 
   test("a render error and a compile error show over the stage until a save fixes them", async () => {

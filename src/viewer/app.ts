@@ -258,7 +258,9 @@ function watchPage(win: Window): void {
 
 function listed(): Listed[] {
   const items: Listed[] = [];
-  for (const finding of [...stageErrors(), ...seen]) {
+  // The page's own: clips cut short, media it cannot play.
+  const pageFindings: Finding[] = page?.findings ?? [];
+  for (const finding of [...stageErrors(), ...pageFindings, ...seen]) {
     items.push({
       key: JSON.stringify(["viewer", finding]),
       finding,

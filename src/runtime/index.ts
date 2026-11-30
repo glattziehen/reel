@@ -130,7 +130,9 @@ export async function boot(
     await stage.ready();
     if (failed !== undefined) throw failedWith(failed);
     let tree = readTree(container);
-    const seek = createSeek(() => stage.info!.fps, container);
+    // Capture keeps the rate it encodes at; the viewer follows a hot update's.
+    const bootFps = stage.info!.fps;
+    const seek = createSeek(() => (hot === undefined ? bootFps : stage.info!.fps), container);
     const probeNow = () => {
       const { width, height } = stage.info!;
       return probe(
@@ -166,7 +168,7 @@ export async function boot(
       return;
     }
     const media = new LiveMedia(container);
-    media.read(tree.ids, stage.info!.frames, stage.info!.fps);
+    const mediaFindings = media.read(tree.ids, stage.info!.frames, stage.info!.fps);
     await seek(0);
     const listeners: (() => void)[] = [];
     const page: ReelPage = {
@@ -181,25 +183,31 @@ export async function boot(
         return [];
       },
       clips: tree.clips,
-      findings: tree.findings,
+      findings: [...tree.findings, ...mediaFindings],
       probe: probeNow,
       media: media.info,
       useFrames: () => {},
       setPlaying: (playing) => media.setPlaying(playing),
       onUpdate: (listener) => listeners.push(listener),
     };
+    // Counts updates, so a read that waits on Suspense gives way to a later update.
+    let updates = 0;
     followUpdates(
       hot,
       // React Refresh renders a root that failed again: it may recover.
       () => (failed = undefined),
-      () => {
+      async () => {
+        const update = ++updates;
+        // An edit that suspends shows its new tree only once Suspense reveals it.
+        await stage.ready();
+        if (update !== updates) return;
         try {
           if (failed !== undefined) throw failedWith(failed);
           tree = readTree(container);
-          media.read(tree.ids, stage.info!.frames, stage.info!.fps);
+          const found = media.read(tree.ids, stage.info!.frames, stage.info!.fps);
           Object.assign(page, stage.info, {
             clips: tree.clips,
-            findings: tree.findings,
+            findings: [...tree.findings, ...found],
             media: media.info,
           });
         } catch (error) {

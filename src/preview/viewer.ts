@@ -19,8 +19,8 @@ import {
 } from "../viewer/protocol.ts";
 import { accept, type Client } from "./socket.ts";
 
-/** The draft render in progress; its child once spawned. */
-type Rendering = { child?: ChildProcess };
+/** The draft render in progress: its child once spawned, and its end, cleanup included. */
+type Rendering = { child?: ChildProcess; ended: Promise<void> };
 
 export type Hub = {
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
@@ -45,6 +45,8 @@ export async function createHub(root: string): Promise<Hub> {
   const clients = new Set<Client>();
   let server: Server | undefined;
   let rendering: Rendering | undefined;
+  /** Set by `close`: a render still setting up must not start its child. */
+  let closed = false;
   let report: FindingsReport | null = null;
   let build: Finding[] = [];
   const message = (): ViewerMessage => ({ type: "findings", report });
@@ -54,8 +56,7 @@ export async function createHub(root: string): Promise<Hub> {
 
   // `reel check` replaces the file by rename, so the directory is watched,
   // not the file; it exists from the start so there is one to watch.
-  const dir = join(root, ".reel");
-  await mkdir(dir, { recursive: true });
+  const dir = await realDirectory(root, ".reel");
   let reading = Promise.resolve();
   const reload = () => {
     reading = reading.then(async () => {
@@ -90,7 +91,8 @@ export async function createHub(root: string): Promise<Hub> {
       reply(409, { error: "a draft is already rendering", busy: true });
       return;
     }
-    const slot: Rendering = {};
+    let end = () => {};
+    const slot: Rendering = { ended: new Promise((done) => (end = done)) };
     rendering = slot;
     let work: string | undefined;
     try {
@@ -99,6 +101,10 @@ export async function createHub(root: string): Promise<Hub> {
       // link placed in advance; the draft then replaces the old one by rename.
       work = await mkdtemp(join(drafts, "render-"));
       const output = join(work, "draft.mp4");
+      if (closed) {
+        reply(503, { error: "reel preview is shutting down" });
+        return;
+      }
       const result = await new Promise<{ code: number | null; stdout: string }>((done) => {
         const child = spawn(
           process.execPath,
@@ -131,6 +137,7 @@ export async function createHub(root: string): Promise<Hub> {
     } finally {
       if (work !== undefined) await rm(work, { recursive: true, force: true });
       if (rendering === slot) rendering = undefined;
+      end();
     }
   };
 
@@ -145,6 +152,8 @@ export async function createHub(root: string): Promise<Hub> {
           .writeHead(200, {
             "content-type": "text/html; charset=utf-8",
             "cache-control": "no-store",
+            // A page on another site could frame it and steer a click to Draft render.
+            "content-security-policy": "frame-ancestors 'none'",
           })
           .end(VIEWER_HTML);
         return true;
@@ -198,22 +207,34 @@ export async function createHub(root: string): Promise<Hub> {
       broadcast({ type: "changed" });
     },
     async close() {
+      closed = true;
       watcher.close();
       for (const client of clients) client.close();
-      const child = rendering?.child;
-      if (child !== undefined && child.exitCode === null) {
-        const exited = new Promise((done) => child.once("close", done));
-        child.kill("SIGTERM");
-        await exited;
-      }
+      const slot = rendering;
+      if (slot === undefined) return;
+      // The slot's child may still be spawning; one spawned before `closed` is stopped here.
+      if (slot.child !== undefined && slot.child.exitCode === null) slot.child.kill("SIGTERM");
+      await slot.ended;
     },
   };
 }
 
-/** `.reel/findings.json`; `null` when there is none, or it is not a check's report. */
+/**
+ * `.reel/findings.json`; `null` when there is none, or it is not a check's
+ * report. `reel check` writes a plain file; a link in its place, which
+ * could lead out of the project, is not followed.
+ */
 async function readReport(path: string): Promise<FindingsReport | null> {
   try {
-    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<FindingsReport>;
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let text: string;
+    try {
+      if (!(await handle.stat()).isFile()) return null;
+      text = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+    const parsed = JSON.parse(text) as Partial<FindingsReport>;
     if (!Array.isArray(parsed.findings)) return null;
     return {
       findings: parsed.findings,

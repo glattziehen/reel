@@ -17,6 +17,7 @@ export function createSeek(fps: () => number, root: HTMLElement): (frame: number
   return async (frame) => {
     flushSync(() => videoFrame.set(frame));
     await stage.ready();
+    const rate = fps();
     for (const animation of root.getAnimations({ subtree: true })) animations.add(animation);
     for (const animation of animations) {
       const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
@@ -27,7 +28,7 @@ export function createSeek(fps: () => number, root: HTMLElement): (frame: number
       const clip = target.closest<HTMLElement>("[data-reel-clip]");
       const local = frame - Number(clip?.dataset["reelStart"] ?? 0);
       animation.pause();
-      animation.currentTime = (local * 1000) / fps();
+      animation.currentTime = (local * 1000) / rate;
     }
   };
 }

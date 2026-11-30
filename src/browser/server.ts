@@ -51,6 +51,9 @@ export type PreviewRoutes = {
  * Every WebSocket upgrade must come from the server's own origin: a page on
  * another site may open one to localhost, and browsers send no preflight.
  */
+/** Vite's route that opens a file in an editor; see `startServer`. */
+const OPEN_IN_EDITOR = "/__open-in-editor";
+
 export async function startServer(dir: string, preview?: PreviewRoutes): Promise<Server> {
   // Vite names modules by their real paths.
   const root = await realpath(dir);
@@ -80,8 +83,18 @@ export async function startServer(dir: string, preview?: PreviewRoutes): Promise
         },
   );
   if (preview !== undefined) {
-    for (const event of ["add", "change", "unlink"])
+    for (const event of ["add", "change", "unlink"]) {
       vite.watcher.on(event, () => preview.changed());
+    }
+    // A removed file's compile error describes nothing any more.
+    vite.watcher.on("unlink", (path: string) => {
+      const file = relative(root, path);
+      let dropped = false;
+      for (const [key, finding] of errors) {
+        if (finding.file === file) dropped = errors.delete(key);
+      }
+      if (dropped) preview.errors([...errors.values()]);
+    });
   }
   // Real paths of the cache entries frames were served from, checked once each.
   const frameDirs = new Map<string, Promise<string | undefined>>();
@@ -115,7 +128,9 @@ export async function startServer(dir: string, preview?: PreviewRoutes): Promise
         .end(CLIENT_STUB);
       return;
     }
-    if (!(await confined(roots, root, path))) {
+    // Vite's editor launcher takes its file from the query, past containment,
+    // and starts a program: nothing a page needs.
+    if (path.startsWith(OPEN_IN_EDITOR) || !(await confined(roots, root, path))) {
       response.writeHead(403).end();
       return;
     }
@@ -285,6 +300,8 @@ function transformErrors(error: unknown, root: string): Finding[] {
 // WebSocket of hot updates included), `data:` and `blob:` URLs, and the
 // inline styles and `eval` capture allows too.
 const LIVE_CSP = [
+  // Only the viewer, on the same origin, may embed it.
+  "frame-ancestors 'self'",
   "default-src 'self' data: blob:",
   "script-src 'self' 'unsafe-eval' blob:",
   "style-src 'self' 'unsafe-inline' data: blob:",

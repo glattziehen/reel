@@ -23,13 +23,13 @@ export const preview = defineCommand({
       throw new UsageError(`--port must be at most 65535, got ${port}`);
     }
     const root = await realpath(await locateVideo("."));
-    // Every way out closes the server before the process ends: Ctrl-C, the
-    // terminal closing (SIGHUP), a kill, or the reader of the output going away.
+    // Every signal closes the server before the process ends: Ctrl-C, the
+    // terminal closing (SIGHUP), a kill. The one line of output is written at
+    // start, so a reader that goes away later is not noticed.
     const stop = new AbortController();
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
     const onSignal = () => stop.abort();
     for (const signal of signals) process.on(signal, onSignal);
-    process.stdout.on("error", onSignal);
     try {
       const hub = await createHub(root);
       const server = await startServer(root, {

@@ -45,9 +45,13 @@ export async function startVite(
     customLogger: errorsTo(onError),
     clearScreen: false,
     appType: "custom",
-    cacheDir: join(root, ".reel", "cache", "vite"),
+    // The live entry changes the optimizer's hash: one cache per mode keeps
+    // both warm when a preview runs beside other commands.
+    cacheDir: join(root, ".reel", "cache", hmr === undefined ? "vite" : "vite-preview"),
     server: {
       middlewareMode: true,
+      // Vite answers other origins' reads by default; the page is the server's own.
+      cors: false,
       // The viewer shows the page's errors itself; Vite's overlay would sit on the video.
       hmr: hmr === undefined ? false : { overlay: false },
       // A stand-in for the HTTP server: Vite listens on it for upgrades.

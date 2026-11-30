@@ -4,7 +4,7 @@
 // updates from the bundler. See plan: Agent surface: The viewer is snappy.
 import { clipWindows, sourceTime, type Window } from "./frames.ts";
 import { reelSheets } from "./images.ts";
-import type { ClipInfo } from "./index.ts";
+import type { ClipInfo, PageFinding } from "./index.ts";
 import { readMedia, type MediaInfo } from "./media.ts";
 
 /** The part of Vite's `import.meta.hot` the runtime uses. */
@@ -53,14 +53,14 @@ export function goLive(): void {
 export function followUpdates(
   hot: HotContext,
   beforeRefresh: () => void,
-  changed: () => void,
+  changed: () => Promise<void>,
 ): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A macrotask: it runs after the refresh's synchronous render, which
   // follows the hook in the same task.
   const later = () => {
     clearTimeout(timer);
-    timer = setTimeout(changed, 0);
+    timer = setTimeout(() => void changed(), 0);
   };
   hot.on("vite:afterUpdate", later);
   window.__registerBeforePerformReactRefresh?.(() => {
@@ -86,9 +86,13 @@ export class LiveMedia {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.sheet];
   }
 
-  /** Reads the media of the tree as it is now. Throws `TimelineError` for markup reel cannot place. */
-  read(clips: Map<Element, ClipInfo>, frames: number, fps: number): void {
-    const { info, videos } = readMedia(this.container, clips);
+  /**
+   * Reads the media of the tree as it is now; returns findings for files
+   * reel cannot reach, which play silently here. Throws `TimelineError` for
+   * markup reel cannot place.
+   */
+  read(clips: Map<Element, ClipInfo>, frames: number, fps: number): PageFinding[] {
+    const { info, videos, findings } = readMedia(this.container, clips);
     for (const video of this.videos) video.stop();
     while (this.sheet.cssRules.length > 0) this.sheet.deleteRule(0);
     const all = [...clips.values()];
@@ -108,6 +112,7 @@ export class LiveMedia {
         fps,
       );
     });
+    return findings;
   }
 
   seek(frame: number): void {

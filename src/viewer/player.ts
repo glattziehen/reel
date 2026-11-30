@@ -37,7 +37,8 @@ export class Player {
 
   play(): void {
     if (this.playing || this.frames === 0) return;
-    if (this.frame >= this.end) this.position = 0;
+    // From the end, playback starts over with frame 0 itself on screen.
+    if (this.frame >= this.end) this.seek(0);
     this.playing = true;
     this.setPlaying(!this.exact);
     this.sound.mute(this.exact);
@@ -95,8 +96,10 @@ export class Player {
         this.stage.seek(Math.min(this.position, this.end));
       }
     } else {
+      const shown = this.frame;
       this.position = this.anchor.position + ((now - this.anchor.wall) / 1000) * this.fps;
-      this.stage.seek(this.frame);
+      // A display faster than the video's rate sees one frame several times.
+      if (this.frame !== shown) this.stage.seek(this.frame);
     }
     if (this.position >= this.end) {
       this.position = this.end;
