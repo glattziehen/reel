@@ -155,7 +155,12 @@ describe("reel diff", () => {
       await edit(join(video, "public/logo.svg"), "#38bdf8", "#f97316");
       const logo = await diff(video);
       await restore();
-      await edit(join(video, "src/video.tsx"), "#64748b", "#e11d48");
+      // Paint the edit removed is the edit's, though the background shows there now.
+      await edit(
+        join(video, "src/bar.tsx"),
+        "  return (\n    <div",
+        "  return null;\n  return (\n    <div",
+      );
       const bar = await diff(video);
 
       expect(logo.json.findings.map(({ code, clip }) => ({ code, clip }))).toEqual([
@@ -163,6 +168,24 @@ describe("reel diff", () => {
       ]);
       expect(bar.json.findings.map(({ code, clip, rect }) => ({ code, clip, rect }))).toEqual([
         { code: "expected_change", clip: undefined, rect: { x: 0, y: 176, w: 320, h: 4 } },
+      ]);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("a shorter video reports the frames that are gone", async () => {
+    try {
+      await edit(
+        join(video, "src/video.tsx"),
+        'name="photo" frames={20}',
+        'name="photo" frames={10}',
+      );
+
+      const { json } = await diff(video);
+
+      expect(json.findings.map(({ code, frames }) => ({ code, frames }))).toEqual([
+        { code: "expected_change", frames: [50, 59] },
       ]);
     } finally {
       await restore();
@@ -264,6 +287,25 @@ describe("reel diff", () => {
     expect(json.findings.map((one) => one.code)).toEqual(["diff_needs_git"]);
   });
 
+  test("a base that shows an error stops with exit 2 and caches nothing", async () => {
+    const dir = await tempDir("broken");
+    await cp(fixture("diff"), dir, { recursive: true });
+    await linkModules(dir);
+    await writeFile(join(dir, ".gitignore"), "node_modules/\n.reel/\n");
+    // The committed photo names an image that is not there; the working tree fixes it.
+    await git(dir, "init", "-q");
+    await git(dir, "add", ".");
+    await git(dir, "commit", "-qm", "missing image");
+    await mkdir(join(dir, "public/big"), { recursive: true });
+    await writeFile(join(dir, "public/big/backdrop.png"), await solidPng([250, 204, 21]));
+
+    const result = await reelIn(dir, "diff", "--workers", "2", "--json");
+
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatch(/does not render with this reel: .*backdrop/);
+    await rm(dir, { recursive: true, force: true });
+  });
+
   test("a Git LFS pointer in the base stops with exit 2, naming the file", async () => {
     const dir = await tempDir("lfs");
     await cp(fixture("diff"), dir, { recursive: true });
@@ -291,11 +333,13 @@ describe("editsOf", () => {
   const clip = (id: string, name: string, source: string, parentId: string | null = null) =>
     ({ id, parentId, name, start: 0, frames: 10, overlap: 0, source }) satisfies ClipInfo;
   const clips = [
-    clip("0", "a", "src/video.tsx:11"),
-    clip("1", "b", "src/video.tsx:14"),
+    clip("0", "a", "src/video.tsx:13"),
+    clip("1", "b", "src/video.tsx:16"),
     clip("1.0", "inner", "src/b.tsx:4", "1"),
-    clip("2", "c", "src/video.tsx:17"),
+    clip("2", "c", "src/video.tsx:19"),
     clip("3", "scene", "src/scene.tsx:4"),
+    clip("4", "badge", "src/video.tsx:24"),
+    clip("5", "d", "src/video.tsx:28"),
   ];
   const edited = async (...changed: string[]) =>
     Object.fromEntries(
@@ -306,9 +350,16 @@ describe("editsOf", () => {
 
   test("a clip shows its own file and what the names and strings in its element reach", async () => {
     // "scene" is rendered by a component, which its caller may wrap: every change is its.
+    // "d" names it as `<scenes.Title />`.
     expect(await edited("src/title.tsx")).toEqual({
       a: ["src/title.tsx"],
       scene: ["src/title.tsx"],
+      d: ["src/title.tsx"],
+    });
+    // The condition that shows "badge" is part of what it shows.
+    expect(await edited("src/flags.ts")).toEqual({
+      scene: ["src/flags.ts"],
+      badge: ["src/flags.ts"],
     });
     expect(await edited("src/palette.ts")).toEqual({
       a: ["src/palette.ts"],
@@ -324,7 +375,15 @@ describe("editsOf", () => {
       c: ["public/logo.svg"],
       scene: ["public/logo.svg"],
     });
-    expect(Object.keys(await edited("src/video.tsx"))).toEqual(["a", "b", "inner", "c", "scene"]);
+    expect(Object.keys(await edited("src/video.tsx"))).toEqual([
+      "a",
+      "b",
+      "inner",
+      "c",
+      "scene",
+      "badge",
+      "d",
+    ]);
   });
 
   test("stylesheets, the manifest and files no source names touch every clip", async () => {

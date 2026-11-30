@@ -47,15 +47,18 @@ export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefin
   const specifiers = new Set<string>();
   const strings = new Set<string>();
   const done = new Set<Node>();
-  // Each element, and the opening tags of the JSX around it up to its
-  // function: a wrapper's props and a context provider's value reach it too.
+  // Each element, and what decides it around it up to its function: the
+  // opening tags of the JSX around it (a wrapper's props, a context
+  // provider's value), the conditions that show it (`show && <Clip>`,
+  // `if (show) return …`) and the calls it is an argument of.
   const queue: Node[] = [];
   let root = true;
   for (const element of found) {
     queue.push(element);
+    let from = element;
     let up = parents.get(element);
-    for (; up !== undefined && !isFunction(up); up = parents.get(up)) {
-      if (up.type === "JSXElement") queue.push(up["openingElement"] as Node);
+    for (; up !== undefined && !isFunction(up); from = up, up = parents.get(up)) {
+      queue.push(...deciding(up, from));
     }
     if (up !== undefined && parents.get(up)?.type !== "ExportDefaultDeclaration") root = false;
   }
@@ -78,6 +81,36 @@ export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefin
     }
   }
   return { imports: [...specifiers].sort(), strings: [...strings].sort(), root };
+}
+
+/** The parts of `node`, an ancestor of the element reached through `from`, that decide whether and how it shows. */
+function deciding(node: Node, from: Node): Node[] {
+  switch (node.type) {
+    case "JSXElement":
+      return [node["openingElement"] as Node];
+    case "JSXFragment":
+    case "Program":
+      return [];
+    case "IfStatement":
+    case "SwitchCase":
+      return isNode(node["test"]) ? [node["test"] as Node] : [];
+    case "SwitchStatement":
+      return [node["discriminant"] as Node];
+    case "BlockStatement":
+      // Early returns before it: `if (!show) return null;`.
+      return (node["body"] as Node[])
+        .filter((one) => one.end <= from.start && one.type === "IfStatement")
+        .map((one) => one["test"] as Node);
+    default:
+      // A condition, a call it is an argument of, a member it is read from:
+      // everything beside it but other JSX.
+      return Object.values(node)
+        .flatMap((value) => (Array.isArray(value) ? value : [value]))
+        .filter(
+          (one): one is Node =>
+            isNode(one) && one !== from && one.type !== "JSXElement" && one.type !== "JSXFragment",
+        );
+  }
 }
 
 type Binding =
@@ -200,7 +233,9 @@ function references(root: Node): Node[] {
       const tag =
         (parent?.type === "JSXOpeningElement" && key === "name") ||
         (parent?.type === "JSXMemberExpression" && key === "object");
-      if (tag && /^[A-Z_$]/.test(node["name"] as string)) found.push(node);
+      // `<scenes.Intro />` names `scenes`, whatever its case.
+      const object = parent?.type === "JSXMemberExpression";
+      if (tag && (object || /^[A-Z_$]/.test(node["name"] as string))) found.push(node);
     }
   });
   return found;

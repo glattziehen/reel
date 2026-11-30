@@ -31,8 +31,8 @@ export type Edits = {
 const SOURCE_DIR = "src";
 const SCRIPT = /\.(m|c)?(t|j)sx?$/;
 const STYLE = /\.css$/;
-/** Extensions a bundler tries for an import written without one, in its order. */
-const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mts", ".mjs", ".json", ".css"];
+/** Extensions Vite tries for an import written without one, in its order (`resolve.extensions`). */
+const EXTENSIONS = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
 /** Files that change how every module is compiled or resolved. */
 const MANIFEST =
   /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|tsconfig(\.[^/]*)?\.json)$/;
@@ -97,6 +97,7 @@ export async function editsOf(
   const everywhere = changed.filter(
     (file) =>
       MANIFEST.test(file) ||
+      STYLE.test(file) ||
       styled.has(file) ||
       // A file no source names may be reached by a path built at run time.
       ((file.startsWith(`${SOURCE_DIR}/`) || file.startsWith("public/")) &&

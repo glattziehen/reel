@@ -99,17 +99,19 @@ export async function listTree(repo: Repo, tree: string): Promise<TreeEntry[]> {
 /**
  * Writes the files of `tree` into `dest` (which must end in a separator and
  * not exist yet), through the temporary index file `index`, at the project's
- * path in the repository, so attributes and checkout filters that name that
- * path apply as in a normal checkout (Git LFS content arrives when git-lfs
- * is installed). Returns the directory that holds the project.
+ * path in the repository, with the attributes `commit` has (not the working
+ * tree's), so line endings and checkout filters apply as a checkout of that
+ * commit would (Git LFS content arrives when git-lfs is installed). Returns
+ * the directory that holds the project.
  */
 export async function exportTree(
   repo: Repo,
+  commit: string,
   tree: string,
   dest: string,
   index: string,
 ): Promise<string> {
-  const env = { ...process.env, GIT_INDEX_FILE: index };
+  const env = { ...process.env, GIT_INDEX_FILE: index, GIT_ATTR_SOURCE: commit };
   const prefix = repo.prefix === "" ? [] : [`--prefix=${repo.prefix}/`];
   await gitOk(repo.top, ["read-tree", ...prefix, tree], env);
   await gitOk(repo.top, ["checkout-index", "--all", "--force", `--prefix=${dest}`], env);

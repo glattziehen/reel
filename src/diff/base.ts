@@ -8,6 +8,7 @@ import {
   link,
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -22,18 +23,18 @@ import { chromium } from "playwright";
 import { packageRoot } from "../assets.ts";
 import { withPool } from "../browser/pool.ts";
 import type { VideoInfo } from "../browser/session.ts";
-import { FindingsError, type Rect } from "../checks/findings.ts";
+import { FindingsError } from "../checks/findings.ts";
 import { withLock } from "../media/lock.ts";
 import { VIDEO_FILE } from "../project/config.ts";
-import type { ProbedElement } from "../runtime/probe.ts";
+import { layoutOf, type Layout } from "./classify.ts";
 import { exportTree, ignoredFiles, listTree, projectTree, type Repo } from "./git.ts";
 import type { PageInfo } from "./pair.ts";
 
 /** What the base shows: its page, or why it shows nothing to compare with. */
 export type BaseInfo = (PageInfo & { width: number; height: number }) | { absent: string };
 
-/** One captured base frame and the boxes of the clips it shows, by `ClipInfo.id`. */
-export type BaseFrame = { image: Buffer; boxes: Record<string, Rect> };
+/** One captured base frame and what it shows. */
+export type BaseFrame = { image: Buffer; layout: Layout };
 
 export type Base = {
   info: BaseInfo;
@@ -99,11 +100,12 @@ export async function prepareBase(
   const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel diff on this base" };
   const { framesDir, info } = await withLock(join(dir, "lock"), lock, async () => {
     await removeTemporary(dir);
-    if (!existsSync(treeDir)) await materialise(repo, tree, dir, treeDir, short);
+    if (!existsSync(treeDir)) await materialise(repo, commit, tree, dir, treeDir);
     const borrowed = await borrow(root, dir, treeDir);
     const key = cacheKey([await reelBuild(), chromium.executablePath(), borrowed]);
     const framesDir = join(dir, "frames", key);
     await mkdir(framesDir, { recursive: true });
+    await pruneFrames(join(dir, "frames"), key);
     const plan = await prepare(treeDir);
     const info = await captureMissing(root, treeDir, framesDir, short, workers, plan);
     return { framesDir, info };
@@ -112,11 +114,11 @@ export async function prepareBase(
     info,
     tree: treeDir,
     async frame(n) {
-      const [image, boxes] = await Promise.all([
+      const [image, layout] = await Promise.all([
         readFile(join(framesDir, `${n}.png`)),
         readFile(join(framesDir, `${n}.json`), "utf8"),
       ]);
-      return { image, boxes: JSON.parse(boxes) as Record<string, Rect> };
+      return { image, layout: JSON.parse(layout) as Layout };
     },
   };
 }
@@ -155,11 +157,12 @@ async function pruneTrees(cache: string, current: string): Promise<void> {
  */
 async function materialise(
   repo: Repo,
+  commit: string,
   tree: string,
   dir: string,
   treeDir: string,
-  short: string,
 ): Promise<void> {
+  const short = commit.slice(0, 12);
   const entries = await listTree(repo, tree);
   const submodule = entries.find((entry) => entry.mode === "160000");
   if (submodule !== undefined) {
@@ -172,13 +175,15 @@ async function materialise(
     await mkdir(temporary);
     const exported = await exportTree(
       repo,
+      commit,
       tree,
       `${join(temporary, "out")}/`,
       join(temporary, "index"),
     );
     for (const entry of entries) {
       if (entry.size > 1024 || entry.mode === "120000") continue;
-      const head = await readFile(join(exported, entry.path), "latin1");
+      // The first bytes only: a checkout filter may have made the file large.
+      const head = await readHead(join(exported, entry.path), LFS_POINTER.length);
       if (head.startsWith(LFS_POINTER)) {
         throw new Error(
           `${entry.path} is a Git LFS pointer at ${short}; install git-lfs (\`git lfs install\`) so checkouts carry the file`,
@@ -305,8 +310,9 @@ async function captureMissing(
   plan: Plan,
 ): Promise<BaseInfo> {
   const infoFile = join(framesDir, "info.json");
+  // Once each: two working frames may pair with one base frame.
   const missingOf = (info: BaseInfo) =>
-    plan(info).filter((n) => !existsSync(join(framesDir, `${n}.png`)));
+    [...new Set(plan(info))].filter((n) => !existsSync(join(framesDir, `${n}.png`)));
   const known = await readFile(infoFile, "utf8").catch(() => undefined);
   const cached = known === undefined ? undefined : (JSON.parse(known) as BaseInfo);
   if (cached !== undefined && missingOf(cached).length === 0) return cached;
@@ -336,13 +342,21 @@ async function captureMissing(
       },
       async (pool) => {
         const page = pageOf(pool.info);
-        await pool.map(missingOf(page), async (session, n, signal) => {
+        const missing = missingOf(page);
+        await pool.map(missing, async (session, n, signal) => {
           const image = await session.capture(n, signal);
-          const boxes = clipBoxes(await session.probe(n, signal));
+          const layout = layoutOf(await session.probe(n, signal));
           // The image goes last: its presence says the frame is complete.
-          await writeAtomically(join(framesDir, `${n}.json`), JSON.stringify(boxes));
+          await writeAtomically(join(framesDir, `${n}.json`), JSON.stringify(layout));
           await writeAtomically(join(framesDir, `${n}.png`), image);
         });
+        // A base that shows an error (footage it cannot find) is not what
+        // the commit renders; comparing with it would blame the working tree.
+        const errors = pool.findings().filter((one) => one.severity === "error");
+        if (errors.length > 0) {
+          await Promise.all(missing.map((n) => rm(join(framesDir, `${n}.png`), { force: true })));
+          throw new FindingsError(errors);
+        }
         await writeAtomically(infoFile, JSON.stringify(page));
         return page;
       },
@@ -355,19 +369,33 @@ async function captureMissing(
   }
 }
 
-/**
- * The visible box of each clip the probe shows, by `ClipInfo.id`: a clip's
- * own element is the first in its clip, under an element of another clip
- * or none.
- */
-export function clipBoxes(probe: ProbedElement[]): Record<string, Rect> {
-  const boxes: Record<string, Rect> = {};
-  for (const element of probe) {
-    if (element.clipId === undefined || element.clipId in boxes) continue;
-    const parent = element.parent === null ? undefined : probe[element.parent];
-    if (parent?.clipId !== element.clipId) boxes[element.clipId] = element.visible;
+/** The first `length` bytes of a file, as Latin-1. */
+async function readHead(path: string, length: number): Promise<string> {
+  const handle = await open(path, "r");
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, 0);
+    return buffer.toString("latin1", 0, bytesRead);
+  } finally {
+    await handle.close();
   }
-  return boxes;
+}
+
+/**
+ * Removes frame sets of other cache keys (an earlier build, other borrowed
+ * files) not used within the lock timeout, so one base keeps one set, not
+ * one per edit of an ignored asset. A run reads its frames after releasing
+ * the lock, so a recently used set stays.
+ */
+async function pruneFrames(dir: string, current: string): Promise<void> {
+  const now = new Date();
+  await utimes(join(dir, current), now, now);
+  for (const name of await readdir(dir)) {
+    if (name === current) continue;
+    const info = await stat(join(dir, name)).catch(() => undefined);
+    if (info !== undefined && Date.now() - info.mtimeMs > LOCK_TIMEOUT_MS) {
+      await rm(join(dir, name), { recursive: true, force: true });
+    }
+  }
 }
 
 async function writeAtomically(path: string, data: string | Buffer): Promise<void> {

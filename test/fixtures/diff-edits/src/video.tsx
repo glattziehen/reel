@@ -4,6 +4,8 @@ import { B } from "./b";
 import { palette } from "./palette";
 import { Scene } from "./scene";
 import "./styles.css";
+import { flags } from "./flags";
+import * as scenes from "./title";
 const W = palette.wide;
 export default function Video() {
   return (
@@ -18,6 +20,14 @@ export default function Video() {
         <img src="/logo.svg" />
       </Clip>
       <Scene />
+      {flags.badge && (
+        <Clip name="badge" frames={10}>
+          <p>new</p>
+        </Clip>
+      )}
+      <Clip name="d" frames={10}>
+        <scenes.Title />
+      </Clip>
     </Reel>
   );
 }

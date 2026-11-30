@@ -1,4 +1,5 @@
 import { Clip, Reel, Sequence } from "reel";
+import { Bar } from "./bar";
 import { Intro } from "./scenes/intro";
 import { Middle } from "./scenes/middle";
 import { Photo } from "./scenes/photo";
@@ -20,16 +21,7 @@ export default function Video() {
           <img src="/logo.svg" style={{ position: "absolute", right: 8, top: 8, width: 24 }} />
         </Clip>
       </Sequence>
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          bottom: 0,
-          width: 320,
-          height: 4,
-          background: "#64748b",
-        }}
-      />
+      <Bar />
     </Reel>
   );
 }
