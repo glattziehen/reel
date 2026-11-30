@@ -1,0 +1,579 @@
+// Text contrast and occlusion from captured pixels. Three images of the text
+// region, all at the same t:
+// - A, the frame as shown: cut from the forward view's capture;
+// - B, the text's fill hidden (shadows and strokes stay): the background
+//   behind the glyphs, whatever paints it;
+// - M, the glyph mask: the text forced to white on black with nothing else
+//   painting, so it shows where ink should be, covered or not.
+// B and M are captured in the chunk's diagnostic view, so nothing the page
+// does in reaction to the forced styles reaches the sweep. The rules are in
+// the plan (Checks: What the measured checks measure).
+
+import type { View } from "../browser/session.ts";
+import type { ProbedElement, Rect } from "../runtime/probe.ts";
+import type { Frame, FrameCheck } from "./check.ts";
+import {
+  collector,
+  frameStates,
+  inAnyTransition,
+  inTransition,
+  LARGE_TEXT,
+  lineOf,
+  MIN_TEXT,
+  settle,
+  transitionWindows,
+  type Candidate,
+  type CheckContext,
+  type LayoutData,
+} from "./layout.ts";
+import { decodePng, decodeRegion, type Pixels } from "./png.ts";
+import {
+  area,
+  intersect,
+  located,
+  places,
+  px,
+  quote,
+  rounded,
+  textBlocks,
+  union,
+  type TextBlock,
+  type Word,
+} from "./text.ts";
+
+/** A channel difference below this between A and B means hiding the fill changed nothing there. */
+const UNCHANGED = 8;
+/** A mask pixel at this fraction of its word's expected brightness is ink. */
+const INK = 0.6;
+/** A word is hidden when this fraction of its ink is unchanged and under a cover. */
+const HIDDEN = 0.25;
+
+export function textPixelsCheck(context: CheckContext): FrameCheck<LayoutData> {
+  const canvas = { x: 0, y: 0, w: context.width, h: context.height };
+  const short = Math.min(context.width, context.height);
+  const windows = transitionWindows(context.clips);
+  return {
+    name: "contrast",
+    async frame(frame) {
+      const elements = await frame.probe();
+      const blocks = textBlocks(elements, canvas);
+      const states = frameStates(elements, blocks);
+      const candidates: Candidate[] = [];
+      const readable = blocks.filter((block) => block.words.length > 0);
+      if (readable.length === 0 || frame.png === undefined) return { data: { states, candidates } };
+      const crossing = (a: string | undefined, b: string | undefined) =>
+        inTransition(windows, frame.frame, a, b);
+      const images = await captureText(frame, readable, elements, canvas);
+      if (images === undefined) return { data: { states, candidates } };
+      const add = collector(frame.frame, candidates);
+      const where = places(elements);
+      const measurable = readable.filter((block) => !images.unforced.has(block));
+      const hidden = new Map<TextBlock, Set<Word>>();
+      for (const block of measurable) {
+        const hit = occluded(images, block, elements, crossing);
+        if (hit === undefined) continue;
+        // Covered words are not judged for contrast, opted out or not.
+        hidden.set(block, hit.all);
+        if (hit.words.size === 0) continue;
+        add("text_occluded", [block.place, ...hit.covers.map((i) => where[i]!)], block.place, {
+          ...block.at,
+          rect: rounded(hit.rect),
+          message: `"${quote(block.text)}" is hidden under the ${hit.covers.map((i) => `${elements[i]!.tag} at ${lineOf(located(elements[i]!))}`).join(", the ")}: ${Math.round(hit.share * 100)}% of the ink of ${hit.words.size} word${hit.words.size === 1 ? "" : "s"} does not show`,
+          fix: "move the text or the element covering it so they no longer meet, or put the text above it (a later sibling, or a higher z-index); add data-allow-overlap to the text if the cover is meant",
+        });
+      }
+      for (const block of measurable) {
+        // A transition changes what lies behind both sides' text.
+        if (inAnyTransition(windows, frame.frame, block.clipId)) continue;
+        const low = lowContrast(images, block, hidden.get(block), short);
+        if (low === undefined) continue;
+        add("low_contrast", [block.place], block.place, {
+          ...block.at,
+          rect: rounded(low.rect),
+          message: `contrast ${low.ratio.toFixed(1)}:1 against the background behind "${quote(block.text)}", minimum ${low.minimum}:1 for its ${px(low.size)} px text`,
+          fix: "make the text lighter on a dark background or darker on a light one, or put a backing behind it (a solid or semi-opaque panel, a scrim, a text shadow)",
+        });
+      }
+      return { data: { states, candidates } };
+    },
+    sequence: (frames) => settle(frames, context.fps),
+  };
+}
+
+/** The three images of the text region, and the blocks whose styles could not be forced. */
+export type TextImages = {
+  region: Rect;
+  shown: Pixels;
+  hidden: Pixels;
+  mask: Pixels;
+  /** Composited opacity per element index, for each word's expected mask brightness. */
+  opacity: (element: number) => number;
+  unforced: Set<TextBlock>;
+};
+
+/**
+ * A from the forward capture; B and M from the diagnostic view, each a
+ * capture clipped to the region holding every readable word. The forced
+ * styles go in a stylesheet adopted by the document, and are checked on
+ * each text element: where the author's cascade still wins (an
+ * important inline style, `background-clip: text`), that element gets an
+ * important inline style, in the diagnostic view only, and the block is
+ * left unmeasured if even that does not hold.
+ */
+async function captureText(
+  frame: Frame,
+  blocks: TextBlock[],
+  elements: ProbedElement[],
+  canvas: Rect,
+): Promise<TextImages | undefined> {
+  const ink = union(blocks.flatMap((block) => block.words.map((word) => word.shown)))!;
+  const x = Math.max(0, Math.floor(ink.x) - 2);
+  const y = Math.max(0, Math.floor(ink.y) - 2);
+  const region = {
+    x,
+    y,
+    w: Math.min(canvas.w, Math.ceil(ink.x + ink.w) + 2) - x,
+    h: Math.min(canvas.h, Math.ceil(ink.y + ink.h) + 2) - y,
+  };
+  if (region.w <= 0 || region.h <= 0) return undefined;
+  const shown = decodeRegion(frame.png!, region);
+  // B and M depend on the region and what paints in it, nothing else: reuse
+  // them while every element over the region is unchanged and A is too.
+  const scene = sceneKey(region, elements);
+  // Only the pixels and the misses are reused: indices into the probe, for
+  // opacity and for which blocks went unforced, are this frame's own.
+  const last = previous.get(frame.worker);
+  const reused = last !== undefined && last.scene === scene && equalPixels(last.shown, shown);
+  const measured = reused ? last : await diagnose(frame, region);
+  previous.set(frame.worker, { scene, shown, ...measured });
+  // A miss is named by its JSX line and text; the blocks holding that text go unmeasured.
+  const unforced = new Set(
+    blocks.filter((block) =>
+      measured.failed.some(
+        (miss) =>
+          [...block.members].some((index) => elements[index]!.source === miss.source) &&
+          block.text.includes(miss.text),
+      ),
+    ),
+  );
+  return {
+    region,
+    shown,
+    hidden: measured.hidden,
+    mask: measured.mask,
+    opacity: (index: number) => elements[index]!.opacity,
+    unforced,
+  };
+}
+
+type Diagnosed = { hidden: Pixels; mask: Pixels; failed: { source: string; text: string }[] };
+
+/** B and M of `region`, captured in the diagnostic view, and the text whose fill would not take. */
+async function diagnose(frame: Frame, region: Rect): Promise<Diagnosed> {
+  const view = await frame.diagnostic();
+  const failed: { source: string; text: string }[] = [];
+  const capture = async (mode: "hide" | "mask") => {
+    failed.push(...(await view.evaluate(force, { mode }, frame.signal)));
+    return decodePng(await view.screenshot(frame.signal, region));
+  };
+  let hidden: Pixels;
+  let mask: Pixels;
+  try {
+    hidden = await capture("hide");
+    mask = await capture("mask");
+  } finally {
+    await restore(view, frame.signal);
+  }
+  return { hidden, mask, failed };
+}
+
+/** Each worker's last measurement, for reuse while nothing over the region changes. */
+const previous = new WeakMap<object, Diagnosed & { scene: string; shown: Pixels }>();
+
+/**
+ * Everything the probe knows about what paints over `region`: each element
+ * reaching into it, with its box, opacity, paint order, paint, visibility,
+ * filters and glyphs. A still that replaces live text, a cover sliding in, a
+ * layer fading or a colour change in a box all change it (or A); paint the
+ * probe cannot see, such as a video frame or canvas pixels, changes A.
+ */
+function sceneKey(region: Rect, elements: ProbedElement[]): string {
+  const where = places(elements);
+  return JSON.stringify([
+    region,
+    elements.flatMap((element, index) =>
+      area(intersect(element.visible, region)) > 0
+        ? [
+            [
+              where[index],
+              rounded(element.rect),
+              Math.round(element.opacity * 1000),
+              element.z,
+              element.paints,
+              element.visibility,
+              element.filter,
+              element.words.map((word) => rounded(word.ink)),
+            ],
+          ]
+        : [],
+    ),
+  ]);
+}
+
+function equalPixels(a: Pixels, b: Pixels): boolean {
+  return (
+    a.width === b.width &&
+    a.height === b.height &&
+    a.channels === b.channels &&
+    Buffer.from(a.data.buffer, a.data.byteOffset, a.data.byteLength).equals(
+      Buffer.from(b.data.buffer, b.data.byteOffset, b.data.byteLength),
+    )
+  );
+}
+
+function restore(view: View, signal: AbortSignal): Promise<unknown> {
+  return view.evaluate(force, { mode: "restore" }, signal);
+}
+
+/**
+ * Runs in the page. `hide` makes glyph fills transparent and keeps shadows
+ * and strokes, which are part of what makes text readable; `mask` paints
+ * the text white with no shadow or stroke on black, everything else
+ * transparent or hidden, opacity, transforms and clipping unchanged;
+ * `restore` removes all of it. The stage's elements with text of their own
+ * are then read once; returns those whose fill is still not what was
+ * forced after the inline fallback, by JSX line and text.
+ */
+function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; text: string }[] {
+  type State = {
+    sheets: { hide: CSSStyleSheet; mask: CSSStyleSheet };
+    styles: [HTMLElement, string | null][];
+  };
+  const page = window as unknown as { __reelForce?: State };
+  const text = "*, *::before, *::after, *::first-letter, *::first-line, *::marker";
+  if (page.__reelForce === undefined) {
+    const sheet = (css: string) => {
+      const one = new CSSStyleSheet();
+      one.replaceSync(css);
+      return one;
+    };
+    page.__reelForce = {
+      sheets: {
+        hide: sheet(
+          `${text} { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; text-emphasis-color: transparent !important; caret-color: transparent !important; }`,
+        ),
+        mask: sheet(
+          `${text} { color: #fff !important; -webkit-text-fill-color: #fff !important; -webkit-text-stroke-width: 0 !important; text-shadow: none !important; text-decoration-color: transparent !important; background: transparent !important; border-color: transparent !important; outline-color: transparent !important; box-shadow: none !important; filter: none !important; backdrop-filter: none !important; mix-blend-mode: normal !important; } img, video, canvas, svg, iframe, object, embed { visibility: hidden !important; } html, body { background: #000 !important; }`,
+        ),
+      },
+      styles: [],
+    };
+  }
+  const state = page.__reelForce;
+  const { hide, mask } = state.sheets;
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+    (one) => one !== hide && one !== mask,
+  );
+  for (const [element, style] of state.styles.reverse()) {
+    if (style === null) element.removeAttribute("style");
+    else element.setAttribute("style", style);
+  }
+  state.styles = [];
+  if (arg.mode === "restore") return [];
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, state.sheets[arg.mode]];
+  const want = arg.mode === "hide" ? "rgba(0, 0, 0, 0)" : "rgb(255, 255, 255)";
+  const missed: { source: string; text: string }[] = [];
+  const keep = (element: HTMLElement) => {
+    if (!state.styles.some(([one]) => one === element)) {
+      state.styles.push([element, element.getAttribute("style")]);
+    }
+  };
+  for (const element of document.querySelectorAll<HTMLElement>("[data-reel-stage] *")) {
+    const hasText = [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "",
+    );
+    const style = getComputedStyle(element);
+    // Text may be painted by an ancestor's background clipped to it.
+    const clipsText = /\btext\b/.test(style.backgroundClip);
+    // M paints nothing but text: a background the author's cascade keeps (an
+    // important declaration) would otherwise read as ink.
+    const painted =
+      arg.mode === "mask" &&
+      (style.backgroundImage !== "none" ||
+        !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor));
+    if (painted && !clipsText) {
+      keep(element);
+      element.style.setProperty("background", "transparent", "important");
+    }
+    if (clipsText) {
+      keep(element);
+      // Drop only the layers clipped to the text; a padding-box layer behind it stays.
+      const clips = style.backgroundClip.split(/,\s*/);
+      const layers: string[] = [];
+      let depth = 0;
+      let current = "";
+      for (const char of style.backgroundImage) {
+        if (char === "(") depth++;
+        if (char === ")") depth--;
+        if (char === "," && depth === 0) {
+          layers.push(current.trim());
+          current = "";
+        } else current += char;
+      }
+      layers.push(current.trim());
+      const kept = layers.map((layer, i) =>
+        arg.mode === "mask" || clips[i % clips.length] === "text" ? "none" : layer,
+      );
+      element.style.setProperty("background-image", kept.join(", "), "important");
+      // The colour paints in the last layer's clip: clipped to the text, it is the fill.
+      if (arg.mode === "mask" || clips.at(-1) === "text") {
+        element.style.setProperty("background-color", "transparent", "important");
+      }
+    }
+    if (!hasText || (style.webkitTextFillColor === want && !clipsText)) continue;
+    // The author's cascade won (an important inline style, a layer): set it inline, here only.
+    keep(element);
+    element.style.setProperty(
+      "-webkit-text-fill-color",
+      arg.mode === "hide" ? "transparent" : "#fff",
+      "important",
+    );
+    if (getComputedStyle(element).webkitTextFillColor !== want) {
+      missed.push({
+        source: element.closest("[data-reel-src]")?.getAttribute("data-reel-src") ?? "",
+        text: (element.textContent ?? "").replace(/\s+/g, " ").trim(),
+      });
+    }
+  }
+  return missed;
+}
+
+/**
+ * The words of `block` a cover hides. Geometry proposes the covers: an
+ * element painted later (the probe's `z`) with a background or an image,
+ * not the word's own element or one of its ancestors (a child of the
+ * heading counts), over the word's ink. Pixels decide: ink of M that hiding
+ * the fill does not change in A is hidden; when a quarter of a word's ink is
+ * hidden and under a cover, the cover hides it. A transparent or faint
+ * overlay changes with the fill and never hides; an overlay that touches no
+ * ink never counts. `all` has every hidden word; `words`, `covers` and
+ * `rect` only those neither the word nor its cover opts out of
+ * (`data-allow-overlap`).
+ */
+function occluded(
+  images: TextImages,
+  block: TextBlock,
+  elements: ProbedElement[],
+  crossing: (a: string | undefined, b: string | undefined) => boolean,
+): { all: Set<Word>; words: Set<Word>; covers: number[]; rect: Rect; share: number } | undefined {
+  const painters = elements.flatMap((element, index) =>
+    element.visibility &&
+    (element.paints.includes("background") || element.paints.includes("image")) &&
+    element.visible.w > 0 &&
+    element.visible.h > 0 &&
+    area(intersect(element.visible, block.rect)) > 0 &&
+    !crossing(block.clipId, element.clipId)
+      ? [index]
+      : [],
+  );
+  if (painters.length === 0) return undefined;
+  const all = new Set<Word>();
+  const words = new Set<Word>();
+  const covers = new Set<number>();
+  const rects: Rect[] = [];
+  let worst = 0;
+  for (const word of block.words) {
+    const own = elements[word.element]!;
+    const over = painters.filter((index) => {
+      const cover = elements[index]!;
+      return (
+        cover.z > own.z &&
+        !ancestorOf(elements, index, word.element) &&
+        area(intersect(cover.visible, word.shown)) > 0
+      );
+    });
+    if (over.length === 0) continue;
+    let inked = 0;
+    let gone = 0;
+    let reported = 0;
+    const hit = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const opacity = images.opacity(word.element);
+    const expected = 255 * opacity;
+    // A solid fill that would look like what is behind it shows nothing
+    // either way: such a pixel is no evidence of a cover.
+    const fill = rgba(own.fill);
+    forPixels(images, word.shown, (x, y, at) => {
+      if (maxChannel(images.mask, at) < expected * INK) return;
+      if (
+        fill !== undefined &&
+        fillDifference(fill, images.hidden, at) * opacity * fill[3]! < UNCHANGED
+      ) {
+        return;
+      }
+      inked++;
+      if (difference(images.shown, images.hidden, at) >= UNCHANGED) return;
+      // The topmost cover there is the one that hides the pixel.
+      let under: number | undefined;
+      for (const index of over) {
+        if (!inside(elements[index]!.visible, x, y)) continue;
+        if (under === undefined || elements[index]!.z > elements[under]!.z) under = index;
+      }
+      if (under === undefined) return;
+      gone++;
+      if (word.allows.overlap || elements[under]!.allows.overlap) return;
+      reported++;
+      covers.add(under);
+      hit.x0 = Math.min(hit.x0, x);
+      hit.y0 = Math.min(hit.y0, y);
+      hit.x1 = Math.max(hit.x1, x + 1);
+      hit.y1 = Math.max(hit.y1, y + 1);
+    });
+    if (inked === 0 || gone / inked < HIDDEN) continue;
+    all.add(word);
+    if (reported / inked < HIDDEN) continue;
+    words.add(word);
+    worst = Math.max(worst, gone / inked);
+    rects.push({ x: hit.x0, y: hit.y0, w: hit.x1 - hit.x0, h: hit.y1 - hit.y0 });
+  }
+  if (all.size === 0) return undefined;
+  return {
+    all,
+    words,
+    covers: [...covers].sort((a, b) => a - b),
+    rect: union(rects) ?? block.rect,
+    share: worst,
+  };
+}
+
+/**
+ * A computed colour, `rgb(r, g, b)` or `rgba(r, g, b, a)`, as red, green,
+ * blue and alpha; `undefined` for a fully transparent fill (text painted by
+ * a clipped background) or a form not read here.
+ */
+function rgba(color: string): number[] | undefined {
+  const match = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(color);
+  if (match === null) return undefined;
+  const alpha = match[4] === undefined ? 1 : Number(match[4]);
+  return alpha === 0 ? undefined : [Number(match[1]), Number(match[2]), Number(match[3]), alpha];
+}
+
+function fillDifference(fill: number[], image: Pixels, at: number): number {
+  let most = 0;
+  for (let c = 0; c < 3; c++) most = Math.max(most, Math.abs(fill[c]! - channel(image, at, c)));
+  return most;
+}
+
+function ancestorOf(elements: ProbedElement[], ancestor: number, index: number): boolean {
+  for (let at: number | null = index; at !== null; at = elements[at]!.parent) {
+    if (at === ancestor) return true;
+  }
+  return false;
+}
+
+/**
+ * WCAG contrast of a block's glyphs against what is behind them, at the
+ * ink M marks. Each word is cut into cells about one line high; a cell's
+ * ratio is between the mean colour of its ink pixels in A and in B, so a
+ * letter that vanishes into its background has a ratio near 1, and a word
+ * half over a bright area fails on that half. Each cell is held to the
+ * minimum for its own word's size (3:1 at 0.04 S and above, else 4.5:1);
+ * the block fails when its worst tenth of cells (its worst cell below ten)
+ * misses its minimum.
+ */
+function lowContrast(
+  images: TextImages,
+  block: TextBlock,
+  hidden: Set<Word> | undefined,
+  short: number,
+): { ratio: number; minimum: number; size: number; rect: Rect } | undefined {
+  const cells: { ratio: number; minimum: number; size: number; rect: Rect }[] = [];
+  for (const word of block.words) {
+    // Text below the minimum size is text_too_small's; antialiasing keeps its glyphs from their colour.
+    if (hidden?.has(word) || word.size < short * MIN_TEXT) continue;
+    const minimum = word.size >= short * LARGE_TEXT ? 3 : 4.5;
+    const count = Math.max(1, Math.round(word.shown.w / Math.max(4, word.shown.h)));
+    const side = word.shown.w / count;
+    const expected = 255 * images.opacity(word.element);
+    for (let i = 0; i < count; i++) {
+      const cell = { x: word.shown.x + i * side, y: word.shown.y, w: side, h: word.shown.h };
+      const shown = [0, 0, 0];
+      const behind = [0, 0, 0];
+      let inked = 0;
+      forPixels(images, cell, (_x, _y, at) => {
+        if (maxChannel(images.mask, at) < expected * INK) return;
+        for (let c = 0; c < 3; c++) {
+          shown[c]! += channel(images.shown, at, c);
+          behind[c]! += channel(images.hidden, at, c);
+        }
+        inked++;
+      });
+      // A cell without ink is the gap of wide letter spacing.
+      if (inked < 3) continue;
+      const a = luminance(shown.map((value) => value / inked));
+      const b = luminance(behind.map((value) => value / inked));
+      cells.push({
+        ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+        minimum,
+        size: word.size,
+        rect: cell,
+      });
+    }
+  }
+  if (cells.length === 0) return undefined;
+  const sorted = [...cells].sort((a, b) => a.ratio / a.minimum - b.ratio / b.minimum);
+  const worst = sorted[Math.floor(sorted.length * 0.1)]!;
+  if (worst.ratio >= worst.minimum) return undefined;
+  const rect = union(cells.filter((cell) => cell.ratio < cell.minimum).map((cell) => cell.rect))!;
+  return { ratio: worst.ratio, minimum: worst.minimum, size: worst.size, rect };
+}
+
+/** Calls `visit` for each whole pixel of `rect` inside the region, with its offset in the images. */
+function forPixels(
+  images: TextImages,
+  rect: Rect,
+  visit: (x: number, y: number, at: number) => void,
+): void {
+  const { region } = images;
+  const x0 = Math.max(region.x, Math.round(rect.x));
+  const y0 = Math.max(region.y, Math.round(rect.y));
+  const x1 = Math.min(region.x + region.w, Math.round(rect.x + rect.w));
+  const y1 = Math.min(region.y + region.h, Math.round(rect.y + rect.h));
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) visit(x, y, (y - region.y) * region.w + (x - region.x));
+  }
+}
+
+function channel(image: Pixels, at: number, c: number): number {
+  return image.channels < 3
+    ? image.data[at * image.channels]!
+    : image.data[at * image.channels + c]!;
+}
+
+function maxChannel(image: Pixels, at: number): number {
+  return Math.max(channel(image, at, 0), channel(image, at, 1), channel(image, at, 2));
+}
+
+function difference(one: Pixels, two: Pixels, at: number): number {
+  let most = 0;
+  for (let c = 0; c < 3; c++)
+    most = Math.max(most, Math.abs(channel(one, at, c) - channel(two, at, c)));
+  return most;
+}
+
+function inside(rect: Rect, x: number, y: number): boolean {
+  return (
+    x + 0.5 >= rect.x &&
+    x + 0.5 <= rect.x + rect.w &&
+    y + 0.5 >= rect.y &&
+    y + 0.5 <= rect.y + rect.h
+  );
+}
+
+/** WCAG 2 relative luminance of an sRGB colour with 0–255 channels. */
+export function luminance([r, g, b]: number[]): number {
+  const linear = (value: number) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r!) + 0.7152 * linear(g!) + 0.0722 * linear(b!);
+}

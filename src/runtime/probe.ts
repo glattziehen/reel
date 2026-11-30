@@ -4,6 +4,8 @@
 // its rows from it; the measured checks read it. The rules are in the plan
 // (Interfaces: `FrameDump`).
 
+import type { ClipInfo } from "./index.ts";
+
 export type Rect = { x: number; y: number; w: number; h: number };
 
 /** Box paint: what an element draws besides its text. */
@@ -19,6 +21,8 @@ export type ProbedElement = {
   source: string;
   /** Name of the innermost named clip that holds it; a named clip's own element is in that clip. */
   clip?: string;
+  /** `ClipInfo.id` of the innermost clip that holds it, named or not; absent outside every clip. */
+  clipId?: string;
   tag: string;
   /** Index of its parent in the list; `null` for a child of the stage. */
   parent: number | null;
@@ -47,6 +51,10 @@ export type ProbedElement = {
    * per-letter spans fold into their sentence for the text checks.
    */
   inlineLevel: boolean;
+  /** `display: contents`: no box of its own; its children are laid out by its parent. */
+  contents: boolean;
+  /** The colour its glyphs are filled with (`-webkit-text-fill-color`), as computed. */
+  fill: string;
   /** Its padding box in canvas pixels, transforms applied: where its own text belongs. */
   padding: Rect;
   /**
@@ -92,6 +100,7 @@ type Context = {
   parent: number | null;
   source: string;
   clip: string | undefined;
+  clipId: string | undefined;
   opacity: number;
   /** Product of the transform scales of every ancestor. */
   scale: number;
@@ -112,9 +121,15 @@ type Context = {
  * Walks the tree under `stage` (the `<Reel>`'s element) and returns every
  * element with a box, except subtrees under `display: none` or below
  * `MIN_OPACITY`, in document order; `z` gives paint order. Shadow trees are
- * not entered: an element there paints as part of its host.
+ * not entered: an element there paints as part of its host. `clips` maps
+ * each clip's element to its info, for `clipId`.
  */
-export function probe(stage: HTMLElement, width: number, height: number): ProbedElement[] {
+export function probe(
+  stage: HTMLElement,
+  width: number,
+  height: number,
+  clips: Map<Element, ClipInfo>,
+): ProbedElement[] {
   const origin = stage.getBoundingClientRect();
   const range = document.createRange();
   const canvas = { x: 0, y: 0, w: width, h: height };
@@ -185,9 +200,11 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
     const clip = element.hasAttribute("data-reel-clip")
       ? (element.getAttribute("data-reel-name") ?? context.clip)
       : context.clip;
+    const clipId = clips.get(element)?.id ?? context.clipId;
     const entry: ProbedElement = {
       source,
       ...(clip === undefined ? {} : { clip }),
+      ...(clipId === undefined ? {} : { clipId }),
       tag,
       parent: context.parent,
       content: [],
@@ -216,6 +233,8 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
       fontSize: parseFloat(style.fontSize) * scale,
       filter,
       clipText: style.backgroundClip === "text",
+      contents: style.display === "contents",
+      fill: style.webkitTextFillColor,
       allows,
     };
     list.push(entry);
@@ -251,6 +270,7 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
       parent: index,
       source,
       clip,
+      clipId,
       opacity,
       scale,
       allows,
@@ -281,6 +301,7 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
     parent: null,
     source: stage.getAttribute("data-reel-src") ?? "",
     clip: undefined,
+    clipId: undefined,
     opacity: 1,
     scale: 1,
     allows: { overflow: false, overlap: false, hold: false },

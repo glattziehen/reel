@@ -63,7 +63,7 @@ export function spread(from: number, to: number, count: number): number[] {
 export class Timeline {
   readonly info: Info;
   /** Each clip that shows on some frame, with its frames cut by its ancestors' and the video's. */
-  private readonly windows = new Map<string, FrameSpan>();
+  readonly windows = new Map<string, FrameSpan>();
   private readonly byId = new Map<string, ClipInfo>();
   private readonly children = new Map<string, ClipInfo[]>();
 
