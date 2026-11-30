@@ -37,7 +37,7 @@ const EXTENSIONS = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
 const MANIFEST =
   /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|tsconfig(\.[^/]*)?\.json)$/;
 
-type Tree = { root: string; scripts: Map<string, ParsedScript> };
+type Tree = { scripts: Map<string, ParsedScript> };
 
 /**
  * Reads the sources of the working tree and, when there is one, the base
@@ -52,10 +52,7 @@ export async function editsOf(
   const edges = new Map<string, Set<string>>();
   const sheets = new Set<string>();
   const exists = (path: string) =>
-    [roots.work, roots.base].some(
-      (root) =>
-        root !== undefined && statSync(join(root, path), { throwIfNoEntry: false })?.isFile(),
-    );
+    [roots.work, roots.base].some((root) => root !== undefined && isFile(join(root, path)));
   const link = (from: string, to: string | undefined) => {
     if (to === undefined) return;
     const out = edges.get(from) ?? new Set();
@@ -77,7 +74,7 @@ export async function editsOf(
         for (const ref of lintScript(parsed, file).refs) link(file, target(file, ref, exists));
       }
     }
-    trees[side] = { root, scripts };
+    trees[side] = { scripts };
   }
 
   const reach = (start: Iterable<string>) => {
@@ -199,4 +196,13 @@ async function sourceFiles(root: string): Promise<string[]> {
     .map((entry) => relative(root, join(entry.parentPath, entry.name)).split("\\").join("/"))
     .filter((file) => !file.split("/").includes("node_modules") && !file.endsWith(".d.ts"))
     .sort();
+}
+
+/** Whether `path` is a file; false for a string that cannot be a path (a long caption). */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
 }

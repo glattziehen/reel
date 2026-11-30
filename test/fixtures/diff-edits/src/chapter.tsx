@@ -20,3 +20,13 @@ export function Chapter({ children }: { children: React.ReactNode }) {
     </>
   );
 }
+
+// A clip kept in a variable is rendered elsewhere, perhaps inside a provider.
+export const Stored = () => {
+  const clip = (
+    <Clip frames={10}>
+      <Title />
+    </Clip>
+  );
+  return <div>{clip}</div>;
+};

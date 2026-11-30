@@ -38,8 +38,6 @@ export type BaseFrame = { image: Buffer; layout: Layout };
 
 export type Base = {
   info: BaseInfo;
-  /** The exported tree; absent when the project did not exist at the commit. */
-  tree?: string;
   /** Reads a frame `plan` asked for from the cache. */
   frame(n: number): Promise<BaseFrame>;
 };
@@ -112,7 +110,6 @@ export async function prepareBase(
   });
   return {
     info,
-    tree: treeDir,
     async frame(n) {
       const [image, layout] = await Promise.all([
         readFile(join(framesDir, `${n}.png`)),
@@ -343,19 +340,28 @@ async function captureMissing(
       async (pool) => {
         const page = pageOf(pool.info);
         const missing = missingOf(page);
-        await pool.map(missing, async (session, n, signal) => {
-          const image = await session.capture(n, signal);
-          const layout = layoutOf(await session.probe(n, signal));
-          // The image goes last: its presence says the frame is complete.
-          await writeAtomically(join(framesDir, `${n}.json`), JSON.stringify(layout));
-          await writeAtomically(join(framesDir, `${n}.png`), image);
-        });
+        await pool
+          .map(missing, async (session, n, signal) => {
+            const image = await session.capture(n, signal);
+            const layout = layoutOf(await session.probe(n, signal));
+            // Staged: the image counts as complete only once the whole batch
+            // has shown no error.
+            await writeAtomically(join(framesDir, `${n}.json`), JSON.stringify(layout));
+            await writeAtomically(join(framesDir, `${n}${STAGED}`), image);
+          })
+          .catch(async (error: unknown) => {
+            await unstage(framesDir, missing);
+            throw error;
+          });
         // A base that shows an error (footage it cannot find) is not what
         // the commit renders; comparing with it would blame the working tree.
         const errors = pool.findings().filter((one) => one.severity === "error");
         if (errors.length > 0) {
-          await Promise.all(missing.map((n) => rm(join(framesDir, `${n}.png`), { force: true })));
+          await unstage(framesDir, missing);
           throw new FindingsError(errors);
+        }
+        for (const n of missing) {
+          await rename(join(framesDir, `${n}${STAGED}`), join(framesDir, `${n}.png`));
         }
         await writeAtomically(infoFile, JSON.stringify(page));
         return page;
@@ -367,6 +373,13 @@ async function captureMissing(
       `the base ${short} does not render with this reel: ${error.findings.map((one) => one.message).join("; ")}; pass --base a revision that renders`,
     );
   }
+}
+
+/** A captured base image before its batch passed: not yet a cached frame. */
+const STAGED = ".png.staged";
+
+async function unstage(framesDir: string, frames: number[]): Promise<void> {
+  await Promise.all(frames.map((n) => rm(join(framesDir, `${n}${STAGED}`), { force: true })));
 }
 
 /** The first `length` bytes of a file, as Latin-1. */

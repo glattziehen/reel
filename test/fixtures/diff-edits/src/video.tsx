@@ -7,6 +7,9 @@ import "./styles.css";
 import { flags } from "./flags";
 import * as scenes from "./title";
 const W = palette.wide;
+// Longer than a file name may be: a string that cannot be a path.
+const CAPTION =
+  "a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on a caption that runs on ";
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
@@ -17,7 +20,7 @@ export default function Video() {
         <B />
       </Clip>
       <Clip name="c" frames={10}>
-        <img src="/logo.svg" />
+        <img src="/logo.svg" alt={CAPTION} />
       </Clip>
       <Scene />
       {flags.badge && (

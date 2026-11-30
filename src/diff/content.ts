@@ -23,9 +23,9 @@ export type ClipRefs = {
 
 /**
  * What the `<Clip>` written at `line` reaches; `undefined` when the source
- * cannot tell: no such element, or it uses a parameter of a function around
- * it, whose value comes from callers in other files (`props.children`,
- * `scenes.map((Scene) => …)`).
+ * cannot tell: no such element, it is stored and rendered elsewhere, or it
+ * uses a parameter of a function around it, whose value comes from callers
+ * in other files (`props.children`, `scenes.map((Scene) => …)`).
  */
 export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefined {
   const program = parsed.program;
@@ -58,6 +58,9 @@ export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefin
     let from = element;
     let up = parents.get(element);
     for (; up !== undefined && !isFunction(up); from = up, up = parents.get(up)) {
+      // Stored (`const intro = <Clip>…`, `[<Clip>…]`) and rendered elsewhere,
+      // perhaps inside a provider this walk does not see.
+      if (STORED.has(up.type)) return undefined;
       queue.push(...deciding(up, from));
     }
     if (up !== undefined && parents.get(up)?.type !== "ExportDefaultDeclaration") root = false;
@@ -82,6 +85,15 @@ export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefin
   }
   return { imports: [...specifiers].sort(), strings: [...strings].sort(), root };
 }
+
+/** Where an element is kept for later rather than rendered in place. */
+const STORED = new Set([
+  "VariableDeclarator",
+  "AssignmentExpression",
+  "Property",
+  "ArrayExpression",
+  "PropertyDefinition",
+]);
 
 /** The parts of `node`, an ancestor of the element reached through `from`, that decide whether and how it shows. */
 function deciding(node: Node, from: Node): Node[] {

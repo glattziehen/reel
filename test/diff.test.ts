@@ -333,13 +333,13 @@ describe("editsOf", () => {
   const clip = (id: string, name: string, source: string, parentId: string | null = null) =>
     ({ id, parentId, name, start: 0, frames: 10, overlap: 0, source }) satisfies ClipInfo;
   const clips = [
-    clip("0", "a", "src/video.tsx:13"),
-    clip("1", "b", "src/video.tsx:16"),
+    clip("0", "a", "src/video.tsx:16"),
+    clip("1", "b", "src/video.tsx:19"),
     clip("1.0", "inner", "src/b.tsx:4", "1"),
-    clip("2", "c", "src/video.tsx:19"),
+    clip("2", "c", "src/video.tsx:22"),
     clip("3", "scene", "src/scene.tsx:4"),
-    clip("4", "badge", "src/video.tsx:24"),
-    clip("5", "d", "src/video.tsx:28"),
+    clip("4", "badge", "src/video.tsx:27"),
+    clip("5", "d", "src/video.tsx:31"),
   ];
   const edited = async (...changed: string[]) =>
     Object.fromEntries(
@@ -406,5 +406,7 @@ describe("editsOf", () => {
     // A parameter declared inside the element is the element's own.
     expect(refs(15)).toEqual(["./title", "reel"]);
     expect(refs(1)).toBeUndefined();
+    // A clip kept in a variable is rendered elsewhere.
+    expect(refs(27)).toBeUndefined();
   });
 });

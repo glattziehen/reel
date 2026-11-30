@@ -97,7 +97,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
   const captures = (info: PageInfo) => sample(info).map((n) => ({ first: n, end: n + 1 }));
 
   // With --at the sample count is known: no more browsers than frames.
-  const workers = Math.min(options.workers, options.at?.length ?? Infinity);
+  const workers = Math.min(options.workers, new Set(options.at ?? []).size || Infinity);
   return withPool(root, { workers, scale: 1, captures }, async (pool) => {
     const { info } = pool;
     const work: PageInfo = { fps: info.fps, frames: info.frames, clips: info.clips };
@@ -235,11 +235,12 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     );
     // Frames the working tree no longer has are never sampled; say so.
     const gone =
-      baseInfo !== undefined && baseInfo.frames > info.frames
+      // Also when the canvas size changed and nothing else compares.
+      "frames" in base.info && base.info.frames > info.frames
         ? [
             finding("expected_change", {
-              frames: [info.frames, baseInfo.frames - 1],
-              message: `the video is ${baseInfo.frames - info.frames} frames shorter than at ${rev}: frames ${info.frames}–${baseInfo.frames - 1} are gone`,
+              frames: [info.frames, base.info.frames - 1],
+              message: `the video is ${base.info.frames - info.frames} frames shorter than at ${rev}: frames ${info.frames}–${base.info.frames - 1} are gone`,
             }),
           ]
         : [];
