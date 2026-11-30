@@ -128,6 +128,30 @@ describe("reel init scaffolds a project", () => {
     await expect(stat(join(dir, "src", "package.json"))).rejects.toThrow();
   });
 
+  test("refuses a directory reached through a link into a project, and one below a broken package.json", async () => {
+    const dir = await scaffold();
+    const outside = await fresh();
+    await symlink(join(dir, "src"), join(outside, "into"));
+    const broken = await fresh();
+    await writeFile(join(broken, "package.json"), "{ not json");
+
+    await expect(initProject(join(outside, "into", "new"))).rejects.toThrow(
+      `is inside the reel project at ${dir}`,
+    );
+    await expect(initProject(join(broken, "new"))).rejects.toThrow(
+      `${join(broken, "package.json")} is not valid JSON`,
+    );
+    await expect(stat(join(dir, "src/new"))).rejects.toThrow();
+  });
+
+  test("refuses a link to nothing where a file goes, and writes nothing", async () => {
+    const dir = await fresh();
+    await symlink("missing.md", join(dir, "AGENTS.md"));
+
+    await expect(initProject(dir)).rejects.toThrow("AGENTS.md: is a link to nothing");
+    expect(await readdir(dir)).toEqual(["AGENTS.md"]);
+  });
+
   test("refuses a package.json that does not depend on reel, and writes nothing", async () => {
     const dir = await fresh();
     await writeFile(join(dir, "package.json"), '{ "name": "mine" }\n');
@@ -261,6 +285,32 @@ describe("reel init refreshes a project", () => {
     expect(await read(dir, "src/video.tsx")).toBe("// mine\n");
     expect(await read(dir, "package.json")).toBe('{ "dependencies": { "reel": "*" } }\n');
     await expect(stat(join(dir, "src/scenes"))).rejects.toThrow();
+  });
+
+  test("refuses an AGENTS.md linked to another file reel writes, and changes nothing", async () => {
+    const dir = await scaffold();
+    await rm(join(dir, "AGENTS.md"));
+    await symlink("tsconfig.json", join(dir, "AGENTS.md"));
+    const before = await state(dir);
+
+    await expect(initProject(dir)).rejects.toThrow(/is the same file as/);
+    expect(await state(dir)).toEqual(before);
+  });
+
+  test("refuses a shared file that is not UTF-8, and changes nothing", async () => {
+    const dir = await scaffold();
+    const bytes = Buffer.concat([Buffer.from("caf"), Buffer.from([0xff]), Buffer.from("\n")]);
+    await writeFile(join(dir, ".gitignore"), bytes);
+
+    await expect(initProject(dir)).rejects.toThrow(".gitignore: is not UTF-8 text");
+    expect(await readFile(join(dir, ".gitignore"))).toEqual(bytes);
+  });
+
+  test("passes over a temporary file an interrupted write left in the skill directory", async () => {
+    const dir = await scaffold();
+    await writeFile(join(dir, `${SKILL}.reel-1-abc.tmp`), "");
+
+    expect(actions(await init(dir))[SKILL]).toBe("unchanged");
   });
 
   test("writes a symlinked AGENTS.md through the link", async () => {

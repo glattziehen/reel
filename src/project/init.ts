@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { packageRoot, templatesDir } from "../assets.ts";
 import { gitignoreBlock, markdownBlock, upsertBlock, type BlockSyntax } from "./blocks.ts";
-import { dependsOnReel, locateProject } from "./config.ts";
+import { dependsOnReel } from "./config.ts";
 import { createFile, replaceFile } from "./files.ts";
 
 export type FileChange = {
@@ -65,6 +65,7 @@ export async function initProject(
   } catch (error) {
     problems.push(messageOf(error));
   }
+  problems.push(...(await sharedTargets(steps)));
   if (problems.length > 0) {
     throw new Error(`reel init changed nothing:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   }
@@ -111,15 +112,42 @@ async function isProject(root: string): Promise<boolean> {
   );
 }
 
-/** A new project inside another would split it: commands below it would find the inner one. */
+/**
+ * A new project inside another would split it: commands below it would find
+ * the inner one. Ancestors are walked from the real path, so a directory
+ * reached through a link is checked where it lies.
+ */
 async function refuseNested(root: string): Promise<void> {
-  if (dirname(root) === root) return;
-  const outer = await locateProject(dirname(root)).catch(() => undefined);
-  if (outer !== undefined) {
-    throw new Error(
-      `${root} is inside the reel project at ${outer}; to refresh that project, run \`reel init ${outer}\``,
-    );
+  let existing = root;
+  while ((await stat(existing).catch(missing)) === undefined) existing = dirname(existing);
+  const real = join(await realpath(existing), relative(existing, root));
+  for (let dir = dirname(real); ; dir = dirname(dir)) {
+    if (await dependsOnReel(join(dir, "package.json"))) {
+      throw new Error(
+        `${root} is inside the reel project at ${dir}; to refresh that project, run \`reel init ${dir}\``,
+      );
+    }
+    if (dirname(dir) === dir) return;
   }
+}
+
+/**
+ * Two paths reel writes that are one file, such as an `AGENTS.md` linked to
+ * `tsconfig.json`: writing one would edit the other, whatever its owner.
+ */
+async function sharedTargets(steps: Step[]): Promise<string[]> {
+  const seen = new Map<string, string>();
+  const problems: string[] = [];
+  for (const step of steps) {
+    const real = await realpath(step.target).catch(() => step.target);
+    const other = seen.get(real);
+    if (other === undefined) seen.set(real, step.path);
+    else
+      problems.push(
+        `${step.path}: is the same file as ${other}; make it a file of its own and run reel init again`,
+      );
+  }
+  return problems;
 }
 
 async function projectFiles(root: string, scaffold: boolean): Promise<ProjectFile[]> {
@@ -228,6 +256,9 @@ function packageName(directory: string): string {
 async function plan(root: string, file: ProjectFile): Promise<Step> {
   const path = join(root, file.path);
   const info = await stat(path).catch(missing);
+  if (info === undefined && (await lstat(path).catch(missing)) !== undefined) {
+    throw new Error("is a link to nothing; remove it or create its target and run reel init again");
+  }
   if ("directory" in file) {
     if (info === undefined) return { path: file.path, target: path, action: "created" };
     if (!info.isDirectory())
@@ -247,7 +278,14 @@ async function plan(root: string, file: ProjectFile): Promise<Step> {
   }
   // Writing to the real path keeps a symlinked AGENTS.md a symlink.
   const target = await realpath(path);
-  const current = await readFile(target, "utf8");
+  const bytes = await readFile(target);
+  const current = bytes.toString("utf8");
+  // Rewriting decoded text would replace bytes that are not UTF-8, outside the block too.
+  if (!Buffer.from(current).equals(bytes)) {
+    throw new Error(
+      "is not UTF-8 text, so reel cannot rewrite its block without changing other bytes",
+    );
+  }
   if (file.owner === "reel" && !isGenerated(current)) {
     throw new Error(notGenerated);
   }
@@ -271,7 +309,8 @@ async function staleSkillFiles(root: string, shipped: Set<string>): Promise<Step
   );
   const steps: Step[] = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    // Left by an interrupted write (src/project/files.ts); the next write replaces it.
+    if (!entry.isFile() || /\.reel-[^/]*\.tmp$/.test(entry.name)) continue;
     const target = join(entry.parentPath, entry.name);
     const path = relative(root, target).split(sep).join("/");
     if (shipped.has(path)) continue;
