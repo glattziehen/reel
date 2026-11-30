@@ -6,10 +6,10 @@ import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
 import { parseScript } from "../src/checks/lint/script.ts";
-import { clipImports } from "../src/diff/content.ts";
+import { clipRefs } from "../src/diff/content.ts";
 import { editsOf } from "../src/diff/edits.ts";
 import type { ClipInfo } from "../src/runtime/index.ts";
-import { fixture, linkModules, project, reelIn, solidPng, withWorkers } from "./reel.ts";
+import { fixture, linkModules, reelIn, solidPng, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
@@ -106,7 +106,8 @@ describe("reel diff", () => {
           file: "src/scenes/middle.tsx",
           line: 5,
           frames: [20, 39],
-          rect: { x: 0, y: 0, w: 320, h: 180 },
+          // The bar outside every clip covers the bottom row of cells.
+          rect: { x: 0, y: 0, w: 320, h: 176 },
           message: expect.stringContaining("edited files predict: src/scenes/middle.tsx"),
         },
       ]);
@@ -143,6 +144,25 @@ describe("reel diff", () => {
           message: expect.stringContaining('nothing it shows changed; edited: "intro"'),
           fix: expect.any(String),
         },
+      ]);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("a file a clip's element names, and an element outside every clip, are expected changes", async () => {
+    try {
+      await edit(join(video, "public/logo.svg"), "#38bdf8", "#f97316");
+      const logo = await diff(video);
+      await restore();
+      await edit(join(video, "src/video.tsx"), "#64748b", "#e11d48");
+      const bar = await diff(video);
+
+      expect(logo.json.findings.map(({ code, clip }) => ({ code, clip }))).toEqual([
+        { code: "expected_change", clip: "photo" },
+      ]);
+      expect(bar.json.findings.map(({ code, clip, rect }) => ({ code, clip, rect }))).toEqual([
+        { code: "expected_change", clip: undefined, rect: { x: 0, y: 176, w: 320, h: 4 } },
       ]);
     } finally {
       await restore();
@@ -210,6 +230,12 @@ describe("reel diff", () => {
         frames: [25, 30],
         message: expect.stringContaining("(the project does not exist at"),
       },
+      {
+        code: "expected_change",
+        clip: undefined,
+        frames: [25, 30],
+        message: expect.stringContaining("the video differs"),
+      },
     ]);
   });
 
@@ -261,98 +287,65 @@ describe("reel diff", () => {
 });
 
 describe("editsOf", () => {
-  const clip = (id: string, source: string, parentId: string | null = null): ClipInfo => ({
-    id,
-    parentId,
-    name: id,
-    start: 0,
-    frames: 10,
-    overlap: 0,
-    source,
-  });
+  // Clips of the diff-edits fixture, as the page reports them.
+  const clip = (id: string, name: string, source: string, parentId: string | null = null) =>
+    ({ id, parentId, name, start: 0, frames: 10, overlap: 0, source }) satisfies ClipInfo;
+  const clips = [
+    clip("0", "a", "src/video.tsx:11"),
+    clip("1", "b", "src/video.tsx:14"),
+    clip("1.0", "inner", "src/b.tsx:4", "1"),
+    clip("2", "c", "src/video.tsx:17"),
+    clip("3", "scene", "src/scene.tsx:4"),
+  ];
+  const edited = async (...changed: string[]) =>
+    Object.fromEntries(
+      [...(await editsOf({ work: fixture("diff-edits") }, changed)).byClip("work", clips)].map(
+        ([id, files]) => [clips.find((one) => one.id === id)!.name, files],
+      ),
+    );
 
-  test("a clip shows its own file and what the names in its element import, nothing else", async () => {
-    const dir = await project({
-      "src/video.tsx": [
-        'import { Clip } from "reel";',
-        'import { A } from "./a";',
-        'import { B } from "./b";',
-        'import { palette } from "./palette";',
-        "const W = palette.wide;",
-        "export default function V() {",
-        "  return <>",
-        '    <Clip name="a" frames={W}><A /></Clip>',
-        '    <Clip name="b" frames={10}><B /></Clip>',
-        "  </>;",
-        "}",
-      ].join("\n"),
-      "src/a.tsx": 'import { Title } from "./title"; export const A = () => <Title />;',
-      "src/b.tsx": 'import logo from "./logo.png"; export const B = () => <img src={logo} />;',
-      "src/title.tsx": "export const Title = () => <h1>hi</h1>;",
-      "src/palette.ts": "export const palette = { wide: 10 };",
-      "src/logo.png": "",
-      "README.md": "",
+  test("a clip shows its own file and what the names and strings in its element reach", async () => {
+    // "scene" is rendered by a component, which its caller may wrap: every change is its.
+    expect(await edited("src/title.tsx")).toEqual({
+      a: ["src/title.tsx"],
+      scene: ["src/title.tsx"],
     });
-    const clips = [
-      clip("0", "src/video.tsx:8"),
-      clip("1", "src/video.tsx:9"),
-      clip("1.0", "src/b.tsx:1", "1"),
-    ];
-    const edited = async (...changed: string[]) =>
-      Object.fromEntries((await editsOf({ work: dir }, changed)).byClip("work", clips));
-
-    expect(await edited("src/title.tsx")).toEqual({ "0": ["src/title.tsx"] });
-    expect(await edited("src/palette.ts")).toEqual({ "0": ["src/palette.ts"] });
+    expect(await edited("src/palette.ts")).toEqual({
+      a: ["src/palette.ts"],
+      scene: ["src/palette.ts"],
+    });
     // A nested clip takes its parent's edits.
     expect(await edited("src/logo.png")).toEqual({
-      "1": ["src/logo.png"],
-      "1.0": ["src/logo.png"],
+      b: ["src/logo.png"],
+      inner: ["src/logo.png"],
+      scene: ["src/logo.png"],
     });
-    expect(await edited("src/video.tsx")).toEqual({
-      "0": ["src/video.tsx"],
-      "1": ["src/video.tsx"],
-      "1.0": ["src/video.tsx"],
+    expect(await edited("public/logo.svg")).toEqual({
+      c: ["public/logo.svg"],
+      scene: ["public/logo.svg"],
     });
-    expect(await edited("README.md")).toEqual({});
+    expect(Object.keys(await edited("src/video.tsx"))).toEqual(["a", "b", "inner", "c", "scene"]);
   });
 
   test("stylesheets, the manifest and files no source names touch every clip", async () => {
-    const dir = await project({
-      "src/video.tsx":
-        'import { Clip } from "reel";\nimport "./a.css";\nexport default () => <Clip name="a" frames={1}><p /></Clip>;',
-      "src/a.css": '@font-face { font-family: x; src: url("./x.woff2") }',
-      "src/x.woff2": "",
-      "public/orphan.png": "",
-    });
-    for (const file of ["src/a.css", "src/x.woff2", "package.json", "public/orphan.png"]) {
-      const edits = await editsOf({ work: dir }, [file]);
+    for (const file of ["src/styles.css", "src/x.woff2", "package.json", "public/orphan.png"]) {
+      const edits = await editsOf({ work: fixture("diff-edits") }, [file]);
       expect(edits.everywhere).toEqual([file]);
     }
+    expect((await editsOf({ work: fixture("diff-edits") }, ["README.md"])).everywhere).toEqual([]);
   });
 
-  test("a clip that uses a parameter of the function around it cannot be told apart: every change is its", () => {
-    const parsed = parseScript(
-      "src/chapter.tsx",
-      [
-        'import { Clip } from "reel";',
-        'import { Logo } from "./logo";',
-        "export function Chapter({ children }) {",
-        "  return <>",
-        "    <Clip frames={10}>{children}</Clip>",
-        "    <Clip frames={10}><Logo /></Clip>",
-        "    {[1, 2].map((n) => <Clip key={n} frames={n}><Logo /></Clip>)}",
-        "    <Clip frames={10}>{[1, 2].map((n) => <Logo key={n} />)}</Clip>",
-        "  </>;",
-        "}",
-      ].join("\n"),
-    );
+  test("a clip that uses a parameter of a function around it cannot be told apart", async () => {
+    const file = "src/chapter.tsx";
+    const text = await readFile(join(fixture("diff-edits"), file), "utf8");
+    const refs = (line: number) => clipRefs(parseScript(file, text), line)?.imports;
 
-    expect(clipImports(parsed, 5)).toBeUndefined();
-    expect(clipImports(parsed, 6)).toEqual(["./logo", "reel"]);
+    expect(refs(6)).toBeUndefined();
+    expect(refs(7)).toEqual(["./title", "reel"]);
     // A clip made per item of a list may differ per item.
-    expect(clipImports(parsed, 7)).toBeUndefined();
+    expect(refs(11)).toBeUndefined();
     // A parameter declared inside the element is the element's own.
-    expect(clipImports(parsed, 8)).toEqual(["./logo", "reel"]);
-    expect(clipImports(parsed, 1)).toBeUndefined();
+    expect(refs(15)).toEqual(["./title", "reel"]);
+    expect(refs(1)).toBeUndefined();
   });
 });

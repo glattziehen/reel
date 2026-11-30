@@ -1,0 +1,23 @@
+import { Clip, Reel } from "reel";
+import { A } from "./a";
+import { B } from "./b";
+import { palette } from "./palette";
+import { Scene } from "./scene";
+import "./styles.css";
+const W = palette.wide;
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Clip name="a" frames={W}>
+        <A />
+      </Clip>
+      <Clip name="b" frames={10}>
+        <B />
+      </Clip>
+      <Clip name="c" frames={10}>
+        <img src="/logo.svg" />
+      </Clip>
+      <Scene />
+    </Reel>
+  );
+}

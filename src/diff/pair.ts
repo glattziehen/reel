@@ -25,8 +25,7 @@ export function pairFrames(
   if (base === undefined) return frames.map(() => undefined);
   const workWindows = clipWindows(work.clips, work.frames);
   const baseWindows = clipWindows(base.clips, base.frames);
-  const key = (clip: ClipInfo) => (clip.name === undefined ? `#${clip.id}` : `=${clip.name}`);
-  const counterparts = new Map(base.clips.map((clip) => [key(clip), clip]));
+  const counterparts = new Map(base.clips.map((clip) => [clipKey(clip), clip]));
   const depth = new Map<string, number>();
   for (const clip of work.clips) {
     depth.set(clip.id, clip.parentId === null ? 0 : depth.get(clip.parentId)! + 1);
@@ -47,7 +46,7 @@ export function pairFrames(
       ...outer,
     ];
     for (const clip of order) {
-      const counterpart = counterparts.get(key(clip));
+      const counterpart = counterparts.get(clipKey(clip));
       if (counterpart === undefined) continue;
       const at = counterpart.start + (frame - clip.start);
       const window = baseWindows.get(counterpart.id)!;
@@ -55,4 +54,9 @@ export function pairFrames(
     }
     return frame < base.frames ? frame : undefined;
   });
+}
+
+/** What matches a clip with its counterpart in the other tree: its name, or its place in the clip tree. */
+export function clipKey(clip: ClipInfo): string {
+  return clip.name === undefined ? `#${clip.id}` : `=${clip.name}`;
 }

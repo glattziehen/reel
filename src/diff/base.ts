@@ -17,7 +17,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { chromium } from "playwright";
 import { packageRoot } from "../assets.ts";
 import { withPool } from "../browser/pool.ts";
@@ -170,17 +170,22 @@ async function materialise(
   const temporary = join(dir, `tmp-${randomBytes(6).toString("hex")}`);
   try {
     await mkdir(temporary);
-    await exportTree(repo, tree, `${join(temporary, "tree")}/`, join(temporary, "index"));
+    const exported = await exportTree(
+      repo,
+      tree,
+      `${join(temporary, "out")}/`,
+      join(temporary, "index"),
+    );
     for (const entry of entries) {
       if (entry.size > 1024 || entry.mode === "120000") continue;
-      const head = await readFile(join(temporary, "tree", entry.path), "latin1");
+      const head = await readFile(join(exported, entry.path), "latin1");
       if (head.startsWith(LFS_POINTER)) {
         throw new Error(
           `${entry.path} is a Git LFS pointer at ${short}; install git-lfs (\`git lfs install\`) so checkouts carry the file`,
         );
       }
     }
-    await rename(join(temporary, "tree"), treeDir);
+    await rename(exported, treeDir);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
@@ -197,18 +202,30 @@ async function removeTemporary(dir: string): Promise<void> {
 
 /**
  * What git does not hold the base takes from the working tree: the
- * dependencies (`node_modules/`, linked whole: one symlink, where an install
- * would take seconds to minutes) and ignored files such as large media,
- * which have no version at the base. An ignored directory is linked whole,
- * an ignored file hard-linked (copied where links fail), unless the base
- * has something at that path. Entries an earlier run borrowed that are no
+ * dependencies (`node_modules/`, one symlink, where an install takes a
+ * second or more and the network) and ignored files such as large media,
+ * which have no version at the base. Each ignored file, also inside an
+ * ignored directory, is hard-linked (copied where links fail), unless the
+ * base has something at that path. Entries an earlier run borrowed that are no
  * longer ignored are removed. Returns a fingerprint of what was borrowed,
  * for the frame cache key.
  */
 async function borrow(root: string, dir: string, treeDir: string): Promise<string> {
   const ledger = join(dir, "borrowed.json");
   const before = JSON.parse(await readFile(ledger, "utf8").catch(() => "[]")) as string[];
-  const wanted = (await ignoredFiles(root)).map((path) => path.replace(/\/$/, ""));
+  // Files one by one, even in an ignored directory: the server finds media
+  // only inside the project, after symlinks.
+  const wanted = (
+    await Promise.all(
+      (await ignoredFiles(root)).map(async (path) => {
+        if (!path.endsWith("/")) return [path];
+        const entries = await readdir(join(root, path), { recursive: true, withFileTypes: true });
+        return entries
+          .filter((entry) => entry.isFile())
+          .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
+      }),
+    )
+  ).flat();
   if (existsSync(join(root, "node_modules"))) wanted.push("node_modules");
   const keep = new Set(wanted);
   await Promise.all(
@@ -230,8 +247,11 @@ async function borrow(root: string, dir: string, treeDir: string): Promise<strin
     // The base's own file or directory there wins.
     if (to !== undefined && !mine.has(path)) continue;
     borrowed.push(path);
-    if (from.isDirectory()) {
-      fingerprint.push(`${path}/\0${await directoryPrint(root, path)}`);
+    if (path === "node_modules") {
+      // npm rewrites this on every install; statting every installed file
+      // would cost more than the capture it saves.
+      const installed = await stat(join(root, INSTALLED)).catch(() => undefined);
+      fingerprint.push(`${path}/\0${installed?.mtimeMs ?? 0}`);
       if (to === undefined) {
         await mkdir(dirname(target), { recursive: true });
         await symlink(source, target, "dir");
@@ -254,29 +274,6 @@ async function borrow(root: string, dir: string, treeDir: string): Promise<strin
   }
   await writeFile(ledger, JSON.stringify(borrowed));
   return fingerprint.sort().join("\n");
-}
-
-/**
- * What says a borrowed directory's content changed: for `node_modules/`,
- * npm's record of the last install (statting every installed file would cost
- * more than the capture it saves); for any other, every file's size and mtime.
- */
-async function directoryPrint(root: string, path: string): Promise<string> {
-  if (path === "node_modules") {
-    const installed = await stat(join(root, INSTALLED)).catch(() => undefined);
-    return String(installed?.mtimeMs ?? 0);
-  }
-  const entries = await readdir(join(root, path), { recursive: true, withFileTypes: true });
-  const files = await Promise.all(
-    entries
-      .filter((entry) => entry.isFile())
-      .map(async (entry) => {
-        const file = join(entry.parentPath, entry.name);
-        const info = await stat(file);
-        return `${file}\0${info.size}\0${info.mtimeMs}`;
-      }),
-  );
-  return files.sort().join("\n");
 }
 
 /** The running reel: its version and when its page runtime was built, so a rebuild recaptures. */

@@ -7,13 +7,27 @@ import { lineOf } from "../checks/lint/lines.ts";
 import type { Node } from "../checks/lint/scope.ts";
 import type { ParsedScript } from "../checks/lint/script.ts";
 
+/** What a `<Clip>` element reaches in its file. */
+export type ClipRefs = {
+  /** Import specifiers, as written. */
+  imports: string[];
+  /** Every string it spells out, which may name a file (`<img src="/logo.svg">`). */
+  strings: string[];
+  /**
+   * It is rendered by the file's default export itself, so nothing outside
+   * the file wraps it; otherwise a caller may (a context provider around
+   * `<Scene />`).
+   */
+  root: boolean;
+};
+
 /**
- * The import specifiers the `<Clip>` written at `line` reaches, as written in
- * the file; `undefined` when the source cannot tell: no such element, or it
- * uses a parameter of a function around it, whose value comes from callers
- * in other files (`props.children`, `scenes.map((Scene) => …)`).
+ * What the `<Clip>` written at `line` reaches; `undefined` when the source
+ * cannot tell: no such element, or it uses a parameter of a function around
+ * it, whose value comes from callers in other files (`props.children`,
+ * `scenes.map((Scene) => …)`).
  */
-export function clipImports(parsed: ParsedScript, line: number): string[] | undefined {
+export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefined {
   const program = parsed.program;
   if (program === undefined) return undefined;
   const parents = new Map<Node, Node>();
@@ -31,29 +45,39 @@ export function clipImports(parsed: ParsedScript, line: number): string[] | unde
   if (found.length === 0) return undefined;
 
   const specifiers = new Set<string>();
+  const strings = new Set<string>();
   const done = new Set<Node>();
   // Each element, and the opening tags of the JSX around it up to its
   // function: a wrapper's props and a context provider's value reach it too.
   const queue: Node[] = [];
+  let root = true;
   for (const element of found) {
     queue.push(element);
-    for (let up = parents.get(element); up !== undefined && !isFunction(up); up = parents.get(up)) {
+    let up = parents.get(element);
+    for (; up !== undefined && !isFunction(up); up = parents.get(up)) {
       if (up.type === "JSXElement") queue.push(up["openingElement"] as Node);
     }
+    if (up !== undefined && parents.get(up)?.type !== "ExportDefaultDeclaration") root = false;
   }
   while (queue.length > 0) {
-    const root = queue.pop()!;
-    if (done.has(root)) continue;
-    done.add(root);
-    for (const reference of references(root)) {
+    const node = queue.pop()!;
+    if (done.has(node)) continue;
+    done.add(node);
+    walk(node, (one) => {
+      if (one.type === "Literal" && typeof one["value"] === "string") strings.add(one["value"]);
+      if (one.type === "TemplateElement") {
+        strings.add(((one["value"] as { cooked?: string } | null)?.cooked ?? "") as string);
+      }
+    });
+    for (const reference of references(node)) {
       const binding = resolve(reference, parents);
-      if (binding === undefined || inside(binding.node, root)) continue;
+      if (binding === undefined || inside(binding.node, node)) continue;
       if (binding.kind === "parameter") return undefined;
       if (binding.kind === "import") specifiers.add(binding.specifier);
       else queue.push(binding.node);
     }
   }
-  return [...specifiers].sort();
+  return { imports: [...specifiers].sort(), strings: [...strings].sort(), root };
 }
 
 type Binding =

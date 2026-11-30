@@ -11,7 +11,7 @@ import { parseScript, lintScript, type ParsedScript } from "../checks/lint/scrip
 import { parseSheet, sheetRefs } from "../checks/lint/style.ts";
 import { VIDEO_FILE } from "../project/config.ts";
 import type { ClipInfo } from "../runtime/index.ts";
-import { clipImports } from "./content.ts";
+import { clipRefs } from "./content.ts";
 
 export type Side = "work" | "base";
 
@@ -131,15 +131,23 @@ function shows(
 ): string[] {
   const match = clip.source === undefined ? null : /^(.*):(\d+)$/.exec(clip.source);
   const parsed = match === null ? undefined : tree.scripts.get(match[1]!);
-  const specifiers = parsed === undefined ? undefined : clipImports(parsed, Number(match![2]));
-  if (specifiers === undefined) return changed;
+  const refs = parsed === undefined ? undefined : clipRefs(parsed, Number(match![2]));
+  // A top-level clip rendered by a component may be wrapped by its caller
+  // (a context provider in src/video.tsx), which no clip's source shows.
+  if (refs === undefined || (clip.parentId === null && !(match![1] === VIDEO_FILE && refs.root))) {
+    return changed;
+  }
   const file = match![1]!;
-  const imported = specifiers.flatMap((url) => {
-    const to = target(file, { url, from: "file" }, exists);
-    return to === undefined ? [] : [to];
-  });
+  const named = [
+    ...refs.imports.map((url) => target(file, { url, from: "file" }, exists)),
+    // A string may be a URL the page loads, or a path the bundler resolves.
+    ...refs.strings.flatMap((url) => [
+      target(file, { url, from: "page" }, exists),
+      target(file, { url, from: "file" }, exists),
+    ]),
+  ].filter((one) => one !== undefined);
   // The clip's own file, but not all it imports: only what the clip names.
-  const files = reach(imported);
+  const files = reach(named);
   files.add(file);
   return changed.filter((one) => files.has(one));
 }

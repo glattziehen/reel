@@ -17,13 +17,14 @@ import { differingCells } from "../checks/png.ts";
 import { sampleFrames } from "../checks/sample.ts";
 import { Timeline } from "../frames/pick.ts";
 import { withLock } from "../media/lock.ts";
+import { clipWindows } from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { clipBoxes, prepareBase, type BaseFrame, type BaseInfo } from "./base.ts";
 import { editsOf, type Edits, type Side } from "./edits.ts";
 import { changedFiles, repoOf, resolveCommit } from "./git.ts";
-import { pairFrames, type PageInfo } from "./pair.ts";
+import { clipKey, pairFrames, type PageInfo } from "./pair.ts";
 
 export type DiffOptions = {
   /** Revision to compare with, as git names it. */
@@ -53,7 +54,12 @@ export const DIFF_DIR = ".reel/diff";
 const CELL = 8;
 
 /** One captured working frame; when it differs from the base, the differing cells and the rendered tree. */
-type Shot = { image: Buffer; cells?: Cells; probe?: ProbedElement[] };
+/**
+ * One sample: when it differs from the base, both images, the differing
+ * cells and the rendered tree. Equal samples keep nothing, so memory grows
+ * with the changes, not with the video.
+ */
+type Shot = { image?: Buffer; old?: BaseFrame; cells?: Cells; probe?: ProbedElement[] };
 
 type Cells = { columns: number; rows: number; changed: Uint8Array };
 
@@ -97,7 +103,9 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     );
   const captures = (info: PageInfo) => sample(info).map((n) => ({ first: n, end: n + 1 }));
 
-  return withPool(root, { workers: options.workers, scale: 1, captures }, async (pool) => {
+  // With --at the sample count is known: no more browsers than frames.
+  const workers = Math.min(options.workers, options.at?.length ?? Infinity);
+  return withPool(root, { workers, scale: 1, captures }, async (pool) => {
     const { info } = pool;
     const work: PageInfo = { fps: info.fps, frames: info.frames, clips: info.clips };
     const frames = sample(work);
@@ -106,7 +114,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
       "fps" in one && one.width === info.width && one.height === info.height ? one : undefined;
     let edits: Edits | undefined;
     let workEdited = new Map<string, string[]>();
-    const base = await prepareBase(root, repo, commit, options.workers, async (tree) => {
+    const base = await prepareBase(root, repo, commit, workers, async (tree) => {
       edits = await editsOf(
         tree === undefined ? { work: root } : { work: root, base: tree },
         changed,
@@ -120,20 +128,25 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     const baseInfo = comparable(base.info);
     const baseEdited = edits!.byClip("base", baseInfo?.clips ?? []);
     const pairs = pairFrames(work, baseInfo, frames, (clip) => workEdited.has(clip.id));
-    const before = await Promise.all(
-      pairs.map((n) => (n === undefined ? undefined : base.frame(n))),
-    );
 
     // Compared as captured, so only a changed sample pays for decoding and a probe.
-    const items = frames.map((frame, i) => ({ frame, old: before[i] }));
-    const shots = await pool.map(items, async (session, { frame, old }, signal): Promise<Shot> => {
-      const image = await session.capture(frame, signal);
+    const items = frames.map((frame, i) => ({ frame, at: pairs[i] }));
+    const shots = await pool.map(items, async (session, { frame, at }, signal): Promise<Shot> => {
+      const [image, old] = await Promise.all([
+        session.capture(frame, signal),
+        at === undefined ? undefined : base.frame(at),
+      ]);
       const cells =
         old === undefined
           ? everyCell(info.width, info.height)
           : await differingCells(old.image, image, CELL);
-      if (cells === undefined) return { image };
-      return { image, cells, probe: await session.probe(frame, signal) };
+      if (cells === undefined) return {};
+      return {
+        image,
+        ...(old === undefined ? {} : { old }),
+        cells,
+        probe: await session.probe(frame, signal),
+      };
     });
 
     const note =
@@ -150,21 +163,40 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     // Per verdict and owner: samples merge into spans, each located and
     // pictured at its sample with the largest change.
     const groups = new Map<string, { owner: Owner; observations: Observation[] }>();
+    const counterparts = new Map((baseInfo?.clips ?? []).map((clip) => [clipKey(clip), clip]));
+    const baseWindows =
+      baseInfo === undefined ? undefined : clipWindows(baseInfo.clips, baseInfo.frames);
     const perSample = shots.map((shot, index) =>
-      classify(shot, before[index], sides, baseInfo === undefined, info).map(
-        ({ expected, owner, rect }) => {
-          const key = `${expected}\0${ownerKey(owner)}`;
-          const observation: Observation = {
-            ...describe(expected, owner),
-            rect,
-            frame: frames[index]!,
-          };
-          const group = groups.get(key) ?? { owner, observations: [] };
-          group.observations.push(observation);
-          groups.set(key, group);
-          return { index, observation };
+      classify(shot, {
+        sides,
+        incomparable: baseInfo === undefined,
+        edited: changed.length > 0,
+        aligned(clip) {
+          const frame = frames[index]!;
+          const at = pairs[index];
+          if (at === undefined || baseWindows === undefined) return false;
+          if (clip === undefined) return at === frame;
+          const counterpart = counterparts.get(clipKey(clip));
+          if (counterpart === undefined) return false;
+          const window = baseWindows.get(counterpart.id)!;
+          return (
+            at - counterpart.start === frame - clip.start && window.first <= at && at < window.end
+          );
         },
-      ),
+        width: info.width,
+        height: info.height,
+      }).map(({ expected, owner, rect }) => {
+        const key = `${expected}\0${ownerKey(owner)}`;
+        const observation: Observation = {
+          ...describe(expected, owner),
+          rect,
+          frame: frames[index]!,
+        };
+        const group = groups.get(key) ?? { owner, observations: [] };
+        group.observations.push(observation);
+        groups.set(key, group);
+        return { index, observation };
+      }),
     );
     const located = [...groups.entries()].flatMap(([key, { owner, observations }]) =>
       mergeSamples(frames, observations, info.fps).map((one) => {
@@ -190,7 +222,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     );
     const findings = located.map((one) => one.finding);
     const largest = located.map((one) => one.best);
-    const images = await writeImages(root, pool, findings, largest, frames, shots, before, rev);
+    const images = await writeImages(root, pool, findings, largest, frames, shots, rev);
     return {
       findings: [...findings, ...sortFindings(pool.findings())],
       images,
@@ -221,23 +253,35 @@ function everyCell(width: number, height: number): Cells {
   return { columns, rows, changed: new Uint8Array(columns * rows).fill(1) };
 }
 
+/** What `classify` needs to know about one sample beyond its pixels. */
+type Sample = {
+  sides: Record<Side, SideClips>;
+  /** No base to compare with: every change is expected. */
+  incomparable: boolean;
+  /** Something changed, so the video itself, outside every clip, is edited. */
+  edited: boolean;
+  /** Whether the base frame shows `clip` (the video when absent) at the working frame's local frame. */
+  aligned(clip: ClipInfo | undefined): boolean;
+  width: number;
+  height: number;
+};
+
 /**
- * Sorts one sample's changed cells by the point at each cell's centre. It is
- * expected when an edited clip shown in either tree has a box holding it, or
- * when an edited clip paints it (its topmost painting element in the working
- * frame). An expected change belongs to the edited painter's clip, else to
- * the deepest edited holder; an unexpected one to the painter's clip, else to
- * the deepest working clip whose box holds it, else to the video. With no
- * base to compare with, every change is expected. Returns the bounding rect
- * of each group of cells with one verdict and owner.
+ * Sorts one sample's changed 8 × 8 cells. A cell is expected when an edited
+ * clip shown in either tree has a box touching it, or an element of an
+ * edited clip in the working frame paints there (elements outside every clip
+ * are the video's, edited by any change). Otherwise its owner is the clip
+ * of the topmost element painting at its centre, else the deepest working
+ * clip whose box holds the centre, else the video; when the base frame does
+ * not show that owner at the same local frame (pairing went by another clip
+ * on screen), the change cannot be told apart from the shift and is expected
+ * too. An expected change belongs to an edited painter's clip, else to the
+ * deepest edited box, else to that owner. With no base to compare with,
+ * every change is expected. Returns the bounding rect of each group of
+ * cells with one verdict and owner.
  */
-function classify(
-  shot: Shot,
-  old: BaseFrame | undefined,
-  sides: Record<Side, SideClips>,
-  incomparable: boolean,
-  size: { width: number; height: number },
-): { expected: boolean; owner: Owner; rect: Rect }[] {
+function classify(shot: Shot, sample: Sample): { expected: boolean; owner: Owner; rect: Rect }[] {
+  const { sides } = sample;
   const { cells } = shot;
   if (cells === undefined) return [];
   const boxes = (side: Side, found: Record<string, Rect>) =>
@@ -248,7 +292,7 @@ function classify(
   const deepestFirst = (a: { clip: { depth: number } }, b: { clip: { depth: number } }) =>
     b.clip.depth - a.clip.depth;
   const shown = boxes("work", clipBoxes(shot.probe ?? [])).sort(deepestFirst);
-  const editedBoxes = [...shown, ...boxes("base", old?.boxes ?? {})]
+  const editedBoxes = [...shown, ...boxes("base", shot.old?.boxes ?? {})]
     .filter((box) => sides[box.side].edited.has(box.clip.id))
     .sort(deepestFirst);
   // Topmost first, so the first that holds a point painted it.
@@ -257,11 +301,13 @@ function classify(
       (element) => element.visibility && (element.paints.length > 0 || element.words.length > 0),
     )
     .sort((a, b) => b.z - a.z)
-    .map((element) => ({
-      clip: element.clipId === undefined ? undefined : sides.work.clips.get(element.clipId),
-      rect: element.visible,
-    }));
-  const { width, height } = size;
+    .map((element) => {
+      const clip = element.clipId === undefined ? undefined : sides.work.clips.get(element.clipId);
+      const edited = clip === undefined ? sample.edited : sides.work.edited.has(clip.id);
+      return { clip, edited, rect: element.visible };
+    });
+  const editedPainters = painters.filter((painter) => painter.edited);
+  const { width, height } = sample;
   const groups = new Map<string, { expected: boolean; owner: Owner; box: number[] }>();
   for (let row = 0; row < cells.rows; row++) {
     for (let column = 0; column < cells.columns; column++) {
@@ -274,20 +320,25 @@ function classify(
       const cy = (y0 + y1) / 2;
       const holds = ({ rect }: { rect: Rect }) =>
         cx >= rect.x && cx < rect.x + rect.w && cy >= rect.y && cy < rect.y + rect.h;
+      // Touching, not holding the centre: a thin clip or element counts too.
+      const touches = ({ rect }: { rect: Rect }) =>
+        rect.x < x1 && x0 < rect.x + rect.w && rect.y < y1 && y0 < rect.y + rect.h;
+      const editedPainter = editedPainters.find(touches);
+      const holder = editedBoxes.find(touches);
       const painter = painters.find(holds);
-      const holder = editedBoxes.find(holds);
-      const editedPainter =
-        painter?.clip !== undefined && sides.work.edited.has(painter.clip.id)
-          ? painter.clip
-          : undefined;
-      const expected = incomparable || editedPainter !== undefined || holder !== undefined;
-      let owner: Owner;
-      if (editedPainter !== undefined) owner = { side: "work", clip: editedPainter };
-      else if (expected && holder !== undefined) owner = { side: holder.side, clip: holder.clip };
-      else {
-        const clip = painter !== undefined ? painter.clip : shown.find(holds)?.clip;
-        owner = clip === undefined ? { side: "work" } : { side: "work", clip };
-      }
+      const clip = painter !== undefined ? painter.clip : shown.find(holds)?.clip;
+      let owner: Owner = clip === undefined ? { side: "work" } : { side: "work", clip };
+      if (editedPainter !== undefined) {
+        owner =
+          editedPainter.clip === undefined
+            ? { side: "work" }
+            : { side: "work", clip: editedPainter.clip };
+      } else if (holder !== undefined) owner = { side: holder.side, clip: holder.clip };
+      const expected =
+        sample.incomparable ||
+        editedPainter !== undefined ||
+        holder !== undefined ||
+        !sample.aligned(owner.clip);
       const key = `${expected}\0${ownerKey(owner)}`;
       const group = groups.get(key);
       if (group === undefined) groups.set(key, { expected, owner, box: [x0, y0, x1, y1] });
@@ -414,7 +465,6 @@ async function writeImages(
   largest: { index: number; rect: Rect }[],
   frames: number[],
   shots: Shot[],
-  before: (BaseFrame | undefined)[],
   rev: string,
 ): Promise<DiffImage[]> {
   const dir = join(root, DIFF_DIR);
@@ -430,8 +480,8 @@ async function writeImages(
       async (session, { index, rect, finding }): Promise<DiffImage> => {
         const frame = frames[index]!;
         const { html, width: sheet } = sideBySide(
-          before[index]?.image,
-          shots[index]!.image,
+          shots[index]!.old?.image,
+          shots[index]!.image!,
           rect,
           { width, height },
           [`before: ${rev}`, `after: working tree, f${frame}, ${findings[finding]!.code}`],
