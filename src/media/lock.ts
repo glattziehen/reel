@@ -1,56 +1,72 @@
-// A lock file around shared state in the cache: frame extraction takes one
-// per video cache entry, so concurrent runs extract each frame once.
+// A lock file around shared state in the cache: frame extraction, `reel
+// diff`'s base cache and images, and Vite's dependency cache take one, so
+// concurrent runs neither repeat nor corrupt each other's work.
 import { randomUUID } from "node:crypto";
 import { link, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
-export type LockOptions = {
-  /** How long to wait for another holder before giving up with an error naming the lock. */
+type LockOptions = {
+  /** How long to wait for another holder before giving up. */
   timeoutMs: number;
   /** A lock not refreshed for this long is stale, whoever it names. */
   staleMs?: number;
-  /** Says who holds the lock, for the timeout error, e.g. "another reel extracting this video". */
-  holder: string;
 };
 
 const STALE_MS = 30_000;
 
 /**
- * Runs `work` while holding `lock`, a file naming its owner by host, pid and
- * a random token. The holder refreshes the file's mtime while it works, so
- * a lock is stale when its owner's process on this host has died, or when
- * it has not been refreshed for `staleMs`: that covers an empty file, a
- * lock from another host, and a lock naming a pid that now belongs to an
- * unrelated process. Waits at most `timeoutMs` for a live holder.
+ * Takes `lock`, a file naming its owner by host, pid and a random token, and
+ * returns its release; `undefined` if a live holder keeps it past
+ * `timeoutMs`. The holder refreshes the file's mtime until released, so a
+ * lock is stale when its owner's process on this host has died, or when it
+ * has not been refreshed for `staleMs`: that covers an empty file, a lock
+ * from another host, and a lock naming a pid that now belongs to an
+ * unrelated process.
  */
-export async function withLock<T>(
+export async function tryLock(
   lock: string,
   options: LockOptions,
-  work: () => Promise<T>,
-): Promise<T> {
+): Promise<(() => Promise<void>) | undefined> {
   const staleMs = options.staleMs ?? STALE_MS;
   const owner = ownerText();
   const deadline = Date.now() + options.timeoutMs;
   while (!(await take(lock, owner))) {
     if (await isStale(lock, staleMs)) await breakStale(lock, staleMs);
-    else if (Date.now() > deadline) {
-      throw new Error(
-        `${lock} is held by ${options.holder}; if no reel process is running, delete it`,
-      );
-    } else await sleep(10 + Math.random() * 20);
+    else if (Date.now() > deadline) return undefined;
+    else await sleep(10 + Math.random() * 20);
   }
   const heartbeat = setInterval(() => {
     const now = new Date();
     utimes(lock, now, now).catch(() => {});
   }, staleMs / 4);
   heartbeat.unref();
-  try {
-    return await work();
-  } finally {
+  return async () => {
     clearInterval(heartbeat);
     // Only this owner's lock: a stale one is never removed while its owner lives.
     if ((await readFile(lock, "utf8").catch(() => undefined)) === owner) await rm(lock);
+  };
+}
+
+/**
+ * Runs `work` while holding `lock` (see `tryLock`). `holder` says who holds
+ * it, for the timeout error, e.g. "another reel extracting this video".
+ */
+export async function withLock<T>(
+  lock: string,
+  options: LockOptions & { holder: string },
+  work: () => Promise<T>,
+): Promise<T> {
+  const release = await tryLock(lock, options);
+  if (release === undefined) {
+    throw new Error(
+      `${lock} is held by ${options.holder}; if no reel process is running, delete it`,
+    );
+  }
+  try {
+    return await work();
+  } finally {
+    await release();
   }
 }
 

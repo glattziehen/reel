@@ -4,6 +4,7 @@
 
 import type { VideoInfo } from "../browser/session.ts";
 import { frameSpan, type FrameSpan } from "../render/encode.ts";
+import { clipWindows } from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 
 type Info = Pick<VideoInfo, "fps" | "frames" | "clips">;
@@ -12,7 +13,7 @@ type Info = Pick<VideoInfo, "fps" | "frames" | "clips">;
 export type Scope = FrameSpan & { clip?: ClipInfo };
 
 /** A boundary where some clip starts or ends, and the frames around it. */
-export type Cut = {
+type Cut = {
   /** First frame after the cut. */
   frame: number;
   /** Named clips whose last frame is just before the cut, and those whose first frame is at it. */
@@ -56,21 +57,27 @@ export function spread(from: number, to: number, count: number): number[] {
   );
 }
 
+/** Each clip that shows on some frame, with its frames cut by its ancestors' and the video's. */
+export function shownWindows(info: Pick<Info, "clips" | "frames">): Map<string, FrameSpan> {
+  return new Map(
+    [...clipWindows(info.clips, info.frames)].filter(([, window]) => window.end > window.first),
+  );
+}
+
 /**
  * The video's clips indexed once, for a command that picks and labels many
  * frames: a video of a thousand clips is planned in milliseconds.
  */
 export class Timeline {
   readonly info: Info;
-  /** Each clip that shows on some frame, with its frames cut by its ancestors' and the video's. */
-  readonly windows = new Map<string, FrameSpan>();
+  /** See `shownWindows`. */
+  readonly windows: Map<string, FrameSpan>;
   private readonly byId = new Map<string, ClipInfo>();
   private readonly children = new Map<string, ClipInfo[]>();
 
   constructor(info: Info) {
     this.info = info;
-    const all = new Map<string, FrameSpan>();
-    // Parents come before children.
+    this.windows = shownWindows(info);
     for (const clip of info.clips) {
       this.byId.set(clip.id, clip);
       if (clip.parentId !== null) {
@@ -78,14 +85,6 @@ export class Timeline {
         siblings.push(clip);
         this.children.set(clip.parentId, siblings);
       }
-      const outer =
-        clip.parentId === null ? { first: 0, end: info.frames } : all.get(clip.parentId)!;
-      const window = {
-        first: Math.max(clip.start, outer.first),
-        end: Math.min(clip.start + clip.frames, outer.end),
-      };
-      all.set(clip.id, window);
-      if (window.end > window.first) this.windows.set(clip.id, window);
     }
   }
 
@@ -172,8 +171,13 @@ export class Timeline {
       const name = this.byId.get(id)!.name;
       if (name !== undefined && shows(window, frame)) showing.push(name);
     }
-    return [`f${local}`, `${(local / this.info.fps).toFixed(2)}s`, ...showing].join(" · ");
+    return [frameLabel(local, this.info.fps), ...showing].join(" · ");
   }
+}
+
+/** `f45 · 1.50s` */
+export function frameLabel(frame: number, fps: number): string {
+  return `f${frame} · ${(frame / fps).toFixed(2)}s`;
 }
 
 function shows(window: FrameSpan, frame: number): boolean {

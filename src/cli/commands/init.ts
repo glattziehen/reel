@@ -4,7 +4,6 @@ import { installDependencies, initProject } from "../../project/init.ts";
 import { defineCommand } from "../command.ts";
 
 export const init = defineCommand({
-  name: "init",
   usage: "reel init [dir] [--json]",
   summary:
     "Scaffold a project and install its dependencies, or refresh one after upgrading reel: rewrites what reel owns, keeps your files.",

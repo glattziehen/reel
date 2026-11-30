@@ -31,7 +31,7 @@ export type SideClips = {
 };
 
 /** What `classify` needs to know about one sample beyond its pixels. */
-export type Sample = {
+type Sample = {
   sides: Record<Side, SideClips>;
   /** Every change is expected: no base to compare with, or the video's length or fps changed. */
   incomparable: boolean;

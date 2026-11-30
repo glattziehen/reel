@@ -26,6 +26,7 @@ import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError } from "../checks/findings.ts";
 import { withLock } from "../media/lock.ts";
 import { VIDEO_FILE } from "../project/config.ts";
+import { writeAtomically } from "../temp.ts";
 import { layoutOf, type Layout } from "./classify.ts";
 import { exportTree, ignoredFiles, listTree, projectTree, type Repo } from "./git.ts";
 import type { PageInfo } from "./pair.ts";
@@ -98,7 +99,7 @@ export async function prepareBase(
   const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel diff on this base" };
   const { framesDir, info } = await withLock(join(dir, "lock"), lock, async () => {
     await removeTemporary(dir);
-    if (!existsSync(treeDir)) await materialise(repo, commit, tree, dir, treeDir);
+    if (!existsSync(treeDir)) await materialise(repo, commit, short, tree, dir, treeDir);
     const borrowed = await borrow(root, dir, treeDir);
     const key = cacheKey([await reelBuild(), chromium.executablePath(), borrowed]);
     const framesDir = join(dir, "frames", key);
@@ -175,11 +176,11 @@ const REMOVED = "-removed";
 async function materialise(
   repo: Repo,
   commit: string,
+  short: string,
   tree: string,
   dir: string,
   treeDir: string,
 ): Promise<void> {
-  const short = commit.slice(0, 12);
   const entries = await listTree(repo, tree);
   const submodule = entries.find((entry) => entry.mode === "160000");
   if (submodule !== undefined) {
@@ -429,10 +430,4 @@ async function pruneFrames(dir: string, current: string): Promise<void> {
       await rm(join(dir, name), { recursive: true, force: true });
     }
   }
-}
-
-async function writeAtomically(path: string, data: string | Buffer): Promise<void> {
-  const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  await writeFile(temporary, data);
-  await rename(temporary, path);
 }

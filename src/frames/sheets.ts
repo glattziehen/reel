@@ -3,7 +3,7 @@
 // stays within a pixel budget for any frame shape, and more frames get more
 // sheets, never smaller tiles.
 
-export type Tile = {
+type Tile = {
   image: Buffer;
   label: string;
   mark?: boolean;
@@ -71,7 +71,7 @@ function linesFor(texts: string[], width: number): number {
  * lines of label under each (after 4 px), and on cut strips `text.heading`
  * lines of heading over each row (then 6 px).
  */
-export function sheetSize(
+function sheetSize(
   kind: SheetKind,
   tile: { width: number; height: number },
   columns: number,
@@ -90,7 +90,7 @@ export function sheetSize(
  * The grid with the most tiles that fits `SHEET_BUDGET`, the squarest of
  * those; a cut strip is always one row of five per cut. At least one tile.
  */
-export function layout(kind: SheetKind, width: number, height: number, rows: Row[] = []) {
+function layout(kind: SheetKind, width: number, height: number, rows: Row[]) {
   const tile = tileSize(kind, width, height);
   const labels = rows.flatMap((row) => row.tiles.map((one) => one.label));
   const headings = rows.flatMap((row) => row.heading ?? []);
@@ -162,10 +162,10 @@ export function sheetWidth(sheet: Sheet): number {
 export function sheetHtml(sheet: Sheet): string {
   const { width, height } = sheet.tile;
   const rows = sheet.rows.map((row) => {
-    const heading = row.heading === undefined ? "" : `<h2>${escape(row.heading)}</h2>`;
+    const heading = row.heading === undefined ? "" : `<h2>${escapeHtml(row.heading)}</h2>`;
     const tiles = row.tiles.map(
       (tile) =>
-        `<figure${tile.mark === true ? ' class="mark"' : ""}><img src="data:image/png;base64,${tile.image.toString("base64")}">${tile.grid === undefined ? "" : gridSvg(tile.grid, sheet.tile)}<figcaption>${escape(tile.label)}</figcaption></figure>`,
+        `<figure${tile.mark === true ? ' class="mark"' : ""}><img src="data:image/png;base64,${tile.image.toString("base64")}">${tile.grid === undefined ? "" : gridSvg(tile.grid, sheet.tile)}<figcaption>${escapeHtml(tile.label)}</figcaption></figure>`,
     );
     return `<section>${heading}<div class="grid">${tiles.join("")}</div></section>`;
   });
@@ -182,12 +182,12 @@ svg { position: absolute; left: 0; top: 0; }
 img { display: block; width: ${width}px; height: ${height}px; outline: 1px solid #52525b; outline-offset: -1px; }
 .mark img { outline: 3px solid #fbbf24; outline-offset: -3px; }
 figcaption { box-sizing: border-box; height: ${4 + sheet.text.caption * LINE}px; padding-top: 4px; overflow: hidden; word-break: break-all; }
-</style></head><body><h1>${escape(sheet.title)}</h1>${rows.join("")}</body></html>
+</style></head><body><h1>${escapeHtml(sheet.title)}</h1>${rows.join("")}</body></html>
 `;
 }
 
 /** Grid steps in source pixels, smallest first. */
-const GRID_STEPS = [50, 100, 200, 250, 500, 1000, 2000];
+const GRID_STEPS = [50, 100, 200, 250, 500, 1000];
 /** Closest two grid lines may be on the tile, in CSS pixels. */
 const GRID_SPACING = 60;
 
@@ -202,25 +202,22 @@ function gridSvg(
 ) {
   const scale = tile.width / source.width;
   const step = GRID_STEPS.find((one) => one * scale >= GRID_SPACING) ?? GRID_STEPS.at(-1)!;
-  const parts: string[] = [];
+  const lines: string[] = [];
+  const texts: string[] = [];
   for (let x = step; x < source.width; x += step) {
     const at = (x * scale).toFixed(1);
-    parts.push(
-      `<line x1="${at}" y1="0" x2="${at}" y2="${tile.height}"/>`,
-      `<text x="${at}" y="2" dx="2" dominant-baseline="hanging">${x}</text>`,
-    );
+    lines.push(`<line x1="${at}" y1="0" x2="${at}" y2="${tile.height}"/>`);
+    texts.push(`<text x="${at}" y="2" dx="2" dominant-baseline="hanging">${x}</text>`);
   }
   for (let y = step; y < source.height; y += step) {
     const at = (y * scale).toFixed(1);
-    parts.push(
-      `<line x1="0" y1="${at}" x2="${tile.width}" y2="${at}"/>`,
-      `<text x="2" y="${at}" dy="-2">${y}</text>`,
-    );
+    lines.push(`<line x1="0" y1="${at}" x2="${tile.width}" y2="${at}"/>`);
+    texts.push(`<text x="2" y="${at}" dy="-2">${y}</text>`);
   }
   // A dark halo keeps the numbers readable on any picture.
-  return `<svg width="${tile.width}" height="${tile.height}" viewBox="0 0 ${tile.width} ${tile.height}" style="font: 11px ui-monospace, 'DejaVu Sans Mono', monospace"><g stroke="#ff2bd6" stroke-opacity="0.55" stroke-width="1">${parts.filter((part) => part.startsWith("<line")).join("")}</g><g fill="#ff2bd6" stroke="#000" stroke-width="3" paint-order="stroke">${parts.filter((part) => part.startsWith("<text")).join("")}</g></svg>`;
+  return `<svg width="${tile.width}" height="${tile.height}" viewBox="0 0 ${tile.width} ${tile.height}" style="font: 11px ui-monospace, 'DejaVu Sans Mono', monospace"><g stroke="#ff2bd6" stroke-opacity="0.55" stroke-width="1">${lines.join("")}</g><g fill="#ff2bd6" stroke="#000" stroke-width="3" paint-order="stroke">${texts.join("")}</g></svg>`;
 }
 
-function escape(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }

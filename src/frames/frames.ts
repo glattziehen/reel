@@ -5,7 +5,7 @@ import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
-import { scopeOf, spread, Timeline, videoFrames, type Scope } from "./pick.ts";
+import { frameLabel, scopeOf, spread, Timeline, videoFrames, type Scope } from "./pick.ts";
 import { captureScale, paginate, sheetHtml, sheetWidth, type Row, type Sheet } from "./sheets.ts";
 
 export type FramesOptions = {
@@ -30,8 +30,8 @@ export type FramesResult = {
   findings: Finding[];
 };
 
-/** Frames every overview has (early, middle, late of the video): browsers worth starting before planning. */
-const OVERVIEW_MIN = 3;
+/** Browsers worth starting before planning: every overview has at least three frames (early, middle, late of the video). */
+const OVERVIEW_WORKERS = 3;
 
 /** Sheets of earlier runs, which this run replaces: one look at a time. */
 const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
@@ -57,7 +57,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   const workers =
     chosen && !options.cuts
       ? Math.min(options.workers, asked)
-      : Math.min(options.workers, OVERVIEW_MIN);
+      : Math.min(options.workers, OVERVIEW_WORKERS);
   await mkdir(output, { recursive: true });
   const staging = await makeTempDir(".staging-", output);
   let offset = 0;
@@ -215,7 +215,7 @@ function frameFile(frame: number, scene: string | undefined): string {
 function cutHeading(frame: number, ends: string[], starts: string[], fps: number, scope: Scope) {
   const local = frame - scope.first;
   return [
-    `cut at f${local} · ${(local / fps).toFixed(2)}s`,
+    `cut at ${frameLabel(local, fps)}`,
     ...(ends.length > 0 ? [`ends ${ends.join(", ")}`] : []),
     ...(starts.length > 0 ? [`starts ${starts.join(", ")}`] : []),
   ].join(" · ");

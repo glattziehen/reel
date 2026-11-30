@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { EventEmitter } from "node:events";
 import { createLogger, createServer, type Plugin, type ViteDevServer } from "vite";
-import { withLock } from "../media/lock.ts";
+import { tryLock } from "../media/lock.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 
 /** URL of the module that boots the runtime on the project's video. */
@@ -130,28 +130,8 @@ async function claimCache(
 ): Promise<{ dir: string; release(): Promise<void> }> {
   const cache = join(root, ".reel", "cache");
   await mkdir(cache, { recursive: true });
-  let done!: () => void;
-  const closed = new Promise<void>((resolve) => (done = resolve));
-  const held = await new Promise<{ holding: Promise<void> } | undefined>((resolve) => {
-    const holding = withLock(
-      join(cache, `${name}.lock`),
-      { timeoutMs: 0, holder: "another reel command on this project" },
-      async () => {
-        resolve({ holding });
-        await closed;
-      },
-    );
-    holding.catch(() => resolve(undefined));
-  });
-  if (held !== undefined) {
-    return {
-      dir: join(cache, name),
-      async release() {
-        done();
-        await held.holding;
-      },
-    };
-  }
+  const release = await tryLock(join(cache, `${name}.lock`), { timeoutMs: 0 });
+  if (release !== undefined) return { dir: join(cache, name), release };
   const dir = await makeTempDir(`${name}-own-`, cache);
   return { dir, release: () => removeTempDir(dir) };
 }

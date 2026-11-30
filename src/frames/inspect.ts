@@ -1,5 +1,7 @@
 import { withPool } from "../browser/pool.ts";
+import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
+import { union } from "../checks/text.ts";
 import { shift } from "../render/encode.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { scopeOf, Timeline, videoFrames } from "./pick.ts";
@@ -46,12 +48,16 @@ export async function inspectFrame(
 ): Promise<{ dump: FrameDump; text: string }> {
   let offset = 0;
   try {
-    return await withPool(root, { workers: 1, scale: 1 }, async (pool) => {
+    // Footage is extracted for the probed frame only.
+    const frameOf = (info: VideoInfo) =>
+      videoFrames(scopeOf(info, options.scene), [options.at], "--at")[0]!;
+    const captures = (info: VideoInfo) => [{ first: frameOf(info), end: frameOf(info) + 1 }];
+    return await withPool(root, { workers: 1, scale: 1, captures }, async (pool) => {
       const { info } = pool;
       const scope = scopeOf(info, options.scene);
       offset = scope.first;
-      const [frame] = videoFrames(scope, [options.at], "--at");
-      const [probed] = await pool.map([frame!], (session, one, signal) =>
+      const frame = frameOf(info);
+      const [probed] = await pool.map([frame], (session, one, signal) =>
         session.probe(one, signal),
       );
       const dump: FrameDump = {
@@ -60,7 +66,7 @@ export async function inspectFrame(
         elements: dumpElements(probed!),
         findings: shift(pool.findings(), offset),
       };
-      return { dump, text: formatDump(new Timeline(info).label(frame!, scope), dump.elements) };
+      return { dump, text: formatDump(new Timeline(info).label(frame, scope), dump.elements) };
     });
   } catch (error) {
     // With --scene, frame numbers are the clip's own.
@@ -74,7 +80,7 @@ export async function inspectFrame(
  * are `visibility: visible`, have a box with some part inside the canvas and
  * their clipping ancestors, and paint text or a box; in paint order.
  */
-export function dumpElements(elements: ProbedElement[]): DumpElement[] {
+function dumpElements(elements: ProbedElement[]): DumpElement[] {
   const folded = (index: number): boolean => {
     const element = elements[index]!;
     if (!element.inline || element.parent === null) return false;
@@ -136,7 +142,7 @@ type Line = Omit<DumpElement, "z"> & { z: string; count: number };
  * share a clip, source line, tag, size and opacity collapse into one line
  * with their bounds and a count: particles, chart bars, grid cells.
  */
-export function formatDump(heading: string, rows: DumpElement[]): string {
+function formatDump(heading: string, rows: DumpElement[]): string {
   const alike = (a: DumpElement, b: DumpElement) =>
     b.text === undefined &&
     b.clip === a.clip &&
@@ -155,7 +161,7 @@ export function formatDump(heading: string, rows: DumpElement[]): string {
       lines.push({
         ...first,
         z: `${first.z}-${run.at(-1)!.z}`,
-        rect: bounds(run.map((row) => row.rect)),
+        rect: union(run.map((row) => row.rect))!,
         count: run.length,
       });
       i = end;
@@ -166,14 +172,6 @@ export function formatDump(heading: string, rows: DumpElement[]): string {
   }
   const count = `${rows.length} ${rows.length === 1 ? "element" : "elements"}, back to front`;
   return [`${heading} · ${count}`, ...table(lines)].join("\n");
-}
-
-function bounds(rects: Rect[]): Rect {
-  const x = Math.min(...rects.map((rect) => rect.x));
-  const y = Math.min(...rects.map((rect) => rect.y));
-  const right = Math.max(...rects.map((rect) => rect.x + rect.w));
-  const bottom = Math.max(...rects.map((rect) => rect.y + rect.h));
-  return { x, y, w: right - x, h: bottom - y };
 }
 
 function table(lines: Line[]): string[] {

@@ -12,14 +12,13 @@ export const markdownBlock: BlockSyntax = {
 
 export const gitignoreBlock: BlockSyntax = { begin: "# reel:begin", end: "# reel:end" };
 
-/** Markers that do not enclose exactly one block, so reel cannot tell where its text ends. */
-export class BrokenBlockError extends Error {}
-
 /**
  * `text` with its block replaced by `body` (lines joined by `\n`), or with a
  * new block appended when it has none. A marker is a whole line, surrounding
  * whitespace aside, so prose that mentions one does not count. The block uses
- * the file's own line ending; text outside it is kept byte for byte.
+ * the file's own line ending; text outside it is kept byte for byte. Throws
+ * when the markers do not enclose exactly one block, since reel cannot tell
+ * where its text ends.
  */
 export function upsertBlock(text: string, body: string, syntax: BlockSyntax): string {
   const eol = /\r\n|\n/.exec(text)?.[0] ?? "\n";
@@ -43,7 +42,7 @@ export function upsertBlock(text: string, body: string, syntax: BlockSyntax): st
   }
   const where = (kind: string, found: Line[]) =>
     `${found.length} ${kind} marker${found.length === 1 ? "" : "s"}${found.length === 0 ? "" : ` (line ${found.map((line) => line.number).join(", ")})`}`;
-  throw new BrokenBlockError(
+  throw new Error(
     `${where("reel:begin", begins)} and ${where("reel:end", ends)}; reel rewrites only the lines from one begin marker to the end marker after it`,
   );
 }

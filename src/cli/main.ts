@@ -25,15 +25,20 @@ const EXIT_FINDINGS = 1;
 const EXIT_FAILURE = 2;
 
 async function help(): Promise<string> {
-  const all = await Promise.all(Object.values(commands).map((load) => load()));
-  const width = Math.max(...all.map((command) => command.name.length));
-  const lines = all.map((command) => `  ${command.name.padEnd(width)}  ${command.summary}`);
+  const width = Math.max(...Object.keys(commands).map((name) => name.length));
+  const lines = await Promise.all(
+    Object.entries(commands).map(
+      async ([name, load]) => `  ${name.padEnd(width)}  ${(await load()).summary}`,
+    ),
+  );
   return ["usage: reel <command> [options] [--json]", "", "commands:", ...lines].join("\n");
 }
 
 async function main(argv: string[]): Promise<number> {
   const json = argv.includes("--json");
   const [name, ...rest] = argv.filter((arg) => arg !== "--json");
+  if (name === undefined && json)
+    return fail(json, new UsageError(`missing command\n\n${await help()}`));
   if (name === undefined || name === "--help" || name === "-h") {
     console.log(await help());
     return name === undefined ? EXIT_FAILURE : EXIT_OK;
@@ -46,9 +51,6 @@ async function main(argv: string[]): Promise<number> {
   if (rest.includes("--help") || rest.includes("-h")) {
     console.log(`usage: ${command.usage}\n\n${command.summary}`);
     return EXIT_OK;
-  }
-  if (json && command.noJson) {
-    return fail(json, new UsageError(`reel ${command.name} prints Markdown and has no --json`));
   }
   if (!command.handlesSignals) {
     // Node's default action on SIGTERM and SIGHUP skips the `exit` handlers,
