@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
-import { fixture, fixtureProject, reelIn, withWorkers } from "./reel.ts";
+import { initProject } from "../src/project/init.ts";
+import { fixture, fixtureProject, linkModules, project, reelIn, withWorkers } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 type Checked = { code: number; findings: Finding[]; sampled: number[]; root: string };
 
@@ -175,6 +177,17 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(run.stdout).toMatch(/^no findings · \d+ frames sampled\n$/);
   });
 
+  test("the reel init scaffold passes, types included", async () => {
+    const root = await tempDir();
+    await initProject(root);
+    await linkModules(root);
+
+    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+
+    expect(JSON.parse(run.stdout).findings).toEqual([]);
+    expect(run.code).toBe(0);
+  });
+
   test("type_error names the line TypeScript reports, beside a video that renders", async () => {
     const result = await check("type-error");
 
@@ -218,6 +231,27 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(cut.findings).toContainEqual(
       expect.objectContaining({ code: "timeline_cut", file: "src/video.tsx", line: 6 }),
     );
+  });
+
+  test("timeline_invalid when useReel() is called outside <Reel>", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Reel, useReel } from "reel";
+export default function Video() {
+  const { fps } = useReel();
+  return <Reel width={320} height={180} fps={fps} frames={10} />;
+}`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).findings).toEqual([
+      expect.objectContaining({
+        code: "timeline_invalid",
+        message: expect.stringMatching(/^useReel\(\) was called outside <Reel>/),
+      }),
+    ]);
   });
 
   test("network_request_blocked from the page, also when a seek runs into it", async () => {

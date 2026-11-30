@@ -29,7 +29,7 @@ const CONFIRM = 16;
 const SILENT_FILM = 15;
 
 /** Seconds a line needs on screen: 0.75 × (0.5 s + 0.3 s per word). */
-export function readTime(words: number): number {
+function readTime(words: number): number {
   return 0.75 * (0.5 + 0.3 * words);
 }
 

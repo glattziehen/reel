@@ -9,7 +9,7 @@ export type SampleOptions = {
   range?: [number, number];
 };
 
-export const SAMPLES_PER_SECOND = 4;
+const SAMPLES_PER_SECOND = 4;
 
 /**
  * The frames `check` samples, in the video's frames, ascending. Either

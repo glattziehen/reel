@@ -66,22 +66,6 @@ export function parseSheet(text: string, file: string): Sheet {
 
 const lineOf = (node: CssNode): number => node.loc?.start.line ?? 1;
 
-/** The sheet's `@import`s. */
-export function sheetImports(sheet: Sheet): Ref[] {
-  const imports: Ref[] = [];
-  walk(sheet.ast, {
-    visit: "Atrule",
-    enter(node) {
-      if (node.name.toLowerCase() !== "import" || node.prelude?.type !== "AtrulePrelude") return;
-      const first = node.prelude.children.first;
-      const url = first?.type === "Url" || first?.type === "String" ? first.value : undefined;
-      if (url !== undefined)
-        imports.push({ ...at(sheet, node), url, what: "@import", from: "file" });
-    },
-  });
-  return imports;
-}
-
 /**
  * Every URL the sheet loads: `url()`s, `@import` strings and `image-set()`
  * strings. A custom property's value is raw text whose relative URLs resolve

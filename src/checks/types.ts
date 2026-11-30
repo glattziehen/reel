@@ -46,7 +46,7 @@ function compiler(root: string): string {
 }
 
 /** Each diagnostic of `tsc --pretty false` output, its indented continuation lines joined to its message. */
-export function parseDiagnostics(output: string, root: string): Finding[] {
+function parseDiagnostics(output: string, root: string): Finding[] {
   const findings: Finding[] = [];
   for (const line of output.split(/\r?\n/)) {
     const located = DIAGNOSTIC.exec(line);

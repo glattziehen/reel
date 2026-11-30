@@ -169,7 +169,7 @@ function compare(a: string, b: string): number {
 }
 
 /** The smallest rect holding all `rects`; `undefined` when there are none. */
-export function unionRects(rects: Rect[]): Rect | undefined {
+function unionRects(rects: Rect[]): Rect | undefined {
   if (rects.length === 0) return undefined;
   const x0 = Math.min(...rects.map((rect) => rect.x));
   const y0 = Math.min(...rects.map((rect) => rect.y));

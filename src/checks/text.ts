@@ -182,14 +182,6 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
   return blocks;
 }
 
-/** Whether element `index` is `ancestor` or lies inside it. */
-export function within(elements: ProbedElement[], index: number, ancestor: number): boolean {
-  for (let at: number | null = index; at !== null; at = elements[at]!.parent) {
-    if (at === ancestor) return true;
-  }
-  return false;
-}
-
 /**
  * Words a reader counts, for read time: word-like segments (a number with
  * its separators is one; Chinese and Japanese are split into words by the

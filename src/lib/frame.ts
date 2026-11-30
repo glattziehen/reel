@@ -1,4 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
+import { TimelineError } from "./timeline.ts";
 
 /**
  * The video's frame, which the page runtime sets. Components do not read it
@@ -38,6 +39,12 @@ export function useFrame(): number {
 /** The video's size, frame rate and length in frames. */
 export function useReel(): ReelInfo {
   const info = useContext(ReelContext);
-  if (info === null) throw new Error("useReel() must be called inside <Reel>");
+  if (info === null) {
+    throw new TimelineError(
+      "useReel() was called outside <Reel>, which holds the video's size, frame rate and length",
+      "call useReel() in a component rendered inside <Reel>, or pass the values down as props",
+      undefined,
+    );
+  }
   return info;
 }
