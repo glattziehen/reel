@@ -17,5 +17,5 @@
     "skipLibCheck": true
   },
   "include": ["src", "test", "vite.config.ts", "vitest.config.ts"],
-  "exclude": ["test/fixtures"]
+  "exclude": ["test/fixtures", "test/evals/runs"]
 }
