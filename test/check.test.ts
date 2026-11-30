@@ -318,6 +318,31 @@ export default function Video() {
     expect(result.findings.filter((one) => one.line === 7)).toHaveLength(1);
   });
 
+  test("a missing image in a stylesheet once, at its line, though the page sees it too", async () => {
+    // The page names the stylesheet but cannot give its line.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel } from "reel";
+import "./styles.css";
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Clip frames={3}><div className="card" /></Clip>
+    </Reel>
+  );
+}`,
+      "src/styles.css": `.card {
+  width: 100px;
+  height: 100px;
+  background-image: url(./missing.png);
+}
+`,
+    });
+
+    expect(result.findings.filter((one) => one.code === "missing_file")).toEqual([
+      expect.objectContaining({ file: "src/styles.css", line: 4 }),
+    ]);
+  });
+
   test("network_request_blocked from the page, also when a seek runs into it", async () => {
     const [boot, late] = await Promise.all([check("blocked-fetch"), check("late-blocked")]);
 

@@ -128,11 +128,15 @@ export async function checkProject(root: string, options: CheckOptions): Promise
 /**
  * The page's findings without those lint already made at the same line: a
  * missing image the page could not load is the `missing_file` lint names.
+ * The page names a stylesheet without a line; lint reads every `url()` in
+ * it, so lint's finding of the code in that file, at its line, is kept.
  */
 function withoutStatic(findings: Finding[], statics: Finding[]): Finding[] {
-  const known = new Set(statics.map((one) => `${one.code} ${one.file}:${one.line}`));
+  const known = new Set(
+    statics.flatMap((one) => [`${one.code} ${one.file}:${one.line}`, `${one.code} ${one.file}:`]),
+  );
   return findings.filter(
-    (one) => one.file === undefined || !known.has(`${one.code} ${one.file}:${one.line}`),
+    (one) => one.file === undefined || !known.has(`${one.code} ${one.file}:${one.line ?? ""}`),
   );
 }
 
