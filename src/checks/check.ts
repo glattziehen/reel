@@ -1,0 +1,423 @@
+import { createHash } from "node:crypto";
+import { withPool, type Pool } from "../browser/pool.ts";
+import type { Session, View } from "../browser/session.ts";
+import { scopeOf, Timeline } from "../frames/pick.ts";
+import { shift, type FrameSpan } from "../render/encode.ts";
+import type { ProbedElement } from "../runtime/probe.ts";
+import { textPixelsCheck } from "./contrast.ts";
+import { alternatePath, compareFrames } from "./determinism.ts";
+import {
+  dedupeFindings,
+  finding,
+  FindingsError,
+  mergeSamples,
+  sortFindings,
+  type Finding,
+  type Observation,
+} from "./findings.ts";
+import { layoutCheck, type CheckContext } from "./layout.ts";
+import { lintProject } from "./lint/index.ts";
+import { sampleFrames, type SampleOptions } from "./sample.ts";
+import { readTimeCheck, silentFilm, stillnessCheck } from "./timing.ts";
+import { typeCheck } from "./types.ts";
+
+/** One sampled frame, as a check sees it on the worker that captured it. */
+export type Frame = {
+  /** The video's frame. */
+  frame: number;
+  /** The forward view's capture of `frame`. */
+  png: Buffer | undefined;
+  /** The forward view, showing `frame`. Checks only read it: the sweep goes on from this page. */
+  view: View;
+  /** The rendered tree at `frame`, walked once per frame however many checks ask. */
+  probe(): Promise<ProbedElement[]>;
+  /**
+   * A view of this worker that only checks use, seeked to `frame`: one that
+   * must change the page to measure (hide text, force colours) does it here,
+   * where nothing the page does in reaction reaches the sweep's captures.
+   * It serves every chunk of the worker; the check puts it back as it found it.
+   */
+  diagnostic(): Promise<View>;
+  /** The worker's identity, for what a check keeps between the frames one worker measures. */
+  worker: object;
+  signal: AbortSignal;
+};
+
+/** A sampled frame, after the sweep, in frame order. */
+export type FrameRecord<D> = {
+  frame: number;
+  /** SHA-1 of the forward capture: equal hashes are equal pixels. */
+  hash: string;
+  /** What this check's `frame` returned as `data`; absent when the frame failed. */
+  data?: D;
+};
+
+/** A frame captured after the sweep at a check's request, by its hash. */
+export type ExtraFrame = { frame: number; hash: string };
+
+/**
+ * A check over the sampled frames. `frame` runs on the worker for every
+ * sampled frame, while its view shows it; `sequence` runs once after the
+ * sweep over every frame in order, for rules that span samples (dead
+ * stretches, read time). `refine` may name more frames to capture before
+ * `sequence` runs, which gets their hashes: a rule that equal samples cannot
+ * settle looks between them. A check that throws is reported as a
+ * `runtime_error` at that frame and does not stop the others.
+ */
+export type FrameCheck<D = unknown> = {
+  name: string;
+  frame?(frame: Frame): Promise<{ observations?: Observation[]; data?: D }>;
+  refine?(frames: FrameRecord<D>[]): number[];
+  sequence?(frames: FrameRecord<D>[], extra: ExtraFrame[]): Observation[];
+};
+
+export type CheckOptions = SampleOptions & {
+  /** Name of the clip to check alone, with frames local to it. */
+  scene?: string;
+  workers: number;
+};
+
+/** `sampled` counts from the scope's first frame, as the findings' spans do. */
+export type CheckResult = { findings: Finding[]; sampled: number[] };
+
+/**
+ * Samples per chunk. Each chunk opens two fresh views, so a larger chunk
+ * spends less on page loads and seeks cold less often; see the plan's
+ * determinism section for what that trades.
+ */
+export const CHUNK = 8;
+
+/** Browsers to boot before the sample count is known; the pool grows to the chunks after. */
+const FIRST_WORKERS = 3;
+
+/**
+ * `reel check`: types and lint beside the browser boot, then one sweep over
+ * the sampled frames whose captures every measured check consumes, then the
+ * findings the pages reported. Sampled findings merge into frame spans. The
+ * output is the same for every worker count.
+ */
+export async function checkProject(root: string, options: CheckOptions): Promise<CheckResult> {
+  const types = typeCheck(root);
+  const lint = lintProject(root);
+  const swept = sweepProject(root, options).then(
+    (result) => ({ result }),
+    (error: unknown) => ({ error }),
+  );
+  const statics = [...(await types), ...(await lint)];
+  const outcome = await swept;
+  if ("result" in outcome) {
+    return { findings: [...statics, ...outcome.result.findings], sampled: outcome.result.sampled };
+  }
+  if (!(outcome.error instanceof FindingsError)) throw outcome.error;
+  return {
+    findings: [...statics, ...sortFindings(bootFindings(outcome.error.findings, statics))],
+    sampled: [],
+  };
+}
+
+/**
+ * A page that does not mount reports why; a file that does not compile,
+ * which the type check names at its line, also fails Vite's transform.
+ * Keep one report per file: the type error's.
+ */
+function bootFindings(findings: Finding[], statics: Finding[]): Finding[] {
+  const typed = new Set(statics.filter((one) => one.code === "type_error").map((one) => one.file));
+  return dedupeFindings(
+    findings.filter(
+      (one) => !(one.code === "runtime_error" && one.file !== undefined && typed.has(one.file)),
+    ),
+  );
+}
+
+/** The browser part of `reel check`: the sweep and the pages' own findings. */
+async function sweepProject(root: string, options: CheckOptions): Promise<CheckResult> {
+  let offset = 0;
+  try {
+    return await withPool(
+      root,
+      { workers: Math.min(options.workers, FIRST_WORKERS), scale: 1 },
+      async (pool) => {
+        const { info } = pool;
+        const scope = scopeOf(info, options.scene);
+        offset = scope.first;
+        const timeline = new Timeline(info);
+        const windows = [...timeline.windows.values()];
+        const sampled = sampleFrames(scope, info.fps, windows, options);
+        const context: CheckContext = {
+          width: info.width,
+          height: info.height,
+          fps: info.fps,
+          first: scope.first,
+          end: scope.end,
+          clips: info.clips,
+          video: options.scene === undefined,
+          audio: info.media.some((one) => one.audio),
+        };
+        const checks = [
+          layoutCheck(context),
+          textPixelsCheck(context),
+          readTimeCheck(context),
+          stillnessCheck(context),
+        ] as FrameCheck[];
+        pool.grow(Math.min(options.workers, Math.ceil(sampled.length / CHUNK)));
+        const observations = await sweep(pool, sampled, checks, windows);
+        const spans = mergeSamples(sampled, observations, info.fps);
+        // A problem a sample's seek ran into is reported at its frames, not also without.
+        const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
+        const pages = pool.findings().filter((one) => !spanned.has(`${one.code} ${one.message}`));
+        return {
+          findings: shift([...sortFindings([...pages, ...silentFilm(context)]), ...spans], offset),
+          sampled: sampled.map((frame) => frame - offset),
+        };
+      },
+    );
+  } catch (error) {
+    // With --scene, frame numbers are the clip's own.
+    if (error instanceof FindingsError) throw new FindingsError(shift(error.findings, offset));
+    throw error;
+  }
+}
+
+/**
+ * Runs `checks` on every sampled frame and compares two captures of it.
+ * Samples are cut into chunks of `CHUNK` by index, whatever the worker
+ * count, and each chunk is one unit of work with fresh views (own context,
+ * storage and mount):
+ * - the forward view seeks the chunk's samples in ascending order, as
+ *   `render` does; its capture is the frame every check measures;
+ * - the alternate view seeks `alternatePath(frame)` before each capture; any
+ *   difference is `nondeterministic_frame`;
+ * - a diagnostic view, opened only when a check asks, for measurements that
+ *   change the page.
+ * A sample whose seek throws is a finding at its frame; the views are
+ * reopened and the sweep goes on.
+ */
+async function sweep(
+  pool: Pool,
+  sampled: number[],
+  checks: FrameCheck[],
+  windows: FrameSpan[],
+): Promise<Observation[]> {
+  const chunks = Array.from({ length: Math.ceil(sampled.length / CHUNK) }, (_, i) =>
+    sampled.slice(i * CHUNK, (i + 1) * CHUNK),
+  );
+  const diagnostics = new Map<Session, Diagnostic>();
+  let done: Awaited<ReturnType<typeof sweepChunk>>[];
+  try {
+    done = await pool.map(chunks, (session, frames, signal) => {
+      let diagnostic = diagnostics.get(session);
+      if (diagnostic === undefined) {
+        diagnostic = { view: undefined };
+        diagnostics.set(session, diagnostic);
+      }
+      return sweepChunk(session, frames, signal, {
+        checks,
+        windows,
+        total: pool.info.frames,
+        sampled: new Set(sampled),
+        diagnostic,
+      });
+    });
+  } finally {
+    await Promise.all(
+      [...diagnostics.values()].map((one) =>
+        one.view?.then((view) => view.close()).catch(() => {}),
+      ),
+    );
+  }
+  const records = done.flatMap((chunk) => chunk.records);
+  const observations = done.flatMap((chunk) => chunk.observations);
+  const framesOfCheck = (check: FrameCheck) =>
+    records.map((record) => ({
+      frame: record.frame,
+      hash: record.hash,
+      ...(record.data.has(check) ? { data: record.data.get(check) } : {}),
+    }));
+  // Extra frames are captured on the sessions' own pages, all checks' at once.
+  const wanted = new Map<FrameCheck, number[]>();
+  for (const check of checks) {
+    if (check.refine === undefined) continue;
+    try {
+      wanted.set(check, check.refine(framesOfCheck(check)));
+    } catch (error) {
+      observations.push(checkFailed(check, sampled[0]!, error));
+    }
+  }
+  const extraFrames = [...new Set([...wanted.values()].flat())].sort((a, b) => a - b);
+  const hashes = new Map<number, string>();
+  if (extraFrames.length > 0) {
+    const captured = await pool.map(extraFrames, async (session, frame, signal) =>
+      createHash("sha1")
+        .update(await session.capture(frame, signal))
+        .digest("hex"),
+    );
+    extraFrames.forEach((frame, i) => hashes.set(frame, captured[i]!));
+  }
+  for (const check of checks) {
+    if (check.sequence === undefined) continue;
+    const extra = (wanted.get(check) ?? []).map((frame) => ({ frame, hash: hashes.get(frame)! }));
+    try {
+      observations.push(...check.sequence(framesOfCheck(check), extra));
+    } catch (error) {
+      observations.push(checkFailed(check, sampled[0]!, error));
+    }
+  }
+  return observations;
+}
+
+type Record = { frame: number; hash: string; data: Map<FrameCheck, unknown> };
+
+/** A worker's diagnostic view, opened on first use. */
+type Diagnostic = { view: Promise<View> | undefined };
+
+async function sweepChunk(
+  session: Session,
+  frames: number[],
+  signal: AbortSignal,
+  context: {
+    checks: FrameCheck[];
+    windows: FrameSpan[];
+    total: number;
+    sampled: Set<number>;
+    diagnostic: Diagnostic;
+  },
+): Promise<{ records: Record[]; observations: Observation[] }> {
+  const records: Record[] = [];
+  const observations: Observation[] = [];
+  let forward: View | undefined;
+  let alternate: View | undefined;
+  const shared = context.diagnostic;
+  try {
+    for (const at of frames) {
+      // A view that failed is closed and reopened, so one bad sample does not spoil the next.
+      try {
+        [forward, alternate] = await Promise.all([
+          forward ?? session.open(signal),
+          alternate ?? session.open(signal),
+        ]);
+      } catch (error) {
+        observations.push(...failedAt(at, error, signal));
+        await Promise.all([forward?.close(), alternate?.close()]);
+        forward = alternate = undefined;
+        continue;
+      }
+      let png: Buffer;
+      try {
+        await forward.seek(at, signal);
+        png = await forward.screenshot(signal);
+      } catch (error) {
+        observations.push(...failedAt(at, error, signal));
+        await forward.close();
+        forward = undefined;
+        continue;
+      }
+      const view = forward;
+      let probed: Promise<ProbedElement[]> | undefined;
+      let diagnosed: Promise<View> | undefined;
+      const frame: Frame = {
+        frame: at,
+        png,
+        view,
+        probe: () => (probed ??= view.probe(signal)),
+        diagnostic: () =>
+          (diagnosed ??= (async () => {
+            const opening = (shared.view ??= session.open(signal));
+            try {
+              const one = await opening;
+              await one.seek(at, signal);
+              return one;
+            } catch (error) {
+              // Its failure is the check's; the next use opens a fresh one.
+              if (shared.view === opening) shared.view = undefined;
+              await opening.then((one) => one.close()).catch(() => {});
+              throw error;
+            }
+          })()),
+        worker: session,
+        signal,
+      };
+      const record: Record = {
+        frame: at,
+        hash: createHash("sha1").update(png).digest("hex"),
+        data: new Map(),
+      };
+      for (const check of context.checks) {
+        if (check.frame === undefined) continue;
+        try {
+          const result = await check.frame(frame);
+          observations.push(...(result.observations ?? []));
+          if ("data" in result) record.data.set(check, result.data);
+        } catch (error) {
+          signal.throwIfAborted();
+          observations.push(checkFailed(check, at, error));
+        }
+      }
+      records.push(record);
+      try {
+        for (const visit of alternatePath(at, context.total, context.windows)) {
+          await alternate.seek(visit, signal);
+        }
+        await alternate.seek(at, signal);
+        const other = await alternate.screenshot(signal);
+        if (!other.equals(png)) {
+          const [one, two] = await Promise.all([frame.probe(), alternate.probe(signal)]);
+          observations.push(...compareFrames(at, png, other, one, two));
+        }
+      } catch (error) {
+        // A sampled frame the path passes through reports its own failure.
+        const failed =
+          error instanceof FindingsError
+            ? error.findings.find((one) => one.frames !== undefined)?.frames?.[0]
+            : undefined;
+        if (failed === undefined || failed === at || !context.sampled.has(failed)) {
+          observations.push(...failedAt(at, error, signal));
+        }
+        await alternate.close();
+        alternate = undefined;
+      }
+    }
+  } finally {
+    await Promise.all([forward?.close(), alternate?.close()]);
+  }
+  return { records, observations };
+}
+
+/**
+ * The findings of a failed step, as observations at sampled `frame`. A
+ * failure that carries no finding, such as a crashed page, becomes a
+ * `runtime_error`; an abort is rethrown.
+ */
+function failedAt(frame: number, error: unknown, signal: AbortSignal): Observation[] {
+  signal.throwIfAborted();
+  // A failed seek also carries what the page reported before it, without a
+  // frame; the pool reports those once.
+  const findings =
+    error instanceof FindingsError
+      ? error.findings.some((one) => one.frames !== undefined)
+        ? error.findings.filter((one) => one.frames !== undefined)
+        : error.findings
+      : [
+          finding("runtime_error", {
+            message: `the page failed: ${error instanceof Error ? error.message : String(error)}`,
+            fix: "fix the error in the component that threw",
+          }),
+        ];
+  return findings.map(({ frames, ...rest }) => ({
+    ...rest,
+    frame,
+    message:
+      frames === undefined || frames[0] === frame
+        ? rest.message
+        : `${rest.message} (seeking f${frames[0]} on the way to f${frame})`,
+  }));
+}
+
+function checkFailed(check: FrameCheck, frame: number, error: unknown): Observation {
+  return {
+    ...finding("runtime_error", {
+      message: `check ${check.name} failed: ${error instanceof Error ? error.message : String(error)}`,
+      fix: "report this as a bug in reel; the other checks ran",
+    }),
+    frame,
+  };
+}

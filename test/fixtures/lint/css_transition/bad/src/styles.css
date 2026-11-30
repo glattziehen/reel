@@ -1,0 +1,15 @@
+.card {
+  transition: opacity 0.3s ease; /* expect */
+}
+
+.title {
+  transition-duration: 200ms; /* expect */
+}
+
+:root {
+  --speed: 1s;
+}
+
+.line {
+  transition-delay: var(--speed); /* expect */
+}

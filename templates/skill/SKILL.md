@@ -47,7 +47,8 @@ Write plain HTML elements styled with inline styles or CSS files. Put one scene 
 
 Run each in the project directory; add `--json` for machine-readable output. A command exits 1 when it reports an error finding and 2 when it cannot run.
 
-- `npx reel frames --at <f,…>`: the frames you name, as one image or a labelled contact sheet in `.reel/frames/`. Look at it after every change.
+- `npx reel check`: types, lint, and measurements of sampled frames. Run it after every change until no error is left. Each finding names its file, line, clip and frames, and a fix. `data-allow-overflow`, `data-allow-overlap` or `data-hold` on an element or a `Clip` keeps a warning you mean.
+- `npx reel frames`: contact sheets of every named clip early, middle and late, in `.reel/frames/`; `--at <f,…>` the frames you name. Look at them after `reel check` passes.
 - `npx reel render`: encodes `render.mp4`. Run it only when the user asks for the file. `--range <a-b>` and `--scene <name>` render part of the video.
 - `npx reel audio <file>`: duration, loudness and beat times of a sound file.
 - `npx reel doctor`: reports missing FFmpeg or Chromium and how to install them.

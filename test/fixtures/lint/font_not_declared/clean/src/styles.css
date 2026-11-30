@@ -1,0 +1,23 @@
+@font-face {
+  font-family: "Brand Sans";
+  src: url(./brand.woff2);
+}
+
+:root {
+  --font: "Brand Sans", serif;
+}
+
+.title {
+  font-family: "Brand Sans", sans-serif;
+}
+
+.body {
+  font:
+    16px system-ui,
+    sans-serif;
+  font-family: var(--font);
+}
+
+.code {
+  font-family: monospace;
+}
