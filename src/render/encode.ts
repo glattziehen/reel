@@ -196,14 +196,14 @@ async function encodeChunk(
     "-i",
     "pipe:0",
     // A supersampled capture is scaled to the video's size first, the only
-    // resampling: bicubic kept words nearest their intended positions among
+    // resampling: bilinear kept words nearest their intended positions among
     // area, bilinear, bicubic and lanczos (see plan: Rendering). yuv420p then
     // needs even dimensions of at least 2: pad a 1-pixel side, then crop an
     // odd row or column away; the last scale only converts colour.
     "-vf",
     (encoding.downscale === undefined
       ? ""
-      : `scale=${encoding.downscale.width}:${encoding.downscale.height}:flags=bicubic,`) +
+      : `scale=${encoding.downscale.width}:${encoding.downscale.height}:flags=bilinear,`) +
       "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
     "-c:v",
     "libx264",

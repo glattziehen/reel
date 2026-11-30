@@ -360,32 +360,34 @@ Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the lay
 
 ### Supersample: capture at 2×, scale down once
 
-**Chosen:** `reel render --supersample` launches Chromium with `--force-device-scale-factor=2`, so the page lays out at the video's `width`×`height` in CSS pixels, with fractional coordinates as at 1×, and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bicubic` ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. A switch, not a factor: 2 was the measured case, and a factor is one more decision for the agent. `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling does not change, and `reel diff` compares its own 1× captures of both trees, never MP4s.
+**Chosen:** `reel render --supersample` launches Chromium with `--force-device-scale-factor=2`, so the page keeps the video's `width`×`height` CSS viewport and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bilinear` ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. A switch, not a factor: 2 was the measured case, and a factor is one more decision for the agent. `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling barely changes, and `reel diff` compares its own 1× captures of both trees, never MP4s. A viewport that differs at device scale 2 fails the render with both sizes; only a draft falls back to scaling the capture (see Encoder defaults).
+
+The raster scale is not visible to the page: `devicePixelRatio` stays 1 and the viewport is the same, so text, transforms and fractional positions lay out as at 1×. Two things differ. Chromium snaps border widths to device pixels, so a sub-pixel border lays out differently: a box with `1.5px` borders measured 12 CSS px wide at 1× and 13 at 2×, moving its sibling by 1 px (found in review). And a `<canvas>` sized by `devicePixelRatio` keeps its 1× backing store, so it is upscaled and gains no detail.
 
 **Why:** text that moves or scales slowly jiggled. Chromium places a glyph run on whole device pixels, so between frames words jumped instead of gliding, and a gap between words could change by a pixel. Twice the device pixels halve the step. Measured on `test/fixtures/moving-text` (1920×1080, Inter, 30 fps): `diagonal` glides a 76 px heading 106 px right and 290 px up over 67 frames with `ease.inOut`; `zoom` moves an 88 px heading 240 px up while it scales 1 → 0.72; `push-in` scales a whole scene with an 88 px heading 1 → 1.04 over 105 frames, about its centre. Each MP4 from `reel render --scene` was decoded to grey; per frame, ink summed per column, the five words split at the four widest blank runs. *Gap* is from one word's right edge to the next word's left edge, an edge being where the column profile crosses 25% of the word's peak, interpolated; with scaling, divided by the scale. *Pitch* is the distance between adjacent words' ink centroids. *Position* is a word's centroid minus where the intended motion puts it. Each cell is the largest frame-to-frame change, in output pixels:
 
 | Scene | Metric | 1×, hinted | 2×, hinted | 1× | 2× |
 |---|---|---|---|---|---|
-| diagonal | gap | 0.13 | 0.42 | 0.53 | 0.40 |
-| diagonal | pitch | 0.39 | 0.14 | 0.35 | 0.25 |
+| diagonal | gap | 0.13 | 0.42 | 0.53 | 0.36 |
+| diagonal | pitch | 0.39 | 0.14 | 0.35 | 0.27 |
 | diagonal | position | 0.81 | 0.45 | 0.26 | 0.21 |
-| zoom | gap | 2.01 | 1.09 | 0.67 | 0.45 |
-| zoom | pitch | 1.43 | 0.61 | 0.44 | 0.28 |
-| zoom | position | 1.01 | 0.60 | 0.46 | 0.28 |
-| push-in | gap | 1.13 | 1.10 | 0.50 | 0.45 |
-| push-in | pitch | 0.88 | 0.46 | 0.45 | 0.31 |
-| push-in | position | 0.75 | 0.36 | 0.34 | 0.24 |
+| zoom | gap | 2.01 | 1.09 | 0.67 | 0.38 |
+| zoom | pitch | 1.43 | 0.61 | 0.44 | 0.34 |
+| zoom | position | 1.01 | 0.60 | 0.46 | 0.24 |
+| push-in | gap | 1.13 | 1.10 | 0.50 | 0.28 |
+| push-in | pitch | 0.88 | 0.46 | 0.45 | 0.27 |
+| push-in | position | 0.75 | 0.36 | 0.34 | 0.21 |
 
-"Hinted" is Chromium's default font hinting, which reel turns off (see Seek by rendering below); the last two columns are what reel renders. At 1× with hinting the diagonal moves the whole line by whole pixels, so its gap hardly changes while its position steps by a pixel. Among FFmpeg's `area`, `bilinear`, `bicubic` and `lanczos`, `bicubic` had the smallest pitch and position changes summed over the first two scenes (1.79 px, against 1.90 to 2.09).
+"Hinted" is Chromium's default font hinting, which reel turns off (see Seek by rendering below); the last two columns are what reel renders. The hinted 2× column was scaled down with `bicubic`, the others with `bilinear`. At 1× with hinting the diagonal moves the whole line by whole pixels, so its gap hardly changes while its position steps by a pixel. The filter was chosen on unhinted captures: summing gap, pitch and position over the three scenes, `bilinear` scored 2.55 px, `bicubic` 2.87, `lanczos` 2.92 and `area` 3.63. With hinting, `bicubic` had led on pitch and position.
 
-Cost, best of 3 at the default 8 workers on a 16-core machine shared with other work (load about 20), wall time including boot:
+Cost, best of 3 at the default 8 workers on a 16-core machine shared with other work (load about 14), wall time including boot:
 
 | Project | Frames | 1× | `--supersample` |
 |---|---|---|---|
-| scaffold | 135 | 2.1 s, 65 fps | 3.8 s, 35 fps |
-| moving-text `diagonal` | 67 | 1.4 s, 48 fps | 2.3 s, 30 fps |
-| moving-text `zoom` | 67 | 1.4 s, 49 fps | 2.3 s, 29 fps |
-| moving-text `push-in` | 105 | 1.8 s, 58 fps | 3.1 s, 34 fps |
+| scaffold (with its push-in) | 162 | 2.5 s, 66 fps | 4.9 s, 33 fps |
+| moving-text `diagonal` | 67 | 1.4 s, 48 fps | 2.2 s, 30 fps |
+| moving-text `zoom` | 67 | 1.4 s, 48 fps | 2.2 s, 30 fps |
+| moving-text `push-in` | 105 | 1.8 s, 59 fps | 3.1 s, 34 fps |
 
 The largest process grew from about 535 MB to 815 MB on the scaffold.
 
