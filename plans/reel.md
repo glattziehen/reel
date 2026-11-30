@@ -987,7 +987,7 @@ How they work (`src/viewer/`, slice R6):
 **Chosen:** the viewer's review overlay. The user pauses, clicks an element of the video, writes a note, and copies every note as Markdown to paste into the agent. Like the review overlay of the user's own Reveal.js template, on whose code it is based:
 - **Pointing.** Paused, the element under the pointer is outlined. A click opens a comment box on it; the breadcrumb above the box runs from the whole video through each enclosing element (a `<Clip>` shows as `clip name`) and retargets the comment to one. Drag-selecting or double-clicking text comments on the element holding the selection and keeps the text as a quote. Shift+click adds or removes elements, for notes such as "align these two". "Comment on frame" in the header opens the box on the whole video.
 - **Playing.** A click on the stage while it plays pauses it and does nothing else; play, a seek to another frame or a hot update closes an open box (its text kept as a draft for that element) and drops the picks. The viewer stays a player: no mode to enter, nothing outlined while it plays.
-- **What a click selects** is what the browser's hit test returns: the topmost element painted at that point. An element of a hidden clip is never hit; in a transition the incoming clip is on top, even nearly transparent; an element covered by a later clip is reached only through the breadcrumb of what covers it, or by stepping to a frame where it shows. A `<video>` or `<canvas>` is selected as the element: what it draws is told only by its box and the note.
+- **What a click selects** is what the browser's hit test returns: the topmost element at that point. A clip's own box, which fills the canvas and paints nothing, takes no clicks (a style sheet the viewer adopts into the video's document says so), so a later layer does not hide what shows beneath it. An element of a hidden clip is never hit; in a transition the incoming clip is on top, even nearly transparent; an element covered by a later clip is reached only through the breadcrumb of what covers it, or by stepping to a frame where it shows. A `<video>` or `<canvas>` is selected as the element: what it draws is told only by its box and the note.
 - **Naming an element.** Its JSX line (`data-reel-src`, `src/scenes/title.tsx:12`), tag, the first 60 characters of its text, and its box in video pixels (origin top left, at the video's width and height, not the scaled stage). An element without a line of its own (made by a library or `innerHTML`) is named by its nearest ancestor's line and a path of tags from it (`svg > path:nth-of-type(2)`). The comment records the frame, the deepest named clip showing (as `clipAt` picks it) and the frame counted from that clip's start.
 - **Numbers.** Each comment gets the next number when it is saved and keeps it: a delete does not renumber, so "fix 3" means the same comment to the user and the agent. Numbers are stored with the comments; a viewer that opens with none starts again at 1. The list, the stage marks and the Markdown show the number.
 - **The list** is the sidebar's Comments tab, beside Findings and closed until chosen: per comment its number, frame and clip, target, quote and note, which edits in place, with jump (seeks to the frame, paused), Copy, and Delete (a second click confirms; Undo for 5 s). Copy all and Clear all head it. At a comment's frame, a numbered mark sits at each of its targets' recorded boxes; a mark on the timeline's ruler shows each comment's frame.
@@ -1000,15 +1000,21 @@ Review from reel preview: 2 comments. f45 is frame 45 of the video (30 fps, from
 
 ## 1 · f45 · label f5
 
-- `src/scenes/problem.tsx:9` h2 "Rents doubled since 2015" at 200,40 340×34
-- `src/video.tsx:15` p "Up 12%" at 20,100 80×29
+- `src/video.tsx:17` p "Up 12%" at 20,100 79×27
+- `src/scenes/problem.tsx:9` h2 "Rents doubled since 2015" at 200,40 344×32
 
-> doubled
+Align these two on the left edge
 
-Align these two on the left edge.
+## 2 · f45 · label f5
+
+- `src/scenes/problem.tsx:9` h2 "Rents doubled since 2015" at 200,40 344×32
+
+> Rents
+
+Say rose, not doubled
 ```
 
-  A comment on the whole video names its target `the whole frame`. Comments are in frame order, then by number. A comment's own Copy writes the intro and that comment. The skill's review topic tells the agent how to read it and to run `reel check` and then `reel frames --at` the commented frames after fixing.
+  The first target is the element the box opened on, or the ancestor chosen in the breadcrumb; Shift+click picks follow. A comment on the whole video names its target `the whole frame`. Comments are in frame order, then by number. A comment's own Copy writes the intro and that comment. The skill's review topic tells the agent how to read it and to run `reel check` and then `reel frames --at` the commented frames after fixing.
 
 **Rejected:**
 - The template's edit mode (editing text in place and rewriting the source): user decision; no editing tools in the viewer.
