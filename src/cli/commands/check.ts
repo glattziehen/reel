@@ -37,7 +37,11 @@ export const check = defineCommand({
           ? defaultWorkers()
           : parseNumber("workers", values.workers, { integer: true, min: 1 }),
     });
-    await writeFindings(root, result);
+    // The preview places the findings in the video; with --scene their frames count from that clip.
+    await writeFindings(
+      root,
+      values.scene === undefined ? result : { ...result, scene: values.scene },
+    );
     // Text is for agents: the findings alone, or one line when there are none.
     const summary =
       result.findings.length === 0 ? `no findings · ${result.sampled.length} frames sampled` : "";

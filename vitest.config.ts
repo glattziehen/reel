@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 // Files whose assertions time something against the wall clock (audio
 // analysis): they run one at a time after the rest, with the machine to
 // themselves, so their numbers measure reel and not the other test files.
-const timed = ["test/audio.test.ts"];
+const timed = ["test/audio.test.ts", "test/preview.test.ts"];
 
 export default defineConfig({
   test: {

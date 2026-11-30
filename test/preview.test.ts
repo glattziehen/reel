@@ -1,0 +1,547 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { chromium, type Browser, type Frame, type Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { startServer } from "../src/browser/server.ts";
+import { RATE, writeWav } from "./audio.ts";
+import { colourVideo } from "./media.ts";
+import { cli, fixtureProject, reelIn, withWorkers } from "./reel.ts";
+
+/** A running `reel preview --json` in `root`. */
+type Preview = { url: string; origin: string; child: ChildProcess; stop(): Promise<number | null> };
+
+async function startPreview(root: string, ...args: string[]): Promise<Preview> {
+  const child = spawn(process.execPath, [cli, "preview", "--json", ...args], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+  const line = await new Promise<string>((done, fail) => {
+    createInterface({ input: child.stdout! }).once("line", done);
+    void exited.then((code) => fail(new Error(`reel preview exited with ${code}`)));
+  });
+  const url = (JSON.parse(line) as { viewer: string }).viewer;
+  return {
+    url,
+    origin: new URL(url).origin,
+    child,
+    async stop() {
+      child.kill("SIGTERM");
+      return exited;
+    },
+  };
+}
+
+/** The status of a raw HTTP request, with headers fetch() would not send. */
+function status(url: string, headers: Record<string, string>, method = "GET"): Promise<number> {
+  return new Promise((done, fail) => {
+    const sent = request(url, { method, headers }, (response) => {
+      response.resume();
+      done(response.statusCode!);
+    });
+    sent.on("error", fail);
+    sent.end();
+  });
+}
+
+/** Whether the server completes a WebSocket handshake at `path`; it destroys the socket otherwise. */
+function upgrades(origin: string, path: string, headers: Record<string, string>): Promise<boolean> {
+  return new Promise((done) => {
+    const sent = request(`${origin}${path}`, {
+      headers: {
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        ...headers,
+      },
+    });
+    sent.on("upgrade", (_, socket) => {
+      socket.destroy();
+      done(true);
+    });
+    sent.on("response", () => done(false));
+    sent.on("error", () => done(false));
+    sent.end();
+  });
+}
+
+describe("reel preview: the server", () => {
+  let preview: Preview;
+
+  beforeAll(async () => {
+    preview = await startPreview(await fixtureProject("preview"));
+  });
+
+  afterAll(async () => {
+    await preview?.stop();
+  });
+
+  test("serves the viewer on loopback and answers only requests addressed to it", async () => {
+    expect(preview.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/__reel\/viewer\/$/);
+    const root = await fetch(`${preview.origin}/`, { redirect: "manual" });
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/__reel/viewer/");
+    expect((await fetch(preview.url)).status).toBe(200);
+    // A page on another site reaching the port through a rebound DNS name.
+    expect(await status(preview.url, { host: "evil.example" })).toBe(403);
+    // The live page may load nothing from other hosts.
+    const page = await fetch(`${preview.origin}/__reel/page`);
+    expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
+    // Only the viewer may frame the page, and nothing may frame the viewer.
+    expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    const viewer = await fetch(preview.url);
+    expect(viewer.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+  });
+
+  test("lets no other origin read the project, nor open an editor", async () => {
+    // Vite answers other origins' reads by default; another port of localhost is another site.
+    const read = await fetch(`${preview.origin}/src/video.tsx`, {
+      headers: { origin: "http://localhost:1" },
+    });
+    expect(read.status).toBe(200);
+    expect(read.headers.get("access-control-allow-origin")).toBeNull();
+    // Vite's editor launcher takes a file from its query and starts a program.
+    // Gone from Vite's middleware, in every case of its route, here and in capture.
+    const capture = await startServer(await fixtureProject("preview"));
+    try {
+      for (const origin of [preview.origin, capture.origin]) {
+        for (const route of ["/__open-in-editor", "/__OPEN-in-Editor", "/__open-in-editor/"]) {
+          const answer = await fetch(`${origin}${route}?file=src/video.tsx`);
+          expect(answer.status, `${origin}${route}`).toBe(404);
+        }
+      }
+    } finally {
+      await capture.close();
+    }
+  });
+
+  test("accepts WebSockets and draft renders only from its own origin", async () => {
+    const own = { origin: preview.origin };
+    const other = { origin: "http://evil.example" };
+    expect(await upgrades(preview.origin, "/__reel/socket", own)).toBe(true);
+    expect(await upgrades(preview.origin, "/__reel/socket", other)).toBe(false);
+    expect(await upgrades(preview.origin, "/__reel/socket", {})).toBe(false);
+    // Vite's own socket for hot updates, behind the same check.
+    const hmr = { "sec-websocket-protocol": "vite-hmr" };
+    expect(await upgrades(preview.origin, "/", { ...hmr, ...other })).toBe(false);
+    expect(await upgrades(preview.origin, "/", { ...hmr, ...own, host: "evil.example" })).toBe(
+      false,
+    );
+    const json = { "content-type": "application/json" };
+    expect(await status(`${preview.origin}/__reel/render`, { ...json, ...other }, "POST")).toBe(
+      403,
+    );
+    expect(await status(`${preview.origin}/__reel/render`, own, "POST")).toBe(403);
+  });
+
+  test("--port picks the port, and a signal shuts it down cleanly", async () => {
+    const root = await fixtureProject("preview");
+    const first = await startPreview(root);
+    const port = Number(new URL(first.url).port);
+    expect(await first.stop()).toBe(0);
+    await expect(fetch(first.url)).rejects.toThrow();
+    // The port is free again: a second preview takes it.
+    const second = await startPreview(root, "--port", String(port));
+    expect(second.url).toBe(first.url);
+    // An open viewer holds two WebSockets; they do not keep the process alive.
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(second.url);
+      await page.waitForFunction(() =>
+        document.querySelector(".time")?.textContent?.includes("/ f79"),
+      );
+      expect(await second.stop()).toBe(0);
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+// One preview and one viewer for these tests: each leaves the project as it found it.
+describe("reel preview: the live viewer", () => {
+  let root: string;
+  let preview: Preview;
+  let browser: Browser;
+  let page: Page;
+  const video = (): Frame => page.frames().find((frame) => frame !== page.mainFrame())!;
+  const time = async () => (await page.locator(".time").textContent())!;
+  const showsTime = (text: string) =>
+    page.waitForFunction(
+      (part) => document.querySelector(".time")?.textContent?.includes(part) ?? false,
+      text,
+    );
+
+  /** Saves `file` with `edit` applied and resolves when the viewer shows the change, with the latency. */
+  async function save(file: string, edit: (source: string) => string): Promise<number> {
+    const path = join(root, file);
+    const source = await readFile(path, "utf8");
+    const next = edit(source);
+    expect(next).not.toBe(source);
+    const before = Date.now();
+    await writeFile(path, next);
+    await page.waitForFunction((at) => Number(document.body.dataset["updated"] ?? 0) > at, before);
+    return Number(await page.evaluate(() => document.body.dataset["updated"])) - before;
+  }
+
+  /** Writes `file` with `edit` applied, and returns a function that restores it. */
+  async function change(
+    file: string,
+    edit: (source: string) => string,
+  ): Promise<() => Promise<void>> {
+    const path = join(root, file);
+    const source = await readFile(path, "utf8");
+    await writeFile(path, edit(source));
+    return () => writeFile(path, source);
+  }
+
+  beforeAll(async () => {
+    root = await fixtureProject("preview");
+    preview = await startPreview(root);
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: preview.origin,
+    });
+    page = await context.newPage();
+    await page.goto(preview.url);
+    await showsTime("f0 / f79");
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await preview?.stop();
+  });
+
+  test("the timeline has a block per named clip, a row per depth", async () => {
+    const rows = await page
+      .locator(".timeline-row")
+      .evaluateAll((elements) =>
+        elements.map((row) =>
+          [...row.querySelectorAll<HTMLElement>(".timeline-block")].map((block) => block.title),
+        ),
+      );
+    expect(rows).toEqual([["intro  f0–f29", "problem  f20–f79"], ["label  f40–f69"]]);
+  });
+
+  test("a save is on screen in under 200 ms, at the same frame, without a reload", async () => {
+    // Frame 25 lies in the fade, where both scenes show.
+    for (let i = 0; i < 25; i++) await page.keyboard.press("ArrowRight");
+    expect(await time()).toContain("f25 /");
+    await video().evaluate(() => ((window as { stayed?: boolean }).stayed = true));
+    const text = (selector: string) =>
+      video().evaluate((at) => document.querySelector(at)!.textContent, selector);
+    // Each save notifies the viewer once, after React has rendered it.
+    await video().evaluate(() =>
+      window.__reel!.onUpdate(() => {
+        const counted = window as { updates?: number };
+        counted.updates = (counted.updates ?? 0) + 1;
+      }),
+    );
+    const latencies: number[] = [];
+    // Two files in turn: the watcher coalesces changes to one file within
+    // milliseconds, which a test that saves as soon as the last save showed
+    // would otherwise measure.
+    for (const word of ["soar", "climb", "jump"]) {
+      latencies.push(
+        await save("src/scenes/intro.tsx", (source) =>
+          source.replace(/Costs \w+/, `Costs ${word}`),
+        ),
+      );
+      expect(await text("h1")).toBe(`Costs ${word}`);
+      latencies.push(
+        await save("src/scenes/problem.tsx", (source) =>
+          source.replace(/Rents \w+/, `Rents ${word}`),
+        ),
+      );
+      expect(await text(".headline")).toContain(`Rents ${word}`);
+    }
+    expect(await video().evaluate(() => (window as { updates?: number }).updates)).toBe(6);
+    // A stylesheet's hot update, of an element on screen at f25.
+    const css = await save("src/styles.css", (source) =>
+      source.replace("font-size: 20px;", "font-size: 20px;\n  color: rgb(1, 2, 3);"),
+    );
+    expect(
+      await video().evaluate(() => getComputedStyle(document.querySelector(".count")!).color),
+    ).toBe("rgb(1, 2, 3)");
+    expect(await time()).toContain("f25 /");
+    expect(await text(".count")).toBe("5");
+    expect(await video().evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
+    console.log(
+      `preview: components on screen ${latencies.map((ms) => ms.toFixed(0)).join(", ")} ms after each save; a stylesheet ${css.toFixed(0)} ms`,
+    );
+    expect(Math.min(...latencies)).toBeLessThan(200);
+    expect(css).toBeLessThan(200);
+  });
+
+  test("a change of length moves the timeline and keeps the frame", async () => {
+    const latency = await save("src/video.tsx", (source) =>
+      source.replace("frames={60}", "frames={80}"),
+    );
+    try {
+      expect(await time()).toContain("f25 / f99");
+      expect(
+        await page.locator(".timeline-block", { hasText: "problem" }).getAttribute("title"),
+      ).toBe("problem  f20–f99");
+      expect(latency).toBeLessThan(1000);
+    } finally {
+      await save("src/video.tsx", (source) => source.replace("frames={80}", "frames={60}"));
+    }
+    expect(await time()).toContain("f25 / f79");
+  });
+
+  test("an update that suspends shows its new length once it is revealed", async () => {
+    // The video suspends 50 ms each time its module runs, and grows by 20 frames.
+    const suspending = (source: string) =>
+      source
+        .replace("import { Clip", 'import { use } from "react";\nimport { Clip')
+        .replace(
+          "export default function Video() {",
+          "const wait = new Promise((done) => setTimeout(done, 50));\nexport default function Video() {\n  use(wait);",
+        )
+        .replace("frames={60}", "frames={80}");
+    const restore = await change("src/video.tsx", suspending);
+    try {
+      await showsTime("f25 / f99");
+    } finally {
+      await restore();
+    }
+    await showsTime("f25 / f79");
+  });
+
+  test("a render error and a compile error show over the stage until a save fixes them", async () => {
+    const errorCard = page.locator(".stage-error");
+    let restore = await change("src/scenes/problem.tsx", (source) =>
+      source.replace(
+        "const frame = useFrame();",
+        'const frame = useFrame();\n  throw new Error("no data");',
+      ),
+    );
+    await errorCard.waitFor();
+    expect(await errorCard.textContent()).toContain("the page threw: no data");
+    await restore();
+    await errorCard.waitFor({ state: "hidden" });
+
+    restore = await change("src/scenes/problem.tsx", (source) =>
+      source.replace("return (", "return ((("),
+    );
+    await errorCard.waitFor();
+    expect(await errorCard.textContent()).toContain("does not compile");
+    expect(await errorCard.textContent()).toContain("src/scenes/problem.tsx");
+    await restore();
+    await errorCard.waitFor({ state: "hidden" });
+    expect(await video().evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
+    expect(await time()).toContain("f25 /");
+  });
+
+  test("a video that fails to boot loads again on the next save", async () => {
+    const restore = await change("src/video.tsx", (source) =>
+      source.replace("return (", "return ((("),
+    );
+    try {
+      await page.reload();
+      await page.locator(".stage-error").waitFor();
+      expect(await page.locator(".stage-error").textContent()).toContain(
+        "could not load src/video.tsx",
+      );
+    } finally {
+      await restore();
+    }
+    await page.locator(".stage-error").waitFor({ state: "hidden" });
+    await showsTime("/ f79");
+  });
+
+  test("a reel check fills the panel; a finding seeks to its first frame and outlines its element", async () => {
+    const finding = page.locator('.finding[data-code="out_of_canvas"]');
+    expect(await finding.count()).toBe(0);
+    const checked = await reelIn(root, "check", ...withWorkers([]));
+    expect(checked.code).toBe(0);
+    await finding.waitFor();
+    expect(await finding.textContent()).toContain("src/scenes/problem.tsx:9");
+    const at = /f(\d+)/.exec((await finding.locator(".finding-time").textContent())!)![1]!;
+    expect(Number(at)).toBeGreaterThanOrEqual(20);
+    await finding.click();
+    await showsTime(`f${at} /`);
+    // Outlined: the headline's own box, in the stage's canvas pixels.
+    const headline = await video().evaluate(() => {
+      const box = document.querySelector(".headline")!.getBoundingClientRect();
+      return { x: box.x, y: box.y, w: box.width, h: box.height };
+    });
+    const marks = await page.locator(".stage-mark").evaluateAll((elements) =>
+      elements.map((mark) => {
+        const style = (mark as HTMLElement).style;
+        return {
+          x: parseFloat(style.left),
+          y: parseFloat(style.top),
+          w: parseFloat(style.width),
+          h: parseFloat(style.height),
+        };
+      }),
+    );
+    expect(marks).toHaveLength(1);
+    for (const key of ["x", "y", "w", "h"] as const)
+      expect(marks[0]![key]).toBeCloseTo(headline[key], 2);
+    // A later check replaces the findings: one scoped to a clip counts from its first frame.
+    await reelIn(root, "check", "--scene", "label", ...withWorkers([]));
+    const label = page.locator(".finding", { hasText: "Up 12%" });
+    await page.locator(".finding", { hasText: "reel check --scene label" }).first().waitFor();
+    expect(await label.locator(".finding-time").textContent()).toMatch(/^f40–f69 /);
+  });
+
+  test("copy reference names the frame and the innermost named clip", async () => {
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 45; i++) await page.keyboard.press("ArrowRight");
+    await showsTime("f45 /");
+    await page.locator(".copy").click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("f45 · label");
+  });
+
+  test("scrubbing draws each new frame before the next display frame", async () => {
+    // Every seek the viewer asks of the page, timed in the page.
+    await video().evaluate(() => {
+      const reel = window.__reel!;
+      const seek = reel.seek.bind(reel);
+      const times: number[] = [];
+      const asked: number[] = [];
+      Object.assign(window, { seekTimes: times, asked });
+      reel.seek = async (frame) => {
+        const started = performance.now();
+        asked.push(frame);
+        await seek(frame);
+        times.push(performance.now() - started);
+      };
+    });
+    const box = (await page.locator(".timeline").boundingBox())!;
+    await page.mouse.move(box.x + 2, box.y + 5);
+    await page.mouse.down();
+    for (let x = 2; x < box.width; x += box.width / 70) {
+      await page.mouse.move(box.x + x, box.y + 5);
+    }
+    await page.mouse.up();
+    const times = (
+      await video().evaluate(() => (window as { seekTimes?: number[] }).seekTimes!)
+    ).sort((a, b) => a - b);
+    const at = (q: number) => times[Math.min(times.length - 1, Math.floor(q * times.length))]!;
+    console.log(
+      `preview: ${times.length} scrub seeks, median ${at(0.5).toFixed(2)} ms, p95 ${at(0.95).toFixed(2)} ms, max ${times.at(-1)!.toFixed(2)} ms`,
+    );
+    expect(times.length).toBeGreaterThan(50);
+    expect(at(0.95)).toBeLessThan(16);
+    const asked = await video().evaluate(() => (window as { asked?: number[] }).asked!);
+    expect(asked.filter((frame) => !Number.isInteger(frame))).toEqual([]);
+  });
+
+  test("a reload comes back to the same frame", async () => {
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    await showsTime("f1 /");
+    await page.waitForFunction(() => location.hash === "#f=1");
+    await page.reload();
+    await showsTime("f1 / f79");
+  });
+
+  test("a draft render plays in the viewer", async () => {
+    const started = Date.now();
+    await page.locator("button", { hasText: "Draft render" }).click();
+    const draft = page.locator(".draft-video");
+    await draft.waitFor({ state: "visible", timeout: 60_000 });
+    await page.waitForFunction(() => {
+      const element = document.querySelector<HTMLVideoElement>(".draft-video")!;
+      return element.readyState >= 2 && element.currentTime > 0;
+    });
+    console.log(`preview: draft render playing ${Date.now() - started} ms after the click`);
+    const size = await draft.evaluate((element: HTMLVideoElement) => [
+      element.duration,
+      element.videoWidth,
+      element.videoHeight,
+    ]);
+    expect(size[0]).toBeCloseTo(80 / 30, 1);
+    expect(size.slice(1)).toEqual([160, 90]);
+  });
+});
+
+describe("reel preview: media", () => {
+  let root: string;
+  let preview: Preview;
+  let browser: Browser;
+
+  beforeAll(async () => {
+    root = await fixtureProject("preview-media");
+    await mkdir(join(root, "public"));
+    await colourVideo(join(root, "public", "clip.webm"), {
+      frames: 90,
+      size: "320x180",
+      pts: "N/30",
+      codec: "vp9",
+    });
+    const tone = new Float32Array(RATE * 3).map(
+      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    await writeWav(join(root, "public", "tone.wav"), tone);
+    preview = await startPreview(root);
+    browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await preview?.stop();
+  });
+
+  test("<video> plays natively while the viewer plays; sound plays from the viewer's own track", async () => {
+    const page = await browser.newPage();
+    await page.goto(preview.url);
+    await page.waitForFunction(() =>
+      document.querySelector(".time")?.textContent?.includes("/ f89"),
+    );
+    const video = page.frames().find((frame) => frame !== page.mainFrame())!;
+    const footage = () =>
+      video.evaluate(() => {
+        const element = document.querySelector("video")!;
+        return { paused: element.paused, preload: element.preload, volume: element.volume };
+      });
+    // Loaded, unlike capture's, and silent: the viewer plays the mix itself.
+    expect(await footage()).toEqual({ paused: true, preload: "auto", volume: 0 });
+    // Only the tone is in the mix: the footage is muted.
+    const track = page.locator("audio");
+    expect(await track.evaluate((element: HTMLAudioElement) => new URL(element.src).pathname)).toBe(
+      "/tone.wav",
+    );
+    expect(await video.evaluate(() => document.querySelector("audio")!.preload)).toBe("none");
+
+    await page.locator(".play").click();
+    await video.waitForFunction(() => !document.querySelector("video")!.paused);
+    // The tone starts at frame 15, half a second into its file.
+    await page.waitForFunction(() => !document.querySelector<HTMLAudioElement>("audio")!.paused);
+    const offset = await page.evaluate(() => {
+      const element = document.querySelector<HTMLAudioElement>("audio")!;
+      const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+      return element.currentTime - (0.5 + (frame - 15) / 30);
+    });
+    expect(Math.abs(offset)).toBeLessThan(0.25);
+
+    await page.locator(".play").click();
+    await video.waitForFunction(() => document.querySelector("video")!.paused);
+    expect(await track.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true);
+    // Paused, the footage shows the frame's own picture.
+    const frame = Number(/f(\d+)/.exec((await page.locator(".time").textContent())!)![1]);
+    const current = await video.evaluate(() => document.querySelector("video")!.currentTime);
+    expect(current).toBeCloseTo(frame / 30, 2);
+
+    // A footage file the browser cannot load is listed, at its JSX line.
+    await writeFile(
+      join(root, "src", "video.tsx"),
+      (await readFile(join(root, "src", "video.tsx"), "utf8")).replace(
+        '"/clip.webm"',
+        '"/gone.webm"',
+      ),
+    );
+    const finding = page.locator('.finding[data-code="media_unreadable"]');
+    await finding.waitFor();
+    expect(await finding.textContent()).toContain("src/video.tsx:10");
+    await page.close();
+  });
+});

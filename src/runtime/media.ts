@@ -57,12 +57,20 @@ export type FrameSources = Record<string, FrameSource | null>;
  * fetched. `src` stays for selectors that match it; `autoplay` would
  * override `preload`, so it goes (lint flags it anyway). Remembers every
  * element it held, so elements added after boot can be reported.
+ *
+ * `live` (the viewer's page) opts `<video>` out: it loads and plays
+ * natively under `LiveMedia`, at volume 0, since the viewer plays every
+ * sound itself (`muted` is left alone: it decides what the mix holds).
+ * Nothing is remembered: late media are capture's concern.
  */
 export class MediaHold {
   readonly added: HTMLMediaElement[] = [];
   private readonly observer: MutationObserver;
 
-  constructor(container: HTMLElement) {
+  constructor(
+    container: HTMLElement,
+    private readonly live = false,
+  ) {
     this.observer = new MutationObserver((records) => this.hold(records));
     this.observer.observe(container, { subtree: true, childList: true });
   }
@@ -80,10 +88,15 @@ export class MediaHold {
         const media = [...node.querySelectorAll<HTMLMediaElement>("video, audio")];
         if (node.matches("video, audio")) media.push(node as HTMLMediaElement);
         for (const element of media) {
-          element.preload = "none";
           element.removeAttribute("autoplay");
+          if (this.live && element instanceof HTMLVideoElement) {
+            element.preload = "auto";
+            element.volume = 0;
+          } else {
+            element.preload = "none";
+          }
         }
-        this.added.push(...media);
+        if (!this.live) this.added.push(...media);
       }
     }
   }
@@ -123,17 +136,12 @@ export class PageMedia {
     this.starts = new Map(all.map((clip) => [clip.id, clip.start]));
     // What the boot's own renders added is read below.
     hold.flush();
-    for (const element of container.querySelectorAll<HTMLMediaElement>("video, audio")) {
-      this.known.set(element, placementOf(element));
-      const info = describe(element, clips);
-      if (info === undefined) continue;
-      if ("code" in info) {
-        this.findings.push(info);
-        continue;
-      }
-      this.info.push(info);
-      if (element instanceof HTMLVideoElement) this.videos.push({ element, info });
-    }
+    const elements = [...container.querySelectorAll<HTMLMediaElement>("video, audio")];
+    for (const element of elements) this.known.set(element, placementOf(element));
+    const read = readMedia(elements, clips);
+    this.info.push(...read.info);
+    this.videos.push(...read.videos);
+    this.findings.push(...read.findings);
     this.images = new PageImages(container, root);
   }
 
@@ -229,6 +237,33 @@ export class PageMedia {
       fix: `render each <${tag}> on every frame with a fixed src, muted and data-volume, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
     });
   }
+}
+
+/**
+ * The tree's `<video>` and `<audio>` `elements` as the mix and the swap see
+ * them, and findings for files reel cannot reach. Throws `TimelineError`
+ * for markup reel cannot use.
+ */
+export function readMedia(
+  elements: Iterable<HTMLMediaElement>,
+  clips: Map<Element, ClipInfo>,
+): {
+  info: MediaInfo[];
+  videos: { element: HTMLVideoElement; info: MediaInfo }[];
+  findings: PageFinding[];
+} {
+  const read: ReturnType<typeof readMedia> = { info: [], videos: [], findings: [] };
+  for (const element of elements) {
+    const info = describe(element, clips);
+    if (info === undefined) continue;
+    if ("code" in info) {
+      read.findings.push(info);
+      continue;
+    }
+    read.info.push(info);
+    if (element instanceof HTMLVideoElement) read.videos.push({ element, info });
+  }
+  return read;
 }
 
 /**

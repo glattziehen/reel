@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { join } from "node:path";
+import type { EventEmitter } from "node:events";
 import { createLogger, createServer, type Plugin, type ViteDevServer } from "vite";
 import { packageRoot } from "../assets.ts";
 
@@ -11,10 +12,14 @@ const ENTRY_ID = "\0reel-entry";
  * Vite's development server in middleware mode for the project at `root`:
  * files are transformed on request, compiled against reel's JSX runtime so
  * every host element carries its source line, and dependencies are
- * pre-bundled into `.reel/cache/vite/`, so a second run starts warm. No
- * hot module replacement and no WebSocket: the page is driven by seeks.
- * Every error Vite logs, such as a module that does not compile, goes to
+ * pre-bundled into `.reel/cache/vite/`, so a second run starts warm. Every
+ * error Vite logs, such as a module that does not compile, goes to
  * `onError`; nothing is printed.
+ *
+ * Without `hmr` there is no hot module replacement and no WebSocket: the
+ * page is driven by seeks. With it (`reel preview`), Vite's WebSocket takes
+ * the upgrades `hmr` emits, which the server has already vetted, and the
+ * page boots live; see `src/runtime/live.ts`.
  *
  * `root` must be a real path: source positions carry real paths, and the
  * prefix cut from them must match.
@@ -22,24 +27,50 @@ const ENTRY_ID = "\0reel-entry";
 export async function startVite(
   root: string,
   onError: (error: unknown) => void,
+  live?: {
+    /** Emits the upgrades Vite's WebSocket takes. */
+    hmr: EventEmitter;
+    /** A module compiled: an error reported for it before is fixed. */
+    compiled(id: string): void;
+  },
 ): Promise<ViteDevServer> {
+  const hmr = live?.hmr;
   // The React plugin compiles JSX in development mode, which carries source
   // positions, only when NODE_ENV is not "production"; Vite reads it here.
   process.env["NODE_ENV"] = "development";
-  return createServer({
+  const server = await createServer({
     root,
     configFile: false,
     envFile: false,
     customLogger: errorsTo(onError),
     clearScreen: false,
     appType: "custom",
-    cacheDir: join(root, ".reel", "cache", "vite"),
+    // The live entry changes the optimizer's hash: one cache per mode keeps
+    // both warm when a preview runs beside other commands.
+    cacheDir: join(root, ".reel", "cache", hmr === undefined ? "vite" : "vite-preview"),
     server: {
       middlewareMode: true,
-      hmr: false,
-      ws: false,
+      // Vite answers other origins' reads by default; the page is the server's own.
+      cors: false,
+      // The viewer shows the page's errors itself; Vite's overlay would sit on the video.
+      hmr: hmr === undefined ? false : { overlay: false },
+      // A stand-in for the HTTP server: Vite listens on it for upgrades.
+      ws: hmr === undefined ? false : { server: hmr as never },
       // The reel package is linked into the project from outside it.
       fs: { strict: true, allow: [root, packageRoot] },
+      ...(hmr === undefined
+        ? {}
+        : {
+            watch: {
+              // Rendered frames, extracted video frames and findings are
+              // reel's own output, never a module; watching them would only cost.
+              ignored: ["**/.reel/**"],
+              // The watcher drops a second change to a file within 50 ms of
+              // the first, and Vite then serves the stale module until the
+              // next save. Waiting for writes to settle coalesces them instead.
+              awaitWriteFinish: { stabilityThreshold: 10, pollInterval: 5 },
+            },
+          }),
     },
     // One React for the video and reel's library, whichever directory
     // imports it: a linked reel would otherwise bring its own.
@@ -52,8 +83,18 @@ export async function startVite(
       // runtime imports. See also `entry`.
       exclude: ["reel"],
     },
-    plugins: [react({ jsxImportSource: "reel" }), entry(root)],
+    plugins: [
+      react({ jsxImportSource: "reel" }),
+      entry(root, hmr !== undefined),
+      ...(live === undefined ? [] : [compiled(live.compiled)]),
+    ],
   });
+  // Vite's editor launcher takes a file from its query, past the server's
+  // containment, and starts a program; Connect matches its route in any case.
+  server.middlewares.stack = server.middlewares.stack.filter(
+    (layer) => layer.route.toLowerCase() !== "/__open-in-editor",
+  );
+  return server;
 }
 
 /**
@@ -67,8 +108,12 @@ function errorsTo(onError: (error: unknown) => void) {
   return logger;
 }
 
-/** Serves the module the page loads: the runtime, booting the project's video. */
-function entry(root: string): Plugin {
+/**
+ * Serves the module the page loads: the runtime, booting the project's
+ * video. Live, React Refresh's preamble runs first, before any module it
+ * transforms, and the runtime gets the entry's hot context to follow updates.
+ */
+function entry(root: string, live: boolean): Plugin {
   return {
     name: "reel:entry",
     // The React plugin asks to pre-bundle the JSX runtime it compiles
@@ -82,10 +127,26 @@ function entry(root: string): Plugin {
     resolveId: (id) => (id === ENTRY_PATH ? ENTRY_ID : undefined),
     load(id) {
       if (id !== ENTRY_ID) return undefined;
-      return [
-        `import { boot } from "reel/runtime";`,
-        `boot(() => import("/src/video.tsx"), ${JSON.stringify(`${root}/`)});`,
-      ].join("\n");
+      const load = `() => import("/src/video.tsx"), ${JSON.stringify(`${root}/`)}`;
+      return live
+        ? [
+            `import "@vitejs/plugin-react/preamble";`,
+            `import { boot } from "reel/runtime";`,
+            `boot(${load}, import.meta.hot);`,
+          ].join("\n")
+        : [`import { boot } from "reel/runtime";`, `boot(${load});`].join("\n");
+    },
+  };
+}
+
+/** Reports each module that compiled, after every other plugin's transform. */
+function compiled(report: (id: string) => void): Plugin {
+  return {
+    name: "reel:compiled",
+    enforce: "post",
+    transform(_, id) {
+      report(id);
+      return undefined;
     },
   };
 }

@@ -1,11 +1,13 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { packageRoot } from "../assets.ts";
 import type { Finding } from "../checks/findings.ts";
 import { FRAMES_PATH, VIDEO_CACHE } from "../media/video.ts";
+import { PAGE_PATH } from "../viewer/protocol.ts";
 import { CLIENT_PATH, CLIENT_STUB, ENTRY_PATH, startVite } from "./vite.ts";
 
 export type Server = {
@@ -17,10 +19,24 @@ export type Server = {
   pageUrl: string;
   /** Modules Vite could not transform (a syntax error, an import that does not resolve), as findings. */
   errors(): Finding[];
+  /** Whether an `Origin` header names this server: only its own pages may post to it or open a WebSocket. */
+  isOwnOrigin(origin: string | undefined): boolean;
   close(): Promise<void>;
 };
 
-const PAGE_PATH = "/__reel/page";
+/** What `reel preview` adds to the server; see `src/preview/viewer.ts`. */
+export type PreviewRoutes = {
+  /** Loopback port to listen on; default a free one. */
+  port?: number;
+  /** Answers a request the viewer serves (its page, the draft render); false to pass it on. */
+  handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
+  /** Takes over a vetted WebSocket upgrade the viewer serves; false to pass it on to Vite. */
+  upgrade(request: IncomingMessage, socket: Socket, path: string): boolean;
+  /** Called whenever the modules Vite could not transform change: a save broke one or fixed it. */
+  errors(findings: Finding[]): void;
+  /** Called on every file the project's watcher sees added, changed or removed. */
+  changed(): void;
+};
 
 /**
  * Serves the project at `root` through Vite's development server, and the
@@ -28,17 +44,55 @@ const PAGE_PATH = "/__reel/page";
  * the project and the reel package. Listens on a free loopback port and
  * answers only requests addressed to it by name, so a page on another site
  * cannot reach it through a rebound DNS name.
+ *
+ * With `preview`, the server is `reel preview`'s: Vite's hot module
+ * replacement is on and its real browser client is served, the page boots
+ * live under a content security policy, and the viewer's routes come first.
+ * Every WebSocket upgrade must come from the server's own origin: a page on
+ * another site may open one to localhost, and browsers send no preflight.
  */
-export async function startServer(dir: string): Promise<Server> {
+export async function startServer(dir: string, preview?: PreviewRoutes): Promise<Server> {
   // Vite names modules by their real paths.
   const root = await realpath(dir);
   const roots = [root, await realpath(packageRoot)];
   const errors = new Map<string, Finding>();
-  const vite = await startVite(root, (error) => {
-    for (const finding of transformErrors(error, root)) {
-      errors.set(JSON.stringify(finding), finding);
+  // Vite's WebSocket listens here for the upgrades the server lets through.
+  const hmr = preview === undefined ? undefined : new EventEmitter();
+  const vite = await startVite(
+    root,
+    (error) => {
+      const found = transformErrors(error, root);
+      for (const finding of found) errors.set(JSON.stringify(finding), finding);
+      if (found.length > 0) preview?.errors([...errors.values()]);
+    },
+    hmr === undefined
+      ? undefined
+      : {
+          hmr,
+          compiled(id) {
+            const file = relative(root, id.split("?")[0]!);
+            let fixed = false;
+            for (const [key, finding] of errors) {
+              if (finding.file === file) fixed = errors.delete(key);
+            }
+            if (fixed) preview!.errors([...errors.values()]);
+          },
+        },
+  );
+  if (preview !== undefined) {
+    for (const event of ["add", "change", "unlink"]) {
+      vite.watcher.on(event, () => preview.changed());
     }
-  });
+    // A removed file's compile error describes nothing any more.
+    vite.watcher.on("unlink", (path: string) => {
+      const file = relative(root, path);
+      let dropped = false;
+      for (const [key, finding] of errors) {
+        if (finding.file === file) dropped = errors.delete(key);
+      }
+      if (dropped) preview.errors([...errors.values()]);
+    });
+  }
   // Real paths of the cache entries frames were served from, checked once each.
   const frameDirs = new Map<string, Promise<string | undefined>>();
   let hosts = new Set<string>();
@@ -48,9 +102,16 @@ export async function startServer(dir: string): Promise<Server> {
       return;
     }
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (preview?.handle(request, response, path)) return;
     if (path === PAGE_PATH) {
       response
-        .writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+        .writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          // The user's browser has no proxy that blocks the network, as
+          // capture's Chromium has; this keeps the live page off it too.
+          ...(preview === undefined ? {} : { "content-security-policy": LIVE_CSP }),
+        })
         .end(PAGE);
       return;
     }
@@ -58,7 +119,7 @@ export async function startServer(dir: string): Promise<Server> {
       await serveFrame(root, frameDirs, path.slice(FRAMES_PATH.length), response);
       return;
     }
-    if (path === CLIENT_PATH) {
+    if (path === CLIENT_PATH && preview === undefined) {
       response
         .writeHead(200, { "content-type": "text/javascript; charset=utf-8" })
         .end(CLIENT_STUB);
@@ -72,10 +133,27 @@ export async function startServer(dir: string): Promise<Server> {
     // error through its logger; what reaches here is not Vite's to serve.
     vite.middlewares(request, response, () => response.writeHead(404).end());
   });
+  server.on("upgrade", (request: IncomingMessage, socket: Socket, head: Buffer) => {
+    if (
+      hmr === undefined ||
+      !hosts.has(request.headers.host ?? "") ||
+      !isOwnOrigin(request.headers.origin)
+    ) {
+      socket.destroy();
+      return;
+    }
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (!preview!.upgrade(request, socket, path)) hmr.emit("upgrade", request, socket, head);
+  });
+  const isOwnOrigin = (value: string | undefined): boolean =>
+    value !== undefined &&
+    URL.canParse(value) &&
+    hosts.has(new URL(value).host) &&
+    value.startsWith("http://");
   try {
     await new Promise<void>((done, fail) => {
       server.once("error", fail);
-      server.listen(0, "127.0.0.1", () => {
+      server.listen(preview?.port ?? 0, "127.0.0.1", () => {
         server.off("error", fail);
         done();
       });
@@ -92,13 +170,14 @@ export async function startServer(dir: string): Promise<Server> {
     origin,
     pageUrl: `${origin}${PAGE_PATH}`,
     errors: () => [...errors.values()],
+    isOwnOrigin,
     async close() {
-      await new Promise<void>((done) => {
-        server.close(() => done());
-        // Keep-alive connections would otherwise hold close() open for seconds.
-        server.closeAllConnections();
-      });
+      const closed = new Promise<void>((done) => server.close(() => done()));
+      // Keep-alive connections would otherwise hold close() open for seconds.
+      server.closeAllConnections();
+      // Vite's WebSockets, upgraded from this server's connections, hold it open until closed.
       await vite.close();
+      await closed;
     },
   };
 }
@@ -211,6 +290,17 @@ function transformErrors(error: unknown, root: string): Finding[] {
     },
   ];
 }
+
+// The live page may load only from the server: its own origin (the
+// WebSocket of hot updates included), `data:` and `blob:` URLs, and the
+// inline styles and `eval` capture allows too.
+const LIVE_CSP = [
+  // Only the viewer, on the same origin, may embed it.
+  "frame-ancestors 'self'",
+  "default-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-eval' blob:",
+  "style-src 'self' 'unsafe-inline' data: blob:",
+].join("; ");
 
 // Every CSS animation starts paused, so none plays on the page's own clock
 // before the first seek positions it. A relative URL resolves from the
