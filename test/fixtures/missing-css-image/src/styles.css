@@ -1,0 +1,8 @@
+/* Outside src/, so lint does not read it; Vite inlines it here. */
+@import "../assets/other.css";
+
+.card {
+  width: 100px;
+  height: 100px;
+  background-image: url(./missing.png); /* expect */
+}

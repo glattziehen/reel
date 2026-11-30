@@ -25,8 +25,8 @@ async function check(name: string, ...args: string[]): Promise<Checked> {
 }
 
 /** The lines of `src/video.tsx` marked `/* expect *\/` or `// expect`: the elements a finding must name. */
-async function expectedLines(name: string): Promise<number[]> {
-  const text = await readFile(join(fixture(name), "src", "video.tsx"), "utf8");
+async function expectedLines(name: string, file = "src/video.tsx"): Promise<number[]> {
+  const text = await readFile(join(fixture(name), file), "utf8");
   return text
     .split("\n")
     .flatMap((line, index) => (/\/[/*] expect\b/.test(line) ? [index + 1] : []));
@@ -190,6 +190,17 @@ describe("reel check: scenes of the kind an agent writes", () => {
 
     expect(result.findings).toEqual([]);
   });
+
+  test("nondeterministic_frame for state that shows only until two animation frames pass", async () => {
+    // The check captures again after a wait only when the difference is
+    // pixels the view drew before; this one is new, so it is reported.
+    const result = await check("checks/transient_state");
+
+    // By the time the views are probed the box is blue again in both: no line to name.
+    expect(result.findings.map(({ code, frames }) => ({ code, frames }))).toEqual([
+      { code: "nondeterministic_frame", frames: [5, 5] },
+    ]);
+  });
 });
 
 describe.concurrent("reel check: what the page and the compiler report", () => {
@@ -318,29 +329,19 @@ export default function Video() {
     expect(result.findings.filter((one) => one.line === 7)).toHaveLength(1);
   });
 
-  test("a missing image in a stylesheet once, at its line, though the page sees it too", async () => {
-    // The page names the stylesheet but cannot give its line.
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel } from "reel";
-import "./styles.css";
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={10}>
-      <Clip frames={3}><div className="card" /></Clip>
-    </Reel>
-  );
-}`,
-      "src/styles.css": `.card {
-  width: 100px;
-  height: 100px;
-  background-image: url(./missing.png);
-}
-`,
-    });
+  test("a missing image in a stylesheet once, at lint's line; one in a sheet lint does not read, from the page", async () => {
+    // The page names the importing stylesheet, without a line, for both.
+    const result = await check("missing-css-image");
 
+    const [line] = await expectedLines("missing-css-image", "src/styles.css");
     expect(result.findings.filter((one) => one.code === "missing_file")).toEqual([
-      expect.objectContaining({ file: "src/styles.css", line: 4 }),
+      expect.objectContaining({ file: "src/styles.css", line }),
+      expect.objectContaining({
+        file: "src/styles.css",
+        message: expect.stringContaining("other-missing.png"),
+      }),
     ]);
+    expect(result.findings.filter((one) => one.code === "missing_file")[1]!.line).toBeUndefined();
   });
 
   test("network_request_blocked from the page, also when a seek runs into it", async () => {
@@ -454,26 +455,7 @@ export default function Video() {
   });
 
   test("clips mapped from one JSX line, each entering with a slide, are each read as one line", async () => {
-    // During a slide two of the clips' headings show at once; the incoming
-    // one is the line's second element there and its first after.
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Sequence, slide } from "reel";
-const words = ["One", "Two", "Three"];
-const page = { background: "#222", color: "#fff", display: "grid", placeContent: "center" } as const;
-export default function Video() {
-  return (
-    <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
-        {words.map((word, i) => (
-          <Clip key={word} name={word} frames={30} enter={i > 0 ? slide(10) : undefined} style={page}>
-            <h1 style={{ fontSize: 120 }}>{word}</h1>
-          </Clip>
-        ))}
-      </Sequence>
-    </Reel>
-  );
-}`,
-    });
+    const result = await check("clips-mapped-slide");
 
     expect(result.findings).toEqual([]);
   });

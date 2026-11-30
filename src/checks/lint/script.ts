@@ -396,12 +396,21 @@ function fontFaceAdded(
         if (node.type !== "Identifier") return;
         const declared = scope.declaration(node["name"] as string);
         if (declared === undefined || declared === node) return;
-        found.set(declared, [...(found.get(declared) ?? []), node]);
+        const list = found.get(declared);
+        if (list === undefined) found.set(declared, [node]);
+        else list.push(node);
       });
       references = found;
     }
     return references.get(declaration) ?? [];
   };
+  // `export { face }` names a top-level binding without a reference the walk sees.
+  const exported = new Set(
+    nodes(program["body"])
+      .filter((one) => one.type === "ExportNamedDeclaration" && one["source"] === null)
+      .flatMap((one) => nodes(one["specifiers"]))
+      .map((one) => (one["local"] as Node | undefined)?.["name"]),
+  );
   const added = (value: Node): boolean => {
     let at = value;
     for (;;) {
@@ -431,9 +440,9 @@ function fontFaceAdded(
         id?.type === "Identifier"
       ) {
         const statement = parents.get(parent);
-        if (statement !== undefined && parents.get(statement)?.type === "ExportNamedDeclaration") {
-          return true;
-        }
+        const outer = statement === undefined ? undefined : parents.get(statement);
+        if (outer?.type === "ExportNamedDeclaration") return true;
+        if (outer === program && exported.has(id["name"])) return true;
         return referencesOf(id).some(added);
       }
       return true;

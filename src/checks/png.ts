@@ -219,3 +219,24 @@ function sample(pixels: Pixels, index: number, channel: number): number {
       return pixels.data[base + channel]!;
   }
 }
+
+/**
+ * Whether every pixel where `b` differs from `a` shows what `earlier`
+ * showed there: `b` differs from `a` only by pixels left over from
+ * `earlier`. Decodes all three; call it only when `a` and `b` differ.
+ */
+export function differsOnlyByLeftovers(a: Buffer, b: Buffer, earlier: Buffer): boolean {
+  const [one, two, three] = [decodePng(a), decodePng(b), decodePng(earlier)];
+  if (
+    one.width !== two.width ||
+    one.height !== two.height ||
+    two.width !== three.width ||
+    two.height !== three.height
+  ) {
+    return false;
+  }
+  for (let index = 0; index < one.width * one.height; index++) {
+    if (!samePixel(one, two, index) && !samePixel(two, three, index)) return false;
+  }
+  return true;
+}

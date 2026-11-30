@@ -19,6 +19,7 @@ import {
   type Observation,
 } from "./findings.ts";
 import { layoutCheck, type CheckContext } from "./layout.ts";
+import { differsOnlyByLeftovers } from "./png.ts";
 import { lintProject } from "./lint/index.ts";
 import { sampleFrames, type SampleOptions } from "./sample.ts";
 import { readTimeCheck, silentFilm, stillnessCheck } from "./timing.ts";
@@ -128,16 +129,39 @@ export async function checkProject(root: string, options: CheckOptions): Promise
 /**
  * The page's findings without those lint already made at the same line: a
  * missing image the page could not load is the `missing_file` lint names.
- * The page names a stylesheet without a line; lint reads every `url()` in
- * it, so lint's finding of the code in that file, at its line, is kept.
+ * The page names a stylesheet's missing image without a line (and an
+ * `@import`ed sheet by the importing one, which Vite inlines); lint reads
+ * every `url()`, so its finding naming the same file name is kept instead.
  */
 function withoutStatic(findings: Finding[], statics: Finding[]): Finding[] {
-  const known = new Set(
-    statics.flatMap((one) => [`${one.code} ${one.file}:${one.line}`, `${one.code} ${one.file}:`]),
+  const known = new Set(statics.map((one) => `${one.code} ${one.file}:${one.line}`));
+  const missing = new Set(
+    statics.flatMap((one) => {
+      const url = one.code === "missing_file" ? LINT_MISSING.exec(one.message)?.[1] : undefined;
+      return url === undefined ? [] : [fileName(url)];
+    }),
   );
-  return findings.filter(
-    (one) => one.file === undefined || !known.has(`${one.code} ${one.file}:${one.line ?? ""}`),
-  );
+  return findings.filter((one) => {
+    if (one.file === undefined) return true;
+    if (one.line !== undefined) return !known.has(`${one.code} ${one.file}:${one.line}`);
+    const path = one.code === "missing_file" ? PAGE_MISSING.exec(one.message)?.[1] : undefined;
+    return path === undefined || !missing.has(fileName(path));
+  });
+}
+
+/** The messages of lint's and the page's `missing_file`, from `checkRef` and the page's image check. */
+const LINT_MISSING = /(\S+) is not a file in the project$/;
+const PAGE_MISSING = /^CSS image (.+) does not exist in the project$/;
+
+/** The last path segment of a URL, without query or fragment. */
+function fileName(url: string): string {
+  const path = url.replace(/[?#].*$/s, "");
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 }
 
 /**
@@ -400,6 +424,8 @@ async function sweepChunk(
   const excursions: Finding[] = [];
   let forward: View | undefined;
   let alternate: View | undefined;
+  /** The alternate view's last full capture: the last frame Chromium drew there. */
+  let drawn: Buffer | undefined;
   const shared = context.diagnostic;
   try {
     for (const at of frames) {
@@ -409,6 +435,7 @@ async function sweepChunk(
         forward ?? session.open(signal),
         alternate ?? session.open(signal),
       ]);
+      if (two.status !== "fulfilled" || two.value !== alternate) drawn = undefined;
       alternate = two.status === "fulfilled" ? two.value : undefined;
       if (one.status === "rejected") {
         forward = undefined;
@@ -473,18 +500,21 @@ async function sweepChunk(
       records.push(record);
       if (alternate === undefined) continue;
       try {
+        // A fresh view has drawn only its boot frame.
+        drawn ??= await alternate.screenshot(signal);
         for (const visit of alternatePath(at, context.total, context.windows)) {
           await alternate.seek(visit, signal);
         }
         await alternate.seek(at, signal);
         let other = await alternate.screenshot(signal);
-        if (!other.equals(png)) {
-          // A capture right after a seek can show stale pixels at anti-aliased
-          // edges when the seek before it moved them and was never captured,
-          // as the path's seeks are not: a slow frame-driven scale differed
-          // by up to 12 levels at a line's end, and two frames later the same
-          // page matched the forward view (see plan: Checks). State and clocks
-          // still differ after the wait; equal samples never pay for it.
+        if (!other.equals(png) && differsOnlyByLeftovers(png, other, drawn)) {
+          // A capture right after a seek can keep, at anti-aliased edges,
+          // pixels of the last frame drawn when a seek before it moved those
+          // edges and was never captured, as the path's seeks are not: under a
+          // slow frame-driven scale a line's end kept the previous sample's
+          // pixels, and two frames later the same page matched the forward
+          // view (see plan: Checks). Only such a difference is captured again:
+          // any pixel the earlier frame did not show is reported as it is.
           await alternate.evaluate(
             () =>
               new Promise<void>((done) =>
@@ -495,6 +525,7 @@ async function sweepChunk(
           );
           other = await alternate.screenshot(signal);
         }
+        drawn = other;
         if (!other.equals(png)) {
           const [one, two] = await Promise.all([frame.probe(), alternate.probe(signal)]);
           observations.push(...compareFrames(at, png, other, one, two));
@@ -521,6 +552,7 @@ async function sweepChunk(
         }
         await alternate.close();
         alternate = undefined;
+        drawn = undefined;
       }
     }
   } finally {
