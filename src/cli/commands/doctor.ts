@@ -1,5 +1,6 @@
 import { lstat, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { chromium } from "playwright";
 import { MODEL_ENV } from "../../audio/words.ts";
 import { locateProject } from "../../project/config.ts";
@@ -13,7 +14,9 @@ type Cache = { path: string; bytes: number };
 
 const INSTALL: Record<string, string> = {
   ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
-  chromium: "run `npx playwright install chromium`",
+  // reel's own Playwright: `npx playwright` in a project can fetch another
+  // version, which installs a Chromium revision reel does not launch.
+  chromium: `run \`node ${join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js")} install chromium\``,
   "whisper-cli":
     "optional, for word timestamps in `reel audio`: install whisper.cpp (brew install whisper-cpp, or build github.com/ggml-org/whisper.cpp) so whisper-cli is on PATH",
   "whisper-model": `optional, for word timestamps in \`reel audio\`: download a ggml model (e.g. ggml-base.en.bin from huggingface.co/ggerganov/whisper.cpp) and set ${MODEL_ENV} to its path`,

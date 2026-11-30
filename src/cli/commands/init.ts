@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { installDependencies, initProject } from "../../project/init.ts";
 import { defineCommand } from "../command.ts";
 
@@ -11,7 +13,8 @@ export const init = defineCommand({
   async run({ positionals }) {
     const dir = positionals[0] ?? ".";
     const { changes, created } = await initProject(dir);
-    if (created) await installDependencies(dir);
+    // Also when an earlier install failed: a retry of init finishes the project.
+    if (created || !existsSync(join(dir, "node_modules"))) await installDependencies(dir);
     const changed = changes.filter((change) => change.action !== "unchanged");
     return {
       json: { changes },

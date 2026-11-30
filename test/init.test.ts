@@ -290,11 +290,51 @@ describe("reel init refreshes a project", () => {
   test("refuses an AGENTS.md linked to another file reel writes, and changes nothing", async () => {
     const dir = await scaffold();
     await rm(join(dir, "AGENTS.md"));
-    await symlink("tsconfig.json", join(dir, "AGENTS.md"));
+    await symlink(".gitignore", join(dir, "AGENTS.md"));
     const before = await state(dir);
 
-    await expect(initProject(dir)).rejects.toThrow(/is the same file as/);
+    await expect(initProject(dir)).rejects.toThrow(".gitignore: is the same file as AGENTS.md");
     expect(await state(dir)).toEqual(before);
+  });
+
+  test("refuses an AGENTS.md linked to a file of the user's, and changes nothing", async () => {
+    const dir = await scaffold();
+    await rm(join(dir, "AGENTS.md"));
+    await symlink("src/video.tsx", join(dir, "AGENTS.md"));
+    const before = await state(dir);
+
+    await expect(initProject(dir)).rejects.toThrow(
+      "AGENTS.md: is a link to src/video.tsx, which is yours",
+    );
+    expect(await state(dir)).toEqual(before);
+  });
+
+  test("refuses a skill directory linked to another project's, and leaves that one alone", async () => {
+    const dir = await scaffold();
+    const other = await scaffold();
+    const topic = join(other, ".agents/skills/reel/old-topic.md");
+    await writeFile(topic, `${GENERATED}\n`);
+    await rm(join(dir, ".agents/skills/reel"), { recursive: true });
+    await symlink(join(other, ".agents/skills/reel"), join(dir, ".agents/skills/reel"));
+
+    await expect(initProject(dir)).rejects.toThrow(
+      `.agents/skills/reel is a link to ${join(other, ".agents/skills/reel")}`,
+    );
+    expect(await read(other, ".agents/skills/reel/old-topic.md")).toBe(`${GENERATED}\n`);
+  });
+
+  test("refuses a link to nothing on the way to a file, or in the skill directory, and changes nothing", async () => {
+    const dir = await fresh();
+    await symlink("absent", join(dir, ".agents"));
+
+    await expect(initProject(dir)).rejects.toThrow(".agents is a link to nothing");
+    expect(await readdir(dir)).toEqual([".agents"]);
+
+    const project = await scaffold();
+    await symlink("absent.md", join(project, ".agents/skills/reel/old-topic.md"));
+    await expect(initProject(project)).rejects.toThrow(
+      ".agents/skills/reel/old-topic.md: is not a file reel wrote",
+    );
   });
 
   test("refuses a shared file that is not UTF-8, and changes nothing", async () => {
@@ -362,6 +402,9 @@ describe("reel init on the command line", () => {
     );
     const second = await reel("init", dir);
     const json = await reel("init", dir, "--json");
+    // As after a failed install: init installs again.
+    await rm(join(dir, "node_modules"), { recursive: true });
+    const retried = await reel("init", dir);
 
     expect(first.code).toBe(0);
     expect(first.stdout).toContain("created AGENTS.md\n");
@@ -380,6 +423,8 @@ describe("reel init on the command line", () => {
     expect(JSON.parse(json.stdout)).toEqual({
       changes: MANAGED.toSorted().map((path) => ({ path, action: "unchanged" })),
     });
+    expect(retried.code).toBe(0);
+    expect((await stat(join(dir, "node_modules/reel"))).isDirectory()).toBe(true);
   });
 
   test("exits 2 with { error } when it refuses", async () => {
