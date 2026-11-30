@@ -75,3 +75,29 @@ describe("reel inspect", () => {
     expect(JSON.parse(run.stdout)).toEqual({ error: "reel inspect needs --at <f>" });
   });
 });
+
+describe("reel inspect, edge cases of the probe", () => {
+  test("lists nothing a wipe still clips away, and what it reveals", async () => {
+    const root = await fixtureProject("probe-edges");
+
+    const [start, middle] = await Promise.all(
+      ["20", "25"].map(async (at) =>
+        JSON.parse((await reelIn(root, "inspect", "--at", at, "--json")).stdout),
+      ),
+    );
+
+    const clips = (dump: { elements: { clip: string }[] }) =>
+      dump.elements.map((element) => element.clip);
+    expect(clips(start)).not.toContain("in");
+    expect(clips(middle)).toContain("in");
+  });
+
+  test("keeps the text of an inline element whose parent has no box", async () => {
+    const root = await fixtureProject("probe-edges");
+
+    const run = await reelIn(root, "inspect", "--at", "0", "--json");
+
+    const texts = JSON.parse(run.stdout).elements.map((element: { text?: string }) => element.text);
+    expect(texts).toContain("Boxless parent");
+  });
+});

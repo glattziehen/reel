@@ -2,7 +2,7 @@ import { withPool } from "../browser/pool.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
-import { label, scopeOf, videoFrames } from "./pick.ts";
+import { scopeOf, Timeline, videoFrames } from "./pick.ts";
 
 /** The plan's `FrameDump`: one frame as text. */
 export type FrameDump = {
@@ -60,7 +60,7 @@ export async function inspectFrame(
         elements: dumpElements(probed!),
         findings: shift(pool.findings(), offset),
       };
-      return { dump, text: formatDump(label(frame!, info, scope), dump.elements) };
+      return { dump, text: formatDump(new Timeline(info).label(frame!, scope), dump.elements) };
     });
   } catch (error) {
     // With --scene, frame numbers are the clip's own.
@@ -77,11 +77,10 @@ export async function inspectFrame(
 export function dumpElements(elements: ProbedElement[]): DumpElement[] {
   const folded = (index: number): boolean => {
     const element = elements[index]!;
-    return (
-      element.inline &&
-      element.parent !== null &&
-      elements[element.parent]!.visibility === element.visibility
-    );
+    if (!element.inline || element.parent === null) return false;
+    const parent = elements[element.parent]!;
+    // A parent without a box (`display: contents`) shows no row to fold into.
+    return parent.visibility === element.visibility && parent.rect.w > 0 && parent.rect.h > 0;
   };
   const textOf = (element: ProbedElement): string =>
     element.content

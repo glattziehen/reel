@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { VideoInfo } from "../src/browser/session.ts";
-import { cuts, label, overview, scopeOf } from "../src/frames/pick.ts";
+import { scopeOf, spread, Timeline } from "../src/frames/pick.ts";
 import { paginate, sheetHtml } from "../src/frames/sheets.ts";
 import { fixtureProject, probe, reel, reelIn, withWorkers } from "./reel.ts";
 
@@ -147,19 +147,21 @@ describe("choosing and labelling frames", () => {
   test("a tile's label names its frame, time and every named clip showing", () => {
     const scope = scopeOf(eyes);
 
-    expect(label(50, eyes, scope)).toBe("f50 · 1.67s · intro · bars");
-    expect(label(160, eyes, scope)).toBe("f160 · 5.33s · outro · credits");
+    expect(new Timeline(eyes).label(50, scope)).toBe("f50 · 1.67s · intro · bars");
+    expect(new Timeline(eyes).label(160, scope)).toBe("f160 · 5.33s · outro · credits");
   });
 
   test("with --scene, labels count from the clip's first frame", () => {
-    expect(label(160, eyes, scopeOf(eyes, "credits"))).toBe("f10 · 0.33s · outro · credits");
+    expect(new Timeline(eyes).label(160, scopeOf(eyes, "credits"))).toBe(
+      "f10 · 0.33s · outro · credits",
+    );
   });
 
   test("sheets carry each tile's label", () => {
     const scope = scopeOf(eyes);
     const tiles = [50, 160].map((frame) => ({
       image: Buffer.alloc(0),
-      label: label(frame, eyes, scope),
+      label: new Timeline(eyes).label(frame, scope),
     }));
 
     const [sheet] = paginate("frames", "overview", { width: 640, height: 360 }, [{ tiles }]);
@@ -171,7 +173,9 @@ describe("choosing and labelling frames", () => {
 
   test("a cut names the clips that end and start at it", () => {
     expect(
-      cuts(eyes, scopeOf(eyes)).map(({ frame, ends, starts }) => ({ frame, ends, starts })),
+      new Timeline(eyes)
+        .cuts(scopeOf(eyes))
+        .map(({ frame, ends, starts }) => ({ frame, ends, starts })),
     ).toEqual([
       { frame: 45, ends: [], starts: ["bars"] },
       { frame: 60, ends: ["intro"], starts: [] },
@@ -181,12 +185,54 @@ describe("choosing and labelling frames", () => {
   });
 
   test("--scene keeps only the cuts inside the clip", () => {
-    expect(cuts(eyes, scopeOf(eyes, "outro")).map((cut) => cut.frame)).toEqual([150]);
+    expect(new Timeline(eyes).cuts(scopeOf(eyes, "outro")).map((cut) => cut.frame)).toEqual([150]);
   });
 
   test("a video with no named clip is shown early, middle and late", () => {
     const plain = { fps: 30, frames: 90, clips: [] };
 
-    expect(overview(plain, scopeOf(plain))).toEqual([15, 45, 74]);
+    expect(new Timeline(plain).overview(scopeOf(plain))).toEqual([15, 45, 74]);
+  });
+});
+
+describe("choosing frames, edge cases", () => {
+  test("a clip its parent cuts off entirely makes no cut", () => {
+    const info = {
+      fps: 10,
+      frames: 120,
+      clips: [
+        { id: "0", parentId: null, name: "short", start: 0, frames: 30, overlap: 0 },
+        { id: "0.0", parentId: "0", name: "late", start: 60, frames: 30, overlap: 0 },
+      ],
+    };
+
+    expect(new Timeline(info).cuts(scopeOf(info)).map((cut) => cut.frame)).toEqual([30]);
+  });
+
+  test("--count asks for no more frames than the range holds", () => {
+    expect(spread(0, 1, 4_294_967_296)).toEqual([0, 1]);
+  });
+
+  test("plans a sequence of two thousand named clips in well under a second", () => {
+    const info = {
+      fps: 30,
+      frames: 60_000,
+      clips: Array.from({ length: 2000 }, (_, i) => ({
+        id: String(i),
+        parentId: null,
+        name: `clip-${i}`,
+        start: i * 30,
+        frames: 30,
+        overlap: 0,
+      })),
+    };
+    const started = performance.now();
+
+    const timeline = new Timeline(info);
+    const frames = timeline.overview(scopeOf(info));
+    timeline.cuts(scopeOf(info));
+
+    expect(frames).toHaveLength(6000);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });

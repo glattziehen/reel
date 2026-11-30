@@ -35,7 +35,7 @@ export type ProbedElement = {
   visibility: boolean;
   /** Border box in canvas pixels, transforms applied (the axis-aligned bounds). */
   rect: Rect;
-  /** The part of `rect` inside the canvas and every clipping ancestor's padding box. */
+  /** The part of `rect` inside the canvas, every clipping ancestor's padding box, and its and its ancestors' `inset()` clip paths. */
   visible: Rect;
   /** Its own opacity times every ancestor's. */
   opacity: number;
@@ -50,11 +50,12 @@ export type ProbedElement = {
   /** Its padding box in canvas pixels, transforms applied: where its own text belongs. */
   padding: Rect;
   /**
-   * Where its clipping ancestors let it paint, without the canvas, per axis:
-   * an axis no ancestor clips is unbounded. `null` when none clips.
+   * Where its clipping ancestors (and its own `inset()` clip path, as a
+   * `wipe` sets) let it paint, without the canvas, per axis: an axis nothing
+   * clips is unbounded. `null` when nothing clips.
    */
   clipping: Rect | null;
-  /** The property that clips it, of the innermost clipping ancestor (`overflow: hidden`, `overflow-x: clip`). */
+  /** The property that clips it, innermost first (`overflow: hidden`, `overflow-x: clip`, `clip-path: inset(…)`). */
   clippedBy: string | null;
   /** Its own text, one entry per run of non-space characters and line. */
   words: ProbedWord[];
@@ -128,12 +129,6 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
     if (opacity < MIN_OPACITY) return undefined;
     const index = list.length;
     const position = style.position;
-    const clipping =
-      position === "absolute"
-        ? context.absClipping
-        : position === "fixed"
-          ? context.fixedClipping
-          : context.clipping;
     const bounds = element.getBoundingClientRect();
     const rect = {
       x: bounds.x - origin.x,
@@ -141,6 +136,20 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
       w: bounds.width,
       h: bounds.height,
     };
+    // `clip-path` clips the element itself and every descendant, whatever
+    // its containing block; `inset()` is what a `wipe` sets.
+    const cut = insetOf(style.clipPath, rect);
+    const clipped = (outer: Clipping): Clipping =>
+      cut === undefined
+        ? outer
+        : { rect: intersect(outer.rect, cut), by: `clip-path: ${style.clipPath}` };
+    const clipping = clipped(
+      position === "absolute"
+        ? context.absClipping
+        : position === "fixed"
+          ? context.fixedClipping
+          : context.clipping,
+    );
     const scale = context.scale * scaleOf(style);
     const filter =
       style.filter === "none" ? context.filter : `${context.filter} ${style.filter}`.trim();
@@ -247,8 +256,8 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
       allows,
       filter,
       clipping: inner,
-      absClipping: positioned || contains ? inner : context.absClipping,
-      fixedClipping: contains ? inner : context.fixedClipping,
+      absClipping: positioned || contains ? inner : clipped(context.absClipping),
+      fixedClipping: contains ? inner : clipped(context.fixedClipping),
       stackKey,
       groupKey,
       parentLaysOutItems: /(^|\s|-)(flex|grid)$/.test(style.display),
@@ -293,6 +302,30 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
 
 /** No clipping ancestor: a finite stand-in for the infinite plane, so rect arithmetic stays finite. */
 const UNCLIPPED: Rect = { x: -1e9, y: -1e9, w: 2e9, h: 2e9 };
+
+/**
+ * The region an `inset()` clip path leaves of `rect`, the border box; other
+ * clip paths (circles, polygons, paths) are not measured and clip nothing here.
+ */
+function insetOf(clipPath: string, rect: Rect): Rect | undefined {
+  const match = /^inset\(([^)]*)\)$/.exec(clipPath);
+  if (match === null) return undefined;
+  // A `round` radius only rounds corners inside the inset box.
+  const values = match[1]!.split(" round ")[0]!.trim().split(/\s+/);
+  const [top = "0", right = top, bottom = top, left = right] = values;
+  const length = (value: string, of: number) =>
+    value.endsWith("%") ? (parseFloat(value) / 100) * of : parseFloat(value) || 0;
+  const t = length(top, rect.h);
+  const r = length(right, rect.w);
+  const b = length(bottom, rect.h);
+  const l = length(left, rect.w);
+  return {
+    x: rect.x + l,
+    y: rect.y + t,
+    w: Math.max(0, rect.w - l - r),
+    h: Math.max(0, rect.h - t - b),
+  };
+}
 
 /** A clipping region and the property that makes it; `by` is `null` when nothing clips. */
 type Clipping = { rect: Rect; by: string | null };

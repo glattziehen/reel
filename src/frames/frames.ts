@@ -4,7 +4,7 @@ import { withPool } from "../browser/pool.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
-import { cuts, label, overview, scopeOf, spread, videoFrames, type Scope } from "./pick.ts";
+import { scopeOf, spread, Timeline, videoFrames, type Scope } from "./pick.ts";
 import { captureScale, paginate, sheetHtml, sheetWidth, type Row, type Sheet } from "./sheets.ts";
 
 export type FramesOptions = {
@@ -44,10 +44,12 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   const output = resolve(options.output ?? join(root, ".reel", "frames"));
   // Known before the browsers start, these bound how many are worth starting.
   const asked = [
-    ...(options.at ?? []),
-    ...(options.range === undefined
-      ? []
-      : spread(options.range.from, options.range.to, options.range.count)),
+    ...new Set([
+      ...(options.at ?? []),
+      ...(options.range === undefined
+        ? []
+        : spread(options.range.from, options.range.to, options.range.count)),
+    ]),
   ];
   const chosen = options.at !== undefined || options.range !== undefined;
   const workers =
@@ -59,11 +61,12 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     const written = await withPool(root, { workers, scale: 1 }, async (pool) => {
       const { info } = pool;
       const scope = scopeOf(info, options.scene);
+      const timeline = new Timeline(info);
       offset = scope.first;
       if (options.range !== undefined) videoFrames(scope, [options.range.to], "--range ending at");
-      const grid = chosen ? videoFrames(scope, asked, "--at") : overview(info, scope);
+      const grid = chosen ? videoFrames(scope, asked, "--at") : timeline.overview(scope);
       const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
-      const strips = options.cuts ? cuts(info, scope) : [];
+      const strips = options.cuts ? timeline.cuts(scope) : [];
       const single = gridFrames.length === 1;
 
       // Each frame is captured once, at the largest size a sheet shows it;
@@ -83,7 +86,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
 
       const tile = (frame: number, mark = false) => ({
         image: images.get(frame)!,
-        label: label(frame, info, scope),
+        label: timeline.label(frame, scope),
         ...(mark ? { mark } : {}),
       });
       const about = [
