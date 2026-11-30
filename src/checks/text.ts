@@ -79,17 +79,21 @@ export function located(element: ProbedElement): Located {
 const placeCache = new WeakMap<ProbedElement[], string[]>();
 
 /**
- * Each element's place: its JSX line and its index among the elements that
- * line rendered, so the items of a list keep findings of their own.
+ * Each element's place: its JSX line, its innermost clip and its index among
+ * the elements that line rendered in that clip, so the items of a list keep
+ * findings of their own. Counting per clip keeps an element's place when
+ * another clip rendered from the same line shows or hides beside it, as
+ * clips mapped from one line do during a transition.
  */
 export function places(elements: ProbedElement[]): string[] {
   const cached = placeCache.get(elements);
   if (cached !== undefined) return cached;
   const counts = new Map<string, number>();
   const list = elements.map((element) => {
-    const n = counts.get(element.source) ?? 0;
-    counts.set(element.source, n + 1);
-    return `${element.source}#${n}`;
+    const key = `${element.source}@${element.clipId ?? ""}`;
+    const n = counts.get(key) ?? 0;
+    counts.set(key, n + 1);
+    return `${key}#${n}`;
   });
   placeCache.set(elements, list);
   return list;

@@ -25,8 +25,8 @@ async function check(name: string, ...args: string[]): Promise<Checked> {
 }
 
 /** The lines of `src/video.tsx` marked `/* expect *\/` or `// expect`: the elements a finding must name. */
-async function expectedLines(name: string): Promise<number[]> {
-  const text = await readFile(join(fixture(name), "src", "video.tsx"), "utf8");
+async function expectedLines(name: string, file = "src/video.tsx"): Promise<number[]> {
+  const text = await readFile(join(fixture(name), file), "utf8");
   return text
     .split("\n")
     .flatMap((line, index) => (/\/[/*] expect\b/.test(line) ? [index + 1] : []));
@@ -183,6 +183,13 @@ describe("reel check: scenes of the kind an agent writes", () => {
     expect(result.findings).toEqual([]);
     expect(result.code).toBe(0);
   });
+
+  test("a slow scale driven by the frame, as dead_stretch's fix suggests, is deterministic", async () => {
+    // Before the fix, 9 of 10 checks of this fixture reported nondeterministic_frame.
+    const result = await check("checks/slow_scale");
+
+    expect(result.findings).toEqual([]);
+  });
 });
 
 describe.concurrent("reel check: what the page and the compiler report", () => {
@@ -195,15 +202,23 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(run.stdout).toMatch(/^no findings · \d+ frames sampled\n$/);
   });
 
-  test("the reel init scaffold passes, types included", async () => {
+  test("the reel init scaffold passes, types included, whole and scene by scene", async () => {
     const root = await tempDir();
     await initProject(root);
     await linkModules(root);
 
-    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+    // Each scene shows the other's text at its edge, during the fade: a
+    // line there may show on beyond the scene, so it is not judged.
+    const runs = await Promise.all(
+      [[], ["--scene", "intro"], ["--scene", "end"]].map((args) =>
+        reelIn(root, "check", ...withWorkers(["--json", ...args])),
+      ),
+    );
 
-    expect(JSON.parse(run.stdout).findings).toEqual([]);
-    expect(run.code).toBe(0);
+    for (const run of runs) {
+      expect(JSON.parse(run.stdout).findings).toEqual([]);
+      expect(run.code).toBe(0);
+    }
   });
 
   test("type_error names the line TypeScript reports, beside a video that renders", async () => {
@@ -301,6 +316,23 @@ export default function Video() {
       ]),
     );
     expect(result.findings.filter((one) => one.line === 7)).toHaveLength(1);
+  });
+
+  test("a missing image in a stylesheet once, at lint's line; one in a sheet lint does not read, from the page", async () => {
+    // The page names the importing stylesheet, without a line, for all three.
+    // An unused sheet that breaks on the same URL does not stand in for it.
+    const result = await check("missing-css-image");
+
+    const [card, first] = await expectedLines("missing-css-image", "src/styles.css");
+    const [unused] = await expectedLines("missing-css-image", "src/unused.css");
+    const missing = result.findings.filter((one) => one.code === "missing_file");
+    expect(missing.map(({ file, line }) => ({ file, line }))).toEqual([
+      { file: "src/styles.css", line: card },
+      { file: "src/styles.css", line: first },
+      { file: "src/unused.css", line: unused },
+      { file: "src/styles.css", line: undefined },
+    ]);
+    expect(missing[3]!.message).toContain("second/missing.png");
   });
 
   test("network_request_blocked from the page, also when a seek runs into it", async () => {
@@ -411,6 +443,38 @@ export default function Video() {
     });
 
     expect(result.findings).toEqual([]);
+  });
+
+  test("clips mapped from one JSX line, each entering with a slide, are each read as one line", async () => {
+    const result = await check("clips-mapped-slide");
+
+    expect(result.findings).toEqual([]);
+  });
+
+  test("one caption cut across clips rendered from one JSX line is one line, also with --scene", async () => {
+    const results = await Promise.all([
+      check("caption-across-clips"),
+      check("caption-across-clips", "--scene", "part-1"),
+      check("caption-moving-cut"),
+    ]);
+
+    for (const result of results) expect(result.findings).toEqual([]);
+  });
+
+  test("line_too_brief for text in a short clip; with --scene, not at the scene's edges", async () => {
+    const [whole, scene] = await Promise.all([
+      check("brief-scene"),
+      check("brief-scene", "--scene", "short"),
+    ]);
+
+    const [line] = await expectedLines("brief-scene");
+    const brief = (result: Checked) =>
+      result.findings.filter((one) => one.code === "line_too_brief").map(located);
+    expect(brief(whole)).toEqual([
+      { code: "line_too_brief", file: "src/video.tsx", line, clip: "short", frames: [60, 69] },
+    ]);
+    // A clip from the same line could carry it on outside the scene, unseen.
+    expect(brief(scene)).toEqual([]);
   });
 
   test("line_too_brief for a title at the end of a video without clips; words clipped out of sight are not read", async () => {

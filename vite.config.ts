@@ -1,3 +1,5 @@
+import { chmod } from "node:fs/promises";
+import { join } from "node:path";
 import { defineConfig } from "vite";
 
 // `vite build --app` builds every environment: `ssr` is the CLI for Node,
@@ -6,6 +8,18 @@ import { defineConfig } from "vite";
 // separate directories so no build empties another's output.
 export default defineConfig({
   builder: {},
+  plugins: [
+    {
+      // The build writes files without the executable bit. npm sets it on the
+      // bin when it links the package, so a rebuild under a linked project
+      // would leave `npx reel` failing with "Permission denied".
+      name: "reel:executable-cli",
+      applyToEnvironment: (environment) => environment.name === "ssr",
+      async writeBundle(options) {
+        await chmod(join(options.dir!, "reel.js"), 0o755);
+      },
+    },
+  ],
   // The library's own JSX compiles to React's `jsx`, which every React
   // build has, however the build is started: the test setup builds in
   // development mode, which would emit `jsxDEV`, absent from React's

@@ -1,0 +1,4 @@
+/* Never imported: its URL is also the one the imported sheet breaks on. */
+.unused {
+  background-image: url(/second/missing.png); /* expect */
+}
