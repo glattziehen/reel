@@ -1,0 +1,18 @@
+video {
+  position: absolute;
+  top: 20px;
+  width: 100px;
+  height: 100px;
+  object-fit: cover;
+}
+video[src] {
+  border-radius: 50%;
+}
+@layer forced {
+  .late {
+    visibility: visible !important;
+  }
+  .blank {
+    content: none !important;
+  }
+}

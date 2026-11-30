@@ -1,5 +1,7 @@
 import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
+import { prepareVideos } from "../media/video.ts";
+import type { Window } from "../runtime/frames.ts";
 import { startServer } from "./server.ts";
 import { openSession, type Session, type SessionOptions, type VideoInfo } from "./session.ts";
 
@@ -30,7 +32,15 @@ export type Pool = {
   findings(): Finding[];
 };
 
-export type PoolOptions = SessionOptions & { workers: number };
+export type PoolOptions = SessionOptions & {
+  workers: number;
+  /**
+   * The frames the command will capture, from the booted video; frames of
+   * footage are extracted for these only. Default: every frame; none
+   * leaves footage alone, for a command that only reads the video's info.
+   */
+  captures?: (info: VideoInfo) => Window[];
+};
 
 /** Half the logical CPUs, at least 1. */
 export function defaultWorkers(): number {
@@ -57,6 +67,16 @@ export async function withPool<T>(
       const failed = opened.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
       const first = sessions[0]!;
+      // Every worker mounts the same tree, so one session's media stand for all.
+      const spans = options.captures?.(first.info) ?? [{ first: 0, end: first.info.frames }];
+      // A command that captures nothing (`reel audio` reading the fps) touches no footage.
+      const videos =
+        spans.length === 0 ? { findings: [] } : await prepareVideos(server.root, first.info, spans);
+      // Every capture swaps frames in, even with nothing extracted: a video
+      // outside the captured frames must still hide, at its source's size.
+      const useFrames = (session: Session) =>
+        "sources" in videos ? session.useFrames(videos.sources, spans) : Promise.resolve();
+      await Promise.all(sessions.map(useFrames));
       return await use({
         get size() {
           return sessions.length;
@@ -67,8 +87,10 @@ export async function withPool<T>(
           for (let n = sessions.length + growing.length; n < workers; n++) {
             growing.push(
               openSession(server, options).then(
-                (session) => {
+                async (session) => {
+                  // Closed with the others even if it fails here.
                   sessions.push(session);
+                  await useFrames(session);
                   for (const join of joiners) join(session);
                 },
                 () => {},
@@ -78,7 +100,11 @@ export async function withPool<T>(
         },
         // Every worker mounts the same video and so reports the same problems.
         findings: () =>
-          dedupe([...first.bootFindings, ...sessions.flatMap((session) => session.findings)]),
+          dedupe([
+            ...first.bootFindings,
+            ...videos.findings,
+            ...sessions.flatMap((session) => session.findings),
+          ]),
       });
     } finally {
       await Promise.all(growing);
@@ -125,9 +151,27 @@ async function distribute<I, O>(
   return results;
 }
 
+/**
+ * Findings once each. A blocked request the page also reported, with the
+ * line that asked for it, is kept only in that form.
+ */
 function dedupe(findings: Finding[]): Finding[] {
   const seen = new Set<string>();
+  const located = new Set(
+    findings.flatMap((finding) =>
+      finding.code === "network_request_blocked" && finding.file !== undefined
+        ? [finding.message]
+        : [],
+    ),
+  );
   return findings.filter((finding) => {
+    if (
+      finding.code === "network_request_blocked" &&
+      finding.file === undefined &&
+      located.has(finding.message)
+    ) {
+      return false;
+    }
     const key = JSON.stringify(finding);
     if (seen.has(key)) return false;
     seen.add(key);

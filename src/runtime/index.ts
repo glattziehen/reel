@@ -7,12 +7,25 @@ import { setSourceRoot } from "../lib/jsx-dev-runtime.ts";
 import { Pending, stage } from "../lib/reel.tsx";
 import { TimelineError } from "../lib/timeline.ts";
 import { probe, type ProbedElement } from "./probe.ts";
+import { MediaHold, PageMedia, type FrameSources, type MediaInfo } from "./media.ts";
 import { createSeek } from "./seek.ts";
+
+export type { FrameSources, MediaInfo };
 
 /** A finding as the page reports it; see `Finding` in `src/checks/findings.ts`. */
 export type PageFinding = {
-  code: "runtime_error" | "timeline_invalid" | "timeline_cut";
+  code:
+    | "runtime_error"
+    | "timeline_invalid"
+    | "timeline_cut"
+    | "media_added_late"
+    | "missing_file"
+    | "media_unreadable"
+    | "animated_image"
+    | "image_external_resource"
+    | "network_request_blocked";
   severity: "error" | "warning";
+  clip?: string;
   file?: string;
   line?: number;
   message: string;
@@ -39,14 +52,18 @@ export type ReelPage = {
   frames: number;
   /** Renders `frame`, positions CSS animations, resolves when nothing is suspended; rejects with an error carrying `finding`. */
   seek(frame: number): Promise<void>;
-  /** Waits for fonts and the visible images. */
-  settle(): Promise<void>;
+  /** Waits for fonts and the visible images; returns media findings not reported before. */
+  settle(): Promise<PageFinding[]>;
   /** Every clip, parents before children. */
   clips: ClipInfo[];
   /** Warnings found at boot (`timeline_cut`). */
   findings: PageFinding[];
   /** The current frame's rendered elements, each with its JSX line and clip; see `src/runtime/probe.ts`. */
   probe(): ProbedElement[];
+  /** Every `<video>` and `<audio>` in the tree at boot. */
+  media: MediaInfo[];
+  /** Capture only: each `<video>` shows the frames extracted for `captures` from the next seek on. */
+  useFrames(sources: FrameSources, captures: { first: number; end: number }[]): void;
 };
 
 declare global {
@@ -82,6 +99,8 @@ export async function boot(
       );
     }
     const container = document.getElementById("reel-root")!;
+    // Before the first render, so no media file starts loading.
+    const hold = new MediaHold(container);
     // React reports a render error here and unmounts the tree; the seek that
     // caused it rejects with it.
     let failed: PageFinding | undefined;
@@ -103,24 +122,32 @@ export async function boot(
         "src/video.tsx",
       );
     }
-    const { clips, findings } = readClips(container, stage.info.frames);
+    const { clips, ids, findings } = readClips(container, stage.info.frames);
     const invalid = findings.find((finding) => finding.severity === "error");
     if (invalid !== undefined) throw failedWith(invalid);
-    const seek = createSeek(stage.info.fps, container);
+    const { fps, frames } = stage.info;
+    const media = new PageMedia(container, hold, ids, frames, fps, root);
+    const seek = createSeek(fps, container);
     await seek(0);
     window.__reel = {
       ...stage.info,
       async seek(frame) {
         await seek(frame);
         if (failed !== undefined) throw failedWith(failed);
+        await media.seek(frame);
       },
-      settle,
+      async settle() {
+        const [found] = await Promise.all([media.settle(), document.fonts.ready]);
+        return found;
+      },
       clips,
       findings,
       probe: () => {
         const { width, height } = stage.info!;
         return probe(container.querySelector<HTMLElement>("[data-reel-stage]")!, width, height);
       },
+      media: media.info,
+      useFrames: (sources, captures) => media.useFrames(sources, captures),
     };
   } catch (error) {
     window.__reelFindings = [findingOf(error)];
@@ -165,7 +192,7 @@ function location(source: string | undefined): { file?: string; line?: number } 
 function readClips(
   container: HTMLElement,
   videoFrames: number,
-): { clips: ClipInfo[]; findings: PageFinding[] } {
+): { clips: ClipInfo[]; ids: Map<Element, ClipInfo>; findings: PageFinding[] } {
   const clips: ClipInfo[] = [];
   const findings: PageFinding[] = [];
   const ids = new Map<Element, ClipInfo>();
@@ -225,26 +252,5 @@ function readClips(
       });
     }
   }
-  return { clips, findings };
-}
-
-const decoded = new WeakMap<HTMLImageElement, string>();
-
-/** Fonts, and every image the current frame shows. */
-async function settle(): Promise<void> {
-  const images: Promise<void>[] = [];
-  for (const image of document.images) {
-    // Already decoded for the source it shows: nothing to wait for.
-    if (image.complete && decoded.get(image) === image.currentSrc) continue;
-    if (!image.checkVisibility()) continue;
-    // decode() waits for a lazy image forever.
-    if (image.loading === "lazy") image.loading = "eager";
-    images.push(
-      image.decode().then(
-        () => void decoded.set(image, image.currentSrc),
-        () => {},
-      ),
-    );
-  }
-  await Promise.all([document.fonts.ready, ...images]);
+  return { clips, ids, findings };
 }

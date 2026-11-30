@@ -1,0 +1,429 @@
+// In-page media for capture: every <video> and <audio> of the tree, found at
+// boot; <video> elements showing extracted frames by frame; and the video's
+// images (src/runtime/images.ts). See plan: Media.
+import { clipWindows, parseTrim, sourceFrameAt, sourceTime, type Window } from "./frames.ts";
+import {
+  BLOCKED_FIX,
+  blockedMessage,
+  elementOrigin,
+  load,
+  PageImages,
+  pathOf,
+  reelSheets,
+  type Loading,
+} from "./images.ts";
+import type { ClipInfo, PageFinding } from "./index.ts";
+import { TimelineError } from "../lib/timeline.ts";
+
+/** A `<video>` or `<audio>` in the tree at boot; see the plan's Page contract. */
+export type MediaInfo = {
+  /** `ClipInfo.id` of the enclosing clip; `null` outside every clip. */
+  clip: string | null;
+  kind: "video" | "audio";
+  /** URL path of the file without its leading `/`; the CLI finds the project file it names. */
+  src: string;
+  /** Seconds into the file, from the `#t=` fragment. */
+  offset: number;
+  end?: number;
+  /** `data-volume`: linear gain, default 1. */
+  volume: number;
+  /** In the mix: every `<audio>`, and a `<video>` without `muted`. */
+  audio: boolean;
+  /** The JSX line that drew it, `src/scenes/intro.tsx:9`, for findings. */
+  source?: string;
+};
+
+/** Frames the CLI extracted from one source file; see `src/media/video.ts`. */
+export type FrameSource = {
+  /** URL path of the directory holding `<index>.jpg`, with a trailing slash. */
+  dir: string;
+  /** Each frame's time in seconds from the source's start, ascending. */
+  pts: number[];
+  /** When the last frame stops showing. */
+  end: number;
+  /** Display size of a frame, for the box before and after the clip shows. */
+  width: number;
+  height: number;
+};
+
+/** Frame sources by `MediaInfo.src`; `null` for a file the CLI could not read. */
+export type FrameSources = Record<string, FrameSource | null>;
+
+/**
+ * Keeps the page from loading `<video>` and `<audio>` files, which capture
+ * never plays, from before the video's first render: an element gets
+ * `preload="none"` in the observer's callback, a microtask, before the
+ * browser's load algorithm runs in a later task, so not even metadata is
+ * fetched. `src` stays for selectors that match it; `autoplay` would
+ * override `preload`, so it goes (lint flags it anyway). Remembers every
+ * element it held, so elements added after boot can be reported.
+ */
+export class MediaHold {
+  readonly added: HTMLMediaElement[] = [];
+  private readonly observer: MutationObserver;
+
+  constructor(container: HTMLElement) {
+    this.observer = new MutationObserver((records) => this.hold(records));
+    this.observer.observe(container, { subtree: true, childList: true });
+  }
+
+  /** Holds what was added since the observer last ran; returns every element added so far. */
+  flush(): HTMLMediaElement[] {
+    this.hold(this.observer.takeRecords());
+    return this.added.splice(0);
+  }
+
+  private hold(records: MutationRecord[]): void {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        const media = [...node.querySelectorAll<HTMLMediaElement>("video, audio")];
+        if (node.matches("video, audio")) media.push(node as HTMLMediaElement);
+        for (const element of media) {
+          element.preload = "none";
+          element.removeAttribute("autoplay");
+        }
+        this.added.push(...media);
+      }
+    }
+  }
+}
+
+/** The media of the mounted video. */
+export class PageMedia {
+  readonly info: MediaInfo[] = [];
+  /** Every medium found at boot, with what the mix and the swap read from it then. */
+  private readonly known = new Map<HTMLMediaElement, string>();
+  private readonly changed = new WeakSet<Element>();
+  private readonly videos: { element: HTMLVideoElement; info: MediaInfo }[] = [];
+  private readonly windows: Map<string, Window>;
+  private readonly starts: Map<string, number>;
+  private readonly images: PageImages;
+  private swaps: VideoSwap[] | undefined;
+  private sources: FrameSources | undefined;
+  private captures: Window[] = [];
+  /** Findings made while seeking, returned by the next settle. */
+  private readonly findings: PageFinding[] = [];
+
+  /**
+   * Reads every `<video>` and `<audio>` in `container`, which `hold` has
+   * held since before the first render; it goes on to report elements
+   * added later. Throws `TimelineError` for one reel cannot place.
+   */
+  constructor(
+    container: HTMLElement,
+    private readonly hold: MediaHold,
+    clips: Map<Element, ClipInfo>,
+    frames: number,
+    private readonly fps: number,
+    root: string,
+  ) {
+    const all = [...clips.values()];
+    this.windows = clipWindows(all, frames);
+    this.starts = new Map(all.map((clip) => [clip.id, clip.start]));
+    // What the boot's own renders added is read below.
+    hold.flush();
+    for (const element of container.querySelectorAll<HTMLMediaElement>("video, audio")) {
+      this.known.set(element, placementOf(element));
+      const info = describe(element, clips);
+      if (info === undefined) continue;
+      if ("code" in info) {
+        this.findings.push(info);
+        continue;
+      }
+      this.info.push(info);
+      if (element instanceof HTMLVideoElement) this.videos.push({ element, info });
+    }
+    this.images = new PageImages(container, root);
+  }
+
+  /**
+   * Switches every `<video>` to extracted frames, from the next seek on.
+   * `captures` are the frames the command captures, whose source frames
+   * were extracted; only those are loaded ahead.
+   */
+  useFrames(sources: FrameSources, captures: Window[]): void {
+    this.sources = sources;
+    this.captures = captures;
+  }
+
+  /** Shows the source frame of each `<video>` for video frame `frame`, once `useFrames` was called. */
+  async seek(frame: number): Promise<void> {
+    if (this.sources === undefined || this.videos.length === 0) return;
+    this.swaps ??= this.startSwaps(this.sources);
+    await Promise.all(this.swaps.map((swap) => swap.show(frame)));
+    // Style reads after every write, so the page computes styles once.
+    for (const swap of this.swaps) swap.check();
+  }
+
+  private startSwaps(sources: FrameSources): VideoSwap[] {
+    const sheet = new CSSStyleSheet();
+    reelSheets.add(sheet);
+    const swaps = this.videos.map(({ element, info }, i) => {
+      const id = String(i + 1);
+      element.setAttribute("data-reel-video", id);
+      const index = sheet.insertRule(`video[data-reel-video="${id}"] {}`, sheet.cssRules.length);
+      const placement: Placement = {
+        start: info.clip === null ? 0 : this.starts.get(info.clip)!,
+        window: info.clip === null ? { first: 0, end: Infinity } : this.windows.get(info.clip)!,
+        trim: info,
+      };
+      return new VideoSwap(
+        element,
+        sheet.cssRules[index] as CSSStyleRule,
+        info,
+        placement,
+        sources[info.src] ?? null,
+        this.fps,
+        (frame) => this.captures.some((span) => frame >= span.first && frame < span.end),
+        (finding) => this.findings.push(finding),
+      );
+    });
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return swaps;
+  }
+
+  /** Waits until the frame's images can be painted; returns findings not reported before. */
+  async settle(): Promise<PageFinding[]> {
+    this.findLate();
+    const images = await this.images.settle();
+    return [...this.findings.splice(0), ...images];
+  }
+
+  /**
+   * A `<video>` or `<audio>` that was not in the tree at boot, or whose
+   * `src` changed since, was neither extracted nor mixed as it is now:
+   * rendered only on some frames, remounted, or given another file.
+   */
+  private findLate(): void {
+    for (const element of this.hold.flush()) {
+      // A keyed element React moved, or one already reported.
+      if (this.known.has(element) || !element.isConnected) continue;
+      this.known.set(element, placementOf(element));
+      this.late(element, "appeared after the video mounted, so it is neither shown nor heard");
+    }
+    // A few media per video: comparing each costs microseconds per frame.
+    for (const [element, placement] of this.known) {
+      if (this.changed.has(element)) continue;
+      if (!element.isConnected) {
+        this.changed.add(element);
+        this.late(element, "left the tree after the video mounted, but plays on as placed at boot");
+      } else if (placementOf(element) !== placement) {
+        this.changed.add(element);
+        this.late(
+          element,
+          `changed its src, muted or data-volume after the video mounted, but plays on as at boot, with ${placement}`,
+        );
+      }
+    }
+  }
+
+  private late(element: Element, what: string): void {
+    const tag = element.localName;
+    const src = element.getAttribute("src");
+    this.findings.push({
+      code: "media_added_late",
+      severity: "error",
+      ...elementOrigin(element),
+      message: `<${tag}${src === null ? "" : ` src="${src}"`}> ${what}: reel reads media once, at boot`,
+      fix: `render each <${tag}> on every frame with a fixed src, muted and data-volume, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
+    });
+  }
+}
+
+/**
+ * The `MediaInfo` of an element; `undefined` for one with nothing to load;
+ * a finding for a file reel cannot reach. Throws `TimelineError` for markup
+ * reel cannot use.
+ */
+function describe(
+  element: HTMLMediaElement,
+  clips: Map<Element, ClipInfo>,
+): MediaInfo | PageFinding | undefined {
+  const tag = element.localName as "video" | "audio";
+  const origin = elementOrigin(element);
+  const at = origin.file === undefined ? undefined : `${origin.file}:${origin.line}`;
+  const raw = element.getAttribute("src");
+  if (raw === null || raw === "") {
+    if (element.querySelector("source") === null) return undefined;
+    throw new TimelineError(
+      `<${tag}> has <source> children but no src; reel reads only src`,
+      `put the file in the <${tag}>'s src and remove its <source> children`,
+      at,
+    );
+  }
+  const url = URL.parse(raw, document.baseURI);
+  if (url === null) return undefined;
+  const src = pathOf(url.href);
+  if (src === undefined) {
+    // Held, the element never asks for it, so the network layer cannot see it.
+    if (/^https?:$/.test(url.protocol)) {
+      return {
+        code: "network_request_blocked",
+        severity: "error",
+        ...origin,
+        message: blockedMessage(url.href),
+        fix: BLOCKED_FIX,
+      };
+    }
+    // FFmpeg extracts frames and mixes sound from a file, not from the page's memory.
+    return {
+      code: "media_unreadable",
+      severity: "error",
+      ...origin,
+      message: `<${tag}> has a ${url.protocol} URL as its src, from which reel can neither extract frames nor mix sound`,
+      fix: `import the file without ?inline (import clip from "./clip.mp4"), or put it in public/ and use its path`,
+    };
+  }
+  const trim = parseTrim(url.hash);
+  if (trim === undefined) {
+    throw new TimelineError(
+      `<${tag} src="${raw}">: ${url.hash} is not a time range reel can read`,
+      "trim with a media fragment of seconds: #t=4 starts 4 s into the file, #t=4,9 also stops at 9 s",
+      at,
+    );
+  }
+  const volumeText = element.getAttribute("data-volume");
+  const volume = volumeText === null || volumeText.trim() === "" ? 1 : Number(volumeText);
+  if (!Number.isFinite(volume) || volume < 0) {
+    throw new TimelineError(
+      `<${tag} data-volume="${volumeText}">: the volume must be a number ≥ 0`,
+      'give data-volume as a linear gain, e.g. data-volume="0.8"; 1 is the file\'s own level',
+      at,
+    );
+  }
+  const clip = element.closest("[data-reel-clip]");
+  return {
+    clip: clip === null ? null : (clips.get(clip)?.id ?? null),
+    kind: tag,
+    src,
+    ...trim,
+    volume,
+    // React sets `muted` as a property, never as an attribute.
+    audio: tag === "audio" || !element.muted,
+    ...(at === undefined ? {} : { source: at }),
+  };
+}
+
+/** Where a `<video>` plays: its clip's first frame and window, and its fragment. */
+type Placement = { start: number; window: Window; trim: { offset: number; end?: number } };
+
+/** What reel reads from a medium at boot; a change after it is not followed. */
+function placementOf(element: HTMLMediaElement): string {
+  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"`;
+}
+
+/** One decoded placeholder per size, shared by every video of that size. */
+const placeholders = new Map<string, Loading>();
+
+function placeholderImage(url: string): Loading {
+  let loading = placeholders.get(url);
+  if (loading === undefined) {
+    loading = load(url);
+    placeholders.set(url, loading);
+  }
+  return loading;
+}
+
+/** Shows one `<video>`'s source frame for each video frame through a rule in an adopted sheet. */
+class VideoSwap {
+  private shown: number | undefined;
+  /** The image the rule points at, kept referenced so it stays decoded. */
+  private current: Loading | undefined;
+  /** The following frame, loading while the current one is captured. */
+  private next: Loading | undefined;
+  private readonly placeholder: string | undefined;
+  /** What `check` still has to confirm once: hidden without a frame, painted with one. */
+  private unchecked = { hidden: true, shown: true };
+
+  constructor(
+    private readonly element: HTMLVideoElement,
+    private readonly rule: CSSStyleRule,
+    private readonly info: MediaInfo,
+    private readonly placement: Placement,
+    private readonly source: FrameSource | null,
+    private readonly fps: number,
+    private readonly captured: (frame: number) => boolean,
+    private readonly report: (finding: PageFinding) => void,
+  ) {
+    // A transparent image of the frame's size keeps the element's intrinsic
+    // size while it shows nothing, so layout does not jump when it starts.
+    this.placeholder =
+      source === null
+        ? undefined
+        : `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${source.width}" height="${source.height}"/>`)}`;
+  }
+
+  /** The source frame video frame `frame` shows; -1 when it shows none. */
+  private indexAt(frame: number): number {
+    const { start, window, trim } = this.placement;
+    const s = sourceTime(frame, start, window, trim, this.fps);
+    return s === undefined || this.source === null
+      ? -1
+      : sourceFrameAt(this.source.pts, this.source.end, s);
+  }
+
+  async show(frame: number): Promise<void> {
+    const index = this.indexAt(frame);
+    if (index === this.shown) return;
+    this.shown = index;
+    const url = index < 0 ? this.placeholder : this.frameUrl(index);
+    const style = this.rule.style;
+    if (url === undefined) {
+      this.current = undefined;
+      style.removeProperty("content");
+    } else {
+      const loading =
+        this.next?.url === url ? this.next : index < 0 ? placeholderImage(url) : load(url);
+      this.current = loading;
+      // Decoded before the rule points at it, so the next capture paints it.
+      if (!(await loading.loaded) && index >= 0) {
+        throw new Error(`cannot load the extracted frame ${url}`);
+      }
+      style.setProperty("content", `url("${url}")`, "important");
+    }
+    // Showing no frame, the element paints nothing, its box included.
+    if (index < 0) style.setProperty("visibility", "hidden", "important");
+    else style.removeProperty("visibility");
+    // Capture usually asks for the following frames next; a slower source holds a frame for several.
+    let following = index;
+    for (let ahead = 1; ahead <= 3 && following === index; ahead++) {
+      // A frame that is not captured may not have been extracted.
+      following = this.captured(frame + ahead) ? this.indexAt(frame + ahead) : -1;
+    }
+    this.next = following >= 0 && following !== index ? load(this.frameUrl(following)) : undefined;
+  }
+
+  /**
+   * An author's `!important` in a cascade layer beats the swap's unlayered
+   * one: `visibility` would show the video where it has no frame, `content`
+   * would hide its frames. Each is checked once per element, the first time
+   * it applies, so it costs a style read per video, not per frame.
+   */
+  check(): void {
+    const showing = this.shown !== undefined && this.shown >= 0;
+    const key = showing ? "shown" : "hidden";
+    if (this.shown === undefined || !this.unchecked[key] || this.source === null) return;
+    this.unchecked[key] = false;
+    const style = getComputedStyle(this.element);
+    const fine = showing
+      ? style.content.includes(this.frameUrl(this.shown!))
+      : style.visibility === "hidden";
+    if (fine) return;
+    this.report({
+      code: "runtime_error",
+      severity: "error",
+      ...elementOrigin(this.element),
+      message: showing
+        ? `<video src="${this.info.src}">: its styles set content, which hides the frames reel shows in it`
+        : `<video src="${this.info.src}">: its styles keep it visible where it has no frame to show, before its source starts or after it ends`,
+      fix: showing
+        ? "remove content: … !important from the rules that match the <video>, including those inside @layer"
+        : "remove visibility: … !important from the rules that match the <video>, including those inside @layer",
+    });
+  }
+
+  private frameUrl(index: number): string {
+    return `${this.source!.dir}${index}.jpg`;
+  }
+}

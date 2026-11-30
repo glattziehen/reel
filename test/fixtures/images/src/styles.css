@@ -1,0 +1,8 @@
+.bg {
+  position: absolute;
+  left: 160px;
+  top: 0;
+  width: 160px;
+  height: 180px;
+  background: url("./green.png") center / cover;
+}
