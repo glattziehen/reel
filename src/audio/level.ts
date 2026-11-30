@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { decodeMono } from "./decode.ts";
 
 export type Level = {
-  /** Length of the audio in seconds. */
+  /** Length of the audio in seconds, to the millisecond. */
   duration: number;
+  /** Length and peak time from the sample count, unrounded, for counting frames. */
+  exact: { duration: number; peak?: number };
   /** The loudest sample: where a one-shot effect hits. Absent for silence. */
   peak?: { t: number; db: number };
   /** Integrated loudness in LUFS (EBU R 128). Absent for silence. */
@@ -27,10 +29,11 @@ export async function analyseLevel(file: string): Promise<Level> {
       at = i;
     }
   }
-  if (peak === 0) return { duration };
+  if (peak === 0) return { duration, exact: { duration: samples.length / RATE } };
   const loudness = await integratedLoudness(file, duration);
   return {
     duration,
+    exact: { duration: samples.length / RATE, peak: at / RATE },
     peak: { t: round(at / RATE, 1000), db: round(20 * Math.log10(peak), 10) },
     ...(loudness === undefined ? {} : { loudness }),
   };

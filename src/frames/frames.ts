@@ -1,6 +1,7 @@
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
+import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
@@ -61,11 +62,12 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   const staging = await makeTempDir(".staging-", output);
   let offset = 0;
   try {
-    const written = await withPool(root, { workers, scale: 1 }, async (pool) => {
-      const { info } = pool;
+    // Planned once from the booted video, before capture: footage is
+    // extracted for the planned frames only.
+    let planned: ReturnType<typeof plan> | undefined;
+    const plan = (info: VideoInfo) => {
       const scope = scopeOf(info, options.scene);
       const timeline = new Timeline(info);
-      offset = scope.first;
       // The range's end is checked before its frames are listed: --count may be huge.
       let spreadFrames: number[] = [];
       if (range !== undefined) {
@@ -88,7 +90,15 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
       for (const frame of gridFrames) need(frame, gridScale);
       const cutScale = captureScale("cuts", info.width, info.height);
       for (const strip of strips) for (const frame of strip.frames) need(frame, cutScale);
-      const captures = [...scales.entries()];
+      return { scope, timeline, gridFrames, strips, single, captures: [...scales.entries()] };
+    };
+    const planOf = (info: VideoInfo) => (planned ??= plan(info));
+    const captures = (info: VideoInfo) =>
+      planOf(info).captures.map(([frame]) => ({ first: frame, end: frame + 1 }));
+    const written = await withPool(root, { workers, scale: 1, captures }, async (pool) => {
+      const { info } = pool;
+      const { scope, timeline, gridFrames, strips, single, captures } = planOf(info);
+      offset = scope.first;
       pool.grow(Math.min(options.workers, captures.length));
       const captured = await pool.map(captures, (session, [frame, scale], signal) =>
         session.capture(frame, signal, scale),
@@ -140,7 +150,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
       });
       return {
         names: files.map((file) => file.name),
-        frames: [...scales.keys()].map((frame) => frame - scope.first).sort((a, b) => a - b),
+        frames: captures.map(([frame]) => frame - scope.first).sort((a, b) => a - b),
         findings: shift(pool.findings(), offset),
       };
     });

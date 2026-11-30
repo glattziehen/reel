@@ -22,6 +22,11 @@ export async function ffmpegAudio(file: string, output: string[]): Promise<Buffe
         "-map",
         "0:a:0",
         "-vn",
+        // The clock the render's mix uses: from the container's start, so a
+        // sound that starts late, or has gaps in its timestamps, gets silence
+        // there, and a time here is the time it plays in the render.
+        "-af",
+        "aresample=async=1:min_hard_comp=0.001:first_pts=0",
         ...output,
       ],
       { stdio: ["ignore", "pipe", "pipe"] },

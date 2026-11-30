@@ -13,17 +13,21 @@ import {
   writeWav,
   type ClickTrack,
 } from "./audio.ts";
-import { fixture, reel, reelWith } from "./reel.ts";
+import { colourVideo } from "./media.ts";
+import { fixture, fixtureProject, reel, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
 type AudioJson = {
   duration: number;
-  peak?: { t: number; db: number };
+  frames?: number;
+  fps?: number;
+  peak?: { t: number; frame?: number; db: number };
   loudness?: number;
   tempo?: number;
   beats: number[];
+  beatFrames?: number[];
   words?: { text: string; t0: number; t1: number }[];
   findings: { code: string; severity: string; message: string }[];
 };
@@ -130,6 +134,64 @@ describe("reel audio beats on a drum pattern", () => {
     expect(seconds).toBeLessThan(3);
     expect(json.beats).toHaveLength(beats.length);
     expect(Math.max(...beatErrors(beats, json.beats))).toBeLessThan(0.01);
+  });
+});
+
+describe("reel audio in a project", () => {
+  test("gives each time also as the nearest frame at the project's fps", async () => {
+    // The fixture's video runs at 10 fps.
+    const root = await fixtureProject("two-clips");
+    await writeWav(join(root, "clicks.wav"), clickTrack({ bpm: 120, seconds: 4.04, offset: 0.26 }));
+
+    const env = { env: { PATH: plainPath }, cwd: root };
+    const [json, text] = await Promise.all([
+      reelWith(env, "audio", "clicks.wav", "--json"),
+      reelWith(env, "audio", "clicks.wav"),
+    ]);
+
+    const result = JSON.parse(json.stdout) as AudioJson;
+    expect(result).toMatchObject({ duration: 4.04, frames: 41, fps: 10 });
+    expect(result.peak!.frame).toBe(Math.round(result.peak!.t * 10));
+    expect(result.beatFrames).toEqual(result.beats.map((t) => Math.round(t * 10)));
+    expect(result.beatFrames!.slice(0, 3)).toEqual([3, 8, 13]);
+    expect(text.stdout).toContain("duration: 4.04 s (41 frames at 10 fps)");
+    expect(text.stdout).toMatch(/beats \(\d+\): f3 · 0\.2\ds, f8 · 0\.7\ds/);
+  });
+
+  test("times a sound that starts after its container's start as the render plays it", async () => {
+    const root = await fixtureProject("two-clips");
+    // Its click is at 0 in its sound, which starts 0.4 s into the file.
+    await colourVideo(join(root, "late.mov"), {
+      frames: 10,
+      size: "16x16",
+      pts: "N/10",
+      clicks: [0],
+      audioDelay: 0.4,
+    });
+
+    const run = await reelWith(
+      { env: { PATH: plainPath }, cwd: root },
+      "audio",
+      "late.mov",
+      "--json",
+    );
+
+    expect(JSON.parse(run.stdout).peak).toMatchObject({ t: expect.closeTo(0.4, 2), frame: 4 });
+  });
+
+  test("counts the frames that hold the whole sound from its samples, not its rounded duration", async () => {
+    const root = await fixtureProject("two-clips");
+    // 0.1 s and 2 samples: rounded to 0.1 s, but it spills into a second frame at 10 fps.
+    await writeWav(join(root, "blip.wav"), new Float32Array(RATE / 10 + 2).fill(0.5));
+
+    const run = await reelWith(
+      { env: { PATH: plainPath }, cwd: root },
+      "audio",
+      "blip.wav",
+      "--json",
+    );
+
+    expect(JSON.parse(run.stdout)).toMatchObject({ duration: 0.1, frames: 2, fps: 10 });
   });
 });
 

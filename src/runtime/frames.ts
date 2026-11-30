@@ -1,0 +1,100 @@
+// Frame arithmetic the CLI and the page share. Type imports only and no side
+// effects, so both bundles can use it.
+import type { ClipInfo } from "./index.ts";
+
+/** Frames `[first, end)` of the video. */
+export type Window = { first: number; end: number };
+
+/**
+ * The frames on which each clip shows: its own `[start, start + frames)` cut
+ * by every ancestor's window and by the video's `[0, frames)`.
+ */
+export function clipWindows(clips: readonly ClipInfo[], frames: number): Map<string, Window> {
+  const windows = new Map<string, Window>();
+  const video: Window = { first: 0, end: frames };
+  // Parents come before children, so a parent's window is always ready.
+  for (const clip of clips) {
+    const outer = clip.parentId === null ? video : windows.get(clip.parentId)!;
+    windows.set(clip.id, {
+      first: Math.max(outer.first, clip.start),
+      end: Math.min(outer.end, clip.start + clip.frames),
+    });
+  }
+  return windows;
+}
+
+/**
+ * Seconds closer than this count as equal when a frame time meets a source
+ * timestamp: `n / fps` and a container's rational timestamps differ by float
+ * error only.
+ */
+const TIME_EPSILON = 1e-6;
+
+/**
+ * Index of the source frame a player shows at source time `s`: the last one
+ * whose timestamp is at or before `s`. `pts` are the source's frame times in
+ * seconds from its start, ascending; `end` is when its last frame stops. -1
+ * before the first frame and from `end` on.
+ */
+export function sourceFrameAt(pts: readonly number[], end: number, s: number): number {
+  if (s + TIME_EPSILON >= end) return -1;
+  let low = 0;
+  let high = pts.length;
+  // First index whose timestamp lies after s.
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (pts[mid]! <= s + TIME_EPSILON) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
+}
+
+/** A medium's placement in its file: seconds from the `#t=` fragment. */
+export type Trim = { offset: number; end?: number };
+
+/**
+ * Where a medium's sound or picture plays on video frame `frame`, or
+ * `undefined` when it does not: before its clip's first frame `start`,
+ * outside the clip's `window`, or from the fragment's end on.
+ */
+export function sourceTime(
+  frame: number,
+  start: number,
+  window: Window,
+  trim: Trim,
+  fps: number,
+): number | undefined {
+  if (frame < window.first || frame >= window.end || frame < start) return undefined;
+  const s = trim.offset + (frame - start) / fps;
+  return trim.end !== undefined && s + TIME_EPSILON >= trim.end ? undefined : s;
+}
+
+/**
+ * The media fragment of a URL (`#t=4`, `#t=4,9`, `#t=npt:0:04,0:09.5`,
+ * `#t=,9`): start and optional end in seconds. `undefined` when the
+ * fragment has a `t` that is not a valid time range; `{ offset: 0 }` when it
+ * has none.
+ */
+export function parseTrim(hash: string): Trim | undefined {
+  const fields = new URLSearchParams(hash.replace(/^#/, ""));
+  const value = fields.get("t");
+  if (value === null) return { offset: 0 };
+  const match = /^(?:npt:)?([^,]*)(?:,(.*))?$/.exec(value);
+  // `#t=` and `#t=,` name no time at all.
+  if (match === null || (match[1] === "" && !match[2])) return undefined;
+  const offset = match[1] === "" ? 0 : clockTime(match[1]!);
+  const end = match[2] === undefined ? undefined : clockTime(match[2]);
+  if (offset === undefined || (match[2] !== undefined && (end === undefined || end <= offset))) {
+    return undefined;
+  }
+  return end === undefined ? { offset } : { offset, end };
+}
+
+/** Seconds of `12.5`, `1:02.5` or `0:01:02.5`; `undefined` otherwise. */
+function clockTime(text: string): number | undefined {
+  const match = /^(?:(?:(\d+):)?([0-5]?\d):)?(\d+(?:\.\d*)?|\.\d+)$/.exec(text);
+  if (match === null) return undefined;
+  const [, hours = "0", minutes, seconds] = match;
+  if (minutes !== undefined && Number(seconds) >= 60) return undefined;
+  return Number(hours) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds);
+}
