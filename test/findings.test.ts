@@ -29,6 +29,14 @@ describe("findings from the page", () => {
     });
   });
 
+  test("a Sequence takes its clips from an iterator", async () => {
+    // An empty sequence would leave frame 0 one colour: first_frame_empty.
+    const root = await fixtureProject("sequence-iterator");
+    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+
+    expect(JSON.parse(run.stdout).findings).toEqual([]);
+  });
+
   test("timeline_invalid names the line of a component that is a Sequence's child", async () => {
     expect(await render("timeline-sequence-child")).toEqual({
       code: 1,

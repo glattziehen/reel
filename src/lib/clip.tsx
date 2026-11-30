@@ -144,9 +144,12 @@ export function Sequence(props: { children?: ReactNode }) {
 Object.assign(Sequence, { [SOURCE]: true });
 
 function sequenceClips(children: ReactNode, source: string | undefined): Elementish[] {
-  // The children as written: toArray clones them, and a clone has lost the
-  // line the JSX runtime keeps beside a component's element.
+  // One pass over the children as written: toArray clones them, and a clone
+  // has lost the line the JSX runtime keeps beside a component's element;
+  // an iterator yields its children only once.
+  const written: ReactNode[] = [];
   Children.forEach(children, (child) => {
+    written.push(child);
     if (child === null || child === undefined || typeof child === "boolean") return;
     if (isValidElement(child) && child.type === Clip) return;
     throw new TimelineError(
@@ -155,7 +158,7 @@ function sequenceClips(children: ReactNode, source: string | undefined): Element
       isValidElement(child) ? (sourceOfElement(child) ?? source) : source,
     );
   });
-  return Children.toArray(children) as Elementish[];
+  return Children.toArray(written) as Elementish[];
 }
 
 function place(clips: Elementish[]): Slot[] {

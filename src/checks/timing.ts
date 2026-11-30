@@ -6,12 +6,21 @@ import type { Rect } from "../runtime/probe.ts";
 import type { ExtraFrame, FrameCheck, FrameRecord } from "./check.ts";
 import { finding, type Finding, type Observation } from "./findings.ts";
 import type { CheckContext } from "./layout.ts";
+import { clipWindows } from "../runtime/frames.ts";
 import { decodePng } from "./png.ts";
 import { countWords, intersect, px, quote, rounded, textBlocks, type Located } from "./text.ts";
 
 export type ReadData = {
   /** Readable text per text block (by place), with where it shows. */
-  texts: { place: string; at: Located; text: string; rect: Rect }[];
+  texts: {
+    place: string;
+    /** The JSX line, without the clip and index `place` adds. */
+    source: string;
+    clipId: string | undefined;
+    at: Located;
+    text: string;
+    rect: Rect;
+  }[];
 };
 
 export type StillData = {
@@ -44,6 +53,8 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
         .filter((block) => block.words.length > 0 && block.text !== "")
         .map((block) => ({
           place: block.place,
+          source: block.place.slice(0, block.place.lastIndexOf("@")),
+          clipId: block.clipId,
           at: block.at,
           text: block.text,
           rect: rounded(block.rect),
@@ -220,34 +231,46 @@ function singleColour(png: Buffer): boolean {
  * last sample at least, and between the samples around those at most. A
  * line is reported only when even that longest extent is shorter than its
  * read time, so no line that might have been long enough is reported. The
- * video's first and last frames bound the extent too; a line at the edge
- * of a `--range` or `--scene` that is not the video's is not judged.
+ * video's first and last frames, and the windows of the clips the line was
+ * seen in, bound the extent too; a line at the edge of a `--range` or
+ * `--scene` bounded by neither is not judged. A cut to another clip from the
+ * same JSX line that shows the same text in place continues the line.
  */
 function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Observation[] {
   const observations: Observation[] = [];
   const { fps } = context;
+  const windows = clipWindows(context.clips, context.frames);
   type Line = {
     place: string;
+    source: string;
     start: number;
     end: number;
     text: string;
     longest: string;
     rect: Rect;
     at: Located;
+    /** The frames its clips show: it cannot show outside them. */
+    first: number;
+    last: number;
   };
   const open = new Map<string, Line>();
   const close = (line: Line) => {
     // Frames: the line shows at least from `frames[start]` to `frames[end]`, at most from `before` to `after` (exclusive).
-    // Past the first or last sample only the video's own edges bound it: a
-    // line at the edge of a `--range` or `--scene` may show on beyond it.
-    const before =
-      line.start === 0 ? (frames[0]!.frame === 0 ? -1 : -Infinity) : frames[line.start - 1]!.frame;
-    const after =
+    // Past the first or last sample only the video's own edges, and its
+    // clips', bound it: a line at the edge of a `--range` or `--scene` may
+    // show on beyond it.
+    const before = Math.max(
+      line.start === 0 ? (frames[0]!.frame === 0 ? -1 : -Infinity) : frames[line.start - 1]!.frame,
+      line.first - 1,
+    );
+    const after = Math.min(
       line.end === frames.length - 1
         ? frames[line.end]!.frame === context.frames - 1
           ? context.frames
           : Infinity
-        : frames[line.end + 1]!.frame;
+        : frames[line.end + 1]!.frame,
+      line.last + 1,
+    );
     // A failed sample next to the line leaves its extent unknown.
     if (line.start > 0 && frames[line.start - 1]!.data === undefined) return;
     if (line.end < frames.length - 1 && frames[line.end + 1]!.data === undefined) return;
@@ -271,26 +294,64 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
       });
     }
   };
+  type Text = ReadData["texts"][number];
+  const extend = (line: Line, text: Text, index: number) => {
+    line.end = index;
+    line.text = text.text;
+    if (text.text.length > line.longest.length) line.longest = text.text;
+    const window = text.clipId === undefined ? undefined : windows.get(text.clipId);
+    line.first = Math.min(line.first, window?.first ?? -Infinity);
+    line.last = Math.max(line.last, window === undefined ? Infinity : window.end - 1);
+  };
   frames.forEach((frame, index) => {
+    const texts = frame.data?.texts ?? [];
     const seen = new Set<string>();
-    for (const text of frame.data?.texts ?? []) {
+    const rest: Text[] = [];
+    // First each block that goes on where it was.
+    for (const text of texts) {
       seen.add(text.place);
       const line = open.get(text.place);
       if (line !== undefined && line.end === index - 1 && sameLine(line.text, text.text)) {
-        line.end = index;
-        line.text = text.text;
-        if (text.text.length > line.longest.length) line.longest = text.text;
+        extend(line, text, index);
+      } else {
+        rest.push(text);
+      }
+    }
+    for (const text of rest) {
+      const line = open.get(text.place);
+      if (line !== undefined && line.end < index) {
+        close(line);
+        open.delete(text.place);
+      }
+      // A cut to another clip rendered from the same JSX line, showing the
+      // same text where it was, continues the line: one caption across clips.
+      const carried = [...open].find(
+        ([key, one]) =>
+          !seen.has(key) &&
+          one.source === text.source &&
+          one.end === index - 1 &&
+          sameLine(one.text, text.text) &&
+          intersect(one.rect, text.rect).w > 0 &&
+          intersect(one.rect, text.rect).h > 0,
+      );
+      if (carried !== undefined) {
+        open.delete(carried[0]);
+        open.set(text.place, carried[1]);
+        extend(carried[1], text, index);
         continue;
       }
-      if (line !== undefined) close(line);
+      const window = text.clipId === undefined ? undefined : windows.get(text.clipId);
       open.set(text.place, {
         place: text.place,
+        source: text.source,
         start: index,
         end: index,
         text: text.text,
         longest: text.text,
         rect: text.rect,
         at: text.at,
+        first: window?.first ?? -Infinity,
+        last: window === undefined ? Infinity : window.end - 1,
       });
     }
     for (const [key, line] of open) {

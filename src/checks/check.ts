@@ -128,38 +128,40 @@ export async function checkProject(root: string, options: CheckOptions): Promise
 /**
  * The page's findings without those lint already made at the same line: a
  * missing image the page could not load is the `missing_file` lint names.
- * The page names a stylesheet's missing image without a line (and an
- * `@import`ed sheet by the importing one, which Vite inlines); lint reads
- * every `url()`, so its finding naming the same file name is kept instead.
+ * The page reports a stylesheet's missing image without a line, under the
+ * importing sheet when Vite inlined an `@import`, and by the URL as the page
+ * resolved it: Vite leaves a URL that names no file as written, so the page
+ * resolves it against the document. Lint's finding for a stylesheet URL that
+ * resolves the same way is the one kept.
  */
 function withoutStatic(findings: Finding[], statics: Finding[]): Finding[] {
   const known = new Set(statics.map((one) => `${one.code} ${one.file}:${one.line}`));
   const missing = new Set(
     statics.flatMap((one) => {
       const url = one.code === "missing_file" ? LINT_MISSING.exec(one.message)?.[1] : undefined;
-      return url === undefined ? [] : [fileName(url)];
+      return url === undefined ? [] : [pagePath(url)];
     }),
   );
   return findings.filter((one) => {
     if (one.file === undefined) return true;
     if (one.line !== undefined) return !known.has(`${one.code} ${one.file}:${one.line}`);
     const path = one.code === "missing_file" ? PAGE_MISSING.exec(one.message)?.[1] : undefined;
-    return path === undefined || !missing.has(fileName(path));
+    return path === undefined || !missing.has(path);
   });
 }
 
-/** The messages of lint's and the page's `missing_file`, from `checkRef` and the page's image check. */
-const LINT_MISSING = /(\S+) is not a file in the project$/;
-const PAGE_MISSING = /^CSS image (.+) does not exist in the project$/;
+/** The messages of lint's `missing_file` for a stylesheet URL and of the page's for a CSS image. */
+const LINT_MISSING = /^(?:url|image-set)\(\) (.+) is not a file in the project$/s;
+const PAGE_MISSING = /^CSS image (.+) does not exist in the project$/s;
 
-/** The last path segment of a URL, without query or fragment. */
-function fileName(url: string): string {
-  const path = url.replace(/[?#].*$/s, "");
-  const name = path.slice(path.lastIndexOf("/") + 1);
+/** The path the page requests for `url` written in a stylesheet Vite left as is, as the page reports it. */
+function pagePath(url: string): string {
+  const parsed = URL.parse(url.trim(), "http://page/");
+  if (parsed === null) return url;
   try {
-    return decodeURIComponent(name);
+    return decodeURIComponent(parsed.pathname).replace(/^\//, "");
   } catch {
-    return name;
+    return parsed.pathname.replace(/^\//, "");
   }
 }
 

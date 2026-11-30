@@ -7,6 +7,7 @@ export default function Video() {
       <Clip frames={3}>
         <div className="card" />
         <div className="badge" />
+        <div className="mark" />
       </Clip>
     </Reel>
   );

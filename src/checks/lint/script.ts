@@ -388,6 +388,9 @@ function fontFaceAdded(
   analysis: Analysis,
   parents: Map<Node, Node>,
 ): (face: Node) => boolean {
+  // The scope walk skips a namespace body and `import x = …`, runtime code
+  // that may use the face: with one in the file, every face counts.
+  if (hasSkippedCode(program)) return () => true;
   let references: Map<Node, Node[]> | undefined;
   const referencesOf = (declaration: Node) => {
     if (references === undefined) {
@@ -449,6 +452,20 @@ function fontFaceAdded(
     }
   };
   return added;
+}
+
+/** Whether `program` holds runtime code the scope walk does not enter. */
+function hasSkippedCode(program: Node): boolean {
+  return nodes(program["body"]).some((statement) => {
+    const inner =
+      statement.type === "ExportNamedDeclaration" && isNode(statement["declaration"])
+        ? statement["declaration"]
+        : statement;
+    return (
+      (inner.type === "TSModuleDeclaration" && inner["declare"] !== true) ||
+      inner.type === "TSImportEqualsDeclaration"
+    );
+  });
 }
 
 /**
