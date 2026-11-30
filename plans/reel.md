@@ -693,7 +693,7 @@ type View = {                           // src/browser/session.ts, from Session.
 | `timeline_invalid` | runtime | error | a `Clip`, `Sequence` or `Reel` whose placement cannot be used, see Authoring model: Lengths are derived where they can be; or a `<video>` or `<audio>` that cannot be placed: a `#t=` fragment that is not a time range, a `data-volume` that is not a number ≥ 0, `<source>` children without `src` | – |
 | `timeline_cut` | runtime | warning | a clip ends before a clip or sequence inside it does | – |
 | `media_added_late` | runtime | error | a `<video>` or `<audio>` that was not in the tree at boot, whose `src`, `muted` or `data-volume` changed since, or that left the tree; see Authoring model: Clips stay mounted | – |
-| `missing_file` | lint, runtime | error | a referenced project path does not exist; at runtime an image, video or audio file the page or the mix cannot find (reported once when lint names the same line) | – |
+| `missing_file` | lint, runtime | error | a referenced project path does not exist; at runtime an image, video or audio file the page or the mix cannot find (reported once when lint names it: at the same line, or in the same stylesheet, which the page names without a line) | – |
 | `font_not_declared` | lint | warning | `font-family` with no `@font-face` and not a generic family | – |
 | `runtime_error` | runtime | error | uncaught exception or rejected promise in the page | – |
 | `media_unreadable` | runtime | error | an image, video or audio file exists but does not decode, an audio stream has no samples, a video ends before a frame it must show, a `<video>` without `muted` has no sound, or a `<video>` or `<audio>` whose `src` is a `data:` or `blob:` URL (a `?inline` import), which FFmpeg cannot read | – |
