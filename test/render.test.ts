@@ -29,9 +29,10 @@ describe("reel render", () => {
     await reelIn(root, "render", ...withWorkers([]));
     const video = join(root, "render.mp4");
 
-    // The intro's background, the chart's, and halfway between at the fade's middle.
+    // The intro's background, the chart's, and between them two frames into
+    // the 10-frame fade, which eases out: 36% of the way there.
     const red = async (frame: number) => (await pixel(await videoFrame(video, frame), 300, 10))[0];
-    const [before, middle, after] = await Promise.all([red(19), red(25), red(30)]);
+    const [before, middle, after] = await Promise.all([red(19), red(22), red(30)]);
 
     expect(before).toBeGreaterThan(230);
     expect(after).toBeLessThan(20);

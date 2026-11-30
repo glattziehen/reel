@@ -56,6 +56,7 @@ export const catalog = {
   low_contrast: { severity: "warning", persist: 0.5 },
   line_too_brief: { severity: "warning" },
   dead_stretch: { severity: "warning" },
+  mostly_still: { severity: "warning" },
   first_frame_empty: { severity: "warning" },
   silent_film: { severity: "info" },
   unexpected_change: { severity: "warning" },

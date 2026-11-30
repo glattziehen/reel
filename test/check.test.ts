@@ -32,6 +32,10 @@ async function expectedLines(name: string, file = "src/video.tsx"): Promise<numb
     .flatMap((line, index) => (/\/[/*] expect\b/.test(line) ? [index + 1] : []));
 }
 
+// The layout and contrast fixtures stand still on purpose, so most are
+// mostly_still too; that code has fixtures of its own.
+const moving = (findings: Finding[]) => findings.filter((one) => one.code !== "mostly_still");
+
 const located = (finding: Finding) => ({
   code: finding.code,
   file: finding.file,
@@ -58,10 +62,10 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     const result = await check(`checks/${code}`);
 
     const [line] = await expectedLines(`checks/${code}`);
-    expect(result.findings.map(located)).toEqual([
+    expect(moving(result.findings).map(located)).toEqual([
       { code, file: "src/video.tsx", line, clip: "bad", frames: [0, 9] },
     ]);
-    const [found] = result.findings;
+    const [found] = moving(result.findings);
     expect(found!.severity).toBe(severity);
     expect(found!.message).toMatch(message);
     expect(found!.fix).toEqual(expect.any(String));
@@ -72,7 +76,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     const result = await check("checks/out_of_canvas");
 
     const [ticker, bad, corner] = await expectedLines("checks/out_of_canvas");
-    expect(result.findings.map(located)).toEqual([
+    expect(moving(result.findings).map(located)).toEqual([
       { code: "out_of_canvas", file: "src/video.tsx", line: bad, clip: "bad", frames: [0, 9] },
       {
         code: "out_of_canvas",
@@ -89,7 +93,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         frames: [80, 89],
       },
     ]);
-    expect(result.findings[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
+    expect(moving(result.findings)[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
   });
 
   test("line_too_brief: three words seen on frames 25–27, bounded by the samples around them", async () => {
@@ -97,19 +101,37 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
 
     // Samples at frames 22 and 30 miss it: at most frames 23–29, 0.7 s, under the 1.05 s three words need.
     const [line] = await expectedLines("checks/line_too_brief");
-    expect(result.findings.map(located)).toEqual([
+    expect(moving(result.findings).map(located)).toEqual([
       { code: "line_too_brief", file: "src/video.tsx", line, clip: "bad", frames: [25, 27] },
     ]);
-    expect(result.findings[0]!.message).toMatch(/at most 0\.70 s .* 3 words need 1\.05 s/);
+    expect(moving(result.findings)[0]!.message).toMatch(/at most 0\.70 s .* 3 words need 1\.05 s/);
   });
 
   test("dead_stretch: 4 s without a change; a moving clip and one with data-hold pass", async () => {
     const result = await check("checks/dead_stretch");
 
+    // data-hold excuses the held stretch, not the video: 8 s of 12 s are still.
     expect(result.findings.map(located)).toEqual([
       { code: "dead_stretch", file: undefined, line: undefined, clip: undefined, frames: [0, 39] },
+      { code: "mostly_still", file: undefined, line: undefined, clip: undefined, frames: [0, 119] },
     ]);
     expect(result.findings[0]!.message).toMatch(/nothing on screen changes for 3\.9 s/);
+  });
+
+  test("mostly_still: a slideshow of cuts between still slides, and the same slides entering and drifting", async () => {
+    const [slideshow, moving] = await Promise.all([
+      check("checks/mostly_still"),
+      check("checks/mostly_still_clean"),
+    ]);
+
+    expect(slideshow.findings.map(located)).toEqual([
+      { code: "mostly_still", file: undefined, line: undefined, clip: undefined, frames: [0, 89] },
+    ]);
+    expect(slideshow.findings[0]!.severity).toBe("warning");
+    expect(slideshow.findings[0]!.message).toMatch(
+      /does not change for 9\d% of the video .* if the user asked for a still look, keep it/,
+    );
+    expect(moving.findings).toEqual([]);
   });
 
   test("first_frame_empty: a video that fades in from black, and one that shows its title at frame 0", async () => {
@@ -555,7 +577,7 @@ export default function Video() {
 }`,
     });
 
-    expect(result.findings).toEqual([]);
+    expect(moving(result.findings)).toEqual([]);
   });
 
   test("a title over one label, then another, is two short overlaps, not one long one; two captions on one line are judged apart", async () => {

@@ -34,6 +34,8 @@ const DEAD_STRETCH = 3;
 const SAME_COLOUR = 2;
 /** At most this many frames between samples confirm one still stretch. */
 const CONFIRM = 16;
+/** Above this share of the video unchanged between neighbouring captures, it is `mostly_still`. */
+const MOSTLY_STILL = 0.4;
 /** A video longer than this, in seconds, with no sound is `silent_film`. */
 const SILENT_FILM = 15;
 
@@ -65,7 +67,7 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
   };
 }
 
-/** `dead_stretch` and `first_frame_empty`, from the captures. */
+/** `dead_stretch`, `mostly_still` and `first_frame_empty`, from the captures. */
 export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
   return {
     name: "stillness",
@@ -105,7 +107,10 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
     },
     // Hand-picked frames (--at) say nothing of the frames between them.
     refine: (frames) => (context.exact ? [] : between(stillRuns(frames.map(point), context.fps))),
-    sequence: (frames, extra) => (context.exact ? [] : deadStretches(frames, extra, context)),
+    sequence: (frames, extra) =>
+      context.exact
+        ? []
+        : [...deadStretches(frames, extra, context), ...mostlyStill(frames, extra, context)],
   };
 }
 
@@ -204,11 +209,54 @@ function deadStretches(
       .map((one) => ({
         ...finding("dead_stretch", {
           message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, on every frame checked there, samples and frames between them), longer than ${DEAD_STRETCH} s`,
-          fix: "add motion in that stretch (a slow drift or scale on the background, a new element, a cut) or shorten it; put data-hold on the clip or the held element if the stillness is meant",
+          fix: "add motion in that stretch (a slow drift or scale on the scene, a new element entering) or shorten it",
         }),
         frame: one.frame,
       }));
   });
+}
+
+/**
+ * `mostly_still`: the share of the video whose frames show no change, from
+ * the captures the sweep already has: the frames between two neighbouring
+ * captures with equal pixels count as still, the others as moving. That
+ * undercounts a cut or a stepped value (the frames around the step are
+ * still too) and costs no capture. `data-hold` does not count: it excuses
+ * a stretch, and this judges the whole video, so only on the whole video.
+ */
+function mostlyStill(
+  frames: FrameRecord<StillData>[],
+  extra: ExtraFrame[],
+  context: CheckContext,
+): Observation[] {
+  if (!context.video || frames.length < 2) return [];
+  // A failed capture is unknown: the frames on either side of it count as moving.
+  const points = [
+    ...frames.map((one) => ({
+      frame: one.frame,
+      hash: one.data === undefined ? undefined : one.hash,
+    })),
+    ...extra,
+  ].sort((a, b) => a.frame - b.frame);
+  let still = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1]!, points[i]!];
+    if (a.hash !== undefined && a.hash === b.hash) still += b.frame - a.frame;
+  }
+  const span = points.at(-1)!.frame - points[0]!.frame;
+  const share = still / span;
+  // A short video still for under `DEAD_STRETCH` in all is a sting, not a slideshow.
+  if (!(share > MOSTLY_STILL) || !(still / context.fps > DEAD_STRETCH)) return [];
+  const percent = Math.round(share * 100);
+  const message = `the picture does not change for ${percent}% of the video (${px(still / context.fps)} s of ${px(span / context.fps)} s, between neighbouring frames checked), more than ${MOSTLY_STILL * 100}%: it plays like a slideshow. This is a warning: if the user asked for a still look, keep it and tell them`;
+  // One observation per sample, so the span is the whole video.
+  return frames.map((one) => ({
+    ...finding("mostly_still", {
+      message,
+      fix: "keep something moving in every scene: enter elements in turn with appear(), give each scene a slow drift or push-in, interpolate values instead of stepping them, and join scenes with a transition",
+    }),
+    frame: one.frame,
+  }));
 }
 
 function singleColour(png: Buffer): boolean {

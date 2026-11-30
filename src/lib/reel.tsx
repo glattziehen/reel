@@ -1,6 +1,7 @@
 import { Suspense, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { childrenEnd } from "./clip.tsx";
 import { ReelContext, type ReelInfo } from "./frame.ts";
+import { motionScale } from "./motion.ts";
 import { checkCount, SOURCE, sourceOf, TimelineError } from "./timeline.ts";
 
 export type ReelProps = {
@@ -35,6 +36,10 @@ export function Reel(props: ReelProps) {
   checkCount(props.height, "<Reel> height", 1, source);
   checkCount(props.fps, "<Reel> fps", 1, source);
   if (props.frames !== undefined) checkCount(props.frames, "<Reel> frames", 1, source);
+  // Before the children render and before lengths are derived: default
+  // transition lengths and `appear` read them.
+  motionScale.fps = props.fps;
+  motionScale.short = Math.min(props.width, props.height);
   const frames = props.frames ?? childrenEnd(props.children);
   if (frames === undefined || frames < 1) {
     throw new TimelineError(

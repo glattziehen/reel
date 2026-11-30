@@ -21,6 +21,9 @@ type Manifest = {
   reelExit1: number;
   reelExit2: number;
   skillFilesRead: string[];
+  stillShare?: number | null;
+  usesAppear?: boolean;
+  transitions?: number;
   final: {
     check: {
       exitCode: number;
@@ -68,6 +71,11 @@ for (const pass of passes) {
       m.skillFilesRead.join(", ") || "–",
       `${m.final.check.errors}/${m.final.check.warnings}/${m.final.check.infos}${codes ? ` (${codes})` : ""}`,
       m.final.render.ok ? "yes" : "no",
+      m.stillShare === undefined || m.stillShare === null
+        ? "–"
+        : `${Math.round(m.stillShare * 100)}%`,
+      m.usesAppear === undefined ? "–" : m.usesAppear ? "yes" : "no",
+      m.transitions === undefined ? "–" : String(m.transitions),
     ]);
   }
 }
@@ -86,6 +94,9 @@ const header = [
   "skill files read",
   "final E/W/I",
   "MP4",
+  "still",
+  "appear",
+  "enter",
 ];
 const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
 console.log([line(header), line(header.map(() => "---")), ...rows.map(line)].join("\n"));

@@ -17,7 +17,7 @@ import {
   TimelineError,
   type Elementish,
 } from "./timeline.ts";
-import { transitionStyle, type Transition } from "./transitions.ts";
+import { transitionFrames, transitionStyle, type Transition } from "./transitions.ts";
 
 export type ClipProps = {
   /** Length; may be omitted when a direct child `Clip` or `Sequence` gives it. */
@@ -167,7 +167,7 @@ function place(clips: Elementish[]): Slot[] {
     const source = sourceOf(props);
     const frames = clipLength(props, source);
     const enter = props.enter;
-    const overlap = enter?.frames ?? 0;
+    const overlap = enter === undefined ? 0 : transitionFrames(enter);
     if (enter !== undefined) {
       if (i === 0) {
         throw new TimelineError(
