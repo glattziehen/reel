@@ -51,9 +51,10 @@ export function goLive(): void {
  * Calls `changed` once after each hot update has been applied: for a
  * stylesheet, once the bundler has swapped it; for a module, once React
  * Refresh has re-rendered with it, which it does synchronously, 16 ms after
- * the last module arrived (the bundler's own "after" comes before that). `beforeRefresh` runs first, so a video that failed to
- * render can be told it may have recovered. (A page whose video never
- * booted gets no updates: the viewer loads it again on the next save.)
+ * the last module arrived (the bundler's own "after" comes before that).
+ * `beforeRefresh` runs first, so a video that failed to render can be told
+ * it may have recovered. (A page whose video never booted gets no updates:
+ * the viewer loads it again on the next save.)
  */
 export function followUpdates(
   hot: HotContext,

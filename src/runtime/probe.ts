@@ -9,7 +9,7 @@ import type { ClipInfo } from "./index.ts";
 export type Rect = { x: number; y: number; w: number; h: number };
 
 /** Box paint: what an element draws besides its text. */
-export type Paint = "image" | "background" | "border";
+type Paint = "image" | "background" | "border";
 
 /** One rendered element of the current frame. */
 export type ProbedElement = {
@@ -71,8 +71,6 @@ export type ProbedElement = {
   fontSize: number;
   /** The `filter`s on it and its ancestors, outermost first; `""` when none. */
   filter: string;
-  /** Its text is painted by a background through `background-clip: text`. */
-  clipText: boolean;
   /** `data-allow-overflow`, `data-allow-overlap` and `data-hold` on it or an ancestor. */
   allows: { overflow: boolean; overlap: boolean; hold: boolean };
 };
@@ -238,7 +236,6 @@ export function probe(
       words: [],
       fontSize: parseFloat(style.fontSize) * scale,
       filter,
-      clipText: style.backgroundClip === "text",
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
       allows,
@@ -519,7 +516,7 @@ function containsFixed(style: CSSStyleDeclaration): boolean {
     style.backdropFilter !== "none" ||
     style.offsetPath !== "none" ||
     // `container-type` is neither, despite the layout containment the spec
-    // gives it: checked in Chromium in slice 3 (test/fixtures/probe).
+    // gives it: checked in Chromium.
     /\b(layout|paint|strict|content)\b/.test(style.contain) ||
     CONTAINING_WILL_CHANGE.test(style.willChange)
   );
