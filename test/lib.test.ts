@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { ease, lerp, progress, random } from "../src/lib/math.ts";
 import { appear, motionScale } from "../src/lib/motion.ts";
 import { fade, slide, transitionFrames, transitionStyle, wipe } from "../src/lib/transitions.ts";
+import { zoom } from "../src/lib/zoom.ts";
 
 describe("progress", () => {
   test("is 0 at or before from, 1 at or after to, linear between", () => {
@@ -114,4 +115,12 @@ describe("appear", () => {
     expect([at30.translate, at60.translate]).toEqual(["0 3.95px", "0 7.90px"]);
     Object.assign(motionScale, { fps: 30, short: 1080 });
   });
+});
+
+test("zoom is an object-view-box from the whole frame to the region, without the source's size", () => {
+  expect(zoom([600, 240, 1280, 720])).toBe("xywh(600px 240px 1280px 720px)");
+  expect(zoom([600, 240, 1280, 720], 0)).toBe("xywh(0px 0px calc(100% + 0px) calc(100% + 0px))");
+  expect(zoom([600, 240, 1280, 720], 0.5)).toBe(
+    "xywh(300px 120px calc(50% + 640px) calc(50% + 360px))",
+  );
 });

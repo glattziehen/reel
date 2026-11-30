@@ -2,7 +2,7 @@
 // user's browser instead of capture's: the clock capture fixes, the network
 // capture's proxy blocks, `<video>` playing natively between seeks, and hot
 // updates from the bundler. See plan: Agent surface: The viewer is snappy.
-import { clipWindows, sourceTime, type Window } from "./frames.ts";
+import { clipWindows, nativeRate, sourceTime, type Trim, type Window } from "./frames.ts";
 import { reelSheets } from "./images.ts";
 import type { ClipInfo, PageFinding } from "./index.ts";
 import { readMedia, type MediaInfo } from "./media.ts";
@@ -114,6 +114,7 @@ export class LiveMedia {
     const { info, videos, findings } = readMedia(
       this.container.querySelectorAll<HTMLMediaElement>("video, audio"),
       clips,
+      { frames, fps },
     );
     for (const video of this.videos) video.stop();
     while (this.sheet.cssRules.length > 0) this.sheet.deleteRule(0);
@@ -153,25 +154,42 @@ class LiveVideo {
   // Playback drifts from the transport's clock by a few frames; correcting
   // every frame would stutter, so only a larger gap is corrected.
   private static readonly DRIFT = 0.25;
+  /** The source time the picture holds at since the last seek; `undefined` when it does not hold. */
+  private heldAt: number | undefined;
 
   constructor(
     private readonly element: HTMLVideoElement,
     private readonly rule: CSSStyleRule,
     private readonly start: number,
     private readonly window: Window,
-    private readonly trim: { offset: number; end?: number },
+    private readonly trim: Trim,
     private readonly fps: number,
-  ) {}
+  ) {
+    element.playbackRate = nativeRate(trim.speed);
+  }
 
   seek(frame: number, playing: boolean): void {
     const video = this.element;
+    const wasHeldAt = this.heldAt;
+    this.heldAt = undefined;
     const s = sourceTime(frame, this.start, this.window, this.trim, this.fps);
     // Before its metadata has loaded, `duration` is NaN and the video shows.
-    const showing = s !== undefined && !(s >= video.duration);
+    const ended = s !== undefined && (s >= video.duration || s === this.trim.end);
+    const held = ended && this.trim.hold;
+    const showing = s !== undefined && (!ended || held);
     if (showing) this.rule.style.removeProperty("visibility");
     else this.rule.style.setProperty("visibility", "hidden", "important");
     if (!showing) {
       this.stop();
+    } else if (held) {
+      this.stop();
+      // Just short of the duration: at it, a browser may show no frame.
+      // Before metadata the duration is NaN: hold at the fragment's end until it is known.
+      const at = Number.isFinite(video.duration) ? Math.min(s, video.duration - 0.001) : s;
+      // Sought exactly once on entering the hold: the frame before it may lie
+      // within any tolerance, and the hold must show the frame at its time.
+      if (wasHeldAt !== at) video.currentTime = at;
+      this.heldAt = at;
     } else if (!playing) {
       this.stop();
       if (Math.abs(video.currentTime - s) > 1e-3) video.currentTime = s;
@@ -179,7 +197,7 @@ class LiveVideo {
       video.currentTime = s;
       // Rejected when the browser blocks playback; the picture still follows seeks.
       video.play().catch(() => {});
-    } else if (Math.abs(video.currentTime - s) > LiveVideo.DRIFT) {
+    } else if (Math.abs(video.currentTime - s) > LiveVideo.DRIFT * this.trim.speed) {
       video.currentTime = s;
     }
   }

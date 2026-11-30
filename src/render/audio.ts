@@ -11,6 +11,12 @@ export const MIX_RATE = 48_000;
 /** Seconds a track's input seeks before the point it plays from. */
 const PREROLL = 1;
 
+/**
+ * Seconds of silence after a sped-up track's source: `atempo` works on
+ * windows of tens of milliseconds and emits nothing for a shorter input.
+ */
+const TEMPO_TAIL = 0.5;
+
 /** FFmpeg inputs and a filter graph whose `[mix]` output is the soundtrack. */
 export type MixPlan = { inputs: string[]; filter: string };
 
@@ -54,13 +60,17 @@ export async function planMix(
     const label = `a${chains.length}`;
     // A decoder is not exact right after a seek (MP3 lost a click 27 ms past
     // one), so the input seeks up to PREROLL early and the decoded samples
-    // are trimmed at `from` exactly.
+    // are trimmed at `from` exactly. A sped-up track is cut at both ends of
+    // its source first, so nothing past a cut reaches `atempo`, then padded
+    // with silence, since `atempo` emits nothing for a stretch shorter than
+    // its window (one frame of a range at 0.5×); the output is cut after it.
     const seek = Math.max(0, track.from - PREROLL);
     const skip = Math.round((track.from - seek) * MIX_RATE);
+    const source = Math.round(track.duration * track.speed * MIX_RATE);
     inputs.push(
       ...(seek > 0 ? ["-ss", seek.toFixed(6)] : []),
       "-t",
-      (track.from - seek + track.duration).toFixed(6),
+      (track.from - seek + track.duration * track.speed).toFixed(6),
       "-i",
       result,
     );
@@ -69,7 +79,7 @@ export async function planMix(
       // after the container's start, or has gaps, gets silence there, counted
       // from the same origin as the video's frames. Its default fills only gaps
       // over 100 ms; 1 ms keeps a shorter one from pulling the rest early.
-      `[${firstInput + chains.length}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,atrim=start_sample=${skip},asetpts=N/SR/TB,volume=${track.volume},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[${label}]`,
+      `[${firstInput + chains.length}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,atrim=start_sample=${skip}:end_sample=${skip + source},asetpts=N/SR/TB,${tempo(track.speed)}volume=${track.volume},atrim=end_sample=${Math.round(track.duration * MIX_RATE)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[${label}]`,
     );
   });
   if (chains.length === 0) return { plan: undefined, findings };
@@ -80,6 +90,31 @@ export async function planMix(
     `${labels}amix=inputs=${chains.length}:normalize=0:dropout_transition=0,alimiter=limit=0.98:level=false:latency=true,apad=whole_len=${samples},atrim=end_sample=${samples}[mix]`,
   ].join(";");
   return { plan: { inputs, filter }, findings };
+}
+
+/**
+ * Filters that play a track `speed` times faster with its pitch kept, each
+ * followed by a comma; none at 1. `atempo` takes 0.5 to 100, so another
+ * rate is a chain of factors in that range.
+ */
+export function tempo(speed: number): string {
+  if (speed === 1) return "";
+  if (!Number.isFinite(speed) || speed <= 0)
+    throw new Error(`cannot play a sound at speed ${speed}`);
+  const factors: number[] = [];
+  let rest = speed;
+  while (rest < 0.5) {
+    factors.push(0.5);
+    rest /= 0.5;
+  }
+  // One atempo above 2× dropped a 5 ms click entirely; stages of 2× keep it.
+  while (rest > 2) {
+    factors.push(2);
+    rest /= 2;
+  }
+  factors.push(rest);
+  // Sample-counted timestamps again, for the trim that follows.
+  return `apad=pad_dur=${TEMPO_TAIL},${factors.map((factor) => `atempo=${factor},`).join("")}asetpts=N/SR/TB,`;
 }
 
 /** The file's real path, or the finding that says why it cannot be mixed. */

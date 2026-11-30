@@ -8,7 +8,9 @@ import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
 import { decodeMono } from "../src/audio/decode.ts";
+import type { Finding } from "../src/checks/findings.ts";
 import { parseTrim, sourceFrameAt, sourceTime, type Trim } from "../src/runtime/frames.ts";
+import { tempo } from "../src/render/audio.ts";
 import { clickTrack, writeWav } from "./audio.ts";
 import {
   captureAll,
@@ -109,13 +111,13 @@ describe("source frame arithmetic", () => {
 
   test("plays from the clip's first frame at the fragment's start, inside the clip's window, until the fragment's end", () => {
     const window = { first: 3, end: 10 };
-    const trim = { offset: 1, end: 1.5 };
+    const trim = { offset: 1, end: 1.5, speed: 1, hold: false };
     expect(sourceTime(2, 3, window, trim, 10)).toBeUndefined();
     expect(sourceTime(3, 3, window, trim, 10)).toBe(1);
     expect(sourceTime(5, 3, window, trim, 10)).toBeCloseTo(1.2, 12);
     expect(sourceTime(8, 3, window, trim, 10)).toBeUndefined();
-    expect(sourceTime(9, 3, window, { offset: 1 }, 10)).toBeCloseTo(1.6, 12);
-    expect(sourceTime(10, 3, window, { offset: 1 }, 10)).toBeUndefined();
+    expect(sourceTime(9, 3, window, { offset: 1, speed: 1, hold: false }, 10)).toBeCloseTo(1.6, 12);
+    expect(sourceTime(10, 3, window, { offset: 1, speed: 1, hold: false }, 10)).toBeUndefined();
   });
 });
 
@@ -153,7 +155,7 @@ describe("video", () => {
     const { shown, expected, errors } = await compareFrames(root, "src/vfr.mp4", {
       start: 8,
       end: 30,
-      trim: { offset: 0.45 },
+      trim: { offset: 0.45, speed: 1, hold: false },
       fps: 10,
     });
 
@@ -177,7 +179,7 @@ describe("video", () => {
     const { shown, expected, errors } = await compareFrames(webm, "public/clip.webm", {
       start: 0,
       end: 24,
-      trim: { offset: 0.37 },
+      trim: { offset: 0.37, speed: 1, hold: false },
       fps: 24,
     });
 
@@ -199,7 +201,7 @@ describe("video", () => {
     const { shown, expected, errors } = await compareFrames(avi, "public/clip.avi", {
       start: 0,
       end: 20,
-      trim: { offset: 0 },
+      trim: { offset: 0, speed: 1, hold: false },
       fps: 10,
     });
 
@@ -331,10 +333,10 @@ describe("media findings", () => {
         late(5, "appeared after the video mounted"),
         late(
           10,
-          'changed its src, muted or data-volume after the video mounted, but plays on as at boot, with src="/a.wav"',
+          'changed its src, muted, data-volume, data-speed or data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
         ),
-        late(15, "changed its src, muted or data-volume"),
-        late(20, "changed its src, muted or data-volume"),
+        late(15, "changed its src, muted, data-volume, data-speed or data-hold"),
+        late(20, "changed its src, muted, data-volume, data-speed or data-hold"),
         late(25, "left the tree after the video mounted"),
       ]),
     );
@@ -598,4 +600,212 @@ describe("audio sources", () => {
       expect.closeTo(0.4, 2),
     ]);
   });
+});
+
+describe("footage timing", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await fixtureProject("video-timing");
+    await colourVideo(join(root, "src/clip.mov"), {
+      frames: 30,
+      size: "64x36",
+      pts: "N/10",
+      clicks: [0.2, 0.9, 1.7, 2.6],
+    });
+  });
+
+  test("hold, speed and fit show the source frame their arithmetic names, as FFmpeg decodes it", async () => {
+    const { frames } = await captureAll(root, 2);
+    const reference = await decodedFrames(join(root, "src/clip.mov"), 32, 18);
+    const centre = (await rows(frames, 320, 90)).map((row): [number, number, number] => [
+      row[480]!,
+      row[481]!,
+      row[482]!,
+    ]);
+    const shown = centre.map((rgb) =>
+      rgb.every((value, i) => value === WHITE[i]) ? -1 : nearest(rgb, reference.colours).index,
+    );
+
+    // #t=0,0.5 held: then the frame at 0.5 s; #t=0.5 at twice the speed;
+    // #t=1.5,2.5 fitted to 5 frames, twice the speed too; #t=2.5 held past
+    // the file's end on its last frame; #t=2.8 without a hold: nothing after
+    // the file's end.
+    expect(shown).toEqual(
+      [
+        [0, 1, 2, 3, 4, 5, 5, 5, 5, 5],
+        [5, 7, 9, 11, 13],
+        [15, 17, 19, 21, 23],
+        [25, 26, 27, 28, 29, 29, 29, 29],
+        [28, 29, -1, -1],
+      ].flat(),
+    );
+  });
+
+  test("the mix plays each stretch at its speed, pitch kept, and a hold is silent", async () => {
+    const { code } = await renderJson(root);
+
+    expect(code).toBe(0);
+    // Clicks at 0.2, 0.9, 1.7 and 2.6 s of the file: 0.2 s; held from 0.5 s,
+    // silent; 0.9 s at 1 s + 0.4 / 2; 1.7 s at 1.5 s + 0.2 / 2; 2.6 s at 2 s + 0.1.
+    // atempo overlaps windows of tens of milliseconds, so a sped-up click
+    // starts up to 15 ms early; half a frame at 30 fps is 17 ms.
+    const clicks = await clicksIn(join(root, "out.mp4"));
+    const expected = [0.2, 1.2, 1.6, 2.1];
+    expect(clicks).toHaveLength(expected.length);
+    clicks.forEach((t, i) => expect(Math.abs(t - expected[i]!)).toBeLessThan(0.017));
+  });
+});
+
+describe("footage timing, sound", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await fixtureProject("audio-timing");
+    await mkdir(join(root, "public"));
+    const ffmpeg = (...args: string[]) => run("ffmpeg", ["-v", "error", "-y", ...args]);
+    await ffmpeg("-f", "lavfi", "-i", "sine=f=440:d=2", join(root, "public/tone.wav"));
+    await ffmpeg(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=64x36:r=10:d=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=440:d=3",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "pcm_s16le",
+      join(root, "src/long.mov"),
+    );
+  });
+
+  /** The loudest sample of the render `name` between `t0` and `t1` seconds. */
+  const peak = async (name: string, t0: number, t1: number) => {
+    const samples = await decodeMono(join(root, name), 48_000);
+    let max = 0;
+    for (let i = Math.round(t0 * 48_000); i < Math.min(samples.length, t1 * 48_000); i++) {
+      max = Math.max(max, Math.abs(samples[i]!));
+    }
+    return max;
+  };
+
+  test("one frame of a slowed sound, rendered alone, is heard, also its last", async () => {
+    await reelIn(root, "render", "-o", "one.mp4", "--range", "15-15", ...withWorkers([]));
+    await reelIn(root, "render", "-o", "last.mp4", "--range", "39-39", ...withWorkers([]));
+
+    expect(await peak("one.mp4", 0.02, 0.08)).toBeGreaterThan(0.1);
+    expect(await peak("last.mp4", 0.02, 0.08)).toBeGreaterThan(0.1);
+  });
+
+  test("a held video whose sound outlasts its picture is silent through the hold", async () => {
+    const { code } = await renderJson(root);
+
+    expect(code).toBe(0);
+    expect(await peak("out.mp4", 4.1, 4.9)).toBeGreaterThan(0.1);
+    expect(await peak("out.mp4", 5.1, 6.9)).toBeLessThan(0.01);
+  });
+});
+
+describe("zoom", () => {
+  test("shows the region of the source's pixels, from the whole frame", async () => {
+    const root = await fixtureProject("video-zoom");
+    await run("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=blue:s=640x360:r=10:d=1",
+      "-vf",
+      "drawbox=x=320:y=180:w=320:h=180:color=yellow:t=fill",
+      "-pix_fmt",
+      "yuv420p",
+      join(root, "src/clip.mp4"),
+    ]);
+
+    const { frames } = await captureAll(root, 1);
+
+    const blue = (rgb: number[]) => rgb[2]! > 200 && rgb[0]! < 60;
+    const yellow = (rgb: number[]) => rgb[0]! > 200 && rgb[2]! < 60;
+    // The whole frame: blue top left, yellow bottom right.
+    expect(blue(await pixel(frames[0]!, 10, 10))).toBe(true);
+    expect(yellow(await pixel(frames[0]!, 310, 170))).toBe(true);
+    // Half way, the view box is (160, 90) 480×270: the yellow quarter starts at a third.
+    expect(blue(await pixel(frames[1]!, 100, 55))).toBe(true);
+    expect(yellow(await pixel(frames[1]!, 112, 65))).toBe(true);
+    // The region: yellow everywhere.
+    expect(yellow(await pixel(frames[2]!, 10, 10))).toBe(true);
+  });
+});
+
+describe("data-hold on footage and dead_stretch", () => {
+  test("silences dead_stretch only while the picture holds, not while still footage plays", async () => {
+    const root = await fixtureProject("checks/dead_stretch_footage");
+    await colourVideo(join(root, "src/moving.mp4"), { frames: 10, size: "64x36", pts: "N/10" });
+    await run("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=gray:s=64x36:r=10:d=5",
+      "-pix_fmt",
+      "yuv420p",
+      join(root, "src/still.mp4"),
+    ]);
+
+    const result = await reelIn(root, "check", ...withWorkers(["--json"]));
+    const stills = (JSON.parse(result.stdout).findings as Finding[]).filter(
+      (finding) => finding.code === "dead_stretch",
+    );
+
+    expect(stills.map((finding) => finding.frames)).toEqual([[0, 39]]);
+  });
+});
+
+describe("media_ends_early", () => {
+  test("footage that runs out before its clip, but not one that fills it, holds or fits, nor a short sound", async () => {
+    const root = await fixtureProject("checks/media_ends_early");
+    await colourVideo(join(root, "src/clip.mp4"), { frames: 10, size: "64x36", pts: "N/10" });
+    await mkdir(join(root, "public"));
+    await run("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=440:d=0.5",
+      join(root, "public/tone.wav"),
+    ]);
+
+    const result = await reelIn(root, "check", "--at", "0", ...withWorkers(["--json"]));
+    const ends = (JSON.parse(result.stdout).findings as Finding[]).filter(
+      (finding) => finding.code === "media_ends_early",
+    );
+
+    expect(ends).toEqual([
+      {
+        code: "media_ends_early",
+        severity: "warning",
+        file: "src/video.tsx",
+        line: 14,
+        clip: "bad",
+        frames: [5, 9],
+        message:
+          '<video src="src/clip.mp4"> runs out at f5 (0.90 s into the file), 5 frames before its clip ends: no picture shows on them',
+        fix: 'add data-hold to keep its last picture until the clip ends, add data-speed="fit" with #t=<start>,<end> to stretch it over the clip, or give the clip frames={5}',
+      },
+    ]);
+  });
+});
+
+test("speed splits into atempo stages of at most 2× and at least 0.5×: one stage of 4× drops a click", () => {
+  expect(tempo(1)).toBe("");
+  expect(tempo(4)).toBe("apad=pad_dur=0.5,atempo=2,atempo=2,asetpts=N/SR/TB,");
+  expect(tempo(0.25)).toBe("apad=pad_dur=0.5,atempo=0.5,atempo=0.5,asetpts=N/SR/TB,");
 });

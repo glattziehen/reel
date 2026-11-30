@@ -124,7 +124,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         offset = frameSpan(pool.info, undefined, options.scene).first;
       const frames = span.end - span.first;
       // Files are checked while frames are captured.
-      const mix = planMix(root, audioTracks(pool.info, span), frames / fps, 1);
+      const mix = planMix(root, audioTracks(pool.info, span, pool.sources), frames / fps, 1);
       mix.catch(() => {});
       const encoding: Encoding = {
         fps,

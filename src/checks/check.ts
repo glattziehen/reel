@@ -3,6 +3,7 @@ import { withPool, type Pool } from "../browser/pool.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
 import { scopeOf, Timeline } from "../frames/pick.ts";
 import { audioTracks } from "../media/clips.ts";
+import { mediaEndsEarly } from "../media/ends.ts";
 import { planMix } from "../render/audio.ts";
 import { shift, type FrameSpan } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
@@ -230,7 +231,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
         // The sound files are checked as render checks them, while frames are captured.
         const mix = planMix(
           root,
-          audioTracks(info, scope),
+          audioTracks(info, scope, pool.sources),
           (scope.end - scope.first) / info.fps,
           0,
         );
@@ -239,9 +240,11 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
-        const pages = [...pool.findings(), ...(await mix).findings].filter(
-          (one) => !spanned.has(`${one.code} ${one.message}`),
-        );
+        const pages = [
+          ...pool.findings(),
+          ...(await mix).findings,
+          ...mediaEndsEarly(info, pool.sources, scope),
+        ].filter((one) => !spanned.has(`${one.code} ${one.message}`));
         return {
           findings: shift(
             [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],

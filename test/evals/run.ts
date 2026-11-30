@@ -26,6 +26,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import type { Finding } from "../../src/checks/findings.ts";
+import { recordDashboard } from "./footage.ts";
 import { stillShare } from "./still.ts";
 
 const run = promisify(execFile);
@@ -52,6 +53,8 @@ const prompts =
 
 /** Files a prompt says the user provides, made in the project before the agent starts. */
 const SETUP: Record<string, (project: string) => Promise<void>> = {
+  // A screen recording: typing from 1 s to 5.1 s, results filling in from 5.9 s.
+  "7-footage": (project) => recordDashboard(join(project, "demo.mp4")),
   "5-beats": async (project) => {
     // A kick on every beat at 128 BPM and a hi-hat between, after 0.3 s of silence.
     const beat = 60 / 128;

@@ -4,6 +4,7 @@
 // an element of the viewer's own, kept in step with the transport.
 import { audioTracks, type AudioTrack } from "../media/clips.ts";
 import type { ReelPage } from "../runtime/index.ts";
+import { nativeRate } from "../runtime/frames.ts";
 
 // The element's clock and the transport's drift apart slowly; a jump this
 // large is a scrub or a stall, which a seek corrects.
@@ -40,6 +41,7 @@ export class Soundtrack {
         });
       }
       element.volume = Math.min(1, track.volume);
+      element.playbackRate = nativeRate(track.speed);
       return { track, element };
     });
     this.container.replaceChildren(...this.playing.map((one) => one.element));
@@ -58,14 +60,14 @@ export class Soundtrack {
         if (!element.paused) element.pause();
         continue;
       }
-      const want = track.from + local;
+      const want = track.from + local * track.speed;
       if (want >= element.duration) {
         if (!element.paused) element.pause();
       } else if (element.paused) {
         element.currentTime = want;
         // Rejected until the user has interacted with the page; the next sync retries.
         element.play().catch(() => {});
-      } else if (Math.abs(element.currentTime - want) > DRIFT) {
+      } else if (Math.abs(element.currentTime - want) > DRIFT * track.speed) {
         element.currentTime = want;
       }
     }

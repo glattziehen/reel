@@ -1,7 +1,14 @@
 // In-page media for capture: every <video> and <audio> of the tree, found at
 // boot; <video> elements showing extracted frames by frame; and the video's
 // images (src/runtime/images.ts). See plan: Media.
-import { clipWindows, parseTrim, sourceFrameAt, sourceTime, type Window } from "./frames.ts";
+import {
+  clipWindows,
+  parseTrim,
+  sourceFrameAt,
+  sourceTime,
+  type Trim,
+  type Window,
+} from "./frames.ts";
 import {
   BLOCKED_FIX,
   blockedMessage,
@@ -25,6 +32,10 @@ export type MediaInfo = {
   /** Seconds into the file, from the `#t=` fragment. */
   offset: number;
   end?: number;
+  /** `data-speed`, `fit` resolved: source seconds per second of video, default 1. */
+  speed: number;
+  /** `data-hold` on a `<video>`: the picture stays on its end until the clip ends. Always false for `<audio>`. */
+  hold: boolean;
   /** `data-volume`: linear gain, default 1. */
   volume: number;
   /** In the mix: every `<audio>`, and a `<video>` without `muted`. */
@@ -138,7 +149,7 @@ export class PageMedia {
     hold.flush();
     const elements = [...container.querySelectorAll<HTMLMediaElement>("video, audio")];
     for (const element of elements) this.known.set(element, placementOf(element));
-    const read = readMedia(elements, clips);
+    const read = readMedia(elements, clips, { frames, fps });
     this.info.push(...read.info);
     this.videos.push(...read.videos);
     this.findings.push(...read.findings);
@@ -220,7 +231,7 @@ export class PageMedia {
         this.changed.add(element);
         this.late(
           element,
-          `changed its src, muted or data-volume after the video mounted, but plays on as at boot, with ${placement}`,
+          `changed its src, muted, data-volume, data-speed or data-hold after the video mounted, but plays on as at boot, with ${placement}`,
         );
       }
     }
@@ -234,7 +245,7 @@ export class PageMedia {
       severity: "error",
       ...elementOrigin(element),
       message: `<${tag}${src === null ? "" : ` src="${src}"`}> ${what}: reel reads media once, at boot`,
-      fix: `render each <${tag}> on every frame with a fixed src, muted and data-volume, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
+      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-speed and data-hold, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
     });
   }
 }
@@ -247,6 +258,7 @@ export class PageMedia {
 export function readMedia(
   elements: Iterable<HTMLMediaElement>,
   clips: Map<Element, ClipInfo>,
+  video: { frames: number; fps: number },
 ): {
   info: MediaInfo[];
   videos: { element: HTMLVideoElement; info: MediaInfo }[];
@@ -254,7 +266,7 @@ export function readMedia(
 } {
   const read: ReturnType<typeof readMedia> = { info: [], videos: [], findings: [] };
   for (const element of elements) {
-    const info = describe(element, clips);
+    const info = describe(element, clips, video);
     if (info === undefined) continue;
     if ("code" in info) {
       read.findings.push(info);
@@ -274,6 +286,7 @@ export function readMedia(
 function describe(
   element: HTMLMediaElement,
   clips: Map<Element, ClipInfo>,
+  video: { frames: number; fps: number },
 ): MediaInfo | PageFinding | undefined {
   const tag = element.localName as "video" | "audio";
   const origin = elementOrigin(element);
@@ -327,12 +340,17 @@ function describe(
       at,
     );
   }
-  const clip = element.closest("[data-reel-clip]");
+  const clipElement = element.closest("[data-reel-clip]");
+  const clip = clipElement === null ? undefined : clips.get(clipElement);
+  const speed = speedOf(element, trim, clip?.frames ?? video.frames, video.fps, at);
   return {
-    clip: clip === null ? null : (clips.get(clip)?.id ?? null),
+    clip: clip?.id ?? null,
     kind: tag,
     src,
     ...trim,
+    speed,
+    // On an <audio> it means nothing: a sound may always end before its clip.
+    hold: tag === "video" && element.hasAttribute("data-hold"),
     volume,
     // React sets `muted` as a property, never as an attribute.
     audio: tag === "audio" || !element.muted,
@@ -340,12 +358,60 @@ function describe(
   };
 }
 
+/** Rates reel plays: a thousandth to a thousand times the file's own. */
+const MIN_SPEED = 0.001;
+const MAX_SPEED = 1000;
+
+/**
+ * `data-speed`: a rate from `MIN_SPEED` to `MAX_SPEED`, default 1, or `fit`, which plays the fragment
+ * `#t=a,b` over exactly the `frames` of its clip. Throws `TimelineError`
+ * for a value reel cannot use.
+ */
+function speedOf(
+  element: HTMLMediaElement,
+  trim: { offset: number; end?: number },
+  frames: number,
+  fps: number,
+  at: string | undefined,
+): number {
+  const tag = element.localName;
+  const text = element.getAttribute("data-speed")?.trim();
+  if (text === undefined || text === "") return 1;
+  if (text === "fit") {
+    if (trim.end === undefined) {
+      throw new TimelineError(
+        `<${tag} data-speed="fit">: fit needs the stretch of the file to fit, but the src's #t= fragment has no end`,
+        'give the stretch as #t=<start>,<end> in seconds, e.g. #t=0,6.2, or a rate such as data-speed="1.5"',
+        at,
+      );
+    }
+    const fitted = ((trim.end - trim.offset) * fps) / frames;
+    if (fitted >= MIN_SPEED && fitted <= MAX_SPEED) return fitted;
+    throw new TimelineError(
+      `<${tag} data-speed="fit">: #t=${trim.offset},${trim.end} over ${frames} frames is no rate reel can play`,
+      "give the stretch as #t=<start>,<end> in seconds of the file, e.g. #t=0,6.2",
+      at,
+    );
+  }
+  const speed = Number(text);
+  // Beyond these a clip's stretch of file overflows any duration FFmpeg reads.
+  if (!(speed >= MIN_SPEED && speed <= MAX_SPEED)) {
+    throw new TimelineError(
+      `<${tag} data-speed="${text}">: the speed must be a number from ${MIN_SPEED} to ${MAX_SPEED}, or fit`,
+      'give data-speed as a rate, e.g. data-speed="2" plays twice as fast, or data-speed="fit" to play #t=a,b over the clip',
+      at,
+    );
+  }
+  return speed;
+}
+
 /** Where a `<video>` plays: its clip's first frame and window, and its fragment. */
-type Placement = { start: number; window: Window; trim: { offset: number; end?: number } };
+type Placement = { start: number; window: Window; trim: Trim };
 
 /** What reel reads from a medium at boot; a change after it is not followed. */
 function placementOf(element: HTMLMediaElement): string {
-  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"`;
+  const speed = element.getAttribute("data-speed");
+  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${speed === null ? "" : ` data-speed="${speed}"`}${element.hasAttribute("data-hold") ? " data-hold" : ""}`;
 }
 
 /** One decoded placeholder per size, shared by every video of that size. */
@@ -395,10 +461,25 @@ class VideoSwap {
     const s = sourceTime(frame, start, window, trim, this.fps);
     return s === undefined || this.source === null
       ? -1
-      : sourceFrameAt(this.source.pts, this.source.end, s);
+      : sourceFrameAt(this.source.pts, this.source.end, s, trim.hold);
+  }
+
+  /** Whether video frame `frame` shows the held picture: past the fragment's or the file's end. */
+  private heldAt(frame: number): boolean {
+    const { start, window, trim } = this.placement;
+    if (!trim.hold || this.source === null) return false;
+    const s = sourceTime(frame, start, window, trim, this.fps);
+    // `sourceTime` gives a held medium exactly its fragment's end.
+    return s !== undefined && (s === trim.end || s + 1e-6 >= this.source.end);
   }
 
   async show(frame: number): Promise<void> {
+    // Marks a held picture, so `data-hold` silences dead_stretch only while
+    // the picture holds, not while the footage plays (src/runtime/probe.ts).
+    const held = this.heldAt(frame);
+    if (this.element.hasAttribute("data-reel-held") !== held) {
+      this.element.toggleAttribute("data-reel-held", held);
+    }
     const index = this.indexAt(frame);
     if (index === this.shown) return;
     this.shown = index;
