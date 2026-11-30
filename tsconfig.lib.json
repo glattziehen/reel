@@ -1,0 +1,14 @@
+{
+  // Declarations for the "reel" package: what a project's tsc reads.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "src/lib",
+    "declarationDir": "dist/types"
+  },
+  "include": ["src/lib/index.ts", "src/lib/jsx-runtime.ts", "src/lib/jsx-dev-runtime.ts"],
+  "exclude": []
+}

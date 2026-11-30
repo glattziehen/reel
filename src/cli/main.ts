@@ -3,28 +3,20 @@ import { constants } from "node:os";
 import { FindingsError, formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
 import { UsageError, type Command } from "./command.ts";
 
-// Each command's module is loaded only when it runs: most import Playwright,
-// which alone takes about 200 ms to load, and `init`, `add`, `lint`, `audio`
-// and `guide` never launch a browser. In the order `--help` lists them.
+// Each command's module is loaded only when it runs: most import Playwright
+// and Vite, which take hundreds of milliseconds to load, and `audio` and
+// `doctor` never serve the project. In the order `--help` lists them.
 const commands: Record<string, () => Promise<Command>> = {
-  init: async () => (await import("./commands/init.ts")).init,
-  add: async () => (await import("./commands/add.ts")).add,
-  lint: async () => (await import("./commands/lint.ts")).lint,
-  check: async () => (await import("./commands/check.ts")).check,
-  inspect: async () => (await import("./commands/inspect.ts")).inspect,
-  snapshot: async () => (await import("./commands/snapshot.ts")).snapshot,
-  diff: async () => (await import("./commands/diff.ts")).diff,
+  frames: async () => (await import("./commands/frames.ts")).frames,
   render: async () => (await import("./commands/render.ts")).render,
-  watch: async () => (await import("./commands/watch.ts")).watch,
   audio: async () => (await import("./commands/audio.ts")).audio,
-  guide: async () => (await import("./commands/guide.ts")).guide,
   doctor: async () => (await import("./commands/doctor.ts")).doctor,
 };
 
 const EXIT_OK = 0;
 /** At least one `error` finding. */
 const EXIT_FINDINGS = 1;
-/** Bad input or a failure that is not a finding (missing FFmpeg, invalid reel.json). */
+/** Bad input or a failure that is not a finding (missing FFmpeg, no project). */
 const EXIT_FAILURE = 2;
 
 async function help(): Promise<string> {

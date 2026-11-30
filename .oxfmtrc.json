@@ -4,6 +4,6 @@
     "**/*.md",
     "package-lock.json",
     "test/fixtures/whisper/**",
-    "test/fixtures/lint/**"
+    "test/fixtures/syntax-error/src/scenes/broken.tsx"
   ]
 }

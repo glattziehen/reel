@@ -10,7 +10,8 @@ import type { TestProject } from "vitest/node";
 const PREFIX = "reel-suite-";
 
 /**
- * Builds dist/ (tests run the built CLI and serve the built runtime) and
+ * Builds dist/ (tests run the built CLI, serve the built library and
+ * type-check against its declarations) and
  * makes the run's temp directory, which every test file's own lives in.
  * Teardown removes it; a run killed before teardown leaves it, so each run
  * first removes those of runs whose process is gone. Teardown also fails the
@@ -27,6 +28,11 @@ export default async function setup(project: TestProject): Promise<() => Promise
   project.provide("tempRoot", root);
   const builder = await createBuilder({ logLevel: "warn" });
   await builder.buildApp();
+  // The package's declarations, as `npm run build` emits them.
+  await promisify(execFile)(fileURLToPath(new URL("../node_modules/.bin/tsc", import.meta.url)), [
+    "-p",
+    fileURLToPath(new URL("../tsconfig.lib.json", import.meta.url)),
+  ]);
   return async () => {
     await rm(root, { recursive: true, force: true });
     const fixtures = fileURLToPath(new URL("fixtures/", import.meta.url));

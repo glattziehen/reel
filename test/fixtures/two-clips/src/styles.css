@@ -1,0 +1,32 @@
+body {
+  font-family: sans-serif;
+}
+.intro {
+  position: absolute;
+  inset: 0;
+  background: #f4efe6;
+  display: grid;
+  place-items: center;
+}
+.intro h1 {
+  margin: 0;
+  font-size: 36px;
+  color: #1f2937;
+}
+/* A CSS animation: each seek positions it at the clip's local time, 10 px per frame. */
+.mover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  background: #e11d48;
+  /* Above its siblings, but not above the next clip: each clip isolates. */
+  z-index: 1;
+  animation: move 3s linear forwards;
+}
+@keyframes move {
+  to {
+    left: 300px;
+  }
+}

@@ -93,14 +93,14 @@ function tool(name: string, required: boolean, line: string | undefined, pattern
 }
 
 /**
- * The cache of the project around `dir`, if any. Video frames are kept
- * without a bound (a minute of 1080p footage is about 200 MB), so doctor
- * reports what they take; deleting the directory is always safe.
+ * The cache of the project around `dir`, if any: Vite's pre-bundled
+ * dependencies, later also extracted video frames, which are kept without a
+ * bound; deleting the directory is always safe.
  */
 async function projectCache(dir: string): Promise<Cache | undefined> {
-  const project = await locateProject(dir).catch(() => undefined);
-  if (project === undefined) return undefined;
-  const path = join(project.projectRoot, ".reel", "cache");
+  const root = await locateProject(dir).catch(() => undefined);
+  if (root === undefined) return undefined;
+  const path = join(root, ".reel", "cache");
   return { path, bytes: await sizeOf(path) };
 }
 

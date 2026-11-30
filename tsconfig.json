@@ -3,6 +3,7 @@
     "target": "es2024",
     "lib": ["es2024", "dom", "dom.iterable"],
     "types": ["node"],
+    "jsx": "react-jsx",
     "module": "preserve",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -15,5 +16,6 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "test", "vite.config.ts", "vitest.config.ts"],
+  "exclude": ["test/fixtures"]
 }
