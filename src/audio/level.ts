@@ -1,11 +1,10 @@
-import { spawn } from "node:child_process";
+import { run } from "../tools.ts";
 import { decodeMono } from "./decode.ts";
 
+/** Times are from the sample count, unrounded, so frames count from them exactly. */
 export type Level = {
-  /** Length of the audio in seconds, to the millisecond. */
+  /** Length of the audio in seconds. */
   duration: number;
-  /** Length and peak time from the sample count, unrounded, for counting frames. */
-  exact: { duration: number; peak?: number };
   /** The loudest sample: where a one-shot effect hits. Absent for silence. */
   peak?: { t: number; db: number };
   /** Integrated loudness in LUFS (EBU R 128). Absent for silence. */
@@ -19,7 +18,7 @@ const METER_SECONDS = 3;
 /** Duration, peak and loudness of the first audio stream of `file`. */
 export async function analyseLevel(file: string): Promise<Level> {
   const samples = await decodeMono(file, RATE);
-  const duration = round(samples.length / RATE, 1000);
+  const duration = samples.length / RATE;
   let peak = 0;
   let at = 0;
   for (let i = 0; i < samples.length; i++) {
@@ -29,12 +28,11 @@ export async function analyseLevel(file: string): Promise<Level> {
       at = i;
     }
   }
-  if (peak === 0) return { duration, exact: { duration: samples.length / RATE } };
+  if (peak === 0) return { duration };
   const loudness = await integratedLoudness(file, duration);
   return {
     duration,
-    exact: { duration: samples.length / RATE, peak: at / RATE },
-    peak: { t: round(at / RATE, 1000), db: round(20 * Math.log10(peak), 10) },
+    peak: { t: at / RATE, db: Math.round(20 * Math.log10(peak) * 10) / 10 },
     ...(loudness === undefined ? {} : { loudness }),
   };
 }
@@ -44,41 +42,27 @@ export async function analyseLevel(file: string): Promise<Level> {
  * several times in a row, which leaves its loudness unchanged and gives the
  * meter enough to measure; otherwise a click reads as silence.
  */
-function integratedLoudness(file: string, duration: number): Promise<number | undefined> {
+async function integratedLoudness(file: string, duration: number): Promise<number | undefined> {
   const repeats = duration > 0 ? Math.min(100, Math.ceil(METER_SECONDS / duration) - 1) : 0;
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ffmpeg",
-      [
-        "-hide_banner",
-        "-nostats",
-        "-nostdin",
-        ...(repeats > 0 ? ["-stream_loop", String(repeats)] : []),
-        "-i",
-        file,
-        "-map",
-        "0:a:0",
-        "-af",
-        "ebur128",
-        "-f",
-        "null",
-        "-",
-      ],
-      { stdio: ["ignore", "ignore", "pipe"] },
-    );
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    child.once("error", reject);
-    child.once("close", () => {
-      // The summary after "Integrated loudness:" holds the final value.
-      const value = /Integrated loudness:\s*I:\s*(-?[\d.]+) LUFS/.exec(stderr)?.[1];
-      const lufs = value === undefined ? Number.NaN : Number(value);
-      // The meter reports its floor, -70 LUFS, when nothing passed its gate.
-      resolve(Number.isFinite(lufs) && lufs > -70 ? lufs : undefined);
-    });
-  });
-}
-
-function round(value: number, scale: number): number {
-  return Math.round(value * scale) / scale;
+  const args = [
+    "-hide_banner",
+    "-nostats",
+    "-nostdin",
+    ...(repeats > 0 ? ["-stream_loop", String(repeats)] : []),
+    "-i",
+    file,
+    "-map",
+    "0:a:0",
+    "-af",
+    "ebur128",
+    "-f",
+    "null",
+    "-",
+  ];
+  const { stderr } = await run("ffmpeg", args).catch(() => ({ stderr: "" }));
+  // The summary after "Integrated loudness:" holds the final value.
+  const value = /Integrated loudness:\s*I:\s*(-?[\d.]+) LUFS/.exec(stderr)?.[1];
+  const lufs = value === undefined ? Number.NaN : Number(value);
+  // The meter reports its floor, -70 LUFS, when nothing passed its gate.
+  return Number.isFinite(lufs) && lufs > -70 ? lufs : undefined;
 }

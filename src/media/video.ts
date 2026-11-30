@@ -1,11 +1,10 @@
 // Frame extraction for <video>: FFmpeg decodes the frames each clip shows
 // into .reel/cache/video/<content-hash>/<index>.jpg, once per source file,
 // shared by every run, fps and range that needs them. See plan: Media.
-import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { BigIntStats } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import type { VideoInfo } from "../browser/session.ts";
@@ -20,6 +19,8 @@ import {
 import type { FrameSource, FrameSources } from "../runtime/media.ts";
 import { mediaOrigin, videoClips, type VideoClip } from "./clips.ts";
 import { locateMedia, missingMedia } from "./files.ts";
+import { writeAtomically } from "../temp.ts";
+import { run } from "../tools.ts";
 import { withLock } from "./lock.ts";
 
 /** The cache directory, relative to the project root. */
@@ -220,9 +221,12 @@ export async function probeFile(file: string): Promise<Probe> {
       "-of",
       "json",
       file,
-    ]).catch((error: Error) => {
-      throw new SourceError(error.message);
-    });
+    ]).then(
+      ({ stdout }) => stdout.toString(),
+      (error: Error) => {
+        throw new SourceError(error.message);
+      },
+    );
   // Packets are read without decoding. A container that stores no timestamp
   // for some (B-frames in AVI) is decoded instead, so the index follows the
   // frames FFmpeg will extract.
@@ -437,12 +441,6 @@ async function cacheIo<T>(path: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
-async function writeAtomically(path: string, content: string): Promise<void> {
-  const temp = `${path}.${process.pid}-${randomBytes(4).toString("hex")}`;
-  await writeFile(temp, content);
-  await rename(temp, path);
-}
-
 type Limiter = <T>(work: () => Promise<T>) => Promise<T>;
 
 /** Runs at most `count` pieces of work at a time. */
@@ -459,26 +457,4 @@ export function limiter(count: number): Limiter {
       waiting.shift()?.();
     }
   };
-}
-
-/** Runs a tool and returns its stdout; rejects with its stderr when it fails. */
-export function run(tool: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(tool, args, { stdio: ["ignore", "pipe", "pipe"] });
-    const out: Buffer[] = [];
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    child.once("error", (error: NodeJS.ErrnoException) =>
-      reject(error.code === "ENOENT" ? new Error(`${tool} is not on PATH; install FFmpeg`) : error),
-    );
-    child.once("close", (code, signal) => {
-      if (code === 0) {
-        resolve(Buffer.concat(out).toString());
-        return;
-      }
-      const last = stderr.trim().split("\n").at(-1);
-      reject(new Error(last || `${tool} exited with ${signal ?? `code ${code}`}`));
-    });
-  });
 }

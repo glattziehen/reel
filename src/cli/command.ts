@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import type { Finding } from "../checks/findings.ts";
 
@@ -10,17 +11,14 @@ export type CommandResult = {
   findings: Finding[];
   /** Sets exit code 1 without a finding (`doctor`: a required tool is missing). */
   failed?: boolean;
-  /** The command printed its output as it ran (`watch`); nothing is printed at the end. */
+  /** The command printed its output as it ran (`preview`); nothing is printed at the end. */
   streamed?: boolean;
 };
 
 export type Command = {
-  name: string;
   usage: string;
   summary: string;
-  /** Prints only text; `--json` is a usage error. */
-  noJson?: boolean;
-  /** Shuts down on SIGINT, SIGTERM and SIGHUP itself (`watch`) instead of exiting at once. */
+  /** Shuts down on SIGINT, SIGTERM and SIGHUP itself (`preview`) instead of exiting at once. */
   handlesSignals?: boolean;
   /** `json`: whether `--json` was given, for a command that prints as it goes. */
   run(argv: string[], json: boolean): Promise<CommandResult>;
@@ -38,20 +36,17 @@ type Parsed<O extends ParseArgsOptionsConfig> = ReturnType<
  * `--json` and `--help` are handled by `main.ts` and stripped before parsing.
  */
 export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
-  name: string;
+  name?: string;
   usage: string;
   summary: string;
-  noJson?: boolean;
   handlesSignals?: boolean;
   options: O;
   maxPositionals: number;
   run(args: Parsed<O>, json: boolean): Promise<CommandResult>;
 }): Command {
   return {
-    name: spec.name,
     usage: spec.usage,
     summary: spec.summary,
-    ...(spec.noJson === undefined ? {} : { noJson: spec.noJson }),
     ...(spec.handlesSignals === undefined ? {} : { handlesSignals: spec.handlesSignals }),
     async run(argv, json) {
       let args: Parsed<O>;
@@ -93,11 +88,27 @@ export function parseNumber(
   return number;
 }
 
-/** Parses `--range <a-b>`: whole frames `a` to `b` inclusive, `b` not before `a`. */
-export function parseRange(value: string): [number, number] {
-  const match = /^(\d+)-(\d+)$/.exec(value);
+/**
+ * Parses `--workers <n>`, browsers in parallel. Default: half the logical
+ * CPUs, at least 1. Here, not beside the pool, so `main.ts` loads no browser code.
+ */
+export function parseWorkers(value: string | undefined): number {
+  return value === undefined
+    ? Math.max(1, Math.floor(availableParallelism() / 2))
+    : parseNumber("workers", value, { integer: true, min: 1 });
+}
+
+/**
+ * Parses `--range <a-b>`: `a` to `b` inclusive, `b` not before `a`; whole
+ * frames, or with `seconds` seconds of a file, decimals allowed.
+ */
+export function parseRange(value: string, seconds = false): [number, number] {
+  const number = seconds ? String.raw`(\d+(?:\.\d+)?)` : String.raw`(\d+)`;
+  const match = new RegExp(`^${number}-${number}$`).exec(value);
   if (match === null) {
-    throw new UsageError(`--range must be <a-b>, two whole frame numbers, got "${value}"`);
+    throw new UsageError(
+      `--range must be <a-b>, ${seconds ? "seconds of the file" : "two whole frame numbers"}, got "${value}"`,
+    );
   }
   const range: [number, number] = [Number(match[1]), Number(match[2])];
   if (range[1] < range[0])
@@ -105,7 +116,7 @@ export function parseRange(value: string): [number, number] {
   return range;
 }
 
-/** Parses `--at <f,…>`: whole frame numbers. */
-export function parseFrames(value: string): number[] {
-  return value.split(",").map((part) => parseNumber("at", part, { integer: true, min: 0 }));
+/** Parses `--at <f,…>`: whole frame numbers, or with `seconds` seconds of a file. */
+export function parseFrames(value: string, seconds = false): number[] {
+  return value.split(",").map((part) => parseNumber("at", part, { integer: !seconds, min: 0 }));
 }

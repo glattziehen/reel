@@ -13,8 +13,7 @@ import {
 } from "../checks/findings.ts";
 import { differingCells } from "../checks/png.ts";
 import { sampleFrames } from "../checks/sample.ts";
-import { Timeline } from "../frames/pick.ts";
-import { clipWindows } from "../runtime/frames.ts";
+import { shownWindows } from "../frames/pick.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { prepareBase, type BaseFrame, type BaseInfo } from "./base.ts";
@@ -32,7 +31,7 @@ import {
 import { editsOf, type Edits, type Side } from "./edits.ts";
 import { changedFiles, repoOf, resolveCommit } from "./git.ts";
 import { writeImages, type DiffImage } from "./images.ts";
-import { clipKey, pairFrames, type PageInfo } from "./pair.ts";
+import { baseFrameOf, pairFrames, type PageInfo } from "./pair.ts";
 
 export type DiffOptions = {
   /** Revision to compare with, as git names it. */
@@ -48,16 +47,19 @@ export type DiffResult = {
   sampled: number[];
   /** How many sampled frames differ from the base. */
   changed: number;
-  /** The commit compared with; absent without a repository. */
-  commit?: string;
+  /**
+   * The revision compared with: `HEAD (0123456789ab)`, or the short id alone
+   * when given in full; absent without a repository.
+   */
+  rev?: string;
 };
 
 /**
- * One sample: when it differs from the base, both images, the differing
- * cells and the rendered tree. Equal samples keep nothing, so memory grows
- * with the changes, not with the video.
+ * One sample: when it differs from the base, both images (the base's absent
+ * without a base frame), the differing cells and the rendered tree. Equal
+ * samples keep nothing, so memory grows with the changes, not with the video.
  */
-type Shot = { image?: Buffer; old?: BaseFrame; cells?: Cells; probe?: ProbedElement[] };
+type Shot = { image: Buffer; old?: BaseFrame; cells: Cells; probe: ProbedElement[] } | undefined;
 
 export async function diffProject(root: string, options: DiffOptions): Promise<DiffResult> {
   const repo = await repoOf(root);
@@ -91,7 +93,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     sampleFrames(
       { first: 0, end: info.frames },
       info.fps,
-      [...new Timeline(info).windows.values()],
+      [...shownWindows(info).values()],
       options.at === undefined ? {} : { at: options.at },
     );
   const captures = (info: PageInfo) => sample(info).map((n) => ({ first: n, end: n + 1 }));
@@ -100,8 +102,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
   const workers = Math.min(options.workers, new Set(options.at ?? []).size || Infinity);
   return withPool(root, { workers, scale: 1, captures }, async (pool) => {
     const { info } = pool;
-    const work: PageInfo = { fps: info.fps, frames: info.frames, clips: info.clips };
-    const frames = sample(work);
+    const frames = sample(info);
     // Another canvas size has no pixel to compare with; every frame is new.
     const comparable = (one: BaseInfo) =>
       "fps" in one && one.width === info.width && one.height === info.height ? one : undefined;
@@ -114,13 +115,13 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
       );
       workEdited = edits.byClip("work", info.clips);
       return (one) =>
-        pairFrames(work, comparable(one), frames, (clip) => workEdited.has(clip.id)).filter(
+        pairFrames(info, comparable(one), frames, (clip) => workEdited.has(clip.id)).filter(
           (n) => n !== undefined,
         );
     });
     const baseInfo = comparable(base.info);
     const baseEdited = edits!.byClip("base", baseInfo?.clips ?? []);
-    const pairs = pairFrames(work, baseInfo, frames, (clip) => workEdited.has(clip.id));
+    const pairs = pairFrames(info, baseInfo, frames, (clip) => workEdited.has(clip.id));
 
     // Compared as captured, so only a changed sample pays for decoding and a probe.
     const items = frames.map((frame, i) => ({ frame, at: pairs[i] }));
@@ -133,7 +134,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
         old === undefined
           ? everyCell(info.width, info.height)
           : await differingCells(old.image, image, CELL);
-      if (cells === undefined) return {};
+      if (cells === undefined) return undefined;
       return {
         image,
         ...(old === undefined ? {} : { old }),
@@ -162,42 +163,31 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
     // Per verdict and owner: samples merge into spans, each located and
     // pictured at its sample with the largest change.
     const groups = new Map<string, { owner: Owner; observations: Observation[] }>();
-    const counterparts = new Map((baseInfo?.clips ?? []).map((clip) => [clipKey(clip), clip]));
-    const baseWindows =
-      baseInfo === undefined ? undefined : clipWindows(baseInfo.clips, baseInfo.frames);
-    const perSample = shots.map((shot, index) => {
-      if (shot.cells === undefined) return [];
-      return classify(shot.cells, layoutOf(shot.probe ?? []), shot.old?.layout, {
+    const toBase = baseInfo === undefined ? undefined : baseFrameOf(baseInfo);
+    let changedSamples = 0;
+    for (const [index, shot] of shots.entries()) {
+      if (shot === undefined) continue;
+      const frame = frames[index]!;
+      const observed = classify(shot.cells, layoutOf(shot.probe), shot.old?.layout, {
         sides,
         incomparable: baseInfo === undefined || retimed,
         edited: changed.length > 0,
         aligned(clip) {
-          const frame = frames[index]!;
           const at = pairs[index];
-          if (at === undefined || baseWindows === undefined) return false;
-          if (clip === undefined) return at === frame;
-          const counterpart = counterparts.get(clipKey(clip));
-          if (counterpart === undefined) return false;
-          const window = baseWindows.get(counterpart.id)!;
-          return (
-            at - counterpart.start === frame - clip.start && window.first <= at && at < window.end
-          );
+          if (at === undefined || toBase === undefined) return false;
+          return clip === undefined ? at === frame : toBase(clip, frame) === at;
         },
         width: info.width,
         height: info.height,
-      }).map(({ expected, owner, rect }) => {
-        const key = `${expected}\0${ownerKey(owner)}`;
-        const observation: Observation = {
-          ...describe(expected, owner),
-          rect,
-          frame: frames[index]!,
-        };
-        const group = groups.get(key) ?? { owner, observations: [] };
-        group.observations.push(observation);
-        groups.set(key, group);
-        return { index, observation };
       });
-    });
+      if (observed.length > 0) changedSamples++;
+      for (const { expected, owner, rect } of observed) {
+        const key = `${expected}\0${ownerKey(owner)}`;
+        const group = groups.get(key) ?? { owner, observations: [] };
+        group.observations.push({ ...describe(expected, owner), rect, frame });
+        groups.set(key, group);
+      }
+    }
     const located = [...groups.entries()].flatMap(([key, { owner, observations }]) =>
       mergeSamples(frames, observations, info.fps).map((one) => {
         let best = { index: -1, rect: one.rect!, size: -1 };
@@ -212,7 +202,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
         return {
           key,
           best,
-          finding: { ...one, ...locate(owner, best.rect, shot.probe ?? [], sides) },
+          finding: { ...one, ...locate(owner, best.rect, shot.probe, sides) },
         };
       }),
     );
@@ -229,7 +219,7 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
         frame: frames[best.index]!,
         rect: best.rect,
         before: shots[best.index]!.old?.image,
-        after: shots[best.index]!.image!,
+        after: shots[best.index]!.image,
       })),
       rev,
     );
@@ -248,8 +238,8 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
       findings: [...findings, ...gone, ...sortFindings(pool.findings())],
       images,
       sampled: frames,
-      changed: perSample.filter((observations) => observations.length > 0).length,
-      commit,
+      changed: changedSamples,
+      rev,
     };
   });
 }

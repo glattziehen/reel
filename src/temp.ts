@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,4 +28,11 @@ export async function makeTempDir(prefix: string, parent = tmpdir()): Promise<st
 export async function removeTempDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true });
   live.delete(dir);
+}
+
+/** Writes `path` through a temporary file renamed over it, so no reader sees it half written. */
+export async function writeAtomically(path: string, data: string | Buffer): Promise<void> {
+  const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(temporary, data);
+  await rename(temporary, path);
 }

@@ -3,7 +3,6 @@ import { locateVideo } from "../../project/config.ts";
 import { defineCommand, parseNumber, UsageError } from "../command.ts";
 
 export const inspect = defineCommand({
-  name: "inspect",
   usage: "reel inspect --at <f> [--scene <name>] [--json]",
   summary:
     "Describe one frame as text: each visible element's clip, source line, tag, box, opacity, paint order and text.",

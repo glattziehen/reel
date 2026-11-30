@@ -13,7 +13,7 @@ export type Repo = {
 };
 
 /** A blob or gitlink in a tree, from `git ls-tree -r -l`. */
-export type TreeEntry = { path: string; mode: string; size: number };
+type TreeEntry = { path: string; mode: string; size: number };
 
 // `.reel/` holds reel's caches, base trees included, and `node_modules/` what
 // npm installed, which the base borrows whole (see `src/diff/base.ts`):

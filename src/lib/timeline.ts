@@ -42,9 +42,7 @@ export function checkCount(
   if (typeof value === "number" && Number.isInteger(value) && value >= min) return;
   throw new TimelineError(
     `${what} must be a whole number of at least ${min}, got ${JSON.stringify(value)}`,
-    `set ${what} to a whole number of frames, ${min} or more`,
+    `set ${what} to a whole number, ${min} or more`,
     source,
   );
 }
-
-export type Elementish = ReactElement<Record<string, unknown>>;

@@ -1,7 +1,9 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Rect } from "../runtime/probe.ts";
+import { union } from "./text.ts";
 
-export type Rect = { x: number; y: number; w: number; h: number };
+export type { Rect };
 
 /** One problem reported by any check; the shape every command shares. */
 export type Finding = {
@@ -127,7 +129,7 @@ export function mergeSamples(
       const persist = (catalog as Record<string, Entry>)[first.code]?.persist ?? 0;
       if ((to - from) / fps >= persist - 1e-9) {
         const { frame: _, rect: __, place: ___, ...rest } = first;
-        const rect = unionRects(run.flatMap((one) => one.rects));
+        const rect = union(run.flatMap((one) => one.rects));
         spans.push({
           key,
           finding: { ...rest, frames: [from, to], ...(rect === undefined ? {} : { rect }) },
@@ -149,7 +151,7 @@ export function mergeSamples(
     .map((span) => span.finding);
 }
 
-/** Findings without frames in a stable order: by place, then code and message. */
+/** Findings without frames in a stable order: by code and place, then message. */
 export function sortFindings(findings: Finding[]): Finding[] {
   return [...findings].sort(
     (a, b) => compare(placeKey(a), placeKey(b)) || compare(a.message, b.message),
@@ -166,21 +168,8 @@ function placeKey(finding: Omit<Finding, "frames">): string {
 }
 
 /** Code-unit order, the same on every machine; localeCompare depends on the locale. */
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** The smallest rect holding all `rects`; `undefined` when there are none. */
-function unionRects(rects: Rect[]): Rect | undefined {
-  if (rects.length === 0) return undefined;
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const rect of rects) {
-    x0 = Math.min(x0, rect.x);
-    y0 = Math.min(y0, rect.y);
-    x1 = Math.max(x1, rect.x + rect.w);
-    y1 = Math.max(y1, rect.y + rect.h);
-  }
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 /**

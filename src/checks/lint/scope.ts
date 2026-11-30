@@ -25,8 +25,6 @@ export type Value =
   | { kind: "mediaRef" }
   /** An object literal, read in `scope`. */
   | { kind: "object"; node: Node; scope: Scope }
-  /** An array literal, read in `scope`. */
-  | { kind: "array"; node: Node; scope: Scope }
   /** A string known without evaluation: a literal, or a template without substitutions. */
   | { kind: "string"; value: string }
   | { kind: "number"; value: number };
@@ -85,7 +83,7 @@ export type Facts = {
   mediaCallbacks: Set<Node>;
 };
 
-export type Visitor = (node: Node, parent: Node | undefined, scope: Scope) => void;
+type Visitor = (node: Node, parent: Node | undefined, scope: Scope) => void;
 
 const GLOBAL_OBJECT = new Set(["window", "globalThis", "self"]);
 const ARRAY_CALLBACKS = new Set(["forEach", "map", "filter", "some", "every", "find"]);
@@ -113,7 +111,7 @@ const TS_EXPRESSIONS = new Set([
   "TSEnumMember",
 ]);
 
-const isNode = (value: unknown): value is Node =>
+export const isNode = (value: unknown): value is Node =>
   typeof value === "object" && value !== null && typeof (value as Node).type === "string";
 const isFunction = (node: Node): boolean =>
   node.type === "FunctionDeclaration" ||
@@ -378,8 +376,6 @@ export class Analysis {
       }
       case "ObjectExpression":
         return { kind: "object", node: expression, scope };
-      case "ArrayExpression":
-        return { kind: "array", node: expression, scope };
       case "Literal":
         if (expression["value"] === null && expression["raw"] === "null") return { kind: "null" };
         if (typeof expression["value"] === "boolean") {

@@ -15,13 +15,13 @@ export function tempDir(name = "project"): Promise<string> {
 }
 
 /**
- * Gives the calling test file a temp directory of its own inside the run's
- * `suite` directory and makes it `TMPDIR`, so the CLI, FFmpeg and Chromium
- * the file starts write there too. When the file ends it fails on any `reel-*`
- * entry a product command left behind, then removes the directory.
+ * Gives the calling test file a temp directory of its own inside `root`, the
+ * run's (see test/build.ts), and makes it `TMPDIR`, so the CLI, FFmpeg and
+ * Chromium the file starts write there too. When the file ends it fails on
+ * any `reel-*` entry a product command left behind, then removes the directory.
  */
-export function isolateTemp(suite: string): void {
-  const own = mkdtempSync(join(suite, "file-"));
+export function isolateTemp(root: string): void {
+  const own = mkdtempSync(join(root, "file-"));
   process.env["TMPDIR"] = own;
   afterAll(() => {
     const leaked = readdirSync(own).filter((name) => name.startsWith("reel-"));

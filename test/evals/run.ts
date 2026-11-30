@@ -9,17 +9,7 @@
 // project's src/. `node test/evals/summary.ts` prints one table over all runs.
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -76,8 +66,6 @@ const SETUP: Record<string, (project: string) => Promise<void>> = {
 type ReelCommand = { at: string; args: string[]; cwd: string; exitCode: number; seconds: number };
 
 await run("npm", ["run", "build"], { cwd: repo });
-// A rebuild drops the executable bit npm set when it linked the CLI into a project.
-await chmod(cli, 0o755);
 
 for (const file of prompts) {
   const id = basename(file, ".md");
