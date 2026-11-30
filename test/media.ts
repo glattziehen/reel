@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { withPool } from "../src/browser/pool.ts";
+import type { VideoInfo } from "../src/browser/session.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { chunks } from "../src/render/encode.ts";
 import { reelIn, withWorkers } from "./reel.ts";
@@ -181,7 +182,8 @@ export async function captureAll(
   root: string,
   workers = 2,
 ): Promise<{ frames: Buffer[]; findings: Finding[] }> {
-  return withPool(root, { workers, scale: 1 }, async (pool) => {
+  const captures = (info: VideoInfo) => [{ first: 0, end: info.frames }];
+  return withPool(root, { workers, scale: 1, captures }, async (pool) => {
     const parts = await pool.map(
       chunks({ first: 0, end: pool.info.frames }, pool.size),
       async (session, chunk, signal) => {
