@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, link, rename, rm, stat, writeFile } from "node:fs/promises";
 
 // Temporary names match the `*.reel-*.tmp` line of the generated .gitignore
 // block, so a run killed between write and rename leaves nothing to commit.
@@ -9,7 +9,9 @@ const temporaryOf = (file: string): string => `${file}.reel-${process.pid}-${ran
 export async function replaceFile(file: string, content: string): Promise<void> {
   const temporary = temporaryOf(file);
   try {
-    await writeFile(temporary, content, { mode: (await stat(file)).mode });
+    await writeFile(temporary, content);
+    // writeFile's mode passes through the umask, which could drop group write.
+    await chmod(temporary, (await stat(file)).mode);
     await rename(temporary, file);
   } finally {
     await rm(temporary, { force: true });

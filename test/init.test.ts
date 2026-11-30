@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
@@ -335,6 +335,26 @@ describe("reel init refreshes a project", () => {
     await expect(initProject(project)).rejects.toThrow(
       ".agents/skills/reel/old-topic.md: is not a file reel wrote",
     );
+  });
+
+  test("refuses a .gitignore that is a link, which Git would not read", async () => {
+    const dir = await scaffold();
+    await rm(join(dir, ".gitignore"));
+    await writeFile(join(dir, "ignore.txt"), "dist/\n");
+    await symlink("ignore.txt", join(dir, ".gitignore"));
+
+    await expect(initProject(dir)).rejects.toThrow(".gitignore: is a link; Git does not read it");
+    expect(await read(dir, "ignore.txt")).toBe("dist/\n");
+  });
+
+  test("keeps a rewritten file's mode, group write included", async () => {
+    const dir = await scaffold();
+    await writeFile(join(dir, "AGENTS.md"), "# Mine\n");
+    await chmod(join(dir, "AGENTS.md"), 0o664);
+
+    await init(dir);
+
+    expect((await stat(join(dir, "AGENTS.md"))).mode & 0o777).toBe(0o664);
   });
 
   test("refuses a shared file that is not UTF-8, and changes nothing", async () => {

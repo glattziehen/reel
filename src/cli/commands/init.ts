@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { installDependencies, initProject } from "../../project/init.ts";
 import { defineCommand } from "../command.ts";
@@ -14,7 +14,7 @@ export const init = defineCommand({
     const dir = positionals[0] ?? ".";
     const { changes, created } = await initProject(dir);
     // Also when an earlier install failed: a retry of init finishes the project.
-    if (created || !existsSync(join(dir, "node_modules"))) await installDependencies(dir);
+    if (created || !installed(dir)) await installDependencies(dir);
     const changed = changes.filter((change) => change.action !== "unchanged");
     return {
       json: { changes },
@@ -26,3 +26,18 @@ export const init = defineCommand({
     };
   },
 });
+
+/**
+ * Whether Node resolves reel and React from the project, as Vite will. Hoisted
+ * dependencies of an npm workspace count; an install that failed before
+ * linking them does not.
+ */
+function installed(dir: string): boolean {
+  const require = createRequire(join(dir, "package.json"));
+  try {
+    for (const name of ["reel", "react", "react-dom"]) require.resolve(`${name}/package.json`);
+    return true;
+  } catch {
+    return false;
+  }
+}

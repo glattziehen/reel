@@ -262,10 +262,10 @@ async function plan(root: string, realRoot: string, file: ProjectFile): Promise<
   if (info === undefined && link !== undefined) {
     throw new Error("is a link to nothing; remove it or create its target and run reel init again");
   }
-  if (file.owner === "reel" && link?.isSymbolicLink()) {
-    throw new Error(
-      "is a link; reel replaces this file, so make it a file of its own and run reel init again",
-    );
+  // Git does not read a .gitignore that is a link, so its block would ignore nothing.
+  if ((file.owner === "reel" || file.path === ".gitignore") && link?.isSymbolicLink()) {
+    const why = file.owner === "reel" ? "reel replaces this file" : "Git does not read it";
+    throw new Error(`is a link; ${why}, so make it a file of its own and run reel init again`);
   }
   if ("directory" in file) {
     if (info === undefined) return { path: file.path, target: path, action: "created" };
