@@ -1,7 +1,8 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
-import type { ClipInfo, PageFinding } from "../runtime/index.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
+import type { Window } from "../runtime/frames.ts";
+import type { ClipInfo, FrameSources, MediaInfo, PageFinding } from "../runtime/index.ts";
 import { untilAborted } from "../abort.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
@@ -13,6 +14,8 @@ export type VideoInfo = {
   fps: number;
   frames: number;
   clips: ClipInfo[];
+  /** Every `<video>` and `<audio>` in the tree at boot. */
+  media: MediaInfo[];
 };
 
 /**
@@ -34,6 +37,8 @@ export type Session = Renderer & {
   bootFindings: Finding[];
   /** Seeks to `frame` as `capture` does and walks the rendered tree; see `src/runtime/probe.ts`. */
   probe(frame: number, signal?: AbortSignal): Promise<ProbedElement[]>;
+  /** Makes each `<video>` show extracted frames from the next capture on; see `src/media/video.ts`. */
+  useFrames(sources: FrameSources, captures: Window[]): Promise<void>;
   /**
    * Screenshots a standalone HTML document, `width` CSS pixels wide and as
    * tall as its content, in a second page of this browser. Contact sheets use
@@ -143,8 +148,8 @@ async function boot(
     const booted = await page.evaluate(() => {
       const reel = window.__reel;
       if (reel === undefined) return { failed: window.__reelFindings ?? [] };
-      const { width, height, fps, frames, clips, findings } = reel;
-      return { info: { width, height, fps, frames, clips }, findings };
+      const { width, height, fps, frames, clips, findings, media } = reel;
+      return { info: { width, height, fps, frames, clips, media }, findings };
     });
     if ("failed" in booted || bootErrors.length > 0) {
       // A module Vite could not transform explains a failed import better
@@ -198,10 +203,12 @@ async function boot(
         if (finding !== undefined) return finding;
         throw error;
       }
-      await window.__reel!.settle();
-      return undefined;
+      return { settled: await window.__reel!.settle() };
     }, frame);
-    if (result === undefined) return;
+    if ("settled" in result) {
+      findings.push(...result.settled);
+      return;
+    }
     // As at boot: a module Vite could not transform, or a blocked request,
     // says more than the page's "Failed to fetch" does.
     // Findings from before this seek keep no frame; those it caused get it.
@@ -231,6 +238,12 @@ async function boot(
     info: booted.info,
     findings,
     bootFindings: booted.findings,
+    async useFrames(sources, captures) {
+      await page.evaluate(([one, two]) => window.__reel!.useFrames(one, two), [
+        sources,
+        captures,
+      ] as const);
+    },
     capture: (frame, signal, scale = 1) =>
       guarded(
         timeoutMs,

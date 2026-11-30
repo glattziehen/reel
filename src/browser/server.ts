@@ -1,12 +1,16 @@
-import { realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { packageRoot } from "../assets.ts";
 import type { Finding } from "../checks/findings.ts";
+import { FRAMES_PATH, VIDEO_CACHE } from "../media/video.ts";
 import { CLIENT_PATH, CLIENT_STUB, ENTRY_PATH, startVite } from "./vite.ts";
 
 export type Server = {
+  /** The project directory, symlinks resolved. */
+  root: string;
   /** Origin the page is served from, e.g. `http://127.0.0.1:41234`. */
   origin: string;
   /** URL of the page that mounts the video. */
@@ -35,6 +39,8 @@ export async function startServer(dir: string): Promise<Server> {
       errors.set(JSON.stringify(finding), finding);
     }
   });
+  // Real paths of the cache entries frames were served from, checked once each.
+  const frameDirs = new Map<string, Promise<string | undefined>>();
   let hosts = new Set<string>();
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     if (!hosts.has(request.headers.host ?? "")) {
@@ -46,6 +52,10 @@ export async function startServer(dir: string): Promise<Server> {
       response
         .writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
         .end(PAGE);
+      return;
+    }
+    if (path.startsWith(FRAMES_PATH)) {
+      await serveFrame(root, frameDirs, path.slice(FRAMES_PATH.length), response);
       return;
     }
     if (path === CLIENT_PATH) {
@@ -78,6 +88,7 @@ export async function startServer(dir: string): Promise<Server> {
   hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const origin = `http://127.0.0.1:${port}`;
   return {
+    root,
     origin,
     pageUrl: `${origin}${PAGE_PATH}`,
     errors: () => [...errors.values()],
@@ -90,6 +101,55 @@ export async function startServer(dir: string): Promise<Server> {
       await vite.close();
     },
   };
+}
+
+/**
+ * Serves an extracted video frame, `<content-hash>/<index>.jpg`, from the
+ * cache directly: capture asks for one per video per frame, and Vite's
+ * middleware would add its own work to each. The entry's directory must lie
+ * inside the project after symlinks, as every file the server answers with;
+ * it is resolved once per entry. A frame's content never changes under its
+ * name, so the browser may keep it.
+ */
+async function serveFrame(
+  root: string,
+  dirs: Map<string, Promise<string | undefined>>,
+  name: string,
+  response: ServerResponse,
+): Promise<void> {
+  const match = /^([0-9a-f]{32})\/(\d+\.jpg)$/.exec(name);
+  if (match === null) {
+    response.writeHead(404).end();
+    return;
+  }
+  const [, hash, file] = match;
+  let dir = dirs.get(hash!);
+  if (dir === undefined) {
+    dir = realpath(join(root, VIDEO_CACHE, hash!)).then(
+      (real) => (real.startsWith(root + sep) ? real : undefined),
+      () => undefined,
+    );
+    dirs.set(hash!, dir);
+  }
+  const real = await dir;
+  if (real === undefined) {
+    dirs.delete(hash!);
+    response.writeHead(404).end();
+    return;
+  }
+  // reel writes frames as plain files; a symlink in their place is not followed.
+  const handle = await open(join(real, file!), constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+    () => undefined,
+  );
+  if (handle === undefined) {
+    response.writeHead(404).end();
+    return;
+  }
+  response.writeHead(200, {
+    "content-type": "image/jpeg",
+    "cache-control": "max-age=31536000, immutable",
+  });
+  handle.createReadStream().pipe(response);
 }
 
 /**
@@ -153,11 +213,13 @@ function transformErrors(error: unknown, root: string): Finding[] {
 }
 
 // Every CSS animation starts paused, so none plays on the page's own clock
-// before the first seek positions it.
+// before the first seek positions it. A relative URL resolves from the
+// root, as in a page Vite serves at /, so "clip.mp4" is public/clip.mp4.
 const PAGE = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
+<base href="/">
 <style>
 html, body { margin: 0; overflow: hidden; }
 *, *::before, *::after { animation-play-state: paused !important; }

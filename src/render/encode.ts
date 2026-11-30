@@ -4,8 +4,10 @@ import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
+import { audioTracks } from "../media/clips.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
+import { planMix, type MixPlan } from "./audio.ts";
 
 export type RenderOptions = {
   output: string;
@@ -113,13 +115,17 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       : Math.min(options.workers, options.range[1] - options.range[0] + 1);
   let offset = 0;
   try {
-    return await withPool(root, { workers, scale }, async (pool) => {
+    const captures = (info: VideoInfo) => [frameSpan(info, options.range, options.scene)];
+    return await withPool(root, { workers, scale, captures }, async (pool) => {
       const { fps } = pool.info;
       const span = frameSpan(pool.info, options.range, options.scene);
       // Finding frames count from the scene's first frame, not the range's.
       if (options.scene !== undefined)
         offset = frameSpan(pool.info, undefined, options.scene).first;
       const frames = span.end - span.first;
+      // Files are checked while frames are captured.
+      const mix = planMix(root, audioTracks(pool.info, span), frames / fps, 1);
+      mix.catch(() => {});
       const encoding: Encoding = {
         fps,
         crf: options.crf ?? (options.draft ? 28 : 18),
@@ -132,13 +138,14 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       await pool.map(segments, (session, segment, signal) =>
         encodeChunk(session, segment, encoding, signal),
       );
+      const { plan, findings } = await mix;
       await mkdir(dirname(output), { recursive: true });
-      await concatSegments(segments, fps, output);
+      await concatSegments(segments, fps, output, plan);
       return {
         path: output,
         frames,
         seconds: frames / fps,
-        findings: shift(pool.findings(), offset),
+        findings: shift([...pool.findings(), ...findings], offset),
       };
     });
   } catch (error) {
@@ -206,14 +213,16 @@ async function encodeChunk(
 }
 
 /**
- * Joins segments by stream copy. Each segment's duration in the list is the
- * difference of its rounded start and end times, so rounding to the concat
- * demuxer's microseconds never accumulates across segments.
+ * Joins segments by stream copy and muxes in the mixed soundtrack, if any,
+ * as AAC. Each segment's duration in the list is the difference of its
+ * rounded start and end times, so rounding to the concat demuxer's
+ * microseconds never accumulates across segments.
  */
 export async function concatSegments(
   segments: Segment[],
   fps: number,
   output: string,
+  mix?: MixPlan,
 ): Promise<void> {
   const microseconds = (frame: number) => Math.round((frame * 1_000_000) / fps);
   const list = segments.map(
@@ -230,8 +239,23 @@ export async function concatSegments(
       "0",
       "-i",
       listPath,
-      "-c",
-      "copy",
+      ...(mix === undefined
+        ? ["-c", "copy"]
+        : [
+            ...mix.inputs,
+            "-filter_complex",
+            mix.filter,
+            "-map",
+            "0:v",
+            "-map",
+            "[mix]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+          ]),
       "-movflags",
       "+faststart",
       output,
