@@ -98,6 +98,12 @@ export function chromiumArgs(server: Server, scale: number): string[] {
     // Chromium turns it on or off by a layer's history, so frames differed by
     // seek path.
     "--disable-lcd-text",
+    // Hinting snaps glyphs to the pixel grid, so text that moves or scales
+    // slowly jumps between grid positions and its word gaps change from frame
+    // to frame. Unhinted glyphs follow their exact positions; measured on a
+    // slow zoom, the largest frame-to-frame change of a word gap fell from
+    // 2.0 to 0.7 px, at no measured cost (see plan: Rendering).
+    "--font-render-hinting=none",
     // Rasters at `scale` while CSS keeps the project's viewport, so vw units
     // and media queries match the full render. Playwright's deviceScaleFactor
     // still rasters at full size, and a smaller viewport changes layout.

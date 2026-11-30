@@ -338,6 +338,7 @@ Measurements marked slice 1 or slice 6 were taken on the first version. The path
 **Chosen:**
 - Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires, with a minimum of 2×2 (a 1-pixel side is padded).
 - `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (see the constraint below), so capture time also drops, not just disk.
+- `--supersample`: captured at twice the resolution and scaled down once to the video's size; see Supersample below. It cannot be combined with `--draft` (exit 2). `--json` reports the mode as `quality`: `"draft"`, `"full"` or `"supersample"`.
 
 **Rejected:** only one quality level: wastes render time and disk on intermediate renders.
 
@@ -357,6 +358,42 @@ Measurements marked slice 1 or slice 6 were taken on the first version. The path
 
 Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the layout and is the fastest. Except at an odd side: there the flag rounds the viewport up (181 CSS px became 182 in slice R1), which changes layout; a worker that finds its viewport changed relaunches at scale 1 and captures with `clip.scale: 0.5` instead. On the scaffold it renders 150 fps at 8 workers against 86 fps at full size.
 
+### Supersample: capture at 2×, scale down once
+
+**Chosen:** `reel render --supersample` launches Chromium with `--force-device-scale-factor=2`, so the page lays out at the video's `width`×`height` in CSS pixels, with fractional coordinates as at 1×, and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bicubic` ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. A switch, not a factor: 2 was the measured case, and a factor is one more decision for the agent. `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling does not change, and `reel diff` compares its own 1× captures of both trees, never MP4s.
+
+**Why:** text that moves or scales slowly jiggled. Chromium places a glyph run on whole device pixels, so between frames words jumped instead of gliding, and a gap between words could change by a pixel. Twice the device pixels halve the step. Measured on `test/fixtures/moving-text` (1920×1080, Inter, 30 fps): `diagonal` glides a 76 px heading 106 px right and 290 px up over 67 frames with `ease.inOut`; `zoom` moves an 88 px heading 240 px up while it scales 1 → 0.72; `push-in` scales a whole scene with an 88 px heading 1 → 1.04 over 105 frames, about its centre. Each MP4 from `reel render --scene` was decoded to grey; per frame, ink summed per column, the five words split at the four widest blank runs. *Gap* is from one word's right edge to the next word's left edge, an edge being where the column profile crosses 25% of the word's peak, interpolated; with scaling, divided by the scale. *Pitch* is the distance between adjacent words' ink centroids. *Position* is a word's centroid minus where the intended motion puts it. Each cell is the largest frame-to-frame change, in output pixels:
+
+| Scene | Metric | 1×, hinted | 2×, hinted | 1× | 2× |
+|---|---|---|---|---|---|
+| diagonal | gap | 0.13 | 0.42 | 0.53 | 0.40 |
+| diagonal | pitch | 0.39 | 0.14 | 0.35 | 0.25 |
+| diagonal | position | 0.81 | 0.45 | 0.26 | 0.21 |
+| zoom | gap | 2.01 | 1.09 | 0.67 | 0.45 |
+| zoom | pitch | 1.43 | 0.61 | 0.44 | 0.28 |
+| zoom | position | 1.01 | 0.60 | 0.46 | 0.28 |
+| push-in | gap | 1.13 | 1.10 | 0.50 | 0.45 |
+| push-in | pitch | 0.88 | 0.46 | 0.45 | 0.31 |
+| push-in | position | 0.75 | 0.36 | 0.34 | 0.24 |
+
+"Hinted" is Chromium's default font hinting, which reel turns off (see Seek by rendering below); the last two columns are what reel renders. At 1× with hinting the diagonal moves the whole line by whole pixels, so its gap hardly changes while its position steps by a pixel. Among FFmpeg's `area`, `bilinear`, `bicubic` and `lanczos`, `bicubic` had the smallest pitch and position changes summed over the first two scenes (1.79 px, against 1.90 to 2.09).
+
+Cost, best of 3 at the default 8 workers on a 16-core machine shared with other work (load about 20), wall time including boot:
+
+| Project | Frames | 1× | `--supersample` |
+|---|---|---|---|
+| scaffold | 135 | 2.1 s, 65 fps | 3.8 s, 35 fps |
+| moving-text `diagonal` | 67 | 1.4 s, 48 fps | 2.3 s, 30 fps |
+| moving-text `zoom` | 67 | 1.4 s, 49 fps | 2.3 s, 29 fps |
+| moving-text `push-in` | 105 | 1.8 s, 58 fps | 3.1 s, 34 fps |
+
+The largest process grew from about 535 MB to 815 MB on the scaffold.
+
+**Rejected:**
+- Only turning hinting off: it is free and gets most of the gain, so reel does it for every render; 2× on top still roughly halves the remaining change on the zoom and the push-in.
+- Downsampling in Chromium (CDP `clip.scale: 0.5` at device scale 2): not measured; FFmpeg's scaler already runs on every frame for the colour conversion and lets the filter be chosen by measurement.
+- A larger factor or a flag that takes one: not measured to be needed, and 2× already halves throughput.
+
 ### Seek by rendering, fix the clock, pause animations
 
 **Chosen:**
@@ -368,7 +405,7 @@ Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the lay
 - The page's clock is fixed with Playwright's `page.clock.setFixedTime(0)` before load: `Date` stands at 0, so a video that reads it draws the same on every worker; timers and `requestAnimationFrame` keep running.
 - Each seek and capture has 30 s; a seek that does not settle closes that worker and becomes a `runtime_error` at its frame. A render error during a seek is a `runtime_error` at that frame (React unmounts the tree after it, so the command stops). When one worker fails, the pool aborts the others through an `AbortSignal`: an in-flight capture closes its browser at once, its FFmpeg is killed and reaped, and the command reports the first failure. No animation-frame wait: CDP `Page.captureScreenshot` already produces a fresh frame that includes the seek. Capture stays behind a renderer interface (`Renderer` in `session.ts`) so the method can change.
 
-Two Chromium settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels: `--disable-partial-raster` (a tile is rastered whole rather than only its invalidated part; no measured cost) and `--disable-lcd-text`. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (R4) verifies. A difference no Chromium setting removed (R7): a capture that follows seeks without a capture can keep anti-aliased edges of the last captured frame; the determinism check confirms a difference after two animation frames (see Checks: How the determinism check visits frames).
+Two Chromium settings removed the seek-path differences found in slice 1, where `--workers 1` and `--workers 4` differed by a few anti-aliased pixels: `--disable-partial-raster` (a tile is rastered whole rather than only its invalidated part; no measured cost) and `--disable-lcd-text`. They fix those raster differences; they do not guarantee that every frame is independent of its seek path, which the determinism check (R4) verifies. A third setting changes how all text is rasterised, in every command: `--font-render-hinting=none`. Hinting snaps glyph outlines to the pixel grid, so text that moves or scales slowly jumps between grid positions; unhinted glyphs follow their exact positions, at a slightly softer edge (measured in Supersample above: on a slow zoom the largest frame-to-frame change of a word gap fell from 2.01 to 0.67 px). The scaffold renders at 63 fps hinted and 64 fps unhinted, and `reel check` takes 2.24 s and 2.22 s (best of 5, interleaved). The flag affects Chromium on Linux, where reel's measurements were taken; the live page of `reel preview` runs in the user's browser and keeps its hinting. A difference no Chromium setting removed (R7): a capture that follows seeks without a capture can keep anti-aliased edges of the last captured frame; the determinism check confirms a difference after two animation frames (see Checks: How the determinism check visits frames).
 
 **Rejected:**
 - Playwright's clock installed and paused, as the first version did: React schedules the reveal of suspended content on a `setTimeout` (throttled to 300 ms after the fallback appeared), which a paused clock never fires. Measured in slice R1: a video that suspends at boot never finished mounting (the 30 s boot timeout); with the fixed clock it renders in 1.2 s. Timers and `requestAnimationFrame` in a video are lint errors (`timer_or_raf`), and the determinism check sees their effect.
@@ -1090,7 +1127,7 @@ Every command accepts `--json` and runs in the project of the current directory 
 | `reel frames <file>` | A source file's sheet with a pixel grid, and where its picture changes; times in seconds of the file | `--at <s,…>`, `--range <a-b> --count <n>`, `-o <dir>` (default `.reel/frames/` in a project, else `./.reel/frames/`) | `{ sheets: string[], times: number[], width, height, duration, changes?: { t0, t1, box: Rect }[], findings }`; `changes` only without `--at` and `--range`; paths absolute |
 | `reel inspect` | Text dump of one frame | `--at <f>` (required), `--scene <name>` | `FrameDump` |
 | `reel preview` | The live viewer; runs until interrupted | `--port <n>` | `{ viewer }` |
-| `reel render` | Encode an MP4 | `-o <file>` (default `render.mp4`), `--range <a-b>` (frames *a* to *b* inclusive), `--scene <name>`, `--draft`, `--crf <n>`, `--preset <name>`, `--workers <n>` | `{ path, frames, seconds, findings }` |
+| `reel render` | Encode an MP4 | `-o <file>` (default `render.mp4`), `--range <a-b>` (frames *a* to *b* inclusive), `--scene <name>`, `--draft`, `--supersample` (2× capture, scaled down once; not with `--draft`), `--crf <n>`, `--preset <name>`, `--workers <n>` | `{ path, quality, frames, seconds, findings }`; `quality` is `"draft"`, `"full"` or `"supersample"` |
 | `reel audio <file>` | Duration, peak, loudness, beats and word timestamps, with times in seconds and, in a project, in frames at its fps | `--model <path>` | `{ duration, frames?, fps?, peak?: { t, frame?, db }, loudness?, tempo?, beats: number[], beatFrames?: number[], words?: { text, t0, t1, f0?, f1? }[], findings }`; the frame keys only in a project |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp, and the size of `.reel/` | | `{ tools: { name, found, version?, required }[], cache?: { path, bytes } }` |
 | `reel diff` | Compare frames with a git revision; see Checks: `reel diff` compares against a git revision | `--base <rev>` (default `HEAD`), `--at <f,…>`, `--workers <n>` | `{ findings, images: { finding, frame, path }[] }`; paths absolute |

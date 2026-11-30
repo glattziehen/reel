@@ -81,7 +81,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 1. Write or edit the components.
 2. Run `npx reel check` until it reports no error. Fix each warning too, or keep it on purpose and tell the user why.
 3. Run `npx reel frames` and look at the sheets whose paths it prints.
-4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`.
+4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`. If text moves or scales slowly, add `--supersample`: words hold their spacing better, and the render takes about twice as long.
 
 Every command takes `--json`; it exits 1 when it reports an error finding (`reel doctor`: when FFmpeg or Chromium is missing), 2 when it could not run. `npx reel inspect --at <frame>` prints a frame as text (each element's clip, source line, box and text) for exact positions; the text view groups repeated elements, which `--json` lists one by one; both cut text at 80 characters. If the user wants to watch, start `npx reel preview` in the background and give them its URL.
 
