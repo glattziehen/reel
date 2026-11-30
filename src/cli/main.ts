@@ -15,6 +15,7 @@ const commands: Record<string, () => Promise<Command>> = {
   render: async () => (await import("./commands/render.ts")).render,
   audio: async () => (await import("./commands/audio.ts")).audio,
   doctor: async () => (await import("./commands/doctor.ts")).doctor,
+  diff: async () => (await import("./commands/diff.ts")).diff,
 };
 
 const EXIT_OK = 0;
