@@ -9,6 +9,7 @@ import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import type { FrameCheck } from "./check.ts";
 import { finding, type Code, type Observation } from "./findings.ts";
 import {
+  area,
   intersect,
   located,
   places,
@@ -60,7 +61,7 @@ export type LayoutData = {
  * entrance, exit or other transition, and is reported only when it lasts
  * this long, in seconds. At rest the catalog's persistence applies.
  */
-export const MOVING_PERSIST = 1.5;
+const MOVING_PERSIST = 1.5;
 
 /** Minimum text size, as a fraction of the frame's short side. */
 export const MIN_TEXT = 0.026;
@@ -70,9 +71,11 @@ export const LARGE_TEXT = 0.04;
 /** Two ink boxes overlap when they share this fraction of the smaller one's height, both ways. */
 const OVERLAP = 0.15;
 
-const REPLACED = new Set(["img", "svg", "canvas", "video", "iframe", "object", "embed"]);
+/** The safe zones leave out this fraction of the canvas on each side, for text and for images. */
+const TEXT_MARGIN = 0.1;
+const IMAGE_MARGIN = 0.05;
 
-export type Add = (
+type Add = (
   code: Code,
   subjects: string[],
   place: string,
@@ -85,7 +88,6 @@ export function collector(frame: number, into: Candidate[]): Add {
     into.push({ ...finding(code, fields), frame, place, subjects });
 }
 
-/** Every text block's and image's state at one frame, by place. */
 /**
  * Every text block's and painting element's state at one frame, by place,
  * computed once per probe: layout's subjects are blocks and images,
@@ -235,9 +237,10 @@ function outOfCanvas(block: TextBlock, canvas: Rect, add: Add): boolean {
   return true;
 }
 
-/** Text outside the centred 80% of the canvas. */
+/** Text outside the text safe zone. */
 function safeZone(block: TextBlock, canvas: Rect, add: Add): void {
-  const zone = inset(canvas, 0.1);
+  const zone = inset(canvas, TEXT_MARGIN);
+  const centred = `the centred ${100 - 200 * TEXT_MARGIN}%`;
   const tolerance = Math.max(1, Math.min(canvas.w, canvas.h) * 0.002);
   const out = block.words.filter(
     (word) => !word.allows.overflow && beyond(word.shown, zone) > tolerance,
@@ -246,8 +249,8 @@ function safeZone(block: TextBlock, canvas: Rect, add: Add): void {
   add("outside_safe_zone", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.shown))!),
-    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map((word) => beyond(word.shown, zone))))} px outside the text safe zone, the centred 80% (x ${zone.x}–${zone.x + zone.w}, y ${zone.y}–${zone.y + zone.h})`,
-    fix: "move the text towards the centre or make it smaller, so it stays inside the centred 80% of the frame; add data-allow-overflow if it is meant to sit at the edge",
+    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map((word) => beyond(word.shown, zone))))} px outside the text safe zone, ${centred} (x ${zone.x}–${zone.x + zone.w}, y ${zone.y}–${zone.y + zone.h})`,
+    fix: `move the text towards the centre or make it smaller, so it stays inside ${centred} of the frame; add data-allow-overflow if it is meant to sit at the edge`,
   });
 }
 
@@ -258,7 +261,7 @@ function tooSmall(block: TextBlock, short: number, add: Add): void {
   add("text_too_small", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(small.map((word) => word.shown))!),
-    message: `font size ${px(block.fontSize)} px on screen, minimum ${px(minimum)} px (0.026 × the frame's short side) for "${quote(block.text)}"`,
+    message: `font size ${px(block.fontSize)} px on screen, minimum ${px(minimum)} px (${MIN_TEXT} × the frame's short side) for "${quote(block.text)}"`,
     fix: `raise the font size to at least ${Math.ceil(minimum)} px as it shows on screen, after any scale or perspective on the text or its ancestors`,
   });
 }
@@ -319,7 +322,7 @@ function overlaps(
     for (let j = i + 1; j < blocks.length; j++) {
       const a = blocks[i]!;
       const b = blocks[j]!;
-      if (intersect(a.rect, b.rect).w === 0 || crossing(a.clipId, b.clipId)) continue;
+      if (area(intersect(a.rect, b.rect)) === 0 || crossing(a.clipId, b.clipId)) continue;
       const hits: Rect[] = [];
       for (const one of usable(a)) {
         for (const two of usable(b)) {
@@ -342,9 +345,9 @@ function overlaps(
 }
 
 /** Rows that show an image: `out_of_canvas` and `outside_safe_zone` apply to them as to text. */
-export function imageRows(elements: ProbedElement[]): number[] {
+function imageRows(elements: ProbedElement[]): number[] {
   return elements.flatMap((element, index) =>
-    REPLACED.has(element.tag) &&
+    element.paints.includes("image") &&
     element.visibility &&
     element.opacity >= READABLE_OPACITY &&
     element.visible.w > 0 &&
@@ -359,8 +362,8 @@ export function imageRows(elements: ProbedElement[]): number[] {
  * that whole edge or crossing the opposite one too: a full-bleed background,
  * a Ken Burns zoom, a panel bleeding off one side or a band bleeding off two
  * is deliberate; a logo half off a corner is not. It is outside the safe
- * zone when it reaches into the outer 5% on a side without bleeding off
- * that side.
+ * zone when it reaches into the outer `IMAGE_MARGIN` on a side without
+ * bleeding off that side.
  */
 function imageBounds(element: ProbedElement, place: string, canvas: Rect, add: Add): void {
   if (element.allows.overflow) return;
@@ -384,7 +387,7 @@ function imageBounds(element: ProbedElement, place: string, canvas: Rect, add: A
     });
     return;
   }
-  const zone = inset(canvas, 0.05);
+  const zone = inset(canvas, IMAGE_MARGIN);
   const sides = [
     shown.x < zone.x - tolerance && shown.x > canvas.x + tolerance,
     shown.y < zone.y - tolerance && shown.y > canvas.y + tolerance,
@@ -395,8 +398,8 @@ function imageBounds(element: ProbedElement, place: string, canvas: Rect, add: A
   add("outside_safe_zone", [place], place, {
     ...located(element),
     rect: rounded(element.visible),
-    message: `the ${element.tag} reaches into the outer 5% of the frame (the safe zone is x ${zone.x}–${zone.x + zone.w}, y ${zone.y}–${zone.y + zone.h})`,
-    fix: "move it inside the centred 90% of the frame, or let it bleed off the edge; add data-allow-overflow if it is meant to sit there",
+    message: `the ${element.tag} reaches into the outer ${IMAGE_MARGIN * 100}% of the frame (the safe zone is x ${zone.x}–${zone.x + zone.w}, y ${zone.y}–${zone.y + zone.h})`,
+    fix: `move it inside the centred ${100 - 200 * IMAGE_MARGIN}% of the frame, or let it bleed off the edge; add data-allow-overflow if it is meant to sit there`,
   });
 }
 

@@ -37,7 +37,7 @@ That is: severity, code, then the JSX line that rendered the element, the frames
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
 | `runtime_error` | error | an exception or rejected promise in the page | Fix the component that threw; the message has the error |
-| `timeline_invalid` | error | a `Reel`, `Clip` or `Sequence` placement reel cannot use, or a `<video>`/`<audio>` with `<source>` children instead of `src`, a `#t=` that is not a time range or a `data-volume` that is not a number ≥ 0 ([timeline.md](timeline.md)) | As the message says; the video does not mount until it is fixed |
+| `timeline_invalid` | error | a `Reel`, `Clip` or `Sequence` placement reel cannot use, or a `<video>`/`<audio>` with `<source>` children instead of `src`, a `#t=` that is not a time range, a `data-volume` that is not a number ≥ 0, or a `data-speed` that is not a number from 0.001 to 1000 or `fit` (`fit` needs a `#t=` end) ([timeline.md](timeline.md)) | As the message says; the video does not mount until it is fixed |
 | `timeline_cut` | warning | a clip, or a `<Reel>` with explicit `frames`, ends before a clip or sequence inside it does | Lengthen the outer clip, or drop its `frames` to derive it |
 | `media_added_late` | error | a `<video>` or `<audio>` that was not rendered when the video loaded, whose `src`, `muted`, `data-volume`, `data-speed` or a `<video>`'s `data-hold` changed, or that left the tree | Render it on every frame and place it with a `Clip` ([media.md](media.md)) |
 | `media_ends_early` | warning | a `<video>`'s picture runs out by the start of its clip's last frame, without `data-hold` | Add `data-hold` to hold its last picture, `data-speed="fit"` to stretch `#t=a,b`, or shorten the clip ([media.md](media.md)) |
@@ -77,6 +77,8 @@ Text below half opacity is not judged. A layout or contrast problem whose text m
 | `diff_needs_git` | error | `reel diff` outside a git repository | Run it in a repository, or skip it |
 | `unexpected_change` | warning | `reel diff`: pixels changed outside the clips your edit touched | Check that the change was meant |
 | `expected_change` | info | `reel diff`: pixels changed where your edit was | – |
+
+`npx reel diff` compares the video's frames with the last commit (`--base <rev>` for another revision) and writes the changed frames to `.reel/diff/`. Run it after an edit that should leave the other scenes as they were.
 
 ## Keeping a warning on purpose
 

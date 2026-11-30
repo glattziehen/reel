@@ -3,17 +3,18 @@ import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Pool } from "../browser/pool.ts";
 import type { Rect } from "../checks/findings.ts";
+import { escapeHtml } from "../frames/sheets.ts";
 import { withLock } from "../media/lock.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 
 /** Where `reel diff` writes its images, relative to the project root. */
-export const DIFF_DIR = ".reel/diff";
+const DIFF_DIR = ".reel/diff";
 
 /** The before/after image of `findings[finding]`, at the sampled `frame` where its change is largest. */
 export type DiffImage = { finding: number; frame: number; path: string };
 
 /** One image to draw: a finding's sample, its rect, and both frames (no base frame: nothing to compare). */
-export type Picture = {
+type Picture = {
   code: string;
   frame: number;
   rect: Rect;
@@ -82,8 +83,4 @@ function sideBySide(
     html: `<!doctype html><body style="margin:0;padding:10px;background:#111;color:#eee;font:14px sans-serif;display:flex;gap:10px">${figure(before, labels[0])}${figure(after, labels[1])}</body>`,
     width: panel * 2 + 30,
   };
-}
-
-function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 }

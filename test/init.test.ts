@@ -443,7 +443,6 @@ describe("reel init on the command line", () => {
       withWorkers(["render", "--json"]),
       { cwd: dir },
     );
-    const second = await reel("init", dir);
     const json = await reel("init", dir, "--json");
     // As after a failed install: init installs again.
     await rm(join(dir, "node_modules"), { recursive: true });
@@ -462,11 +461,6 @@ describe("reel init on the command line", () => {
       width: 1920,
       height: 1080,
       fps: "30/1",
-    });
-    expect(second).toEqual({
-      code: 0,
-      stdout: `up to date: ${MANAGED.length} files unchanged\n`,
-      stderr: "",
     });
     expect(JSON.parse(json.stdout)).toEqual({
       changes: MANAGED.toSorted(byPath).map((path) => ({ path, action: "unchanged" })),

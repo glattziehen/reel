@@ -56,7 +56,6 @@ export function Reel(props: ReelProps) {
   return (
     <div
       data-reel-stage=""
-      data-reel-frames={frames}
       data-reel-src={source}
       style={{ position: "relative", width, height, overflow: "hidden" }}
     >

@@ -6,18 +6,14 @@ import {
   useMemo,
   useSyncExternalStore,
   type CSSProperties,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { FrameContext, videoFrame, type FrameSource } from "./frame.ts";
-import {
-  checkCount,
-  SOURCE,
-  sourceOf,
-  sourceOfElement,
-  TimelineError,
-  type Elementish,
-} from "./timeline.ts";
+import { checkCount, SOURCE, sourceOf, sourceOfElement, TimelineError } from "./timeline.ts";
 import { transitionFrames, transitionStyle, type Transition } from "./transitions.ts";
+
+type Elementish = ReactElement<Record<string, unknown>>;
 
 export type ClipProps = {
   /** Length; may be omitted when a direct child `Clip` or `Sequence` gives it. */

@@ -40,8 +40,6 @@ function preload(url: string): Promise<boolean> {
 /** What reading an image file's bytes tells: whether it animates, and what an SVG references. */
 type Inspection = { animated: boolean; external: string[] };
 
-const inspections = new Map<string, Promise<Inspection>>();
-
 /** Stylesheets reel adopts itself; they hold no author images. */
 export const reelSheets = new WeakSet<CSSStyleSheet>();
 
@@ -245,12 +243,7 @@ export class PageImages {
     const path = url.startsWith("data:") ? "inlined into the page" : pathOf(url);
     if (path === undefined || this.reported.has(`inspect:${url}`)) return [];
     this.reported.add(`inspect:${url}`);
-    let inspection = inspections.get(url);
-    if (inspection === undefined) {
-      inspection = inspectFile(url);
-      inspections.set(url, inspection);
-    }
-    const { animated, external } = await inspection;
+    const { animated, external } = await inspectFile(url);
     const findings: PageFinding[] = [];
     if (animated) {
       findings.push({
@@ -386,7 +379,7 @@ function sniff(bytes: Uint8Array): string | undefined {
   if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
   if (ascii(4, 8) === "ftyp" && /^avi[fs]$/.test(ascii(8, 12))) return "image/avif";
   const head = new TextDecoder(textEncoding(bytes)).decode(bytes.subarray(0, 1024)).trimStart();
-  if (head.startsWith("<?xml") || head.startsWith("<svg") || head.includes("<svg")) {
+  if (head.startsWith("<?xml") || head.includes("<svg")) {
     return "image/svg+xml";
   }
   return undefined;

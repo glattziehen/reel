@@ -1,4 +1,3 @@
-import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
 import { prepareVideos } from "../media/video.ts";
 import type { Samples } from "../runtime/frames.ts";
@@ -39,10 +38,10 @@ export type PoolOptions = SessionOptions & {
   workers: number;
   /**
    * The frames the command will capture, from the booted video; frames of
-   * footage are extracted for these only. Default: every frame; none
-   * leaves footage alone, for a command that only reads the video's info.
+   * footage are extracted for these only. None leaves footage alone, for a
+   * command that only reads the video's info.
    */
-  captures?: (info: VideoInfo) => Samples[];
+  captures: (info: VideoInfo) => Samples[];
   /**
    * A project the served one lives inside and borrows from (`reel diff`'s
    * base tree): its footage cache serves extracted frames, and its files,
@@ -50,11 +49,6 @@ export type PoolOptions = SessionOptions & {
    */
   cacheRoot?: string;
 };
-
-/** Half the logical CPUs, at least 1. */
-export function defaultWorkers(): number {
-  return Math.max(1, Math.floor(availableParallelism() / 2));
-}
 
 /** Serves the project at `root`, opens `workers` sessions on it, runs `use`, and closes everything. */
 export async function withPool<T>(
@@ -77,23 +71,22 @@ export async function withPool<T>(
       if (failed) throw failed.reason;
       const first = sessions[0]!;
       // Every worker mounts the same tree, so one session's media stand for all.
-      const spans = options.captures?.(first.info) ?? [{ first: 0, end: first.info.frames }];
+      const spans = options.captures(first.info);
       // A command that captures nothing (`reel audio` reading the fps) touches no footage.
       const videos =
         spans.length === 0
-          ? { findings: [] }
+          ? { sources: {}, findings: [] }
           : await prepareVideos(server.root, first.info, spans, server.cacheRoot);
       // Every capture swaps frames in, even with nothing extracted: a video
       // outside the captured frames must still hide, at its source's size.
-      const useFrames = (session: Session) =>
-        "sources" in videos ? session.useFrames(videos.sources, spans) : Promise.resolve();
+      const useFrames = (session: Session) => session.useFrames(videos.sources, spans);
       await Promise.all(sessions.map(useFrames));
       return await use({
         get size() {
           return sessions.length;
         },
         info: first.info,
-        sources: "sources" in videos ? videos.sources : {},
+        sources: videos.sources,
         map: (items, work) => distribute(sessions, joiners, items, work),
         grow(workers) {
           for (let n = sessions.length + growing.length; n < workers; n++) {

@@ -1,4 +1,4 @@
-import type { FrameSpan } from "../render/encode.ts";
+import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { finding, type Observation } from "./findings.ts";
 import { differingRect } from "./png.ts";
@@ -19,7 +19,7 @@ import { intersect, located, places, rounded } from "./text.ts";
  * `windows` are the frames each clip shows, parents before children. Seeks
  * without a capture are cheap: a millisecond or less each.
  */
-export function alternatePath(frame: number, frames: number, windows: FrameSpan[]): number[] {
+export function alternatePath(frame: number, frames: number, windows: Window[]): number[] {
   // Windows are listed parents first, in document order: the last that holds the frame is the deepest.
   const leaf = windows.findLast((one) => one.first <= frame && frame < one.end) ?? {
     first: 0,

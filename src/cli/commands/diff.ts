@@ -1,10 +1,8 @@
-import { defaultWorkers } from "../../browser/pool.ts";
 import { diffProject } from "../../diff/diff.ts";
 import { locateVideo } from "../../project/config.ts";
-import { defineCommand, parseFrames, parseNumber } from "../command.ts";
+import { defineCommand, parseFrames, parseWorkers } from "../command.ts";
 
 export const diff = defineCommand({
-  name: "diff",
   usage: "reel diff [--base <rev>] [--at <f,…>] [--workers <n>] [--json]",
   summary:
     "Compare the video's frames with a git revision (default HEAD) and report changes outside the clips whose source changed.",
@@ -19,10 +17,7 @@ export const diff = defineCommand({
     const started = performance.now();
     const result = await diffProject(root, {
       base: values.base,
-      workers:
-        values.workers === undefined
-          ? defaultWorkers()
-          : parseNumber("workers", values.workers, { integer: true, min: 1 }),
+      workers: parseWorkers(values.workers),
       ...(values.at === undefined ? {} : { at: parseFrames(values.at) }),
     });
     const wall = ((performance.now() - started) / 1000).toFixed(1);
@@ -37,9 +32,9 @@ export const diff = defineCommand({
           ? `only expected changes (${expected})`
           : "no changes";
     const summary =
-      result.commit === undefined
+      result.rev === undefined
         ? ""
-        : `${verdict} against ${values.base} (${result.commit.slice(0, 12)}): ${result.changed} of ${result.sampled.length} sampled frames differ, in ${wall} s`;
+        : `${verdict} against ${result.rev}: ${result.changed} of ${result.sampled.length} sampled frames differ, in ${wall} s`;
     return {
       json: { findings: result.findings, images: result.images },
       text: [

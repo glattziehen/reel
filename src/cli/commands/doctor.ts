@@ -9,7 +9,7 @@ import { defineCommand } from "../command.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
 
-/** The project's `.reel/`: Vite's cache, contact sheets, findings, later extracted video frames. */
+/** The project's `.reel/`: Vite's cache, extracted video frames, contact sheets, findings. */
 type Cache = { path: string; bytes: number };
 
 const INSTALL: Record<string, string> = {
@@ -23,16 +23,15 @@ const INSTALL: Record<string, string> = {
 };
 
 export const doctor = defineCommand({
-  name: "doctor",
-  usage: "reel doctor [dir] [--json]",
+  usage: "reel doctor [--json]",
   summary:
     "Report the external tools reel uses and how to install missing ones, and the size of the project's cache. Exits 1 when FFmpeg or Chromium is missing.",
   options: {},
-  maxPositionals: 1,
-  async run({ positionals }) {
+  maxPositionals: 0,
+  async run() {
     const [tools, cache] = await Promise.all([
       Promise.all([ffmpeg(), browser(), whisper(), whisperModel()]),
-      projectCache(positionals[0] ?? "."),
+      projectCache(),
     ]);
     const width = Math.max(...tools.map((tool) => tool.name.length));
     const text = tools
@@ -96,11 +95,11 @@ function tool(name: string, required: boolean, line: string | undefined, pattern
 }
 
 /**
- * The `.reel/` of the project around `dir`, if any. What reel writes there is
- * kept without a bound, and deleting the directory is always safe.
+ * The `.reel/` of the project around the current directory, if any. What
+ * reel writes there is kept without a bound, and deleting it is always safe.
  */
-async function projectCache(dir: string): Promise<Cache | undefined> {
-  const root = await locateProject(dir).catch(() => undefined);
+async function projectCache(): Promise<Cache | undefined> {
+  const root = await locateProject(".").catch(() => undefined);
   if (root === undefined) return undefined;
   const path = join(root, ".reel");
   return { path, bytes: await sizeOf(path) };

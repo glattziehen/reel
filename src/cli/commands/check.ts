@@ -1,11 +1,16 @@
-import { defaultWorkers } from "../../browser/pool.ts";
 import { checkProject } from "../../checks/check.ts";
 import { writeFindings } from "../../checks/findings.ts";
 import { locateVideo } from "../../project/config.ts";
-import { defineCommand, parseFrames, parseNumber, parseRange, UsageError } from "../command.ts";
+import {
+  defineCommand,
+  parseFrames,
+  parseNumber,
+  parseRange,
+  parseWorkers,
+  UsageError,
+} from "../command.ts";
 
 export const check = defineCommand({
-  name: "check",
   usage:
     "reel check [--scene <name>] [--range <a-b>] [--at <f,…>] [--samples <per-second>] [--workers <n>] [--json]",
   summary:
@@ -32,10 +37,7 @@ export const check = defineCommand({
       ...(values.samples === undefined
         ? {}
         : { samples: parseNumber("samples", values.samples, { min: 0 }) }),
-      workers:
-        values.workers === undefined
-          ? defaultWorkers()
-          : parseNumber("workers", values.workers, { integer: true, min: 1 }),
+      workers: parseWorkers(values.workers),
     });
     // The preview places the findings in the video; with --scene their frames count from that clip.
     await writeFindings(

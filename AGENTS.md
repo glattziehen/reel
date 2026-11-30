@@ -1,11 +1,11 @@
 # reel
 
-An agent video harness: HTML modules whose visible state is a function of time, checked and rendered by a CLI. The design is `plans/reel.md`; read the sections your task names before writing code. Where code and plan disagree, the plan wins, or the plan changes in the same PR with the reason.
+An agent video harness: a video is a React component whose output is a function of the frame, checked and rendered by a CLI. The design is `plans/reel.md`; read the sections your task names before writing code. Where code and plan disagree, the plan wins, or the plan changes in the same PR with the reason.
 
 ## Stack
 
 - Node 24, ESM only, TypeScript in strict mode. npm is the package manager.
-- Vite bundles the CLI, the in-page runtime (`src/runtime`) and the viewer (`src/viewer`).
+- Vite bundles the CLI, the library (`src/lib`), the in-page runtime (`src/runtime`) and the viewer (`src/viewer`).
 - Vitest for tests, Oxlint for linting, Oxfmt for formatting, `tsc --noEmit` for types.
 - Playwright (Chromium) and FFmpeg from `PATH`. No Python, no second runtime.
 - Use current stable versions of every dependency. Check the registry; do not rely on remembered version numbers.
@@ -26,9 +26,9 @@ An agent video harness: HTML modules whose visible state is a function of time, 
 - Tests assert behaviour through the CLI or a public function on a fixture project under `test/fixtures/`. Each finding code has a fixture that yields it and one that does not.
 - Keep files small and named as in the plan's Files section. If you need a file the plan lacks, add it to the plan.
 - Comments say why, not what. No dead code, no compatibility shims: nothing is released yet.
-- Stay inside your slice. If another slice's code needs a change, make the smallest one and call it out in the PR.
+- Stay inside your task. If code outside it needs a change, make the smallest one and call it out in the PR.
 
 ## Pull requests
 
-- One PR per slice, branched from `main`, titled `slice N: <what>`.
-- The description lists what the slice's Verify line requires and the output that shows it passes.
+- One PR per change, branched from `main`, titled by what it changes.
+- The description states what the change must do and the output that shows it does.

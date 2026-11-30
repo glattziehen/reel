@@ -4,9 +4,7 @@ import { join, relative, sep } from "node:path";
 import type { Finding } from "../checks/findings.ts";
 
 /** A media file the page names: where it is, or why it cannot be read. */
-export type Located =
-  | { real: string; path: string }
-  | { problem: "missing" | "outside"; path: string };
+type Located = { real: string; path: string } | { problem: "missing" | "outside"; path: string };
 
 /**
  * The file behind URL path `src` (no leading `/`) in the project at `root`:

@@ -1,4 +1,4 @@
-import { generate, parse, walk, type CssNode, type Declaration, type WalkContext } from "css-tree";
+import { generate, parse, walk, type CssNode, type WalkContext } from "css-tree";
 import { finding, type Finding } from "../findings.ts";
 import type { InlineDeclaration } from "./script.ts";
 import type { Ref } from "./refs.ts";
@@ -83,56 +83,33 @@ export function sheetRefs(sheet: Sheet): Ref[] {
         node.name.toLowerCase() === "import" &&
         (first?.type === "String" || first?.type === "Url")
       ) {
-        refs.push({ ...at(sheet, node), url: first.value, what: "@import", from: "file" });
+        refs.push({
+          file: sheet.file,
+          line: lineOf(node),
+          url: first.value,
+          what: "@import",
+          from: "file",
+        });
       }
     },
   });
-  const urls = (tree: CssNode, line: (node: CssNode) => number, keep: (url: string) => boolean) => {
-    walk(tree, {
-      enter(this: WalkContext, node: CssNode) {
-        if (node.type === "Url" && this.atrule?.name.toLowerCase() === "import") return;
-        if (node.type === "Url" && keep(node.value)) {
-          refs.push({
-            file: sheet.file,
-            line: line(node),
-            url: node.value,
-            what: "url()",
-            from: "file",
-          });
-        } else if (node.type === "Function" && /^(-webkit-)?image-set$/i.test(node.name)) {
-          for (const child of node.children) {
-            if (child.type === "String" && keep(child.value)) {
-              refs.push({
-                file: sheet.file,
-                line: line(child),
-                url: child.value,
-                what: "image-set()",
-                from: "file",
-              });
-            }
-          }
-        }
-      },
+  const urls = (tree: CssNode, line: (node: CssNode) => number, keep: (url: string) => boolean) =>
+    eachUrl(tree, (url, node, what) => {
+      if (keep(url)) refs.push({ file: sheet.file, line: line(node), url, what, from: "file" });
     });
-  };
   urls(sheet.ast, lineOf, () => true);
   walk(sheet.ast, {
     visit: "Declaration",
     enter(node) {
       if (!node.property.startsWith("--") || node.value.type !== "Raw") return;
-      const value = parse(node.value.value, { context: "value", onParseError: () => {} });
       urls(
-        value,
+        parseValue(node.value.value),
         () => lineOf(node),
         (url) => /^\s*(https?:)?\/\//i.test(url),
       );
     },
   });
   return refs;
-}
-
-function at(sheet: Sheet, node: CssNode): { file: string; line: number } {
-  return { file: sheet.file, line: lineOf(node) };
 }
 
 /** Lower-cased families the sheet's `@font-face` rules declare. */
@@ -168,11 +145,12 @@ export function lintSheet(sheet: Sheet, context: StyleContext): Finding[] {
     visit: "Declaration",
     enter(node) {
       if (this.atrule?.name.toLowerCase() === "font-face") return;
+      const text = generate(node.value);
       findings.push(
         ...lintDeclaration(
           node.property,
-          candidates(node.value, context),
-          generate(node.value),
+          node.value.type === "Value" ? candidates(text, context) : [],
+          text,
           { file: sheet.file, line: lineOf(node) },
           context,
         ),
@@ -191,9 +169,7 @@ export function lintInline(
   return declarations.flatMap((declaration) =>
     lintDeclaration(
       declaration.property,
-      expandVars(declaration.value, context.vars, 0).map((text) =>
-        parse(text, { context: "value", onParseError: () => {} }),
-      ),
+      candidates(declaration.value, context),
       declaration.value,
       { file, line: declaration.line },
       context,
@@ -242,14 +218,15 @@ function lintDeclaration(
 
 /**
  * The values a declaration can take, with every `var()` replaced by each
- * value the module sees for it, or by its fallback when it sees none. A
+ * value any stylesheet declares for it, or by its fallback when none does. A
  * `var()` with neither gives nothing to judge. At most 16 combinations.
  */
-function candidates(value: Declaration["value"], context: StyleContext): CssNode[] {
-  if (value.type !== "Value") return [];
-  return expandVars(generate(value), context.vars, 0).map((text) =>
-    parse(text, { context: "value", onParseError: () => {} }),
-  );
+function candidates(text: string, context: StyleContext): CssNode[] {
+  return expandVars(text, context.vars, 0).map(parseValue);
+}
+
+function parseValue(text: string): CssNode {
+  return parse(text, { context: "value", onParseError: () => {} });
 }
 
 function expandVars(text: string, vars: Map<string, string[]>, depth: number): string[] {
@@ -337,7 +314,7 @@ function timeSum(calc: CssNode): number | undefined {
 function undeclared(property: string, values: CssNode[], context: StyleContext): string[] {
   const missing = new Set<string>();
   for (const value of values) {
-    const list = property.toLowerCase() === "font" ? shorthandFamilies(value) : families(value);
+    const list = property === "font" ? shorthandFamilies(value) : families(value);
     for (const family of list) {
       if (CSS_WIDE.has(family.name) && !family.quoted) break;
       if ((GENERIC_FAMILIES.has(family.name) && !family.quoted) || context.fonts.has(family.name)) {
@@ -434,13 +411,24 @@ export function selectsMedia(selector: string, mediaIds: Set<string>): boolean {
  */
 export function valueUrls(text: string): string[] {
   const urls: string[] = [];
-  walk(parse(text, { context: "value", onParseError: () => {} }), {
-    enter(node: CssNode) {
-      if (node.type === "Url") urls.push(node.value);
-      else if (node.type === "Function" && /^(-webkit-)?image-set$/i.test(node.name)) {
-        for (const child of node.children) if (child.type === "String") urls.push(child.value);
+  eachUrl(parseValue(text), (url) => urls.push(url));
+  return urls;
+}
+
+/** Each `url()` and `image-set()` string in `tree`; an `@import`'s is the import's own ref. */
+function eachUrl(
+  tree: CssNode,
+  found: (url: string, node: CssNode, what: "url()" | "image-set()") => void,
+): void {
+  walk(tree, {
+    enter(this: WalkContext, node: CssNode) {
+      if (node.type === "Url") {
+        if (this.atrule?.name.toLowerCase() !== "import") found(node.value, node, "url()");
+      } else if (node.type === "Function" && /^(-webkit-)?image-set$/i.test(node.name)) {
+        for (const child of node.children) {
+          if (child.type === "String") found(child.value, child, "image-set()");
+        }
       }
     },
   });
-  return urls;
 }

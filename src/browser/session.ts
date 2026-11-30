@@ -78,8 +78,6 @@ export type Session = Renderer & {
 export type SessionOptions = {
   /** Captured pixels per CSS pixel: 1 for full size, 0.5 for drafts. */
   scale: number;
-  /** How long one seek and capture may take before the session is closed as failed. */
-  captureTimeoutMs?: number;
 };
 
 const BOOT_TIMEOUT_MS = 30_000;
@@ -328,7 +326,6 @@ async function start(
       throw new ViewportChanged(options.scale, [w!, h!], info);
     }
   }
-  const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
   const close = () => browser.close();
   let sheetPage: Page | undefined;
   let frames: [FrameSources, Samples[]] | undefined;
@@ -339,7 +336,6 @@ async function start(
     bootFindings: booted.findings,
     capture: (frame, signal, scale = 1) =>
       guarded(
-        timeoutMs,
         `seek(${frame})`,
         frame,
         main.seek(frame).then(() => main.screenshot(info, scale * clipScale)),
@@ -348,7 +344,6 @@ async function start(
       ),
     probe: (frame, signal) =>
       guarded(
-        timeoutMs,
         `seek(${frame})`,
         frame,
         main.seek(frame).then(() => main.probe()),
@@ -369,7 +364,6 @@ async function start(
       });
       // A load that overruns closes only its own context, once it exists.
       const view = await guarded(
-        timeoutMs,
         "loading the page",
         undefined,
         loading,
@@ -388,7 +382,7 @@ async function start(
         frame: number | undefined,
         work: Promise<T>,
         s?: AbortSignal,
-      ) => guarded(timeoutMs, what, frame, work, shut, s);
+      ) => guarded(what, frame, work, shut, s);
       return {
         seek: (frame, s) => step(`seek(${frame})`, frame, view.seek(frame), s),
         screenshot: (s, clip) =>
@@ -420,7 +414,6 @@ async function start(
  * `signal.reason`, or with a `runtime_error` naming `what`, at `frame` if given.
  */
 async function guarded<T>(
-  timeoutMs: number,
   what: string,
   frame: number | undefined,
   step: Promise<T>,
@@ -430,7 +423,7 @@ async function guarded<T>(
   // One controller per step, fed by the timeout and by `signal`, with
   // both detached afterwards so the long-lived `signal` retains nothing.
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  const timer = setTimeout(() => abort.abort(), CAPTURE_TIMEOUT_MS);
   const forward = () => abort.abort();
   signal?.addEventListener("abort", forward, { once: true });
   if (signal?.aborted) forward();
@@ -442,7 +435,7 @@ async function guarded<T>(
     if (signal?.aborted) throw signal.reason;
     throw new FindingsError([
       {
-        ...runtimeError(`${what} did not settle within ${timeoutMs / 1000} s`),
+        ...runtimeError(`${what} did not settle within ${CAPTURE_TIMEOUT_MS / 1000} s`),
         ...(frame === undefined
           ? {}
           : { frames: [Math.floor(frame), Math.floor(frame)] as [number, number] }),

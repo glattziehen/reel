@@ -7,8 +7,7 @@ import { promisify } from "node:util";
 import { createBuilder } from "vite";
 import type { TestProject } from "vitest/node";
 
-// Not "reel-suite-", the name checkouts before this one sweep by pid: a
-// sweep from another pid namespace removed live runs' directories.
+/** A run's temp directory; setup sweeps stale ones by this prefix. */
 const PREFIX = "reel-tests-";
 
 /**

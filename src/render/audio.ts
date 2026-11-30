@@ -3,10 +3,10 @@
 import type { Finding } from "../checks/findings.ts";
 import type { AudioTrack } from "../media/clips.ts";
 import { locateMedia, missingMedia } from "../media/files.ts";
-import { run } from "../media/video.ts";
+import { run } from "../tools.ts";
 
 /** Mix sample rate: AAC's usual rate, and the one video players expect. */
-export const MIX_RATE = 48_000;
+const MIX_RATE = 48_000;
 
 /** Seconds a track's input seeks before the point it plays from. */
 const PREROLL = 1;
@@ -140,7 +140,10 @@ async function checkFile(root: string, track: AudioTrack): Promise<string | Find
   const parsed =
     probe === undefined
       ? undefined
-      : (JSON.parse(probe) as { streams?: unknown[]; packets?: { size?: string }[] });
+      : (JSON.parse(probe.stdout.toString()) as {
+          streams?: unknown[];
+          packets?: { size?: string }[];
+        });
   let problem =
     parsed === undefined
       ? "cannot be decoded"

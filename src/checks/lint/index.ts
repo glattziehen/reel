@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import type { Finding } from "../findings.ts";
+import { compare, dedupeFindings, type Finding } from "../findings.ts";
 import { checkRef, packageFile, type Ref } from "./refs.ts";
 import { lintScript, parseScript, type ScriptLint } from "./script.ts";
 import {
@@ -69,8 +69,7 @@ export async function lintProject(root: string): Promise<Finding[]> {
   }
   const checked = await Promise.all(dedupe(refs).map((one) => checkRef(root, one)));
   findings.push(...checked.filter((one) => one !== undefined));
-  const unique = [...new Map(findings.map((one) => [JSON.stringify(one), one])).values()];
-  return unique.sort(
+  return dedupeFindings(findings).sort(
     (a, b) =>
       compare(a.file ?? "", b.file ?? "") ||
       (a.line ?? 0) - (b.line ?? 0) ||
@@ -104,11 +103,6 @@ async function packageSheets(root: string, specifiers: string[]): Promise<Sheet[
     if (text !== undefined) sheets.push(parseSheet(text, specifier));
   }
   return sheets;
-}
-
-/** Code-unit order, the same on every machine. */
-function compare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function dedupe(refs: Ref[]): Ref[] {

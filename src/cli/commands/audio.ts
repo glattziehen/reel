@@ -8,7 +8,6 @@ import { firstLine } from "../../tools.ts";
 import { defineCommand, UsageError } from "../command.ts";
 
 export const audio = defineCommand({
-  name: "audio",
   usage: "reel audio <file> [--model <path>] [--json]",
   summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame. The whisper model comes from --model or $${MODEL_ENV}.`,
   options: { model: { type: "string" } },
@@ -27,20 +26,18 @@ export const audio = defineCommand({
     const { fps } = project;
     // The frame nearest each time, so a clip placed there starts within half a frame of it.
     const frame = (t: number) => (fps === undefined ? undefined : Math.round(t * fps));
+    const ms = (t: number) => Math.round(t * 1000) / 1000;
+    // Frames from the unrounded times; seconds shown to the millisecond.
+    const peak = level.peak && {
+      t: ms(level.peak.t),
+      ...optional("frame", frame(level.peak.t)),
+      db: level.peak.db,
+    };
     const json = {
-      duration: level.duration,
+      duration: ms(level.duration),
       // Enough frames to hold the whole sound.
-      ...(fps === undefined ? {} : { frames: Math.ceil(level.exact.duration * fps - 1e-9), fps }),
-      ...(level.peak === undefined
-        ? {}
-        : {
-            peak: {
-              t: level.peak.t,
-              // From the sample, not the time rounded to the millisecond.
-              ...optional("frame", frame(level.exact.peak!)),
-              db: level.peak.db,
-            },
-          }),
+      ...(fps === undefined ? {} : { frames: Math.ceil(level.duration * fps - 1e-9), fps }),
+      ...(peak === undefined ? {} : { peak }),
       ...(level.loudness === undefined ? {} : { loudness: level.loudness }),
       ...(beats.tempo === undefined ? {} : { tempo: beats.tempo }),
       beats: beats.beats,
@@ -59,10 +56,10 @@ export const audio = defineCommand({
     // As a person reads a time: `f45 · 1.50s` in a project, else seconds.
     const at = (t: number) => (fps === undefined ? `${t} s` : `f${frame(t)} · ${t.toFixed(2)}s`);
     const text = [
-      `duration: ${level.duration} s${"frames" in json ? ` (${json.frames} frames at ${fps} fps)` : ""}`,
-      level.peak === undefined
+      `duration: ${json.duration} s${"frames" in json ? ` (${json.frames} frames at ${fps} fps)` : ""}`,
+      peak === undefined
         ? "peak: silent"
-        : `peak: ${level.peak.db} dBFS at ${fps === undefined ? `${level.peak.t} s` : `f${frame(level.exact.peak!)} · ${level.peak.t.toFixed(2)}s`}`,
+        : `peak: ${peak.db} dBFS at ${fps === undefined ? `${peak.t} s` : `f${peak.frame} · ${peak.t.toFixed(2)}s`}`,
       ...(level.loudness === undefined ? [] : [`loudness: ${level.loudness} LUFS`]),
       beats.tempo === undefined ? "tempo: no steady beat" : `tempo: ${beats.tempo} bpm`,
       beats.beats.length === 0

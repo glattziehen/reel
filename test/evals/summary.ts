@@ -6,23 +6,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const runs = fileURLToPath(new URL("runs", import.meta.url));
-const templates = fileURLToPath(new URL("../../templates/project/src", import.meta.url));
 
 /**
  * The run's scripts the agent wrote or changed: a scaffold file left as
  * `reel init` wrote it is most likely not in the video, and its `appear`
  * calls would count for nothing. The run's own copy of the scaffold is the
- * baseline; runs from before it was kept compare with today's templates.
+ * baseline.
  */
 async function authored(run: string): Promise<string> {
   const src = join(run, "src");
-  const kept = join(run, "scaffold");
-  const scaffold = (await readdir(kept).then(
-    () => true,
-    () => false,
-  ))
-    ? kept
-    : templates;
+  const scaffold = join(run, "scaffold");
   const paths = (await readdir(src, { recursive: true }).catch(() => [])).filter((path) =>
     /\.[jt]sx?$/.test(path),
   );
@@ -50,7 +43,7 @@ type Manifest = {
   reelExit1: number;
   reelExit2: number;
   skillFilesRead: string[];
-  stillShare?: number | null;
+  stillShare: number | null;
   final: {
     check: {
       exitCode: number;
@@ -99,9 +92,7 @@ for (const pass of passes) {
       m.skillFilesRead.join(", ") || "–",
       `${m.final.check.errors}/${m.final.check.warnings}/${m.final.check.infos}${codes ? ` (${codes})` : ""}`,
       m.final.render.ok ? "yes" : "no",
-      m.stillShare === undefined || m.stillShare === null
-        ? "–"
-        : `${Math.round(m.stillShare * 100)}%`,
+      m.stillShare === null ? "–" : `${Math.round(m.stillShare * 100)}%`,
       /\bappear\(/.test(source) ? "yes" : "no",
       /\benter=\{/.test(source) ? "yes" : "no",
     ]);
