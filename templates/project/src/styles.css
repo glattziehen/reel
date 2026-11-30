@@ -12,21 +12,26 @@ body {
 
 .intro,
 .end {
+  position: absolute;
+  inset: 0;
   display: grid;
   place-content: center;
   justify-items: center;
   gap: 32px;
-  background: var(--paper);
 }
 
 .intro {
-  position: absolute;
-  inset: 0;
+  background: var(--paper);
 }
 
 .intro h1 {
   margin: 0;
   font-size: 140px;
+}
+
+.intro p {
+  margin: 0;
+  font-size: 56px;
 }
 
 .intro .line {
@@ -36,12 +41,12 @@ body {
   transform-origin: left;
 }
 
-.end p {
-  margin: 0;
-}
-
 .end {
   background: var(--ink);
   color: var(--paper);
-  font-size: 72px;
+  font-size: 96px;
+}
+
+.end p {
+  margin: 0;
 }

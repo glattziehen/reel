@@ -1,4 +1,4 @@
-Read this before animating anything beyond a fade: how motion is computed, what reel cannot render, and how motion meets the checks.
+Read this before animating anything beyond `appear` and a transition: how motion is computed, what reel cannot render, and how motion meets the checks.
 
 # Animation
 
@@ -6,7 +6,7 @@ Every animated value is a function of the frame. reel seeks frames in any order,
 
 ```tsx
 // src/scenes/stats.tsx
-import { ease, lerp, progress, useFrame } from "reel";
+import { appear, ease, lerp, progress, useFrame } from "reel";
 
 const rows = [
   { label: "Users", value: 12400 },
@@ -17,15 +17,13 @@ const rows = [
 export function Stats() {
   const frame = useFrame();
   return (
-    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 40, background: "#0f172a" }}>
-      {/* On screen from frame 0, so the first frame is not empty. */}
-      <h2 style={{ color: "#94a3b8", fontSize: 48, margin: 0 }}>This year</h2>
+    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 40, background: "#0f172a", scale: 1 + frame * 0.0004 }}>
+      <h2 style={{ ...appear(frame), color: "#94a3b8", fontSize: 64, margin: 0 }}>This year</h2>
       {rows.map((row, i) => {
-        // Each row starts 8 frames after the one before: a stagger is an offset per index.
-        const p = progress(frame, 10 + i * 8, 30 + i * 8, ease.out);
+        // The rows enter after the heading, and their counts run while they do.
         const count = Math.round(lerp(0, row.value, progress(frame, 10, 60, ease.inOut)));
         return (
-          <div key={row.label} style={{ color: "white", fontSize: 64, opacity: p, translate: `${lerp(-60, 0, p)}px 0` }}>
+          <div key={row.label} style={{ ...appear(frame, i + 1), color: "white", fontSize: 88 }}>
             {row.label}: {count.toLocaleString("en-US")}
           </div>
         );
@@ -35,6 +33,7 @@ export function Stats() {
 }
 ```
 
+- `appear(frame, order)` fades an element in and raises it into place over 0.8 s; each `order` starts 0.2 s after the one before, so `appear(frame, i)` in a `map` staggers a list. To enter later in the scene, shift the frame: `appear(frame - 60)` starts about 2 s in at 30 fps. Order 0 starts one step early and shows at about 40% on its first frame, so the video's first frame is not blank. It sets `opacity` and `translate`: spread it before the element's own style, and give the element a colour rather than its own opacity. `translate` does not move inline text, so give a `<span>` `display: inline-block`. Call it in a component rendered inside `<Reel>`, not in the one that returns it: before `<Reel>` renders, the fps is not known.
 - `progress(frame, from, to, ease)` is 0 up to `from` and 1 from `to`, so a value holds still before and after its window without any condition.
 - `lerp(a, b, p)` does not clamp `p`: `ease.back` and `ease.spring` overshoot 1 before settling, and the value overshoots with them.
 - A repeating motion is a function of the frame too: `Math.sin((frame / fps) * 2 * Math.PI)` swings once per second, with `fps` from `useReel()`.
@@ -58,7 +57,7 @@ Libraries that animate on their own clock fail the same way. Drive any library f
 
 ## Motion and the checks
 
-- Frame 0 is the video's thumbnail. If it is a single colour, `first_frame_empty` warns, and a background alone is one colour: have a title, image or shape on screen at frame 0 rather than fading in from nothing.
+- Frame 0 is the video's thumbnail. If it is a single colour, `first_frame_empty` warns, and a background alone is one colour: have a title, image or shape on screen at frame 0, such as an element entering with `appear(frame)`, rather than fading in from nothing.
 - Text below half opacity is not judged for layout or contrast. A layout or contrast problem is ignored while the text moves on every sampled frame, unless that motion lasts 1.5 s, so a short entrance or exit is not reported; once the text rests, the problem is reported as usual. A ticker half off the edge for 2 s is reported.
 - Text must stay readable long enough: `line_too_brief` warns when a text block, all its lines counted together, is on screen for less than 0.75 × (0.5 s + 0.3 s per word). Lengthen the clip or cut words.
-- `dead_stretch` warns when the whole frame stays unchanged for more than 3 s; one moving element anywhere is enough. Add slow motion (a drift, a scale of the background) or shorten the stretch. When a hold is meant, put `data-hold` on the clip or on the held element.
+- `dead_stretch` warns when the whole frame stays unchanged for more than 3 s, and `mostly_still` when the picture rests for over 40% of the video in all. One moving element anywhere is enough: give each scene a slow drift or push-in (`scale: 1 + frame * 0.0004`) and let elements enter in turn.

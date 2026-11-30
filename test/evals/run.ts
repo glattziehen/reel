@@ -26,6 +26,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import type { Finding } from "../../src/checks/findings.ts";
+import { stillShare } from "./still.ts";
 
 const run = promisify(execFile);
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -92,6 +93,8 @@ for (const file of prompts) {
 async function runOne(id: string, prompt: string, out: string) {
   const project = join(await mkdtemp(join(tmpdir(), `reel-eval-${id}-`)), id);
   await run(process.execPath, [cli, "init", project]);
+  // What the agent started from, so the summary can tell its own files apart.
+  await cp(join(project, "src"), join(out, "scaffold"), { recursive: true });
   await SETUP[id]?.(project);
   const log = join(out, "reel-commands.jsonl");
   await writeFile(log, "");
@@ -171,6 +174,8 @@ async function runOne(id: string, prompt: string, out: string) {
     reelExit1: reelCommands.filter((c) => c.exitCode === 1).length,
     reelExit2: reelCommands.filter((c) => c.exitCode === 2).length,
     final,
+    // How much the video moves; summary.ts reads the source for how.
+    stillShare: final.render.ok ? await stillShare(join(out, "render.mp4")) : null,
   };
 }
 

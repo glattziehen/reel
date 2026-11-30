@@ -61,7 +61,8 @@ Measured on the sampled frames by `reel check`.
 | `text_too_small` | warning | font size on screen, after transforms, below 0.026 *S* (28 px at 1080) | – | Raise the font size |
 | `low_contrast` | warning | contrast between the glyphs and what is behind them below 4.5:1, or 3:1 for text of at least 0.04 *S* (43 px at 1080); text below the `text_too_small` size is not measured, so a contrast problem can appear once it is enlarged | 0.5 s | Darken or lighten the text or its background, or put a panel behind it |
 | `line_too_brief` | warning | a text block (all its lines and words together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow | – | Show it longer, or cut words |
-| `dead_stretch` | warning | nothing on screen changes for more than 3 s | – | Add motion, shorten the stretch, or mark a meant hold with `data-hold` |
+| `dead_stretch` | warning | nothing on screen changes for more than 3 s | – | Add motion (a slow drift or push-in, an element entering) or shorten the stretch |
+| `mostly_still` | warning | the picture rests for more than 40% of the video and more than 3 s in all, judged between neighbouring frames checked; `data-hold` does not excuse it (judged only on the whole video: not with `--scene`, `--at` or a partial `--range`) | – | Enter elements in turn, give each scene a slow drift, join scenes with transitions; if the user asked for a still look, keep it and tell them |
 | `first_frame_empty` | warning | frame 0 is one colour (not judged with `--scene`) | – | Show something on frame 0 |
 | `silent_film` | info | the video is over 15 s long with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – | – |
 
@@ -82,6 +83,6 @@ When a warning describes what you mean, mark the element and tell the user why:
 
 - `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas` and `outside_safe_zone`.
 - `data-allow-overlap` silences `text_overlap` and `text_occluded`.
-- `data-hold` silences `dead_stretch` while what it marks shows.
+- `data-hold` silences `dead_stretch` while what it marks shows. It is for a hold the user asked for, such as a title card held for them to read aloud; for any other still stretch, add motion instead. It does not silence `mostly_still`, which has no opt-out: keep that warning and tell the user.
 
 Each applies to the element and everything inside it, and works on a `Clip` too (`<Clip data-hold frames={150}>`).

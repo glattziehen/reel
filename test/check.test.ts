@@ -32,6 +32,10 @@ async function expectedLines(name: string, file = "src/video.tsx"): Promise<numb
     .flatMap((line, index) => (/\/[/*] expect\b/.test(line) ? [index + 1] : []));
 }
 
+// The layout and contrast fixtures stand still on purpose, so most are
+// mostly_still too; that code has fixtures of its own.
+const moving = (findings: Finding[]) => findings.filter((one) => one.code !== "mostly_still");
+
 const located = (finding: Finding) => ({
   code: finding.code,
   file: finding.file,
@@ -58,10 +62,10 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     const result = await check(`checks/${code}`);
 
     const [line] = await expectedLines(`checks/${code}`);
-    expect(result.findings.map(located)).toEqual([
+    expect(moving(result.findings).map(located)).toEqual([
       { code, file: "src/video.tsx", line, clip: "bad", frames: [0, 9] },
     ]);
-    const [found] = result.findings;
+    const [found] = moving(result.findings);
     expect(found!.severity).toBe(severity);
     expect(found!.message).toMatch(message);
     expect(found!.fix).toEqual(expect.any(String));
@@ -72,7 +76,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     const result = await check("checks/out_of_canvas");
 
     const [ticker, bad, corner] = await expectedLines("checks/out_of_canvas");
-    expect(result.findings.map(located)).toEqual([
+    expect(moving(result.findings).map(located)).toEqual([
       { code: "out_of_canvas", file: "src/video.tsx", line: bad, clip: "bad", frames: [0, 9] },
       {
         code: "out_of_canvas",
@@ -89,7 +93,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         frames: [80, 89],
       },
     ]);
-    expect(result.findings[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
+    expect(moving(result.findings)[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
   });
 
   test("line_too_brief: three words seen on frames 25–27, bounded by the samples around them", async () => {
@@ -97,19 +101,62 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
 
     // Samples at frames 22 and 30 miss it: at most frames 23–29, 0.7 s, under the 1.05 s three words need.
     const [line] = await expectedLines("checks/line_too_brief");
-    expect(result.findings.map(located)).toEqual([
+    expect(moving(result.findings).map(located)).toEqual([
       { code: "line_too_brief", file: "src/video.tsx", line, clip: "bad", frames: [25, 27] },
     ]);
-    expect(result.findings[0]!.message).toMatch(/at most 0\.70 s .* 3 words need 1\.05 s/);
+    expect(moving(result.findings)[0]!.message).toMatch(/at most 0\.70 s .* 3 words need 1\.05 s/);
   });
 
   test("dead_stretch: 4 s without a change; a moving clip and one with data-hold pass", async () => {
     const result = await check("checks/dead_stretch");
 
+    // data-hold excuses the held stretch, not the video: 8 s of 12 s are still.
     expect(result.findings.map(located)).toEqual([
       { code: "dead_stretch", file: undefined, line: undefined, clip: undefined, frames: [0, 39] },
+      { code: "mostly_still", file: undefined, line: undefined, clip: undefined, frames: [0, 119] },
     ]);
     expect(result.findings[0]!.message).toMatch(/nothing on screen changes for 3\.9 s/);
+  });
+
+  test("mostly_still: a slideshow of cuts between still slides, and the same slides entering and drifting", async () => {
+    const [slideshow, moving] = await Promise.all([
+      check("checks/mostly_still"),
+      check("checks/mostly_still_clean"),
+    ]);
+
+    expect(slideshow.findings.map(located)).toEqual([
+      { code: "mostly_still", file: undefined, line: undefined, clip: undefined, frames: [0, 89] },
+    ]);
+    expect(slideshow.findings[0]!.severity).toBe("warning");
+    expect(slideshow.findings[0]!.message).toMatch(
+      /does not change for 9\d% of the video .* if the user asked for a still look, keep it/,
+    );
+    expect(moving.findings).toEqual([]);
+    // fade() at 10 fps lasts 6 frames: 3 × 30 − 2 × 6.
+    expect(moving.sampled.at(-1)).toBe(77);
+  });
+
+  test("mostly_still: motion that repeats with the sampling period, under data-hold, is seen between samples", async () => {
+    // At 24 fps the samples fall every 6 frames, and so does every second
+    // frame halfway between them: the dot is always at x = 0 there.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Dot() {
+  const frame = useFrame();
+  return <div style={{ position: "absolute", left: 100 + (frame % 3) * 20, top: 80, width: 20, height: 20, background: "#fff" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={24}>
+      <Clip frames={120} style={{ background: "#000" }} data-hold>
+        <Dot />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings).toEqual([]);
   });
 
   test("first_frame_empty: a video that fades in from black, and one that shows its title at frame 0", async () => {
@@ -283,6 +330,106 @@ export default function Video() {
       expect.objectContaining({
         code: "timeline_invalid",
         message: expect.stringMatching(/^useReel\(\) was called outside <Reel>/),
+      }),
+    ]);
+  });
+
+  test("mostly_still: motion in every other interval between samples is found in the pairs looked between", async () => {
+    // At 24 fps the samples fall every 6 frames, all on x = 0; the dot moves
+    // inside every second interval, so half the video moves.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Dot() {
+  const frame = useFrame();
+  const moving = Math.floor(frame / 6) % 2 === 1;
+  return <div style={{ position: "absolute", left: 100 + (moving ? (frame % 6) * 20 : 0), top: 80, width: 20, height: 20, background: "#fff" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={24}>
+      <Clip frames={96} style={{ background: "#000" }}>
+        <Dot />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings.filter((one) => one.code === "mostly_still")).toEqual([]);
+  });
+
+  test("mostly_still: a flash every fifth frame of an otherwise still picture is 60% still", async () => {
+    // At 5 fps most samples are adjacent frames: those equal pairs are known still.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Flash() {
+  const frame = useFrame();
+  return <div style={{ position: "absolute", left: 100, top: 80, width: 40, height: 40, background: frame % 5 === 4 ? "#fff" : "#444" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={5}>
+      <Clip frames={51} style={{ background: "#000" }}>
+        <Flash />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings.map((one) => one.code)).toEqual(["mostly_still"]);
+    expect(result.findings[0]!.message).toMatch(/does not change for (5\d|6\d)% of the video/);
+  });
+
+  test("a transition without a length fits short clips, leaving each a whole frame", async () => {
+    // fade() is 18 frames at 30 fps. The 2-frame clip fades in over 1 frame
+    // and keeps its second whole, so the next clip cuts; so does the 1-frame one.
+    const result = await checkFiles(
+      {
+        "src/video.tsx": `import { Clip, Reel, Sequence, fade } from "reel";
+const page = { background: "#000" };
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={30}>
+      <Sequence>
+        <Clip frames={10} style={page} />
+        <Clip frames={2} style={{ background: "#fff" }} enter={fade()} />
+        <Clip frames={10} style={page} enter={fade()} />
+        <Clip frames={1} style={{ background: "#fff" }} enter={fade()} />
+      </Sequence>
+    </Reel>
+  );
+}`,
+      },
+      "--samples",
+      "30",
+    );
+
+    expect(result.findings.filter((one) => one.code === "timeline_invalid")).toEqual([]);
+    // 10 + 2 − 1 + 10 + 1 frames.
+    expect(result.sampled.at(-1)).toBe(21);
+  });
+
+  test("timeline_invalid when appear() is called in the component that returns <Reel>", async () => {
+    const root = await project({
+      "src/video.tsx": `import { appear, Clip, Reel } from "reel";
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Clip frames={10}><p style={appear(0)}>Too early</p></Clip>
+    </Reel>
+  );
+}`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).findings).toEqual([
+      expect.objectContaining({
+        code: "timeline_invalid",
+        message: expect.stringMatching(/^appear\(\) was used before <Reel> rendered/),
       }),
     ]);
   });
@@ -555,7 +702,7 @@ export default function Video() {
 }`,
     });
 
-    expect(result.findings).toEqual([]);
+    expect(moving(result.findings)).toEqual([]);
   });
 
   test("a title over one label, then another, is two short overlaps, not one long one; two captions on one line are judged apart", async () => {

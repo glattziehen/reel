@@ -17,7 +17,7 @@ import {
   TimelineError,
   type Elementish,
 } from "./timeline.ts";
-import { transitionStyle, type Transition } from "./transitions.ts";
+import { transitionFrames, transitionStyle, type Transition } from "./transitions.ts";
 
 export type ClipProps = {
   /** Length; may be omitted when a direct child `Clip` or `Sequence` gives it. */
@@ -162,11 +162,20 @@ function sequenceClips(children: ReactNode, source: string | undefined): Element
 function place(clips: Elementish[]): Slot[] {
   let end = 0;
   let previous = 0;
+  /** Frames of the clip before that its own transition does not cover. */
+  let entered = 0;
   return clips.map((clip, i) => {
     const props = clip.props as ClipProps;
     const source = sourceOf(props);
     const frames = clipLength(props, source);
-    const enter = props.enter;
+    // A default length fits itself to short clips: it leaves the clip
+    // before at least one frame after that clip's own transition, and
+    // stops a frame short of this one, so each shows whole at least once.
+    // Fitting nothing, the clips cut.
+    const enter =
+      props.enter === undefined || props.enter.frames !== undefined || i === 0
+        ? props.enter
+        : fitted(props.enter, Math.min(transitionFrames(props.enter), entered - 1, frames - 1));
     const overlap = enter?.frames ?? 0;
     if (enter !== undefined) {
       if (i === 0) {
@@ -188,8 +197,14 @@ function place(clips: Elementish[]): Slot[] {
     const start = end - overlap;
     end = start + frames;
     previous = frames;
+    entered = frames - overlap;
     return { start, frames, overlap, enter };
   });
+}
+
+/** `transition` lasting `frames`; none when that is 0. */
+function fitted(transition: Transition, frames: number): Transition | undefined {
+  return frames > 0 ? { ...transition, frames } : undefined;
 }
 
 /** A clip's `frames`, or the end of its last direct child `Clip` or `Sequence`. */
