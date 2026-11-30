@@ -169,6 +169,17 @@ describe("reel preview: the server", () => {
       await browser.close();
     }
   });
+  test("without --port, a restarted preview takes the same port, so the viewer keeps its comments", async () => {
+    const root = await fixtureProject("preview");
+    const first = await startPreview(root);
+    expect(await first.stop()).toBe(0);
+    const second = await startPreview(root);
+    try {
+      expect(second.url).toBe(first.url);
+    } finally {
+      await second.stop();
+    }
+  });
 });
 
 // One preview and one viewer for these tests: each leaves the project as it found it.
@@ -401,14 +412,6 @@ describe("reel preview: the live viewer", () => {
     expect(await label.locator(".finding-time").textContent()).toMatch(/^f40–f69 /);
   });
 
-  test("copy reference names the frame and the innermost named clip", async () => {
-    await page.keyboard.press("Home");
-    for (let i = 0; i < 45; i++) await page.keyboard.press("ArrowRight");
-    await showsTime("f45 /");
-    await page.locator(".copy").click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("f45 · label");
-  });
-
   test("scrubbing draws each new frame before the next display frame", async () => {
     // Every seek the viewer asks of the page, timed in the page.
     await video().evaluate(() => {
@@ -567,6 +570,172 @@ describe("reel preview: the live viewer", () => {
   });
 });
 
+// Their own preview of an untouched fixture: the live viewer's tests edit its text.
+describe("reel preview: review comments", () => {
+  let preview: Preview;
+  let browser: Browser;
+  let page: Page;
+  const video = (): Frame => page.frames().find((frame) => frame !== page.mainFrame())!;
+  const showsTime = (text: string) =>
+    page.waitForFunction(
+      (part) => document.querySelector(".time")?.textContent?.includes(part) ?? false,
+      text,
+    );
+  const box = async (selector: string) => (await video().locator(selector).boundingBox())!;
+  const ids = () =>
+    page
+      .locator(".comment-card")
+      .evaluateAll((items) => items.map((item) => item.dataset["comment"]));
+  /** The outlines of one kind over the stage, in canvas pixels. */
+  const outlines = (kind: string) =>
+    page.locator(`.comment-outline.${kind}`).evaluateAll((elements) =>
+      elements.map((element) => {
+        const style = (element as HTMLElement).style;
+        return [style.left, style.top, style.width, style.height].map(parseFloat);
+      }),
+    );
+  async function write(note: string): Promise<void> {
+    await page.locator(".comment-input").fill(note);
+    await page.locator(".comment-add").click();
+    await page.locator(".comment-pop").waitFor({ state: "hidden" });
+  }
+
+  beforeAll(async () => {
+    preview = await startPreview(await fixtureProject("preview"));
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: preview.origin,
+    });
+    page = await context.newPage();
+    await page.goto(`${preview.url}#f=45`);
+    await showsTime("f45 / f79");
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await preview?.stop();
+  });
+
+  test("hover outlines the element; a click comments on it; the breadcrumb retargets an ancestor", async () => {
+    const headline = await box(".headline");
+    await page.mouse.move(headline.x + 20, headline.y + 10);
+    // Under the label clip, which is a later layer: its own box takes no clicks.
+    await page.waitForFunction(() => document.querySelector(".comment-outline.hover") !== null);
+    expect(await outlines("hover")).toEqual([[200, 40, 344, 32]]);
+    await page.mouse.click(headline.x + 20, headline.y + 10);
+    const crumbs = page.locator(".comment-crumb");
+    expect(await crumbs.allTextContents()).toEqual([
+      "video",
+      "clip problem",
+      "div.scene",
+      "h2.headline",
+    ]);
+    expect(await page.locator(".comment-crumb.current").textContent()).toBe("h2.headline");
+    await write("Fit the headline inside the frame");
+    // The breadcrumb's ancestor becomes the target.
+    await page.mouse.click(headline.x + 20, headline.y + 10);
+    await crumbs.filter({ hasText: "div.scene" }).click();
+    expect(await outlines("picked")).toEqual([[0, 0, 320, 180]]);
+    await write("Darker background");
+    expect(await ids()).toEqual(["1", "2"]);
+    // Outlines are the viewer's; the video's document gained nothing.
+    expect(await video().evaluate(() => document.querySelectorAll("[class^=comment]").length)).toBe(
+      0,
+    );
+  });
+
+  test("shift+click adds elements to one comment", async () => {
+    const headline = await box(".headline");
+    const label = await box(".label");
+    await page.keyboard.down("Shift");
+    await page.mouse.click(headline.x + 20, headline.y + 10);
+    await page.mouse.click(label.x + 10, label.y + 10);
+    await page.keyboard.up("Shift");
+    expect(await outlines("picked")).toHaveLength(2);
+    await page.mouse.click(label.x + 10, label.y + 10);
+    await write("Align these two on the left edge");
+  });
+
+  test("a double click or a drag over text comments on the selection, with the quote", async () => {
+    const headline = await box(".headline");
+    await page.mouse.dblclick(headline.x + 30, headline.y + 16);
+    expect(await page.locator(".comment-pop .comment-quote").textContent()).toBe("Rents");
+    await write("Say rose, not doubled");
+    // A drag across the label's text.
+    const label = await box(".label");
+    await page.mouse.move(label.x + 1, label.y + label.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(label.x + label.width - 1, label.y + label.height / 2, { steps: 5 });
+    await page.mouse.up();
+    expect(await page.locator(".comment-pop .comment-quote").textContent()).toBe("Up 12%");
+    await page.keyboard.press("Escape");
+    await page.locator(".comment-pop").waitFor({ state: "hidden" });
+  });
+
+  test("comment on frame names the whole frame; Copy all gives the Markdown", async () => {
+    await page.locator(".frame-comment").click();
+    expect(await page.locator(".comment-crumb").allTextContents()).toEqual(["video"]);
+    await write("Too much empty space on the right");
+    await page.locator(".comments-tab").click();
+    expect(await page.locator(".comments-tab").textContent()).toBe("Comments 5");
+    // One numbered mark per target at this frame.
+    expect(await page.locator(".comment-mark").count()).toBe(6);
+    await page.locator(".comment-copy-all").click();
+    await page.locator(".comment-copy-all", { hasText: "Copied" }).waitFor();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(MARKDOWN);
+    // A comment's own Copy: the intro and that comment.
+    await page.locator('.comment-card[data-comment="3"] button', { hasText: "Copy" }).click();
+    const one = await page.evaluate(() => navigator.clipboard.readText());
+    expect(one.split("\n\n## ")).toHaveLength(2);
+    expect(one).toContain("## 3 · f45 · label f5");
+  });
+
+  test("comments persist across a reload; delete keeps the numbers and undo restores", async () => {
+    await page.reload();
+    await showsTime("f45 / f79");
+    await page.locator(".comments-tab").click();
+    expect(await ids()).toEqual(["1", "2", "3", "4", "5"]);
+    const remove = page.locator('.comment-card[data-comment="2"] .comment-delete');
+    await remove.click();
+    expect(await remove.textContent()).toBe("Delete?");
+    await remove.click();
+    expect(await ids()).toEqual(["1", "3", "4", "5"]);
+    await page.locator(".comment-undo").click();
+    expect(await ids()).toEqual(["1", "2", "3", "4", "5"]);
+    // The note edits in place, and stays edited.
+    await page
+      .locator('.comment-card[data-comment="5"] textarea')
+      .fill("Less empty space on the right");
+    await page.reload();
+    await showsTime("f45 / f79");
+    await page.locator(".comments-tab").click();
+    expect(await page.locator('.comment-card[data-comment="5"] textarea').inputValue()).toBe(
+      "Less empty space on the right",
+    );
+  });
+
+  test("a comment jumps to its frame; a click while playing only pauses", async () => {
+    await page.keyboard.press("Home");
+    await showsTime("f0 /");
+    expect(await page.locator(".comment-mark").count()).toBe(0);
+    await page.locator('.comment-card[data-comment="1"] .comment-jump').click();
+    await showsTime("f45 /");
+    await page.waitForFunction(() => document.querySelectorAll(".comment-mark").length === 6);
+    await page.keyboard.press("Home");
+    await page.locator(".play").click();
+    await page.waitForFunction(() => document.querySelector(".play")?.textContent === "Pause");
+    const stage = (await page.locator(".stage-frame").boundingBox())!;
+    await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await page.waitForFunction(() => document.querySelector(".play")?.textContent === "Play");
+    expect(await page.locator(".comment-pop").isHidden()).toBe(true);
+    // Space, pressed with the video's document focused, still plays.
+    await page.keyboard.press("Space");
+    await page.waitForFunction(() => document.querySelector(".play")?.textContent === "Pause");
+    await page.keyboard.press("Space");
+  });
+});
+
 describe("reel preview: media", () => {
   let root: string;
   let preview: Preview;
@@ -648,3 +817,40 @@ describe("reel preview: media", () => {
     await page.close();
   });
 });
+
+/** Copy all of the five comments the review tests write, for `test/fixtures/preview` at f45. */
+const MARKDOWN = `Review from reel preview: 5 comments. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it.
+
+## 1 · f45 · label f5
+
+- \`src/scenes/problem.tsx:9\` h2 "Rents doubled since 2015" at 200,40 344×32
+
+Fit the headline inside the frame
+
+## 2 · f45 · label f5
+
+- \`src/scenes/problem.tsx:8\` div "Rents doubled since 2015 / 25" at 0,0 320×180
+
+Darker background
+
+## 3 · f45 · label f5
+
+- \`src/video.tsx:17\` p "Up 12%" at 20,100 79×27
+- \`src/scenes/problem.tsx:9\` h2 "Rents doubled since 2015" at 200,40 344×32
+
+Align these two on the left edge
+
+## 4 · f45 · label f5
+
+- \`src/scenes/problem.tsx:9\` h2 "Rents doubled since 2015" at 200,40 344×32
+
+> Rents
+
+Say rose, not doubled
+
+## 5 · f45 · label f5
+
+- the whole frame
+
+Too much empty space on the right
+`;

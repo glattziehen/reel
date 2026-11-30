@@ -1,11 +1,14 @@
 // The live viewer `reel preview` serves: the video running in the user's
 // browser, a transport and timeline, the latest check's findings, and draft
-// renders. No framework: a handful of elements updated by hand loads at once.
+// renders, and review comments. No framework: a handful of elements updated by hand loads at once.
 import css from "./viewer.css?inline";
 import type { Finding } from "../checks/findings.ts";
 import type { PageFinding, ReelPage } from "../runtime/index.ts";
+import { Annotator } from "./annotate.ts";
 import { Soundtrack } from "./audio.ts";
-import { clipAt, namedClips } from "./clips.ts";
+import { namedClips } from "./clips.ts";
+import { CommentList } from "./comment-list.ts";
+import { CommentStore, type Comment } from "./comments.ts";
 import { FindingsPanel, seconds, type Listed } from "./findings.ts";
 import { Player } from "./player.ts";
 import {
@@ -37,10 +40,10 @@ let resume = Number(new URLSearchParams(location.hash.slice(1)).get("f") ?? 0) |
 
 // Layout.
 const status = el("span", "status", "connecting…");
-const copy = el("button", "button copy", "Copy reference");
-copy.title = "Copy the frame and the clip showing, for feedback to the agent";
+const frameComment = el("button", "button frame-comment", "Comment on frame");
+frameComment.title = "Comment on the whole frame shown; or pause and click an element";
 const header = el("header", "bar");
-header.append(el("span", "brand", "reel"), status, el("span", "spacer"), copy);
+header.append(el("span", "brand", "reel"), status, el("span", "spacer"), frameComment);
 
 const stageArea = el("div", "stage-area");
 const errorCard = el("div", "stage-error");
@@ -59,14 +62,17 @@ const sound = new Soundtrack(sounds, (track) => {
   renderFindings();
 });
 /**
- * The frame the stage last drew: what a reference names, not one still being
+ * The frame the stage last drew: what a comment names, not one still being
  * sought. Whole, like every frame a finding or a command names: playback at
  * another rate draws the samples between frames, which belong to the frame before.
  */
 let shownFrame = 0;
 const stage = new Stage(
   booted,
-  (frame) => (shownFrame = Math.floor(frame)),
+  (frame) => {
+    shownFrame = Math.floor(frame);
+    annotator.shown(shownFrame);
+  },
   (error, frame) => {
     player.pause();
     const finding = findingOf(error);
@@ -86,8 +92,46 @@ const player = new Player(
 stageArea.append(stage.element, errorCard, draft);
 
 const panel = new FindingsPanel(select, () => player.fps);
+const store = new CommentStore(
+  document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "",
+);
+const annotator = new Annotator(
+  {
+    stage,
+    page: () => page,
+    playing: () => player.playing,
+    pause: () => player.pause(),
+    frame: () => shownFrame,
+    key: onKey,
+    added: () => commentsChanged(),
+    reveal: (comment) => {
+      showTab("comments");
+      comments.focus(comment);
+    },
+  },
+  store,
+);
+const comments = new CommentList(
+  store,
+  {
+    video: () => ({ width: page?.width ?? 0, height: page?.height ?? 0, fps: player.fps }),
+    jump: (comment: Comment) => {
+      player.pause();
+      player.seek(comment.frame);
+    },
+    changed: () => commentsChanged(),
+  },
+  stageArea,
+);
+const findingsTab = el("button", "side-tab", "Findings");
+const commentsTab = el("button", "side-tab comments-tab");
+const tabs = el("div", "side-tabs");
+tabs.append(findingsTab, commentsTab);
+const side = el("aside", "side");
+side.append(tabs, panel.element, comments.element);
 const main = el("main", "main");
-main.append(stageArea, panel.element);
+main.append(stageArea, side);
+showTab("findings");
 
 const play = el("button", "button play", "Play");
 play.title = "Play or pause (space)";
@@ -131,13 +175,20 @@ exact.addEventListener("change", () => player.setExact(exact.checked));
 rate.addEventListener("change", () => {
   player.rate = rate.value === "" ? undefined : Number(rate.value);
 });
-copy.addEventListener("click", () => void copyReference());
+frameComment.addEventListener("click", () => void annotator.commentOnFrame());
+findingsTab.addEventListener("click", () => showTab("findings"));
+commentsTab.addEventListener("click", () => showTab("comments"));
 render.addEventListener("click", () => void draftRender());
 draftClose.addEventListener("click", closeDraft);
-document.addEventListener("keydown", (event) => {
-  const target = event.target as HTMLElement;
+document.addEventListener("keydown", onKey);
+
+/** The viewer's keys, pressed in its document or the video's. */
+function onKey(event: KeyboardEvent): void {
+  const target = event.target as Element;
+  // Esc closes a comment box from its own text field too.
+  if (event.key === "Escape" && annotator.escape()) return event.preventDefault();
   if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (target.closest("input, select, textarea, video")) return;
+  if (target.closest?.("input, select, textarea, video")) return;
   const fps = player.fps;
   if (event.key === " ") player.toggle();
   else if (event.key === "ArrowLeft") player.step(event.shiftKey ? -fps : -1);
@@ -147,7 +198,7 @@ document.addEventListener("keydown", (event) => {
   else if (event.key === "Escape") closeDraft();
   else return;
   event.preventDefault();
-});
+}
 // A background tab gets no animation frames, so the picture would stop while
 // the sound played on past its cuts; the transport pauses instead.
 document.addEventListener("visibilitychange", () => {
@@ -192,12 +243,14 @@ function booted(result: Booted): void {
   failedBoot = "findings" in result;
   if ("findings" in result) {
     page = undefined;
+    stage.interactive = false;
     broken = [...result.findings];
     refresh();
     return;
   }
   page = result.page;
   watchPage(result.window);
+  annotator.attach(result.window);
   page.onUpdate(updated);
   refresh();
   player.seek(frame);
@@ -209,6 +262,7 @@ function booted(result: Booted): void {
  * and video positioned for it.
  */
 async function updated(): Promise<void> {
+  annotator.reset();
   broken = [];
   // What the replaced code threw is gone with it; blocked requests may be repeated.
   seen = seen.filter((finding) => finding.code === "network_request_blocked");
@@ -340,13 +394,34 @@ function same(finding: Finding): string {
 function renderFindings(): void {
   const items = listed();
   panel.render(items, report !== null);
-  timeline.setMarks(
-    items.flatMap((item) =>
+  timeline.setMarks([
+    ...items.flatMap((item) =>
       item.at === undefined
         ? []
         : [{ first: item.at[0], last: item.at[1], severity: item.finding.severity }],
     ),
-  );
+    ...store.comments.map((comment) => ({
+      first: comment.frame,
+      last: comment.frame,
+      severity: "comment",
+    })),
+  ]);
+}
+
+/** After a comment was added, edited away or restored: the tab, the marks, the timeline. */
+function commentsChanged(): void {
+  comments.render();
+  commentsTab.textContent = comments.title;
+  annotator.redraw();
+  renderFindings();
+}
+
+function showTab(tab: "findings" | "comments"): void {
+  panel.element.hidden = tab !== "findings";
+  comments.element.hidden = tab !== "comments";
+  findingsTab.classList.toggle("current", tab === "findings");
+  commentsTab.classList.toggle("current", tab === "comments");
+  commentsTab.textContent = comments.title;
 }
 
 /** Seeks to the finding's first frame and outlines its element, found by its JSX line and `rect`. */
@@ -383,18 +458,6 @@ function overlap(element: Element, rect: Box): number {
   const h = Math.min(box.bottom, rect.y + rect.h) - Math.max(box.top, rect.y);
   const shared = Math.max(0, w) * Math.max(0, h);
   return shared / (box.width * box.height + rect.w * rect.h - shared || 1);
-}
-
-async function copyReference(): Promise<void> {
-  const frame = shownFrame;
-  const clip = page === undefined ? undefined : clipAt(page.clips, page.frames, frame);
-  const text = clip === undefined ? `f${frame}` : `f${frame} · ${clip}`;
-  try {
-    await navigator.clipboard.writeText(text);
-    flash(copy, "Copied");
-  } catch {
-    flash(copy, text);
-  }
 }
 
 async function draftRender(): Promise<void> {
@@ -440,6 +503,7 @@ function changed(): void {
   timeline.setPosition(player.playing ? player.position : frame);
   play.textContent = player.playing ? "Pause" : "Play";
   play.classList.toggle("playing", player.playing);
+  if (player.playing) annotator.reset();
   if (page !== undefined) resume = frame;
   clearTimeout(hashTimer);
   hashTimer = setTimeout(writeHash, 250);

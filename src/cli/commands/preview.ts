@@ -1,9 +1,19 @@
+import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { startServer } from "../../browser/server.ts";
 import { createHub } from "../../preview/viewer.ts";
 import { locateVideo } from "../../project/config.ts";
 import { VIEWER_PATH } from "../../viewer/protocol.ts";
 import { defineCommand, parseNumber, UsageError } from "../command.ts";
+
+/**
+ * A port in 41000–48999 from the project's path. The viewer keeps review
+ * comments in localStorage, which is per origin: a restarted preview on the
+ * same port opens the same comments.
+ */
+export function projectPort(root: string): number {
+  return 41000 + (createHash("sha256").update(root).digest().readUInt32BE(0) % 8000);
+}
 
 export const preview = defineCommand({
   name: "preview",
@@ -33,7 +43,7 @@ export const preview = defineCommand({
     try {
       const hub = await createHub(root);
       const server = await startServer(root, {
-        ...(port === undefined ? {} : { port }),
+        ...(port === undefined ? { preferPort: projectPort(root) } : { port }),
         handle: hub.handle,
         upgrade: hub.upgrade,
         errors: hub.errors,
