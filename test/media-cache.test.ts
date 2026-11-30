@@ -20,7 +20,9 @@ const showing = (frames: number, fps: number, src = "clip.mp4"): VideoInfo => ({
   fps,
   frames,
   clips: [],
-  media: [{ clip: null, kind: "video", src, offset: 0, volume: 1, audio: false }],
+  media: [
+    { clip: null, kind: "video", src, offset: 0, speed: 1, hold: false, volume: 1, audio: false },
+  ],
 });
 
 const all = (info: VideoInfo) => [{ first: 0, end: info.frames }];

@@ -2,7 +2,7 @@ Read this before adding narration: the three ways to synthesise it, how to level
 
 # Voiceover
 
-Three routes: Kokoro, a local model (free, offline, no account); Google's Gemini API; OpenAI's API. Use no other. A recording the user provides needs only steps 4 and 5.
+Three routes: Kokoro, a local model (free, offline, no account); Google's Gemini API; OpenAI's API. Use no other. A recording the user provides needs only steps 4 to 6.
 
 ## 1. Choose the route
 
@@ -112,7 +112,11 @@ npx reel audio public/voice/01.wav
 
 `reel audio` prints the line's length in frames and its loudness; a line of a second or two may land up to 2 LU under −16, which is fine.
 
-## 5. Place lines and captions
+## 5. Let narration set the length
+
+Synthesise and level every line before you write the scenes, then read each line's `frames` from `npx reel audio public/voice/01.wav --json`. Make each scene as long as the lines it carries plus the pauses between them; do not fit narration into lengths you chose first. Footage that must last as long as a line is timed in [media.md](media.md#timing-footage).
+
+## 6. Place lines and captions
 
 Put each line in a clip as long as the line (its `frames` from `reel audio`), with its caption in the same clip: the caption then shows exactly while the line plays. Leave about 10 frames (0.3 s at 30 fps) between lines. Place the narration beside the scenes, not inside a scene's clip, unless the scene's clip holds the whole line: a sound stops where its clip stops showing.
 
@@ -132,7 +136,7 @@ Put each line in a clip as long as the line (its `frames` from `reel audio`), wi
 
 `Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions, keep the whole sentence on screen and highlight the word whose `f0`–`f1` span holds the frame (a time inside the line's file, so frame 0 of its clip). `npx reel audio public/voice/01.wav --json` returns `words`, each with `f0` and `f1` frames, when `whisper-cli` is installed and a model is named with `--model <path>` or `REEL_WHISPER_MODEL` (`npx reel doctor` says how); without them, caption per line.
 
-## 6. Credit
+## 7. Credit
 
 Append one row per file to `public/CREDITS.md`; if the file does not exist, create it with the header `| File | Title | Creator | Licence | Source |` and `|---|---|---|---|---|`. Name the provider, model and voice:
 

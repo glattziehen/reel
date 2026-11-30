@@ -41,6 +41,7 @@ export const catalog = {
   missing_file: { severity: "error" },
   font_not_declared: { severity: "warning" },
   runtime_error: { severity: "error" },
+  media_ends_early: { severity: "warning" },
   media_unreadable: { severity: "error" },
   animated_image: { severity: "error" },
   image_external_resource: { severity: "error" },

@@ -5,6 +5,7 @@ import type { VideoInfo } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
 import { clipWindows, type Trim, type Window } from "../runtime/frames.ts";
 import type { MediaInfo } from "../runtime/index.ts";
+import type { FrameSources } from "../runtime/media.ts";
 
 /** A `<video>` placed on some of the captured frames. */
 export type VideoClip = {
@@ -26,8 +27,10 @@ export type AudioTrack = {
   start: number;
   /** Second of the source it starts from. */
   from: number;
-  /** Seconds it plays at most; the source may end sooner. */
+  /** Seconds of the output it plays at most; the source may end sooner. */
   duration: number;
+  /** Source seconds per second of output, its pitch kept. */
+  speed: number;
   volume: number;
 };
 
@@ -66,10 +69,15 @@ export function videoClips(info: VideoInfo, spans: Window[]): VideoClip[] {
 /**
  * Every sound that plays in `span`, in seconds of the output, which starts
  * at the span's first frame. A sound starts on its clip's first frame from
- * its `#t=` offset into the file, is cut where the clip stops showing or the
- * span ends, and stops at the fragment's end.
+ * its `#t=` offset into the file at its speed, is cut where the clip stops
+ * showing or the span ends, and stops at the fragment's end; a held video's
+ * sound also where `pictures`, its probed frames, end.
  */
-export function audioTracks(info: VideoInfo, span: Window): AudioTrack[] {
+export function audioTracks(
+  info: VideoInfo,
+  span: Window,
+  pictures: FrameSources = {},
+): AudioTrack[] {
   const place = placements(info);
   const { fps } = info;
   return info.media.flatMap((media): AudioTrack[] => {
@@ -78,8 +86,12 @@ export function audioTracks(info: VideoInfo, span: Window): AudioTrack[] {
     const first = Math.max(window.first, span.first, start);
     const end = Math.min(window.end, span.end);
     if (end <= first) return [];
-    const from = media.offset + (first - start) / fps;
-    const duration = Math.min((end - first) / fps, (media.end ?? Infinity) - from);
+    const from = media.offset + ((first - start) * media.speed) / fps;
+    // A hold is silent: the sound stops where the picture does, at the
+    // fragment's end or, for a video whose sound outlasts its frames, its last frame.
+    const picture = media.kind === "video" && media.hold ? pictures[media.src]?.end : undefined;
+    const stop = Math.min(media.end ?? Infinity, picture ?? Infinity);
+    const duration = Math.min((end - first) / fps, (stop - from) / media.speed);
     if (duration <= 0) return [];
     return [
       {
@@ -89,6 +101,7 @@ export function audioTracks(info: VideoInfo, span: Window): AudioTrack[] {
         start: (first - span.first) / fps,
         from,
         duration,
+        speed: media.speed,
         volume: media.volume,
       },
     ];

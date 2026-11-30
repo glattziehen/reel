@@ -2,6 +2,7 @@ import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
 import { prepareVideos } from "../media/video.ts";
 import type { Window } from "../runtime/frames.ts";
+import type { FrameSources } from "../runtime/media.ts";
 import { startServer } from "./server.ts";
 import { openSession, type Session, type SessionOptions, type VideoInfo } from "./session.ts";
 
@@ -30,6 +31,8 @@ export type Pool = {
   grow(workers: number): void;
   /** Findings the page reported at boot and every worker collected after it. */
   findings(): Finding[];
+  /** Each `<video>` file's probed frames; `null` for one that cannot be read. Empty when nothing is captured. */
+  sources: FrameSources;
 };
 
 export type PoolOptions = SessionOptions & {
@@ -90,6 +93,7 @@ export async function withPool<T>(
           return sessions.length;
         },
         info: first.info,
+        sources: "sources" in videos ? videos.sources : {},
         map: (items, work) => distribute(sessions, joiners, items, work),
         grow(workers) {
           for (let n = sessions.length + growing.length; n < workers; n++) {
