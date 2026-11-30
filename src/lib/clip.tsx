@@ -144,21 +144,19 @@ export function Sequence(props: { children?: ReactNode }) {
 Object.assign(Sequence, { [SOURCE]: true });
 
 function sequenceClips(children: ReactNode, source: string | undefined): Elementish[] {
-  // One pass over the children as written: toArray clones them, and a clone
-  // has lost the line the JSX runtime keeps beside a component's element;
-  // an iterator yields its children only once.
-  const written: ReactNode[] = [];
-  Children.forEach(children, (child) => {
-    written.push(child);
-    if (child === null || child === undefined || typeof child === "boolean") return;
-    if (isValidElement(child) && child.type === Clip) return;
+  // map hands each child over as written, before it clones it with its key:
+  // a clone has lost the line the JSX runtime keeps beside a component's
+  // element. One pass, so an iterator's children are read once.
+  const clips = Children.map(children, (child) => {
+    if (child === null || child === undefined || typeof child === "boolean") return null;
+    if (isValidElement(child) && child.type === Clip) return child;
     throw new TimelineError(
       "every child of a <Sequence> must be a <Clip>",
       "wrap the content in a <Clip frames={…}>, or move it out of the <Sequence>",
       isValidElement(child) ? (sourceOfElement(child) ?? source) : source,
     );
   });
-  return Children.toArray(written) as Elementish[];
+  return (clips ?? []) as Elementish[];
 }
 
 function place(clips: Elementish[]): Slot[] {

@@ -392,12 +392,15 @@ function fontFaceAdded(
   // that may use the face: with one in the file, every face counts.
   if (hasSkippedCode(program)) return () => true;
   let references: Map<Node, Node[]> | undefined;
+  /** Identifiers the scope keeps as their name's declaration; a `var` declared again is not one. */
+  const declarations = new Set<Node>();
   const referencesOf = (declaration: Node) => {
     if (references === undefined) {
       const found = new Map<Node, Node[]>();
       analysis.walk(program, (node, _parent, scope) => {
         if (node.type !== "Identifier") return;
         const declared = scope.declaration(node["name"] as string);
+        if (declared === node) declarations.add(node);
         if (declared === undefined || declared === node) return;
         const list = found.get(declared);
         if (list === undefined) found.set(declared, [node]);
@@ -446,7 +449,10 @@ function fontFaceAdded(
         const outer = statement === undefined ? undefined : parents.get(statement);
         if (outer?.type === "ExportNamedDeclaration") return true;
         if (outer === program && exported.has(id["name"])) return true;
-        return referencesOf(id).some(added);
+        const uses = referencesOf(id);
+        // Uses lint cannot tie to this binding may add it.
+        if (!declarations.has(id)) return true;
+        return uses.some(added);
       }
       return true;
     }

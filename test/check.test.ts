@@ -320,16 +320,19 @@ export default function Video() {
 
   test("a missing image in a stylesheet once, at lint's line; one in a sheet lint does not read, from the page", async () => {
     // The page names the importing stylesheet, without a line, for all three.
+    // An unused sheet that breaks on the same URL does not stand in for it.
     const result = await check("missing-css-image");
 
     const [card, first] = await expectedLines("missing-css-image", "src/styles.css");
+    const [unused] = await expectedLines("missing-css-image", "src/unused.css");
     const missing = result.findings.filter((one) => one.code === "missing_file");
     expect(missing.map(({ file, line }) => ({ file, line }))).toEqual([
       { file: "src/styles.css", line: card },
       { file: "src/styles.css", line: first },
+      { file: "src/unused.css", line: unused },
       { file: "src/styles.css", line: undefined },
     ]);
-    expect(missing[2]!.message).toContain("second/missing.png");
+    expect(missing[3]!.message).toContain("second/missing.png");
   });
 
   test("network_request_blocked from the page, also when a seek runs into it", async () => {
@@ -448,13 +451,17 @@ export default function Video() {
     expect(result.findings).toEqual([]);
   });
 
-  test("one caption cut across clips rendered from one JSX line is one line", async () => {
-    const result = await check("caption-across-clips");
+  test("one caption cut across clips rendered from one JSX line is one line, also with --scene", async () => {
+    const results = await Promise.all([
+      check("caption-across-clips"),
+      check("caption-across-clips", "--scene", "part-1"),
+      check("caption-moving-cut"),
+    ]);
 
-    expect(result.findings).toEqual([]);
+    for (const result of results) expect(result.findings).toEqual([]);
   });
 
-  test("line_too_brief for text in a short clip, whole and with --scene", async () => {
+  test("line_too_brief for text in a short clip; with --scene, not at the scene's edges", async () => {
     const [whole, scene] = await Promise.all([
       check("brief-scene"),
       check("brief-scene", "--scene", "short"),
@@ -466,10 +473,8 @@ export default function Video() {
     expect(brief(whole)).toEqual([
       { code: "line_too_brief", file: "src/video.tsx", line, clip: "short", frames: [60, 69] },
     ]);
-    // With --scene, frames count from the clip's first.
-    expect(brief(scene)).toEqual([
-      { code: "line_too_brief", file: "src/video.tsx", line, clip: "short", frames: [0, 9] },
-    ]);
+    // A clip from the same line could carry it on outside the scene, unseen.
+    expect(brief(scene)).toEqual([]);
   });
 
   test("line_too_brief for a title at the end of a video without clips; words clipped out of sight are not read", async () => {

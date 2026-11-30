@@ -14,7 +14,7 @@ export default function Video() {
     <Reel width={1920} height={1080} fps={30}>
       <Sequence>
         {[0, 1, 2].map((i) => (
-          <Clip key={i} frames={18} style={page}>
+          <Clip key={i} name={`part-${i}`} frames={18} style={page}>
             <h1 style={{ fontSize: 120 }}>Same caption</h1>
           </Clip>
         ))}

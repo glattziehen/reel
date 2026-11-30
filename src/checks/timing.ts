@@ -231,9 +231,9 @@ function singleColour(png: Buffer): boolean {
  * last sample at least, and between the samples around those at most. A
  * line is reported only when even that longest extent is shorter than its
  * read time, so no line that might have been long enough is reported. The
- * video's first and last frames, and the windows of the clips the line was
- * seen in, bound the extent too; a line at the edge of a `--range` or
- * `--scene` bounded by neither is not judged. A cut to another clip from the
+ * video's first and last frames bound the extent too, and inside the checked
+ * frames the windows of the clips the line was seen in; a line at the edge
+ * of a `--range` or `--scene` that is not the video's is not judged. A cut to another clip from the
  * same JSX line that shows the same text in place continues the line.
  */
 function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Observation[] {
@@ -248,6 +248,8 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     text: string;
     longest: string;
     rect: Rect;
+    /** Where it was last seen, for a cut that carries it to another clip. */
+    lastRect: Rect;
     at: Located;
     /** The frames its clips show: it cannot show outside them. */
     first: number;
@@ -259,9 +261,11 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     // Past the first or last sample only the video's own edges, and its
     // clips', bound it: a line at the edge of a `--range` or `--scene` may
     // show on beyond it.
+    // A clip's edge bounds it only inside the checked frames, where a cut
+    // that carries it to another clip would have been seen.
     const before = Math.max(
       line.start === 0 ? (frames[0]!.frame === 0 ? -1 : -Infinity) : frames[line.start - 1]!.frame,
-      line.first - 1,
+      line.first > context.first ? line.first - 1 : -Infinity,
     );
     const after = Math.min(
       line.end === frames.length - 1
@@ -269,7 +273,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
           ? context.frames
           : Infinity
         : frames[line.end + 1]!.frame,
-      line.last + 1,
+      line.last + 1 < context.end ? line.last + 1 : Infinity,
     );
     // A failed sample next to the line leaves its extent unknown.
     if (line.start > 0 && frames[line.start - 1]!.data === undefined) return;
@@ -299,6 +303,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     line.end = index;
     line.text = text.text;
     if (text.text.length > line.longest.length) line.longest = text.text;
+    line.lastRect = text.rect;
     const window = text.clipId === undefined ? undefined : windows.get(text.clipId);
     line.first = Math.min(line.first, window?.first ?? -Infinity);
     line.last = Math.max(line.last, window === undefined ? Infinity : window.end - 1);
@@ -331,8 +336,8 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
           one.source === text.source &&
           one.end === index - 1 &&
           sameLine(one.text, text.text) &&
-          intersect(one.rect, text.rect).w > 0 &&
-          intersect(one.rect, text.rect).h > 0,
+          intersect(one.lastRect, text.rect).w > 0 &&
+          intersect(one.lastRect, text.rect).h > 0,
       );
       if (carried !== undefined) {
         open.delete(carried[0]);
@@ -349,6 +354,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
         text: text.text,
         longest: text.text,
         rect: text.rect,
+        lastRect: text.rect,
         at: text.at,
         first: window?.first ?? -Infinity,
         last: window === undefined ? Infinity : window.end - 1,

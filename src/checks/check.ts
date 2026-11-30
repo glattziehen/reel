@@ -131,22 +131,23 @@ export async function checkProject(root: string, options: CheckOptions): Promise
  * The page reports a stylesheet's missing image without a line, under the
  * importing sheet when Vite inlined an `@import`, and by the URL as the page
  * resolved it: Vite leaves a URL that names no file as written, so the page
- * resolves it against the document. Lint's finding for a stylesheet URL that
- * resolves the same way is the one kept.
+ * resolves it against the document. Lint's finding in the same sheet for a
+ * URL that resolves the same way is the one kept; a URL alone cannot tell
+ * two sheets' declarations apart, so another sheet's keeps both.
  */
 function withoutStatic(findings: Finding[], statics: Finding[]): Finding[] {
   const known = new Set(statics.map((one) => `${one.code} ${one.file}:${one.line}`));
   const missing = new Set(
     statics.flatMap((one) => {
       const url = one.code === "missing_file" ? LINT_MISSING.exec(one.message)?.[1] : undefined;
-      return url === undefined ? [] : [pagePath(url)];
+      return url === undefined ? [] : [`${one.file} ${pagePath(url)}`];
     }),
   );
   return findings.filter((one) => {
     if (one.file === undefined) return true;
     if (one.line !== undefined) return !known.has(`${one.code} ${one.file}:${one.line}`);
     const path = one.code === "missing_file" ? PAGE_MISSING.exec(one.message)?.[1] : undefined;
-    return path === undefined || !missing.has(path);
+    return path === undefined || !missing.has(`${one.file} ${path}`);
   });
 }
 
