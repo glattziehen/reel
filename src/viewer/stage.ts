@@ -24,6 +24,8 @@ export class Stage {
   private wanted: number | undefined;
   private running: Promise<void> | undefined;
   private outlined: () => (Element | Box)[] = () => [];
+  /** Redrawn after every seek and resize, since elements move and marks scale. */
+  private readonly drawers: (() => void)[] = [];
   /** Counts documents, so the wait for one that a later one replaced gives up. */
   private loads = 0;
 
@@ -123,10 +125,44 @@ export class Stage {
         if (load !== this.loads) return;
         this.drawMarks();
         this.shown(frame);
+        for (const draw of this.drawers) draw();
       } catch (error) {
         if (load === this.loads) this.failed(error, frame);
       }
     }
+  }
+
+  /**
+   * A layer over the canvas, in canvas pixels, that `draw` fills again after
+   * every seek and resize. Outside the video's document, so nothing a
+   * command captures shows it.
+   */
+  overlay(className: string, draw: () => void): HTMLElement {
+    const layer = el("div", className);
+    this.layer.append(layer);
+    this.drawers.push(draw);
+    return layer;
+  }
+
+  /** On screen, one canvas pixel is this many CSS pixels of the viewer. */
+  get zoom(): number {
+    return this.scale;
+  }
+
+  /** A box in canvas pixels, in the viewer's viewport. */
+  toScreen(box: Box): Box {
+    const at = this.frame.getBoundingClientRect();
+    return {
+      x: at.x + box.x * this.scale,
+      y: at.y + box.y * this.scale,
+      w: box.w * this.scale,
+      h: box.h * this.scale,
+    };
+  }
+
+  /** Whether the video's document takes pointer events, for comments. */
+  set interactive(on: boolean) {
+    this.frame.classList.toggle("interactive", on);
   }
 
   /** Outlines what `targets` returns, read again after every seek, since elements move. */
@@ -160,6 +196,7 @@ export class Stage {
     this.layer.style.height = `${this.height}px`;
     this.layer.style.transform = `translate(-50%, -50%) scale(${this.scale})`;
     this.drawMarks();
+    for (const draw of this.drawers) draw();
   }
 }
 

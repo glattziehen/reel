@@ -24,16 +24,16 @@ export function namedClips(clips: readonly ClipInfo[], frames: number): NamedCli
   return named;
 }
 
-/** The deepest named clip showing on `frame`, the later of two at one depth: what a reference names. */
+/** The deepest named clip showing on `frame`, the later of two at one depth: what a comment names. */
 export function clipAt(
   clips: readonly ClipInfo[],
   frames: number,
   frame: number,
-): string | undefined {
+): ClipInfo | undefined {
   let found: NamedClip | undefined;
   for (const named of namedClips(clips, frames)) {
     if (frame < named.first || frame >= named.end) continue;
     if (found === undefined || named.depth >= found.depth) found = named;
   }
-  return found?.clip.name;
+  return found?.clip;
 }

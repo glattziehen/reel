@@ -934,7 +934,7 @@ The reasons, the pinned sherpa-onnx version and the rejected alternatives stand 
 
 ### `reel preview` is a viewer for the user
 
-**Chosen:** `reel preview [--port <n>]` serves the read-only viewer at a local URL (printed on start; `--json` prints `{ "viewer": "<url>" }` on one line) and runs until interrupted. It shows the video live with a transport, scrubber and timeline; the timeline's blocks are the named clips. A save updates the page through the bundler's hot module replacement, keeping the current frame. The findings panel shows `.reel/findings.json`, which every `reel check` writes; the viewer reloads it when it changes. Clicking a finding seeks to its first frame and outlines the element by its `data-reel-src` and `rect`. Copy-reference copies `f126 · problem`. The user starts it, or the agent starts it in the background and passes on the URL.
+**Chosen:** `reel preview [--port <n>]` serves the read-only viewer at a local URL (printed on start; `--json` prints `{ "viewer": "<url>" }` on one line) and runs until interrupted. It shows the video live with a transport, scrubber and timeline; the timeline's blocks are the named clips. A save updates the page through the bundler's hot module replacement, keeping the current frame. The findings panel shows `.reel/findings.json`, which every `reel check` writes; the viewer reloads it when it changes. Clicking a finding seeks to its first frame and outlines the element by its `data-reel-src` and `rect`. The user comments on elements of a paused frame and copies the comments as Markdown for the agent (see Review comments). The user starts it, or the agent starts it in the background and passes on the URL.
 
 **Rejected:**
 - Checking on every save inside the preview (see Scope).
@@ -951,7 +951,7 @@ The reasons, the pinned sherpa-onnx version and the rejected alternatives stand 
 **Chosen:** the server every command uses (`src/browser/server.ts`, with Vite in middleware mode), started with the viewer's routes (`src/preview/viewer.ts`). It serves the viewer at `/__reel/viewer/` (`/` redirects there) and its bundle, the page the video runs in at `/__reel/page`, the project through Vite, and two WebSockets: Vite's own for hot updates (at `/`) and the viewer's (`/__reel/socket`), on which the server pushes the findings file, the modules that do not compile now, and a note of every file the watcher sees change. The preview launches no browser: the video runs in the user's.
 
 Security, since the server runs as long as the user leaves it (rules of the first version's slice 8, kept):
-- Loopback only, on a free port unless `--port` names one, and only requests addressed to the server by its own `Host` (see Rendering: Only the project and the runtime are reachable).
+- Loopback only, on a port derived from the project's path (a free one when that is taken) unless `--port` names one, and only requests addressed to the server by its own `Host` (see Rendering: Only the project and the runtime are reachable).
 - Every WebSocket upgrade, Vite's included, must carry the server's own `Host` and `Origin`, or the socket is destroyed before Vite sees it: a page on another site may open a WebSocket to localhost, and browsers send no preflight for it. Vite takes its upgrades from a stand-in for the HTTP server that the server feeds only vetted ones; Vite's own token check stays behind it.
 - The draft-render endpoint takes only a `POST` of JSON from the server's own `Origin`. One render at a time: the slot is taken before anything is awaited and freed only when its own render ends; a second request gets `409` with `busy`, which the viewer shows. It runs the built CLI as `reel render --draft` in the project without a shell, into a fresh directory (`mkdtemp`) inside `.reel/cache/drafts/`, every component of which must be a real directory, not a link, and publishes the MP4 as `.reel/cache/drafts/draft.mp4` by rename (a second draft replaces the bytes a first one's player, in another tab, may still read by range: one draft at a time is what the viewer shows); the server sends it at `/__reel/draft.mp4`, with byte ranges for the player's seeks, opened without following a link. Nothing else runs.
 - The live page is served with a content security policy that allows only its own origin (its WebSocket included), `data:` and `blob:`, inline styles and `eval`, as capture allows: the user's browser has no proxy that blocks the network, as capture's Chromium has. It may be framed only by its own origin, the viewer by nothing (`frame-ancestors`): a page on another site could frame the viewer and steer a click onto Draft render, whose request would then carry the viewer's own `Origin`.
@@ -969,19 +969,62 @@ Signals: SIGINT, SIGTERM and SIGHUP close the sockets (an open viewer's included
 - Timeline with a block per named clip.
 - Findings panel; clicking a finding seeks to its first frame and outlines the element.
 - Updates on save, keeping the current frame.
-- Copy-reference button: copies `f126 · problem` for pasting into feedback to the agent.
+- Review comments on elements of a paused frame, copied as Markdown for the agent (see Review comments).
 - Audio: `<audio>`, and `<video>` without `muted`, play in sync with playback and resync on every scrub.
 - Draft render: plays `reel render --draft` of the video over the stage, for videos too heavy to play live.
 - Rate menu: plays and draft-renders at the video's fps, 30 or 60, to compare smoothness.
 
-**Rejected:** a bare player without findings or copy-reference: the user's feedback would be less precise than the agent's own checks.
+**Rejected:** a bare player without findings or comments: the user's feedback would be less precise than the agent's own checks.
 
 How they work (`src/viewer/`, slice R6):
 - **Transport.** Playback runs to the end of the last frame's duration, so its sound plays out. Space plays and pauses; ←/→ step one frame, with Shift one second; Home and End. The timeline under the stage is the scrubber: dragging anywhere on it seeks to the frame under the pointer. It shows a ruler with a mark per finding that has frames, and a block per named clip over the frames it shows (its window, cut by its ancestors'), one row per depth among named clips. Paused, the viewer always shows a whole frame, the one the render encodes. The frame is kept in the URL's fragment (`#f=…`), so a reload comes back to it. A background tab gets no animation frames, so the transport pauses when the page is hidden; the sound would otherwise play on past its cuts.
 - **Findings** are the latest `.reel/findings.json` (`src/preview/viewer.ts` watches `.reel/`, since `reel check` replaces the file by rename), and what the viewer itself sees: a video that does not boot, a module that does not compile, a page error, a seek that throws, a request the policy blocked, and the page's own findings (`timeline_cut`, a medium it cannot place), and `media_unreadable` for a `<video>` or a soundtrack file the browser cannot load or decode. A check run with `--scene` records the clip in the file (`scene`), and its frames move by that clip's start. Clicking a finding seeks to its first frame and outlines, in the video's own document, the shown elements whose `data-reel-src` is the finding's file and line; of several (a list), the one whose box overlaps `rect` most; with none shown, `rect` itself. Outlines follow the element on every seek.
-- **Copy reference** copies `f<frame> · <clip>`: the frame the stage last drew (a seek still waiting on Suspense has not changed it) and the deepest named clip showing then (of two at one depth, the later); `f<frame>` alone when none is.
 - **Audio** plays in the viewer's own document, from one element per track, placed by `audioTracks` (`src/media/clips.ts`) exactly as the render's mix places it; each is started at its point and corrected when it drifts more than 80 ms from the transport, so a scrub resyncs it. The page's `<audio>` elements never load, and its `<video>` elements play at volume 0. `data-volume` above 1 plays at 1. Frame-exact playback is silent: it does not keep real time.
 - **Draft render** shows the MP4 over the stage with the browser's own controls, until closed.
+
+### Review comments
+
+**Chosen:** the viewer's review overlay. The user pauses, clicks an element of the video, writes a note, and copies every note as Markdown to paste into the agent. Like the review overlay of the user's own Reveal.js template, on whose code it is based:
+- **Pointing.** Paused, the element under the pointer is outlined. A click opens a comment box on it; the breadcrumb above the box runs from the whole video through each enclosing element (a `<Clip>` shows as `clip name`) and retargets the comment to one. Drag-selecting or double-clicking text comments on the element holding the selection and keeps the text as a quote. Shift+click adds or removes elements, for notes such as "align these two". "Comment on frame" in the header opens the box on the whole video.
+- **Playing.** A click on the stage while it plays pauses it and does nothing else; play, a seek to another frame or a hot update closes an open box (its text kept in memory as a draft for that element, quote and frame; the element is told by its JSX line and box, so a hot update that remounts it keeps the draft) and drops the picks. The viewer stays a player: no mode to enter, nothing outlined while it plays.
+- **What a click selects** is what the browser's hit test returns: the topmost element at that point. A clip's own box, which fills the canvas and paints nothing, takes no clicks (a style sheet the viewer adopts into the video's document says so), so a later layer does not hide what shows beneath it; a clip given its own background through `style` is passed through too, and is reached through the breadcrumb. Listeners run in the capture phase, so a handler in the video that stops propagation does not hide a click. An element of a hidden clip is never hit; in a transition the incoming clip is on top, even nearly transparent; an element covered by a later clip is reached only through the breadcrumb of what covers it, or by stepping to a frame where it shows. A `<video>` or `<canvas>` is selected as the element: what it draws is told only by its box and the note.
+- **Naming an element.** Its JSX line (`data-reel-src`, `src/scenes/title.tsx:12`), tag, the first 60 characters of its text, and its box in video pixels (origin top left, at the video's width and height, not the scaled stage). An element without a line of its own (made by a library or `innerHTML`) is named by its nearest ancestor's line and a path of tags from it (`svg > path:nth-of-type(2)`). The comment records the frame, the deepest named clip showing (as `clipAt` picks it) and the frame counted from that clip's start.
+- **Numbers.** Each comment gets the next number when it is saved and keeps it: a delete does not renumber, so "fix 3" means the same comment to the user and the agent. Numbers are stored with the comments; a viewer that opens with none starts again at 1. The list, the stage marks and the Markdown show the number.
+- **The list** is the sidebar's Comments tab, beside Findings and closed until chosen: per comment its number, frame and clip, target, quote and note, which edits in place, with jump (seeks to the frame, paused), Copy, and Delete (a second click confirms; Undo for 5 s). Copy all and Clear all head it. At a comment's frame, a numbered mark sits at each of its targets' recorded boxes; a mark on the timeline's ruler shows each comment's frame.
+- **Storage.** `localStorage`, keyed by the project's path, which the server puts in the viewer's page. Storage is per origin, so the preview listens on a port derived from that path, in 24000–31999: below the ports the system hands out for outgoing connections and port 0 (Linux 32768–60999; macOS and Windows 49152–65535), which would otherwise hold it now and then. A restarted preview opens the same comments. When that port is taken (a second preview of the project, another program), the preview takes a free one and says on stderr, in one line, that comments saved under the usual address do not show there. Two tabs of one preview share them: every change starts from what is stored, so neither overwrites the other's comments or reuses a number, and a tab redraws when another changes them. Storage the browser denies or that is full leaves the comments in the page, which then stops reading the stored copy. Two saves that start in the same few microseconds in two tabs could still collide; a cross-tab lock was judged not worth it for one person's review, as was merging a tab's unsaved copy with another tab's saves once storage has room again.
+- **Outlines are the viewer's,** drawn in its own layer over the stage, never in the video's document; nothing a command captures can show them.
+- **The Markdown,** for the agent that reads it:
+
+```
+Review from reel preview: 2 comments. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it.
+
+## 1 · f45 · label f5
+
+- `src/video.tsx:17` p "Up 12%" at 20,100 79×27
+- `src/scenes/problem.tsx:9` h2 "Rents doubled since 2015" at 200,40 344×32
+
+Align these two on the left edge
+
+## 2 · f45 · label f5
+
+- `src/scenes/problem.tsx:9` h2 "Rents doubled since 2015" at 200,40 344×32
+
+> Rents
+
+Say rose, not doubled
+```
+
+  The first target is the element the box opened on, or the ancestor chosen in the breadcrumb; Shift+click picks follow. A comment on the whole video names its target `the whole frame`. Comments are in frame order, then by number. A comment's own Copy writes the intro and that comment. The intro states the video's size and rate when copied; boxes recorded before a change of size keep the old one. The skill's review topic tells the agent how to read it and to run `reel check` and then `reel frames --at` the commented frames after fixing.
+
+**Rejected:**
+- The template's edit mode (editing text in place and rewriting the source): user decision; no editing tools in the viewer.
+- Copy reference (`f126 · problem`), the button this replaces: a comment on the frame copies the same reference with the note, in the one format.
+- A comment mode to toggle: one more state to be in; pausing is the mode.
+- CSS selectors as an element's name: the JSX line is what the agent edits, as findings name it.
+- Writing the comments to a file or sending them over the socket: the clipboard is the template's delivery and needs no server state; a file under `.reel/` is a possible later step (see Follow-ups).
+
+**Why:**
+- User requirement: point at what is wrong in the frame and hand it to the agent as precisely as a finding, "similar to" their Reveal.js template's review overlay.
 
 ### The viewer is snappy: live DOM, real-time playback
 
@@ -1002,7 +1045,7 @@ How they work (`src/viewer/`, slice R6):
 **Constraint:** targets: a save on screen in under 200 ms; scrub shows the new frame within one display frame on a typical scene.
 
 How it works (slice R6):
-- **The video runs in a same-origin iframe** that loads the page capture loads (`/__reel/page`). Its document is capture's, and none of the viewer's styles or key handlers reach it (the iframe takes no pointer events or focus). Same origin, so `seek` is a direct call on the iframe's `window.__reel`, not a message: a seek's DOM changes are done before the next paint.
+- **The video runs in a same-origin iframe** that loads the page capture loads (`/__reel/page`). Its document is capture's, and none of the viewer's styles reach it. It takes pointer events only for review comments, whose listeners the viewer adds to each document it loads; keys pressed in it are handled as the viewer's own. Same origin, so `seek` is a direct call on the iframe's `window.__reel`, not a message: a seek's DOM changes are done before the next paint.
 - **Seeks** coalesce: while one runs, later requests replace each other and only the latest runs next, so a slow frame drops the ones in between. Each document the iframe loads has its own queue: a seek still pending in a replaced document does not hold up the new one. Real-time playback seeks the frame of the wall clock on each display frame that reaches a new one; a seek the user asks for while playing stops and restarts the media, so a jump smaller than their drift thresholds still moves them; frame-exact playback seeks each frame in turn once the previous one is drawn and its time is up. A `<video>` is set by `currentTime`, which the browser decodes after the seek resolves, so in frame-exact playback its picture may trail by a frame.
 - **The live page** (`src/runtime/live.ts`): the server's Vite has hot module replacement on and serves its real browser client, and the entry it serves loads React Refresh's preamble first, then boots the runtime with its hot context (`boot(load, root, import.meta.hot)`). Live, the runtime fixes `Date` at 0 as capture's Playwright clock does, and lets timers run, as capture does: React and the bundler's client need them, and lint and the determinism check catch a video driven by one. URLs the policy blocks are kept for the viewer as `network_request_blocked`, as capture reports them; a page error after boot is a `runtime_error` in the panel.
 - **Hot update.** Once per save, after the update is applied: for a stylesheet (imported from a module or not), once the bundler has swapped it; for any other module, after React Refresh's synchronous re-render (16 ms after the last module arrives; the runtime registers a hook that runs just before it, with a fallback 100 ms on for a module that accepts itself without React Refresh); and then once Suspense shows no fallback (an edit that suspends shows its new tree only then; a later update supersedes the wait), the runtime reads the video's settings, clips and media again and tells the viewer (`ReelPage.onUpdate`), which seeks the frame it showed, so CSS animations and video are positioned for it, and redraws the timeline and soundtrack. A component that throws leaves the error over the stage; React Refresh renders a failed root again on the next save, so the fix recovers it in place. A module that does not compile keeps its last version on screen, with the compile error (Vite's, at its file and line) over it until the module compiles again or its file is removed. (A broken module that only stops being imported keeps its error until then: telling which modules the page still uses would mean reading Vite's module graph.) A module that compiles but throws while it loads keeps its last version on screen with no finding: the bundler's client catches the failed import and only logs it, and reading its log would tie the viewer to its wording. `reel check` reports the error. A page whose boot failed gets no hot updates (Vite does not propagate through a module it never analysed), so the viewer loads it again on the next change the watcher sees.
@@ -1283,7 +1326,10 @@ src/watch/watch.ts, deps.ts, check.ts   REMOVED
 src/watch/viewer.ts, socket.ts → src/preview/   MODIFIED  viewer.ts: the viewer's routes, draft renders, pushes findings.json, compile errors and file changes; socket.ts: the WebSocket server
 src/runtime/live.ts              MODIFIED  the live page: Date at 0, blocked URLs, hot updates, native <video> (LiveMedia)
 src/viewer/hot.ts, mounts.ts     REMOVED   the bundler's HMR replaces hot.ts; clips.ts replaces mounts.ts
-src/viewer/clips.ts              NEW       named clips for the timeline and copy-reference
+src/viewer/clips.ts              NEW       named clips for the timeline and comments
+src/viewer/comments.ts           NEW       review comments: what one records, storage per project, the Markdown
+src/viewer/annotate.ts           NEW       commenting on the stage: hover outline, breadcrumb, picks, quote, the comment box, numbered marks
+src/viewer/comment-list.ts       NEW       the Comments tab: each comment with jump, edit, copy, delete and undo; Copy all
 src/viewer/protocol.ts           NEW       URLs and messages the server and the viewer share
 src/viewer/*                     MODIFIED  frames; timeline from clips; findings from the file; outlines by data-reel-src
 src/cli/commands/check.ts        MODIFIED  (R6) records --scene in .reel/findings.json
@@ -1320,7 +1366,7 @@ The rewrite lands as slices R1–R8, one PR each. R1 removes the old runtime and
 
 ## Context for the implementer
 
-The agent is given a task such as "make a 20-second launch video for X" in a fresh project. It reads the short `AGENTS.md` block and the skill's router, writes `src/video.tsx` and a file per scene, runs `reel check`, fixes what it reports, runs `reel frames` once to look, and stops. It opens a topic file only when the task needs it (footage, a font, narration). It renders when the user asks. The user may have `reel preview` open and steer in plain language, quoting a copied reference such as `f126 · problem`.
+The agent is given a task such as "make a 20-second launch video for X" in a fresh project. It reads the short `AGENTS.md` block and the skill's router, writes `src/video.tsx` and a file per scene, runs `reel check`, fixes what it reports, runs `reel frames` once to look, and stops. It opens a topic file only when the task needs it (footage, a font, narration). It renders when the user asks. The user may have `reel preview` open and steer in plain language, or paste the review comments the viewer copies.
 
 Design for that agent:
 - Whatever it is likely to write should work. Where a mistake cannot be made to work, it must fail in `reel check` with a `fix` that names the change, not at render.
@@ -1334,6 +1380,7 @@ The measure of success is the evals of slice R7: fewer tokens, fewer commands an
 ## Follow-ups
 
 - **`reel diff`:** kept, ported last (R8), and named only in a skill topic. Worth more attention if the evals show agents changing frames they did not mean to; then the first refinement is `src/video.tsx` edits, which today make every clip written there edited: comparing each `<Clip>` element's text between the trees would edit only the clips whose element changed.
+- **Comments to a file:** the viewer could write its review comments to a file under `.reel/` for the agent to read, instead of the clipboard; worth it if pasting proves clumsy.
 - **Checking on save in the preview:** worth doing if users want findings without asking the agent to run `reel check`.
 - **Motion assertions (`expect`):** worth restoring as a prop-free helper if agents ask for a way to pin timing.
 - **Storyboard as tests** and **reference matching:** as before.

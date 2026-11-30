@@ -26,10 +26,10 @@ export class FindingsPanel {
     private readonly select: (item: Listed) => void,
     private readonly fps: () => number,
   ) {
-    this.element = el("aside", "findings");
+    this.element = el("section", "findings");
     const head = el("div", "findings-head");
     this.count = el("span", "findings-count");
-    head.append(el("h2", "", "Findings"), this.count);
+    head.append(this.count);
     this.list = el("ol", "findings-list");
     this.element.append(head, this.list);
   }

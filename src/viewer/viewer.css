@@ -11,6 +11,7 @@
   --warning: #b7791f;
   --info: #3b7a57;
   --selected: #eef2fd;
+  --error-subtle: #fbeceb;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, monospace;
   font:
     13px/1.4 system-ui,
@@ -32,6 +33,7 @@
     --warning: #e0a948;
     --info: #6cbf8e;
     --selected: #232a3d;
+    --error-subtle: #3a2120;
   }
 }
 
@@ -154,6 +156,11 @@ body {
   background: #fff;
 }
 
+/* Review comments: the video takes pointer events once it has booted. */
+.stage-frame.interactive {
+  pointer-events: auto;
+}
+
 .stage-marks {
   position: absolute;
   inset: 0;
@@ -234,12 +241,52 @@ body {
   bottom: 14px;
 }
 
-.findings {
+.side {
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-left: 1px solid var(--line);
   background: var(--panel);
+}
+
+.side-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.side-tab {
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 8px 7px;
+  cursor: pointer;
+}
+
+.side-tab.current {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.findings,
+.comments {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.findings[hidden],
+.comments[hidden] {
+  display: none;
+}
+
+.findings-head:has(.findings-count:empty) {
+  display: none;
 }
 
 .findings-head {
@@ -248,12 +295,6 @@ body {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-}
-
-.findings-head h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .findings-count {
@@ -447,13 +488,321 @@ body {
   pointer-events: none;
 }
 
+.timeline-mark.comment {
+  background: var(--accent);
+}
+
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.button.small {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+/* Clear and Delete: armed by a first click while a bar drains, run by a second. */
+.arm {
+  position: relative;
+  overflow: hidden;
+  color: var(--error);
+}
+
+.arm > span:last-child {
+  position: relative;
+}
+
+.arm-bar {
+  display: none;
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: color-mix(in srgb, var(--error) 22%, transparent);
+}
+
+.arm.armed {
+  background: var(--error-subtle);
+  border-color: var(--error);
+}
+
+.arm.armed .arm-bar {
+  display: block;
+  animation: drain var(--armed-ms) linear forwards;
+}
+
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Outlines and marks over the stage, in canvas pixels; the stage scales them. */
+.comment-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.comment-outline {
+  position: absolute;
+  border-radius: 2px;
+  border-color: var(--accent);
+}
+
+.comment-outline.hover {
+  border-style: dashed;
+}
+
+.comment-outline.picked {
+  border-style: solid;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.comment-mark {
+  position: absolute;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px #fff;
+  color: #fff;
+  font:
+    600 11px/20px system-ui,
+    sans-serif;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.comment-pop,
+.comment-toast {
+  position: fixed;
+  z-index: 10;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+
+.comment-pop {
+  width: min(380px, calc(100vw - 16px));
+  padding: 10px;
+  animation: pop-in 120ms ease-out;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.comment-pop[hidden],
+.comment-toast[hidden],
+.comment-quote[hidden] {
+  display: none;
+}
+
+.comment-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.comment-crumb {
+  max-width: 150px;
+  overflow: hidden;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--muted);
+  font: 500 12px/20px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.comment-crumb:hover {
+  color: var(--text);
+}
+
+.comment-crumb.current {
+  background: var(--selected);
+  color: var(--accent);
+}
+
+/* The separator leads each chip after the first, so none ends a line. */
+.comment-crumb + .comment-crumb::before {
+  content: "›";
+  margin-right: 4px;
+}
+
+.comment-quote {
+  display: -webkit-box;
+  margin: 0 0 8px;
+  padding-left: 10px;
+  overflow: hidden;
+  border-left: 2px solid var(--accent);
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.comment-input,
+.comment-note {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+.comment-input {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.comment-note {
+  /* Grows with its text; a browser without field-sizing scrolls it instead. */
+  field-sizing: content;
+  overflow: auto;
+  padding: 4px 8px;
+  resize: none;
+}
+
+.comment-input:focus,
+.comment-note:focus {
+  border-color: var(--accent);
+  outline: none;
+  background: var(--panel);
+}
+
+.comment-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.comment-hints {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.comment-hints kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font:
+    500 11px/16px system-ui,
+    sans-serif;
+}
+
+.comments-head {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.comment-list {
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.comments-empty {
+  padding: 14px;
+  color: var(--muted);
+}
+
+.comment-card {
+  padding: 9px 12px 11px;
+  border-bottom: 1px solid var(--line);
+}
+
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.comment-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 12px var(--mono);
+  cursor: pointer;
+}
+
+.comment-jump:hover {
+  color: var(--accent);
+}
+
+.comment-id {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font:
+    600 11px/20px system-ui,
+    sans-serif;
+  text-align: center;
+}
+
+.comment-targets {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font: 11px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.comment-toast {
+  left: 50%;
+  bottom: 16px;
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  transform: translateX(-50%);
+}
+
+.comment-undo {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 @media (max-width: 860px) {
   .main {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(200px, 1fr) minmax(120px, 34vh);
   }
 
-  .findings {
+  .side {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
