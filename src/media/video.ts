@@ -40,7 +40,7 @@ class SourceError extends Error {}
 /**
  * Probes every `<video>` source of the video and makes sure the frames it
  * shows on `spans`, the frames a command captures, exist in the cache under
- * `root`, extracting what is missing, files in parallel. A source no clip
+ * `cacheRoot` (default `root`, where sources are found), extracting what is missing, files in parallel. A source no clip
  * shows in `spans` is probed but not extracted, so its element keeps its
  * size. Returns the frame sources for the page; a missing or undecodable
  * file gets `null` and a finding. A failure of the cache itself
@@ -50,6 +50,7 @@ export async function prepareVideos(
   root: string,
   info: VideoInfo,
   spans: Window[],
+  cacheRoot = root,
 ): Promise<{ sources: FrameSources; findings: Finding[] }> {
   // The first <video> of each file names it in findings.
   const files = new Map<string, Pick<Finding, "file" | "line">>();
@@ -70,8 +71,8 @@ export async function prepareVideos(
         return;
       }
       try {
-        const { hash, identity } = await contentHash(root, located.real);
-        const dir = join(root, VIDEO_CACHE, hash);
+        const { hash, identity } = await contentHash(cacheRoot, located.real);
+        const dir = join(cacheRoot, VIDEO_CACHE, hash);
         await cacheIo(dir, () => mkdir(dir, { recursive: true }));
         const source = { file: located.real, src: located.path, dir, identity };
         const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel extracting this video" };
@@ -367,9 +368,13 @@ async function extractChunk(
       "-enc_time_base",
       "demux",
       // Square pixels at the display size; JPEG's BT.601 full-range colour,
-      // which the browser assumes when it decodes the file.
+      // which the browser assumes when it decodes the file. Then each frame
+      // its own timestamp: frames that share one in the source reached the
+      // JPEG encoder with equal timestamps in about 1 run of 10 under load,
+      // and it stopped with "Invalid pts". Files are named by sequence, not
+      // by timestamp, so nothing reads them.
       "-vf",
-      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full,setsar=1`,
+      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full,setsar=1,setpts=N`,
       "-q:v",
       "2",
       "-start_number",

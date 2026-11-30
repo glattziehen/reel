@@ -13,6 +13,8 @@ import { CLIENT_PATH, CLIENT_STUB, ENTRY_PATH, startVite } from "./vite.ts";
 export type Server = {
   /** The project directory, symlinks resolved. */
   root: string;
+  /** Whose `.reel/cache/video/` serves extracted frames: `root`, or the project it borrows from. */
+  cacheRoot: string;
   /** Origin the page is served from, e.g. `http://127.0.0.1:41234`. */
   origin: string;
   /** URL of the page that mounts the video. */
@@ -41,7 +43,8 @@ export type PreviewRoutes = {
 /**
  * Serves the project at `root` through Vite's development server, and the
  * page that boots the video at `/__reel/page`. Vite serves only files inside
- * the project and the reel package. Listens on a free loopback port and
+ * the project, the reel package and `borrowFrom`, the project a base tree of
+ * `reel diff` lives in, whose footage cache then serves extracted frames. Listens on a free loopback port and
  * answers only requests addressed to it by name, so a page on another site
  * cannot reach it through a rebound DNS name.
  *
@@ -51,15 +54,21 @@ export type PreviewRoutes = {
  * Every WebSocket upgrade must come from the server's own origin: a page on
  * another site may open one to localhost, and browsers send no preflight.
  */
-export async function startServer(dir: string, preview?: PreviewRoutes): Promise<Server> {
+export async function startServer(
+  dir: string,
+  preview?: PreviewRoutes,
+  borrowFrom?: string,
+): Promise<Server> {
   // Vite names modules by their real paths.
   const root = await realpath(dir);
-  const roots = [root, await realpath(packageRoot)];
+  const cacheRoot = borrowFrom === undefined ? root : await realpath(borrowFrom);
+  const roots = [...new Set([root, cacheRoot, await realpath(packageRoot)])];
   const errors = new Map<string, Finding>();
   // Vite's WebSocket listens here for the upgrades the server lets through.
   const hmr = preview === undefined ? undefined : new EventEmitter();
   const vite = await startVite(
     root,
+    roots,
     (error) => {
       const found = transformErrors(error, root);
       for (const finding of found) errors.set(JSON.stringify(finding), finding);
@@ -116,7 +125,7 @@ export async function startServer(dir: string, preview?: PreviewRoutes): Promise
       return;
     }
     if (path.startsWith(FRAMES_PATH)) {
-      await serveFrame(root, frameDirs, path.slice(FRAMES_PATH.length), response);
+      await serveFrame(cacheRoot, frameDirs, path.slice(FRAMES_PATH.length), response);
       return;
     }
     if (path === CLIENT_PATH && preview === undefined) {
@@ -167,6 +176,7 @@ export async function startServer(dir: string, preview?: PreviewRoutes): Promise
   const origin = `http://127.0.0.1:${port}`;
   return {
     root,
+    cacheRoot,
     origin,
     pageUrl: `${origin}${PAGE_PATH}`,
     errors: () => [...errors.values()],

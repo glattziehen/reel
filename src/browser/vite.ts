@@ -1,8 +1,10 @@
 import react from "@vitejs/plugin-react";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { EventEmitter } from "node:events";
 import { createLogger, createServer, type Plugin, type ViteDevServer } from "vite";
-import { packageRoot } from "../assets.ts";
+import { withLock } from "../media/lock.ts";
+import { makeTempDir, removeTempDir } from "../temp.ts";
 
 /** URL of the module that boots the runtime on the project's video. */
 export const ENTRY_PATH = "/__reel/entry.js";
@@ -12,7 +14,8 @@ const ENTRY_ID = "\0reel-entry";
  * Vite's development server in middleware mode for the project at `root`:
  * files are transformed on request, compiled against reel's JSX runtime so
  * every host element carries its source line, and dependencies are
- * pre-bundled into `.reel/cache/vite/`, so a second run starts warm. Every
+ * pre-bundled into `.reel/cache/vite/`, so a second run starts warm (see
+ * `claimCache` for two commands at once). Every
  * error Vite logs, such as a module that does not compile, goes to
  * `onError`; nothing is printed.
  *
@@ -26,6 +29,7 @@ const ENTRY_ID = "\0reel-entry";
  */
 export async function startVite(
   root: string,
+  allow: string[],
   onError: (error: unknown) => void,
   live?: {
     /** Emits the upgrades Vite's WebSocket takes. */
@@ -38,6 +42,9 @@ export async function startVite(
   // The React plugin compiles JSX in development mode, which carries source
   // positions, only when NODE_ENV is not "production"; Vite reads it here.
   process.env["NODE_ENV"] = "development";
+  // The live entry changes the optimizer's hash: one cache per mode keeps
+  // both warm when a preview runs beside other commands.
+  const cache = await claimCache(root, hmr === undefined ? "vite" : "vite-preview");
   const server = await createServer({
     root,
     configFile: false,
@@ -45,9 +52,7 @@ export async function startVite(
     customLogger: errorsTo(onError),
     clearScreen: false,
     appType: "custom",
-    // The live entry changes the optimizer's hash: one cache per mode keeps
-    // both warm when a preview runs beside other commands.
-    cacheDir: join(root, ".reel", "cache", hmr === undefined ? "vite" : "vite-preview"),
+    cacheDir: cache.dir,
     server: {
       middlewareMode: true,
       // Vite answers other origins' reads by default; the page is the server's own.
@@ -56,8 +61,9 @@ export async function startVite(
       hmr: hmr === undefined ? false : { overlay: false },
       // A stand-in for the HTTP server: Vite listens on it for upgrades.
       ws: hmr === undefined ? false : { server: hmr as never },
-      // The reel package is linked into the project from outside it.
-      fs: { strict: true, allow: [root, packageRoot] },
+      // The reel package is linked into the project from outside it; `allow`
+      // adds it and, for a base tree of `reel diff`, the working project.
+      fs: { strict: true, allow },
       ...(hmr === undefined
         ? {}
         : {
@@ -88,13 +94,66 @@ export async function startVite(
       entry(root, hmr !== undefined),
       ...(live === undefined ? [] : [compiled(live.compiled)]),
     ],
+  }).catch(async (error: unknown) => {
+    await cache.release();
+    throw error;
   });
   // Vite's editor launcher takes a file from its query, past the server's
   // containment, and starts a program; Connect matches its route in any case.
   server.middlewares.stack = server.middlewares.stack.filter(
     (layer) => layer.route.toLowerCase() !== "/__open-in-editor",
   );
+  const close = server.close.bind(server);
+  server.close = async () => {
+    try {
+      await close();
+    } finally {
+      await cache.release();
+    }
+  };
   return server;
+}
+
+/**
+ * The dependency cache this server may write. Vite builds it into a
+ * temporary directory and renames that over `deps/`; two servers that build
+ * at once rename each other's away, and the page of the first then loads
+ * dependencies built for another hash and never mounts (seen with two
+ * commands started together on a project without a cache). So one server at
+ * a time holds the project's cache, under a lock kept until it closes; a
+ * server that finds it held builds into a directory of its own, removed when
+ * it closes: a cold start for that command, not a broken one.
+ */
+async function claimCache(
+  root: string,
+  name: string,
+): Promise<{ dir: string; release(): Promise<void> }> {
+  const cache = join(root, ".reel", "cache");
+  await mkdir(cache, { recursive: true });
+  let done!: () => void;
+  const closed = new Promise<void>((resolve) => (done = resolve));
+  const held = await new Promise<{ holding: Promise<void> } | undefined>((resolve) => {
+    const holding = withLock(
+      join(cache, `${name}.lock`),
+      { timeoutMs: 0, holder: "another reel command on this project" },
+      async () => {
+        resolve({ holding });
+        await closed;
+      },
+    );
+    holding.catch(() => resolve(undefined));
+  });
+  if (held !== undefined) {
+    return {
+      dir: join(cache, name),
+      async release() {
+        done();
+        await held.holding;
+      },
+    };
+  }
+  const dir = await makeTempDir(`${name}-own-`, cache);
+  return { dir, release: () => removeTempDir(dir) };
 }
 
 /**

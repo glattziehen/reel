@@ -1,0 +1,208 @@
+// Which clips an edit touches. A clip shows the file its `<Clip>` is written
+// in and every file the names in that element reach through imports
+// (`src/diff/content.ts`); stylesheets, the package manifest and files no
+// source names touch every clip. Where the source cannot tell, the clip
+// counts as edited: a false `unexpected_change` sends an agent to fix code
+// that is fine. See plan: Checks, `reel diff`.
+import { existsSync, statSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { join, posix, relative } from "node:path";
+import { parseScript, lintScript, type ParsedScript } from "../checks/lint/script.ts";
+import { parseSheet, sheetRefs } from "../checks/lint/style.ts";
+import { VIDEO_FILE } from "../project/config.ts";
+import type { ClipInfo } from "../runtime/index.ts";
+import { clipRefs } from "./content.ts";
+
+export type Side = "work" | "base";
+
+export type Edits = {
+  /** Project files that differ from the base, project-relative. */
+  changed: string[];
+  /** Changed files that touch every clip. */
+  everywhere: string[];
+  /**
+   * For each edited clip of one side's tree, by `ClipInfo.id`, the changed
+   * files it shows, its ancestors' included: what is in an enclosing clip
+   * (a wrapper's style, a context's value) reaches the clips inside.
+   */
+  byClip(side: Side, clips: ClipInfo[]): Map<string, string[]>;
+};
+
+const SOURCE_DIR = "src";
+const SCRIPT = /\.(m|c)?(t|j)sx?$/;
+const STYLE = /\.css$/;
+/** Extensions Vite tries for an import written without one, in its order (`resolve.extensions`). */
+const EXTENSIONS = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+/** Files that change how every module is compiled or resolved. */
+const MANIFEST =
+  /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|tsconfig(\.[^/]*)?\.json)$/;
+
+type Tree = { scripts: Map<string, ParsedScript> };
+
+/**
+ * Reads the sources of the working tree and, when there is one, the base
+ * tree, and maps `changed` onto them. References are followed in both trees,
+ * so a deleted file the base used is reached as before.
+ */
+export async function editsOf(
+  roots: { work: string; base?: string },
+  changed: string[],
+): Promise<Edits> {
+  const trees: Partial<Record<Side, Tree>> = {};
+  const edges = new Map<string, Set<string>>();
+  const sheets = new Set<string>();
+  const exists = (path: string) =>
+    [roots.work, roots.base].some((root) => root !== undefined && isFile(join(root, path)));
+  const link = (from: string, to: string | undefined) => {
+    if (to === undefined) return;
+    const out = edges.get(from) ?? new Set();
+    out.add(to);
+    edges.set(from, out);
+  };
+  for (const side of ["work", "base"] as const) {
+    const root = roots[side];
+    if (root === undefined) continue;
+    const scripts = new Map<string, ParsedScript>();
+    for (const file of await sourceFiles(root)) {
+      const text = await readFile(join(root, file), "utf8");
+      if (STYLE.test(file)) {
+        sheets.add(file);
+        for (const ref of sheetRefs(parseSheet(text, file))) link(file, target(file, ref, exists));
+      } else {
+        const parsed = parseScript(file, text);
+        scripts.set(file, parsed);
+        for (const ref of lintScript(parsed, file).refs) link(file, target(file, ref, exists));
+      }
+    }
+    trees[side] = { scripts };
+  }
+
+  const reach = (start: Iterable<string>) => {
+    const seen = new Set<string>();
+    const queue = [...start];
+    while (queue.length > 0) {
+      const file = queue.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      queue.push(...(edges.get(file) ?? []));
+    }
+    return seen;
+  };
+  // CSS is global in the page: a rule in any stylesheet can match any clip.
+  const styled = reach(sheets);
+  const named = new Set([VIDEO_FILE, ...[...edges.values()].flatMap((out) => [...out])]);
+  const everywhere = changed.filter(
+    (file) =>
+      MANIFEST.test(file) ||
+      STYLE.test(file) ||
+      styled.has(file) ||
+      // A file no source names may be reached by a path built at run time.
+      ((file.startsWith(`${SOURCE_DIR}/`) || file.startsWith("public/")) &&
+        !file.endsWith(".d.ts") &&
+        !named.has(file)),
+  );
+
+  return {
+    changed,
+    everywhere,
+    byClip(side, clips) {
+      const tree = trees[side];
+      const edited = new Map<string, string[]>();
+      for (const clip of clips) {
+        const inherited = clip.parentId === null ? [] : (edited.get(clip.parentId) ?? []);
+        const own = tree === undefined ? changed : shows(tree, clip, exists, reach, changed);
+        const files = [...new Set([...inherited, ...everywhere, ...own])].sort();
+        if (files.length > 0) edited.set(clip.id, files);
+      }
+      return edited;
+    },
+  };
+}
+
+/** The changed files `clip` shows; every changed file when its source cannot tell. */
+function shows(
+  tree: Tree,
+  clip: ClipInfo,
+  exists: (path: string) => boolean,
+  reach: (start: Iterable<string>) => Set<string>,
+  changed: string[],
+): string[] {
+  const match = clip.source === undefined ? null : /^(.*):(\d+)$/.exec(clip.source);
+  const parsed = match === null ? undefined : tree.scripts.get(match[1]!);
+  const refs = parsed === undefined ? undefined : clipRefs(parsed, Number(match![2]));
+  // A top-level clip rendered by a component may be wrapped by its caller
+  // (a context provider in src/video.tsx), which no clip's source shows.
+  if (refs === undefined || (clip.parentId === null && !(match![1] === VIDEO_FILE && refs.root))) {
+    return changed;
+  }
+  const file = match![1]!;
+  const named = [
+    ...refs.imports.map((url) => target(file, { url, from: "file" }, exists)),
+    // A string may be a URL the page loads, or a path the bundler resolves.
+    ...refs.strings.flatMap((url) => [
+      target(file, { url, from: "page" }, exists),
+      target(file, { url, from: "file" }, exists),
+    ]),
+  ].filter((one) => one !== undefined);
+  // The clip's own file, but not all it imports: only what the clip names.
+  const files = reach(named);
+  files.add(file);
+  return changed.filter((one) => files.has(one));
+}
+
+/**
+ * The project file a URL written in `file` names, as the bundler or the page
+ * resolves it; `undefined` for a package, a URL off the project or nothing.
+ */
+function target(
+  file: string,
+  ref: { url: string; from: "file" | "page" },
+  exists: (path: string) => boolean,
+): string | undefined {
+  const url = ref.url.trim();
+  if (url === "" || url.startsWith("#") || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) {
+    return undefined;
+  }
+  let path = url.replace(/[?#].*$/s, "");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // An invalid escape stays as written.
+  }
+  let candidates: string[];
+  if (ref.from === "page" || path.startsWith("/")) {
+    const rooted = posix.normalize(posix.join("/", path)).slice(1);
+    candidates = [`public/${rooted}`, rooted];
+  } else if (/^\.{1,2}\//.test(path)) {
+    const joined = posix.normalize(posix.join(posix.dirname(file), path));
+    candidates = [
+      joined,
+      ...EXTENSIONS.map((ext) => joined + ext),
+      ...EXTENSIONS.map((ext) => `${joined}/index${ext}`),
+    ];
+  } else {
+    return undefined;
+  }
+  return candidates.find((one) => !one.startsWith("../") && exists(one));
+}
+
+/** Project-relative paths of the scripts and stylesheets under `src/`, with `/` separators. */
+async function sourceFiles(root: string): Promise<string[]> {
+  const dir = join(root, SOURCE_DIR);
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && (SCRIPT.test(entry.name) || STYLE.test(entry.name)))
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split("\\").join("/"))
+    .filter((file) => !file.split("/").includes("node_modules") && !file.endsWith(".d.ts"))
+    .sort();
+}
+
+/** Whether `path` is a file; false for a string that cannot be a path (a long caption). */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
