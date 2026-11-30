@@ -167,6 +167,15 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
   });
 });
 
+describe("reel check: scenes of the kind an agent writes", () => {
+  test("a realistic 1920×1080 video yields nothing", async () => {
+    const result = await check("checks/realistic", "--workers", "4");
+
+    expect(result.findings).toEqual([]);
+    expect(result.code).toBe(0);
+  });
+});
+
 describe.concurrent("reel check: what the page and the compiler report", () => {
   test("a clean project yields nothing, in one line of text", async () => {
     const root = await fixtureProject("two-clips");
