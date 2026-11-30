@@ -1,0 +1,206 @@
+import { withPool } from "../browser/pool.ts";
+import { FindingsError, type Finding } from "../checks/findings.ts";
+import { shift } from "../render/encode.ts";
+import type { ProbedElement, Rect } from "../runtime/probe.ts";
+import { label, scopeOf, videoFrames } from "./pick.ts";
+
+/** The plan's `FrameDump`: one frame as text. */
+export type FrameDump = {
+  /** Counted from the scope's first frame: the clip's with `--scene`. */
+  frame: number;
+  seconds: number;
+  /** Elements that paint something visible, in paint order, back to front. */
+  elements: DumpElement[];
+  findings: Finding[];
+};
+
+export type DumpElement = {
+  /** Innermost named clip. */
+  clip?: string;
+  /** The JSX line that drew it: `src/scenes/intro.tsx:9`. */
+  source: string;
+  tag: string;
+  /** Its text with that of inline children folded in; at most `MAX_TEXT` graphemes. */
+  text?: string;
+  /** Whole canvas pixels. */
+  rect: Rect;
+  /** Composited opacity, two decimals. */
+  opacity: number;
+  /** Paint order among the rows, 0 at the back. */
+  z: number;
+};
+
+const MAX_TEXT = 80;
+/** The text view collapses runs of at least this many like rows. */
+const MIN_RUN = 3;
+/** Table columns pad to at most this width; a longer cell widens only its own row. */
+const MAX_COLUMN = 40;
+
+/**
+ * Probes frame `at` (local to the clip named `scene`, if given) in one
+ * browser. Returns the dump and its text view, headed by the frame's label.
+ */
+export async function inspectFrame(
+  root: string,
+  options: { at: number; scene?: string },
+): Promise<{ dump: FrameDump; text: string }> {
+  let offset = 0;
+  try {
+    return await withPool(root, { workers: 1, scale: 1 }, async (pool) => {
+      const { info } = pool;
+      const scope = scopeOf(info, options.scene);
+      offset = scope.first;
+      const [frame] = videoFrames(scope, [options.at], "--at");
+      const [probed] = await pool.map([frame!], (session, one, signal) =>
+        session.probe(one, signal),
+      );
+      const dump: FrameDump = {
+        frame: options.at,
+        seconds: Number((options.at / info.fps).toFixed(3)),
+        elements: dumpElements(probed!),
+        findings: shift(pool.findings(), offset),
+      };
+      return { dump, text: formatDump(label(frame!, info, scope), dump.elements) };
+    });
+  } catch (error) {
+    // With --scene, frame numbers are the clip's own.
+    if (error instanceof FindingsError) throw new FindingsError(shift(error.findings, offset));
+    throw error;
+  }
+}
+
+/**
+ * The rows of a probe: elements that are not folded into their parent's text,
+ * are `visibility: visible`, have a box with some part inside the canvas and
+ * their clipping ancestors, and paint text or a box; in paint order.
+ */
+export function dumpElements(elements: ProbedElement[]): DumpElement[] {
+  const folded = (index: number): boolean => {
+    const element = elements[index]!;
+    return (
+      element.inline &&
+      element.parent !== null &&
+      elements[element.parent]!.visibility === element.visibility
+    );
+  };
+  const textOf = (element: ProbedElement): string =>
+    element.content
+      .map((part) =>
+        typeof part === "string" ? part : folded(part) ? textOf(elements[part]!) : " ",
+      )
+      .join("");
+  const rows = elements.flatMap((element, index) => {
+    if (folded(index) || !element.visibility) return [];
+    const { rect, visible } = element;
+    if (rect.w <= 0 || rect.h <= 0 || visible.w <= 0 || visible.h <= 0) return [];
+    const text = textOf(element).replace(/\s+/g, " ").trim();
+    if (text === "" && element.paints.length === 0) return [];
+    return [{ element, text }];
+  });
+  rows.sort((a, b) => a.element.z - b.element.z);
+  return rows.map(({ element, text }, z) => ({
+    ...(element.clip === undefined ? {} : { clip: element.clip }),
+    source: element.source,
+    tag: element.tag,
+    ...(text === "" ? {} : { text: truncate(text) }),
+    rect: rounded(element.rect),
+    opacity: Math.round(element.opacity * 100) / 100,
+    z,
+  }));
+}
+
+/** At most `MAX_TEXT` graphemes, the last `…` when cut, so no emoji or accent is split. */
+function truncate(text: string): string {
+  const graphemes = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)];
+  if (graphemes.length <= MAX_TEXT) return text;
+  return `${graphemes
+    .slice(0, MAX_TEXT - 1)
+    .map((grapheme) => grapheme.segment)
+    .join("")}…`;
+}
+
+function rounded(rect: Rect): Rect {
+  const x = Math.round(rect.x);
+  const y = Math.round(rect.y);
+  return { x, y, w: Math.round(rect.x + rect.w) - x, h: Math.round(rect.y + rect.h) - y };
+}
+
+/** One line of the text view: a row, or a run of like rows collapsed into one. */
+type Line = Omit<DumpElement, "z"> & { z: string; count: number };
+
+/**
+ * The rows for reading, under `heading`. Consecutive rows without text that
+ * share a clip, source line, tag, size and opacity collapse into one line
+ * with their bounds and a count: particles, chart bars, grid cells.
+ */
+export function formatDump(heading: string, rows: DumpElement[]): string {
+  const alike = (a: DumpElement, b: DumpElement) =>
+    b.text === undefined &&
+    b.clip === a.clip &&
+    b.source === a.source &&
+    b.tag === a.tag &&
+    b.opacity === a.opacity &&
+    b.rect.w === a.rect.w &&
+    b.rect.h === a.rect.h;
+  const lines: Line[] = [];
+  for (let i = 0; i < rows.length;) {
+    const first = rows[i]!;
+    let end = i + 1;
+    if (first.text === undefined) while (end < rows.length && alike(first, rows[end]!)) end++;
+    if (end - i >= MIN_RUN) {
+      const run = rows.slice(i, end);
+      lines.push({
+        ...first,
+        z: `${first.z}-${run.at(-1)!.z}`,
+        rect: bounds(run.map((row) => row.rect)),
+        count: run.length,
+      });
+      i = end;
+    } else {
+      lines.push({ ...first, z: String(first.z), count: 1 });
+      i++;
+    }
+  }
+  const count = `${rows.length} ${rows.length === 1 ? "element" : "elements"}, back to front`;
+  return [`${heading} · ${count}`, ...table(lines)].join("\n");
+}
+
+function bounds(rects: Rect[]): Rect {
+  const x = Math.min(...rects.map((rect) => rect.x));
+  const y = Math.min(...rects.map((rect) => rect.y));
+  const right = Math.max(...rects.map((rect) => rect.x + rect.w));
+  const bottom = Math.max(...rects.map((rect) => rect.y + rect.h));
+  return { x, y, w: right - x, h: bottom - y };
+}
+
+function table(lines: Line[]): string[] {
+  const header = ["z", "clip", "source", "tag", "x", "y", "w", "h", "opacity", "text"];
+  const cells = lines.map((line) => [
+    line.z,
+    line.clip ?? "",
+    line.count === 1 ? line.source : `${line.source} ×${line.count}`,
+    line.tag,
+    String(line.rect.x),
+    String(line.rect.y),
+    String(line.rect.w),
+    String(line.rect.h),
+    String(line.opacity),
+    line.text === undefined ? "" : JSON.stringify(line.text),
+  ]);
+  const numeric = new Set([0, 4, 5, 6, 7, 8]);
+  const widths = header.map((title, column) =>
+    Math.min(MAX_COLUMN, Math.max(title.length, ...cells.map((line) => line[column]!.length))),
+  );
+  return [header, ...cells].map((line) =>
+    line
+      .map((cell, column) =>
+        column === line.length - 1
+          ? cell
+          : numeric.has(column)
+            ? cell.padStart(widths[column]!)
+            : cell.padEnd(widths[column]!),
+      )
+      .join("  ")
+      .trimEnd(),
+  );
+}

@@ -1,14 +1,21 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
-import type { VideoInfo } from "../browser/session.ts";
-import type { Finding } from "../checks/findings.ts";
+import { FindingsError, type Finding } from "../checks/findings.ts";
+import { shift } from "../render/encode.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
-import { captureScale, paginate, sheetHtml, sheetWidth } from "./sheets.ts";
+import { cuts, label, overview, scopeOf, spread, videoFrames, type Scope } from "./pick.ts";
+import { captureScale, paginate, sheetHtml, sheetWidth, type Row, type Sheet } from "./sheets.ts";
 
 export type FramesOptions = {
-  /** Frames of the video to show. */
-  at: number[];
+  /** Frames to show, counted from the scope's first. */
+  at?: number[];
+  /** `count` frames spread over `[from, to]`, counted from the scope's first. */
+  range?: { from: number; to: number; count: number };
+  /** Add a strip across every cut. */
+  cuts: boolean;
+  /** Name of the clip to look at alone, with frame numbers local to it. */
+  scene?: string;
   /** Output directory; default `.reel/frames/` in the project. */
   output?: string;
   workers: number;
@@ -17,78 +24,141 @@ export type FramesOptions = {
 export type FramesResult = {
   /** Absolute paths of the images written. */
   sheets: string[];
+  /** Every frame shown, counted from the scope's first. */
   frames: number[];
   findings: Finding[];
 };
 
+/** Sheets of earlier runs, which this run replaces: one look at a time. */
+const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
+
 /**
- * Captures the frames `at`: one frame is written at full size as
- * `frame-<n>.png`, several as labelled contact sheets `sheet-<i>.png`.
- * Files are written into a staging directory and moved into place only when
- * all of them were written, so a failed run leaves nothing behind.
+ * Captures the chosen frames and writes them: one frame at full size as
+ * `frame-<n>.png`, several as labelled contact sheets `sheet-<i>.png`, and
+ * cut strips as `cuts-<i>.png`. With neither `at` nor `range` the sheets are
+ * the overview. Files are written into a staging directory and moved into
+ * place only when all of them were written, so a failed run leaves nothing
+ * behind.
  */
 export async function captureFrames(root: string, options: FramesOptions): Promise<FramesResult> {
   const output = resolve(options.output ?? join(root, ".reel", "frames"));
-  const frames = [...new Set(options.at)].sort((a, b) => a - b);
+  // Known before the browsers start, these bound how many are worth starting.
+  const asked = [
+    ...(options.at ?? []),
+    ...(options.range === undefined
+      ? []
+      : spread(options.range.from, options.range.to, options.range.count)),
+  ];
+  const chosen = options.at !== undefined || options.range !== undefined;
+  const workers =
+    chosen && !options.cuts ? Math.min(options.workers, asked.length) : options.workers;
   await mkdir(output, { recursive: true });
   const staging = await makeTempDir(".staging-", output);
+  let offset = 0;
   try {
-    const workers = Math.min(options.workers, frames.length);
     const written = await withPool(root, { workers, scale: 1 }, async (pool) => {
       const { info } = pool;
-      const beyond = frames.filter((frame) => frame >= info.frames);
-      if (beyond.length > 0) {
-        throw new Error(`--at ${beyond.join(",")} lies past the last frame, ${info.frames - 1}`);
-      }
-      const scale = frames.length === 1 ? 1 : captureScale(info.width, info.height);
-      const images = await pool.map(frames, (session, frame, signal) =>
+      const scope = scopeOf(info, options.scene);
+      offset = scope.first;
+      if (options.range !== undefined) videoFrames(scope, [options.range.to], "--range ending at");
+      const grid = chosen ? videoFrames(scope, asked, "--at") : overview(info, scope);
+      const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
+      const strips = options.cuts ? cuts(info, scope) : [];
+      const single = gridFrames.length === 1;
+
+      // Each frame is captured once, at the largest size a sheet shows it;
+      // a sheet's browser scales it down to the tile.
+      const scales = new Map<number, number>();
+      const need = (frame: number, scale: number) =>
+        scales.set(frame, Math.max(scales.get(frame) ?? 0, scale));
+      const gridScale = single ? 1 : captureScale("frames", info.width, info.height);
+      for (const frame of gridFrames) need(frame, gridScale);
+      const cutScale = captureScale("cuts", info.width, info.height);
+      for (const strip of strips) for (const frame of strip.frames) need(frame, cutScale);
+      const captures = [...scales.entries()];
+      const captured = await pool.map(captures, (session, [frame, scale], signal) =>
         session.capture(frame, signal, scale),
       );
-      if (frames.length === 1) {
-        const name = `frame-${frames[0]}.png`;
-        await writeFile(join(staging, name), images[0]!);
-        return { names: [name], findings: pool.findings() };
-      }
-      const tiles = frames.map((frame, i) => ({ image: images[i]!, label: label(frame, info) }));
-      const sheets = paginate(`frames ${frames.join(", ")}`, info, tiles);
-      const names: string[] = [];
-      // One browser draws every sheet: there are few, and each is one screenshot.
-      await pool.map([0], async (session) => {
-        for (const [index, sheet] of sheets.entries()) {
-          const name = `sheet-${index + 1}.png`;
-          await writeFile(
-            join(staging, name),
-            await session.screenshotHtml(sheetHtml(sheet), sheetWidth(sheet)),
-          );
-          names.push(name);
-        }
+      const images = new Map(captures.map(([frame], i) => [frame, captured[i]!]));
+
+      const tile = (frame: number, mark = false) => ({
+        image: images.get(frame)!,
+        label: label(frame, info, scope),
+        ...(mark ? { mark } : {}),
       });
-      return { names, findings: pool.findings() };
+      const about = [
+        ...(scope.clip === undefined ? [] : [`clip ${scope.clip.name}`]),
+        `${info.width}×${info.height} at ${info.fps} fps`,
+      ].join(" · ");
+      const files: { name: string; image?: Buffer; sheet?: Sheet }[] = [];
+      if (single) {
+        const local = gridFrames[0]! - scope.first;
+        files.push({ name: frameFile(local, options.scene), image: images.get(gridFrames[0]!)! });
+      } else if (gridFrames.length > 1) {
+        const title = chosen
+          ? `frames ${gridFrames.map((frame) => frame - scope.first).join(", ")}`
+          : "overview: each named clip early, middle and late";
+        const rows: Row[] = [{ tiles: gridFrames.map((frame) => tile(frame)) }];
+        for (const [index, sheet] of paginate(
+          "frames",
+          `${title} · ${about}`,
+          info,
+          rows,
+        ).entries()) {
+          files.push({ name: `sheet-${index + 1}.png`, sheet });
+        }
+      }
+      const cutRows: Row[] = strips.map((cut) => ({
+        heading: cutHeading(cut.frame, cut.ends, cut.starts, info.fps, scope),
+        tiles: cut.frames.map((frame) => tile(frame, frame === cut.frame)),
+      }));
+      if (cutRows.length > 0) {
+        for (const [index, sheet] of paginate("cuts", `cuts · ${about}`, info, cutRows).entries()) {
+          files.push({ name: `cuts-${index + 1}.png`, sheet });
+        }
+      }
+      await pool.map(files, async (session, file) => {
+        const image =
+          file.image ??
+          (await session.screenshotHtml(sheetHtml(file.sheet!), sheetWidth(file.sheet!)));
+        await writeFile(join(staging, file.name), image);
+      });
+      return {
+        names: files.map((file) => file.name),
+        frames: [...scales.keys()].map((frame) => frame - scope.first).sort((a, b) => a - b),
+        findings: shift(pool.findings(), offset),
+      };
     });
+    const stale = (await readdir(output)).filter((name) => SHEET_FILE.test(name));
+    await Promise.all(stale.map((name) => rm(join(output, name), { force: true })));
     for (const name of written.names) await rename(join(staging, name), join(output, name));
     return {
       sheets: written.names.map((name) => join(output, name)),
-      frames,
+      frames: written.frames,
       findings: written.findings,
     };
+  } catch (error) {
+    // With --scene, frame numbers are the clip's own.
+    if (error instanceof FindingsError) throw new FindingsError(shift(error.findings, offset));
+    throw error;
   } finally {
     await removeTempDir(staging);
   }
 }
 
-/** `f45 · 1.50s · intro`: the frame, its time, and the named clips showing it. */
-export function label(frame: number, info: Pick<VideoInfo, "fps" | "clips">): string {
-  const byId = new Map(info.clips.map((clip) => [clip.id, clip]));
-  const showing = info.clips.filter((clip) => {
-    for (let one: typeof clip | undefined = clip; one !== undefined;) {
-      if (frame < one.start || frame >= one.start + one.frames) return false;
-      one = one.parentId === null ? undefined : byId.get(one.parentId);
-    }
-    return clip.name !== undefined;
-  });
+/** `frame-45.png`; with `--scene`, `frame-intro-45.png`, so local frames of two scenes never share a file. */
+function frameFile(frame: number, scene: string | undefined): string {
+  return scene === undefined
+    ? `frame-${frame}.png`
+    : `frame-${encodeURIComponent(scene)}-${frame}.png`;
+}
+
+/** `cut at f90 · 3.00s · ends intro · starts chart` */
+function cutHeading(frame: number, ends: string[], starts: string[], fps: number, scope: Scope) {
+  const local = frame - scope.first;
   return [
-    `f${frame}`,
-    `${(frame / info.fps).toFixed(2)}s`,
-    ...showing.map((clip) => clip.name!),
+    `cut at f${local} · ${(local / fps).toFixed(2)}s`,
+    ...(ends.length > 0 ? [`ends ${ends.join(", ")}`] : []),
+    ...(starts.length > 0 ? [`starts ${starts.join(", ")}`] : []),
   ].join(" · ");
 }
