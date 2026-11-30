@@ -1,0 +1,474 @@
+// The live viewer `reel preview` serves: the video running in the user's
+// browser, a transport and timeline, the latest check's findings, and draft
+// renders. No framework: a handful of elements updated by hand loads at once.
+import css from "./viewer.css?inline";
+import type { Finding } from "../checks/findings.ts";
+import type { PageFinding, ReelPage } from "../runtime/index.ts";
+import { Soundtrack } from "./audio.ts";
+import { clipAt, namedClips } from "./clips.ts";
+import { FindingsPanel, seconds, type Listed } from "./findings.ts";
+import { Player } from "./player.ts";
+import {
+  RENDER_PATH,
+  SOCKET_PATH,
+  type FindingsReport,
+  type RenderReply,
+  type ViewerMessage,
+} from "./protocol.ts";
+import { el, Stage, type Booted, type Box } from "./stage.ts";
+import { Timeline } from "./timeline.ts";
+
+const style = document.createElement("style");
+style.textContent = css;
+document.head.append(style);
+
+let page: ReelPage | undefined;
+/** Whether the last document in the stage failed to boot: it gets no hot updates, so a save loads it again. */
+let failedBoot = false;
+let report: FindingsReport | null = null;
+/** Why the video does not show: its boot failed, or a seek threw. */
+let broken: Finding[] = [];
+/** Modules that do not compile now: the page keeps their last version, or did not boot. */
+let build: Finding[] = [];
+/** What the viewer saw after boot: page errors and blocked requests, as capture reports them. */
+let seen: Finding[] = [];
+/** The frame to show once a page boots: from the URL at first, then the one shown before a reload. */
+let resume = Number(new URLSearchParams(location.hash.slice(1)).get("f") ?? 0) || 0;
+
+// Layout.
+const status = el("span", "status", "connecting…");
+const copy = el("button", "button copy", "Copy reference");
+copy.title = "Copy the frame and the clip showing, for feedback to the agent";
+const header = el("header", "bar");
+header.append(el("span", "brand", "reel"), status, el("span", "spacer"), copy);
+
+const stageArea = el("div", "stage-area");
+const errorCard = el("div", "stage-error");
+const draft = el("div", "draft");
+const draftVideo = el("video", "draft-video");
+draftVideo.controls = true;
+const draftClose = el("button", "button draft-close", "Close draft");
+draft.append(draftVideo, draftClose);
+draft.hidden = true;
+errorCard.hidden = true;
+
+const sounds = el("div");
+sounds.hidden = true;
+const sound = new Soundtrack(sounds, (track) => {
+  seen.push(unreadable(track.src, track.at));
+  renderFindings();
+});
+/** The frame the stage last drew: what a reference names, not one still being sought. */
+let shownFrame = 0;
+const stage = new Stage(
+  booted,
+  (frame) => (shownFrame = frame),
+  (error, frame) => {
+    player.pause();
+    const finding = findingOf(error);
+    if (!broken.some((one) => one.message === finding.message)) {
+      broken.push({ ...finding, frames: [frame, frame] });
+    }
+    refresh();
+  },
+);
+const player = new Player(
+  stage,
+  sound,
+  (playing) => page?.setPlaying(playing),
+  () => changed(),
+);
+stageArea.append(stage.element, errorCard, draft);
+
+const panel = new FindingsPanel(select, () => player.fps);
+const main = el("main", "main");
+main.append(stageArea, panel.element);
+
+const play = el("button", "button play", "Play");
+play.title = "Play or pause (space)";
+const time = el("span", "time");
+const exact = el("input");
+exact.type = "checkbox";
+const exactLabel = el("label", "toggle");
+exactLabel.title = "Show every frame in turn instead of keeping real time";
+exactLabel.append(exact, " Frame-exact");
+const render = el("button", "button", "Draft render");
+render.title = "Render the video with reel render --draft and play the MP4";
+const controls = el("div", "controls");
+controls.append(play, time, exactLabel, el("span", "spacer"), render);
+const timeline = new Timeline((frame) => player.seek(frame));
+const footer = el("footer", "transport");
+footer.append(controls, timeline.element);
+
+const app = el("div", "app");
+app.append(header, main, footer);
+document.body.append(app, sounds);
+
+// Behaviour.
+play.addEventListener("click", () => player.toggle());
+exact.addEventListener("change", () => player.setExact(exact.checked));
+copy.addEventListener("click", () => void copyReference());
+render.addEventListener("click", () => void draftRender());
+draftClose.addEventListener("click", closeDraft);
+document.addEventListener("keydown", (event) => {
+  const target = event.target as HTMLElement;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (target.closest("input, select, textarea, video")) return;
+  const fps = player.fps;
+  if (event.key === " ") player.toggle();
+  else if (event.key === "ArrowLeft") player.step(event.shiftKey ? -fps : -1);
+  else if (event.key === "ArrowRight") player.step(event.shiftKey ? fps : 1);
+  else if (event.key === "Home") player.seek(0);
+  else if (event.key === "End") player.seek(player.end);
+  else if (event.key === "Escape") closeDraft();
+  else return;
+  event.preventDefault();
+});
+// A background tab gets no animation frames, so the picture would stop while
+// the sound played on past its cuts; the transport pauses instead.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) player.pause();
+});
+connect();
+renderFindings();
+
+/** Pushes from the server: the findings of each `reel check`. */
+function connect(): void {
+  const socket = new WebSocket(new URL(SOCKET_PATH, location.href.replace(/^http/, "ws")));
+  socket.addEventListener("open", () => setStatus(true));
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data)) as ViewerMessage;
+    if (message.type === "findings") {
+      report = message.report;
+      renderFindings();
+    } else if (message.type === "build") {
+      build = message.findings;
+      refresh();
+    } else if (failedBoot) {
+      failedBoot = false;
+      stage.reload();
+    }
+  });
+  // The page's own connection to the bundler reloads it once the server is back.
+  socket.addEventListener("close", () => setStatus(false));
+}
+
+function setStatus(connected: boolean): void {
+  status.textContent = connected ? "live" : "reel preview stopped";
+  status.classList.toggle("off", !connected);
+}
+
+/** A document booted in the stage: the first one, or a reload the bundler asked for. */
+function booted(result: Booted): void {
+  // `refresh` moves the playhead into the new page's frames.
+  const frame = resume;
+  player.pause();
+  broken = [];
+  seen = [];
+  failedBoot = "findings" in result;
+  if ("findings" in result) {
+    page = undefined;
+    broken = [...result.findings];
+    refresh();
+    return;
+  }
+  page = result.page;
+  watchPage(result.window);
+  page.onUpdate(updated);
+  refresh();
+  player.seek(frame);
+}
+
+/**
+ * A hot update changed the page in place: its length, clips and media are
+ * read again, and the frame shown before is shown again, with CSS animations
+ * and video positioned for it.
+ */
+async function updated(): Promise<void> {
+  broken = [];
+  // What the replaced code threw is gone with it; blocked requests may be repeated.
+  seen = seen.filter((finding) => finding.code === "network_request_blocked");
+  // A video that failed before this update and fails still; one whose error event came meanwhile.
+  for (const video of stage.window?.document.querySelectorAll("video") ?? []) {
+    if (video.error !== null) seen.push(videoUnreadable(video));
+  }
+  refresh();
+  player.seek(player.frame);
+  await stage.idle();
+  // For measurements: when the update was on screen.
+  requestAnimationFrame(() => {
+    document.body.dataset["updated"] = String(performance.timeOrigin + performance.now());
+  });
+}
+
+/** Everything that follows from the page: length, timeline, sound, error card, findings. */
+function refresh(): void {
+  if (page !== undefined) {
+    player.frames = page.frames;
+    player.fps = page.fps;
+    stage.resize(page.width, page.height);
+    sound.set(page);
+  }
+  timeline.setClips(page === undefined ? [] : namedClips(page.clips, page.frames), player.frames);
+  const errors = stageErrors();
+  errorCard.hidden = errors.length === 0;
+  errorCard.replaceChildren(
+    el(
+      "h3",
+      "",
+      page !== undefined && broken.length === 0
+        ? "A file does not compile; the video shows its last version"
+        : "The video does not show",
+    ),
+    ...errors.map((finding) => {
+      const item = el("div", "stage-error-item");
+      const where = finding.file === undefined ? "" : ` · ${finding.file}:${finding.line ?? ""}`;
+      item.append(el("code", "", `${finding.code}${where}`), el("p", "", finding.message));
+      return item;
+    }),
+    el("p", "hint", "Save a fix; the viewer updates on its own."),
+  );
+  renderFindings();
+  changed();
+}
+
+/**
+ * What the error card shows. A boot that failed because a module does not
+ * compile says only that it could not load it; the compile error says why.
+ */
+function stageErrors(): Finding[] {
+  return page === undefined && build.length > 0 ? build : [...build, ...broken];
+}
+
+/** Page errors and blocked requests after boot, as capture would report them. */
+function watchPage(win: Window): void {
+  const blocked = new Set<string>();
+  const report = (finding: Finding) => {
+    seen.push(finding);
+    renderFindings();
+  };
+  const block = (url: string) => {
+    if (blocked.has(url)) return;
+    blocked.add(url);
+    report({
+      code: "network_request_blocked",
+      severity: "error",
+      message: `blocked a request to ${url}; renders may only load files from the project`,
+      fix: "download the file into the project (public/, or next to the component that imports it) and reference it from there",
+    });
+  };
+  for (const url of win.__reelBlocked ?? []) block(url);
+  win.document.addEventListener("securitypolicyviolation", (event) => block(event.blockedURI));
+  win.addEventListener("error", (event) => report(pageError(event.message)));
+  // A medium that fails to load or decode fires an error that does not bubble.
+  win.document.addEventListener(
+    "error",
+    (event) => {
+      const target = event.target as Element;
+      if (target.localName === "video") report(videoUnreadable(target));
+    },
+    true,
+  );
+  win.addEventListener("unhandledrejection", (event) =>
+    report(pageError(findingOf(event.reason).message)),
+  );
+}
+
+function listed(): Listed[] {
+  const items: Listed[] = [];
+  // The page's own: clips cut short, media it cannot play.
+  const pageFindings: Finding[] = page?.findings ?? [];
+  for (const finding of [...stageErrors(), ...pageFindings, ...seen]) {
+    items.push({
+      key: JSON.stringify(["viewer", finding]),
+      finding,
+      source: "viewer",
+      ...(finding.frames === undefined ? {} : { at: finding.frames }),
+    });
+  }
+  // A failure the viewer shows is often also the check's; list it once.
+  const own = new Set(items.map((item) => same(item.finding)));
+  // A `--scene` check counts frames from that clip's first frame.
+  const scene = report?.scene;
+  const offset = scene === undefined ? 0 : page?.clips.find((clip) => clip.name === scene)?.start;
+  for (const finding of report?.findings ?? []) {
+    if (own.has(same(finding))) continue;
+    const at: [number, number] | undefined =
+      finding.frames === undefined || offset === undefined
+        ? undefined
+        : [finding.frames[0] + offset, finding.frames[1] + offset];
+    items.push({
+      key: JSON.stringify(["check", finding]),
+      finding,
+      source: scene === undefined ? "reel check" : `reel check --scene ${scene}`,
+      ...(at === undefined ? {} : { at }),
+    });
+  }
+  return items;
+}
+
+function same(finding: Finding): string {
+  return JSON.stringify([finding.code, finding.file, finding.line, finding.message]);
+}
+
+function renderFindings(): void {
+  const items = listed();
+  panel.render(items, report !== null);
+  timeline.setMarks(
+    items.flatMap((item) =>
+      item.at === undefined
+        ? []
+        : [{ first: item.at[0], last: item.at[1], severity: item.finding.severity }],
+    ),
+  );
+}
+
+/** Seeks to the finding's first frame and outlines its element, found by its JSX line and `rect`. */
+function select(item: Listed): void {
+  if (item.at !== undefined) {
+    player.pause();
+    player.seek(item.at[0]);
+  }
+  const { finding } = item;
+  stage.outline(() => {
+    const doc = stage.window?.document;
+    if (page === undefined || doc === undefined) return [];
+    const rect = finding.rect;
+    const elements =
+      finding.file === undefined || finding.line === undefined
+        ? []
+        : [
+            ...doc.querySelectorAll(
+              `[data-reel-src="${CSS.escape(`${finding.file}:${finding.line}`)}"]`,
+            ),
+          ].filter((element) => element.getClientRects().length > 0);
+    if (rect === undefined) return elements;
+    if (elements.length === 0) return [rect];
+    // Elements one JSX line rendered (a list) share it; the rect tells them apart.
+    const best = elements.reduce((a, b) => (overlap(b, rect) > overlap(a, rect) ? b : a));
+    return [best];
+  });
+}
+
+/** How much of `rect` and `element`'s box coincide, as a share of both. */
+function overlap(element: Element, rect: Box): number {
+  const box = element.getBoundingClientRect();
+  const w = Math.min(box.right, rect.x + rect.w) - Math.max(box.left, rect.x);
+  const h = Math.min(box.bottom, rect.y + rect.h) - Math.max(box.top, rect.y);
+  const shared = Math.max(0, w) * Math.max(0, h);
+  return shared / (box.width * box.height + rect.w * rect.h - shared || 1);
+}
+
+async function copyReference(): Promise<void> {
+  const frame = shownFrame;
+  const clip = page === undefined ? undefined : clipAt(page.clips, page.frames, frame);
+  const text = clip === undefined ? `f${frame}` : `f${frame} · ${clip}`;
+  try {
+    await navigator.clipboard.writeText(text);
+    flash(copy, "Copied");
+  } catch {
+    flash(copy, text);
+  }
+}
+
+async function draftRender(): Promise<void> {
+  render.disabled = true;
+  render.textContent = "Rendering…";
+  try {
+    const response = await fetch(RENDER_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    const reply = (await response.json()) as RenderReply;
+    if ("url" in reply) {
+      player.pause();
+      draftVideo.src = reply.url;
+      draft.hidden = false;
+      void draftVideo.play().catch(() => {});
+    } else {
+      seen.push(...(reply.findings ?? []));
+      renderFindings();
+      flash(render, reply.error);
+    }
+  } catch (error) {
+    flash(render, `Render failed: ${findingOf(error).message}`);
+  } finally {
+    render.disabled = false;
+    if (render.textContent === "Rendering…") render.textContent = "Draft render";
+  }
+}
+
+function closeDraft(): void {
+  draftVideo.pause();
+  draftVideo.removeAttribute("src");
+  draft.hidden = true;
+}
+
+let hashTimer: ReturnType<typeof setTimeout> | undefined;
+
+function changed(): void {
+  const { frame, fps, end } = player;
+  time.textContent = `f${frame} / f${end} · ${clock(frame / fps)} / ${clock((end + 1) / fps)}`;
+  timeline.setPosition(player.playing ? player.position : frame);
+  play.textContent = player.playing ? "Pause" : "Play";
+  play.classList.toggle("playing", player.playing);
+  if (page !== undefined) resume = frame;
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(writeHash, 250);
+}
+
+function writeHash(): void {
+  history.replaceState(null, "", `#f=${resume}`);
+}
+
+function clock(t: number): string {
+  const minutes = Math.floor(t / 60);
+  return `${minutes}:${seconds(t - minutes * 60).padStart(5, "0")}`;
+}
+
+function flash(button: HTMLButtonElement, text: string): void {
+  const label = button.dataset["label"] ?? button.textContent ?? "";
+  button.dataset["label"] = label;
+  button.textContent = text;
+  setTimeout(() => {
+    button.textContent = label;
+  }, 1600);
+}
+
+/** The video's failure carries its finding; anything else becomes a `runtime_error`. */
+function findingOf(error: unknown): Finding {
+  const finding = (error as { finding?: PageFinding } | undefined)?.finding;
+  if (finding !== undefined) return finding;
+  return pageError(error instanceof Error ? error.message : String(error));
+}
+
+/** A `<video>` of the page that the browser could not load or decode, at its JSX line. */
+function videoUnreadable(video: Element): Finding {
+  const at = video.closest("[data-reel-src]")?.getAttribute("data-reel-src") ?? "";
+  const match = /^(.*):(\d+)$/.exec(at);
+  return unreadable(
+    video.getAttribute("src") ?? "",
+    match === null ? {} : { file: match[1]!, line: Number(match[2]) },
+  );
+}
+
+/** A `<video>` or a track of the soundtrack the browser could not load or decode. */
+function unreadable(src: string, at: Pick<Finding, "file" | "line">): Finding {
+  return {
+    code: "media_unreadable",
+    severity: "error",
+    ...at,
+    message: `the browser could not load or decode ${src}`,
+    fix: "check that the file exists at that path and is a format the browser plays (MP4 with H.264, WebM, MP3, WAV)",
+  };
+}
+
+function pageError(message: string): Finding {
+  return {
+    code: "runtime_error",
+    severity: "error",
+    message: `the page threw: ${message}`,
+    fix: "fix the error in the component that threw",
+  };
+}
