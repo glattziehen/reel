@@ -138,7 +138,7 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
     };
     // `clip-path` clips the element itself and every descendant, whatever
     // its containing block; `inset()` is what a `wipe` sets.
-    const cut = insetOf(style.clipPath, rect);
+    const cut = insetOf(style.clipPath, element as HTMLElement, rect);
     const clipped = (outer: Clipping): Clipping =>
       cut === undefined
         ? outer
@@ -304,27 +304,41 @@ export function probe(stage: HTMLElement, width: number, height: number): Probed
 const UNCLIPPED: Rect = { x: -1e9, y: -1e9, w: 2e9, h: 2e9 };
 
 /**
- * The region an `inset()` clip path leaves of `rect`, the border box; other
- * clip paths (circles, polygons, paths) are not measured and clip nothing here.
+ * The region an `inset()` clip path leaves of `rect`, the transformed border
+ * box. Insets resolve against the untransformed box and scale as it does.
+ * Other clip paths (circles, polygons, paths) are not measured and clip
+ * nothing here.
  */
-function insetOf(clipPath: string, rect: Rect): Rect | undefined {
-  const match = /^inset\(([^)]*)\)$/.exec(clipPath);
+function insetOf(clipPath: string, element: HTMLElement, rect: Rect): Rect | undefined {
+  const match = /^inset\((.*)\)$/.exec(clipPath);
   if (match === null) return undefined;
+  const width = element.offsetWidth || rect.w;
+  const height = element.offsetHeight || rect.h;
+  const sx = width > 0 ? rect.w / width : 1;
+  const sy = height > 0 ? rect.h / height : 1;
   // A `round` radius only rounds corners inside the inset box.
-  const values = match[1]!.split(" round ")[0]!.trim().split(/\s+/);
+  const values = match[1]!.split(" round ")[0]!.match(/calc\([^)]*\)|\S+/g) ?? [];
   const [top = "0", right = top, bottom = top, left = right] = values;
-  const length = (value: string, of: number) =>
-    value.endsWith("%") ? (parseFloat(value) / 100) * of : parseFloat(value) || 0;
-  const t = length(top, rect.h);
-  const r = length(right, rect.w);
-  const b = length(bottom, rect.h);
-  const l = length(left, rect.w);
+  const t = length(top, height) * sy;
+  const r = length(right, width) * sx;
+  const b = length(bottom, height) * sy;
+  const l = length(left, width) * sx;
   return {
     x: rect.x + l,
     y: rect.y + t,
     w: Math.max(0, rect.w - l - r),
     h: Math.max(0, rect.h - t - b),
   };
+}
+
+/** A computed length in px: `12px`, `25%` of `of`, or a `calc()` that sums such terms. */
+function length(value: string, of: number): number {
+  let total = 0;
+  for (const term of value.matchAll(/([+-]?)\s*(\d*\.?\d+(?:e[+-]?\d+)?)(%|px)?/g)) {
+    const number = Number(term[2]) * (term[1] === "-" ? -1 : 1);
+    total += term[3] === "%" ? (number / 100) * of : number;
+  }
+  return total;
 }
 
 /** A clipping region and the property that makes it; `by` is `null` when nothing clips. */
@@ -354,13 +368,15 @@ function words(
         into.push({ box, ink: box, size });
         continue;
       }
-      // Content area = font ascent + descent, at the run's on-screen scale.
+      // Content area = font ascent + descent, at the run's on-screen scale;
+      // across, the advance width, so a scaleX(2) widens the ink as well.
       const scale = box.h / (metrics.fontAscent + metrics.fontDescent);
+      const scaleX = metrics.width > 0 ? box.w / metrics.width : scale;
       const baseline = box.y + metrics.fontAscent * scale;
       // A run broken over lines keeps its box across; its ink is the box's.
       const whole = boxes.length === 1;
-      const left = whole ? box.x - metrics.left * scale : box.x;
-      const right = whole ? box.x + metrics.right * scale : box.x + box.w;
+      const left = whole ? box.x - metrics.left * scaleX : box.x;
+      const right = whole ? box.x + metrics.right * scaleX : box.x + box.w;
       into.push({
         box,
         ink: {
@@ -382,6 +398,8 @@ type Metrics = {
   descent: number;
   left: number;
   right: number;
+  /** Advance width. */
+  width: number;
 };
 
 let measurer: OffscreenCanvasRenderingContext2D | null | undefined;
@@ -412,6 +430,7 @@ function measure(run: string, style: CSSStyleDeclaration): Metrics | undefined {
         descent: m.actualBoundingBoxDescent,
         left: m.actualBoundingBoxLeft,
         right: m.actualBoundingBoxRight,
+        width: m.width,
       };
     }
   }

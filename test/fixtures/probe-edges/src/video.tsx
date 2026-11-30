@@ -11,6 +11,45 @@ export default function Video() {
             <span style={{ position: "absolute", top: 10, left: 10 }}>Visible</span>
             <span>Boxless parent</span>
           </div>
+          <p
+            style={{
+              position: "absolute",
+              top: 40,
+              width: 80,
+              margin: 0,
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>Shown</span>
+            <span style={{ marginLeft: 200 }}>Clipped</span>
+          </p>
+          {/* Clipped to nothing; and halved by scale, which leaves a 5 px square. */}
+          <div
+            data-case="none"
+            style={{
+              position: "absolute",
+              top: 100,
+              left: 10,
+              width: 40,
+              height: 40,
+              background: "#000",
+              clipPath: "inset(calc(50% + 1px))",
+            }}
+          />
+          <div
+            data-case="scaled"
+            style={{
+              position: "absolute",
+              top: 100,
+              left: 100,
+              width: 40,
+              height: 40,
+              background: "#000",
+              scale: 0.5,
+              clipPath: "inset(15px)",
+            }}
+          />
         </Clip>
         <Clip name="in" frames={30} enter={wipe(10)}>
           <p style={{ margin: 0, padding: 20, background: "#2563eb" }}>Wiped in</p>

@@ -100,4 +100,28 @@ describe("reel inspect, edge cases of the probe", () => {
     const texts = JSON.parse(run.stdout).elements.map((element: { text?: string }) => element.text);
     expect(texts).toContain("Boxless parent");
   });
+
+  test("folds in only the inline text that shows", async () => {
+    const root = await fixtureProject("probe-edges");
+
+    const run = await reelIn(root, "inspect", "--at", "0", "--json");
+
+    const texts = JSON.parse(run.stdout).elements.map((element: { text?: string }) => element.text);
+    expect(texts).toContain("Shown");
+    expect(texts.join(" ")).not.toContain("Clipped");
+  });
+
+  test("measures inset() clip paths in the element's own box, transforms applied", async () => {
+    const root = await fixtureProject("probe-edges");
+
+    const run = await reelIn(root, "inspect", "--at", "0", "--json");
+
+    const boxes = JSON.parse(run.stdout).elements.filter(
+      (element: { rect: { y: number; h: number } }) =>
+        element.rect.y >= 100 && element.rect.h <= 40,
+    );
+    // The first is clipped to nothing; the scaled one shows, as a 20 px box.
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0].rect).toMatchObject({ w: 20, h: 20 });
+  });
 });

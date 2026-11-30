@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { VideoInfo } from "../src/browser/session.ts";
 import { scopeOf, spread, Timeline } from "../src/frames/pick.ts";
@@ -234,5 +234,35 @@ describe("choosing frames, edge cases", () => {
 
     expect(frames).toHaveLength(6000);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe("reel frames, failures", () => {
+  test("checks a huge --range against the video before listing its frames", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const run = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--range", "0-4294967295", "--count", "4294967296", "--json"]),
+    );
+
+    expect(run.code).toBe(2);
+    expect(JSON.parse(run.stdout)).toEqual({
+      error: "--range ending at 4294967295 lies past the last frame, 59",
+    });
+  });
+
+  test("a failed publish keeps the sheets of the run before", async () => {
+    const root = await fixtureProject("two-clips");
+    const output = join(root, "out");
+    await reelIn(root, "frames", ...withWorkers(["--at", "0,1", "-o", output]));
+    // A directory where the frame file goes makes its move fail.
+    await mkdir(join(output, "frame-5.png", "blocker"), { recursive: true });
+
+    const run = await reelIn(root, "frames", ...withWorkers(["--at", "5", "--cuts", "-o", output]));
+
+    expect(run.code).toBe(2);
+    expect((await readdir(output)).sort()).toEqual(["frame-5.png", "sheet-1.png"]);
   });
 });

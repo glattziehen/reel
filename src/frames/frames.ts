@@ -42,18 +42,13 @@ const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
  */
 export async function captureFrames(root: string, options: FramesOptions): Promise<FramesResult> {
   const output = resolve(options.output ?? join(root, ".reel", "frames"));
+  const { range } = options;
+  const chosen = options.at !== undefined || range !== undefined;
   // Known before the browsers start, these bound how many are worth starting.
-  const asked = [
-    ...new Set([
-      ...(options.at ?? []),
-      ...(options.range === undefined
-        ? []
-        : spread(options.range.from, options.range.to, options.range.count)),
-    ]),
-  ];
-  const chosen = options.at !== undefined || options.range !== undefined;
-  const workers =
-    chosen && !options.cuts ? Math.min(options.workers, asked.length) : options.workers;
+  const asked =
+    new Set(options.at ?? []).size +
+    (range === undefined ? 0 : Math.min(range.count, range.to - range.from + 1));
+  const workers = chosen && !options.cuts ? Math.min(options.workers, asked) : options.workers;
   await mkdir(output, { recursive: true });
   const staging = await makeTempDir(".staging-", output);
   let offset = 0;
@@ -63,8 +58,15 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
       const scope = scopeOf(info, options.scene);
       const timeline = new Timeline(info);
       offset = scope.first;
-      if (options.range !== undefined) videoFrames(scope, [options.range.to], "--range ending at");
-      const grid = chosen ? videoFrames(scope, asked, "--at") : timeline.overview(scope);
+      // The range's end is checked before its frames are listed: --count may be huge.
+      let spreadFrames: number[] = [];
+      if (range !== undefined) {
+        videoFrames(scope, [range.to], "--range ending at");
+        spreadFrames = spread(range.from, range.to, range.count);
+      }
+      const grid = chosen
+        ? videoFrames(scope, [...(options.at ?? []), ...spreadFrames], "--at")
+        : timeline.overview(scope);
       const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
       const strips = options.cuts ? timeline.cuts(scope) : [];
       const single = gridFrames.length === 1;
@@ -133,9 +135,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         findings: shift(pool.findings(), offset),
       };
     });
-    const stale = (await readdir(output)).filter((name) => SHEET_FILE.test(name));
-    await Promise.all(stale.map((name) => rm(join(output, name), { force: true })));
-    for (const name of written.names) await rename(join(staging, name), join(output, name));
+    await publish(output, staging, written.names);
     return {
       sheets: written.names.map((name) => join(output, name)),
       frames: written.frames,
@@ -147,6 +147,28 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     throw error;
   } finally {
     await removeTempDir(staging);
+  }
+}
+
+/**
+ * Moves `names` from `staging` into `output`, replacing the sheets of the
+ * run before. A move that fails takes back the ones before it and restores
+ * the earlier sheets, so a run publishes all or nothing.
+ */
+async function publish(output: string, staging: string, names: string[]): Promise<void> {
+  const stale = (await readdir(output)).filter((name) => SHEET_FILE.test(name));
+  const kept = await makeTempDir(".previous-", staging);
+  for (const name of stale) await rename(join(output, name), join(kept, name));
+  const published: string[] = [];
+  try {
+    for (const name of names) {
+      await rename(join(staging, name), join(output, name));
+      published.push(name);
+    }
+  } catch (error) {
+    await Promise.all(published.map((name) => rm(join(output, name), { force: true })));
+    for (const name of stale) await rename(join(kept, name), join(output, name));
+    throw error;
   }
 }
 

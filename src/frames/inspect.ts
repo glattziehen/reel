@@ -82,11 +82,15 @@ export function dumpElements(elements: ProbedElement[]): DumpElement[] {
     // A parent without a box (`display: contents`) shows no row to fold into.
     return parent.visibility === element.visibility && parent.rect.w > 0 && parent.rect.h > 0;
   };
+  // A folded child clipped out of sight adds nothing: rows show what is visible.
+  const shown = (element: ProbedElement) => element.visible.w > 0 && element.visible.h > 0;
   const textOf = (element: ProbedElement): string =>
     element.content
-      .map((part) =>
-        typeof part === "string" ? part : folded(part) ? textOf(elements[part]!) : " ",
-      )
+      .map((part) => {
+        if (typeof part === "string") return part;
+        const child = elements[part]!;
+        return folded(part) ? (shown(child) ? textOf(child) : " ") : " ";
+      })
       .join("");
   const rows = elements.flatMap((element, index) => {
     if (folded(index) || !element.visibility) return [];
