@@ -140,10 +140,36 @@ async function captureText(
   // B and M depend on the region and what paints in it, nothing else: reuse
   // them while every element over the region is unchanged and A is too.
   const scene = sceneKey(region, elements);
+  // Only the pixels and the misses are reused: indices into the probe, for
+  // opacity and for which blocks went unforced, are this frame's own.
   const last = previous.get(frame.worker);
-  if (last !== undefined && last.scene === scene && equalPixels(last.shown, shown)) {
-    return { ...last.images, shown };
-  }
+  const reused = last !== undefined && last.scene === scene && equalPixels(last.shown, shown);
+  const measured = reused ? last : await diagnose(frame, region);
+  previous.set(frame.worker, { scene, shown, ...measured });
+  // A miss is named by its JSX line and text; the blocks holding that text go unmeasured.
+  const unforced = new Set(
+    blocks.filter((block) =>
+      measured.failed.some(
+        (miss) =>
+          [...block.members].some((index) => elements[index]!.source === miss.source) &&
+          block.text.includes(miss.text),
+      ),
+    ),
+  );
+  return {
+    region,
+    shown,
+    hidden: measured.hidden,
+    mask: measured.mask,
+    opacity: (index: number) => elements[index]!.opacity,
+    unforced,
+  };
+}
+
+type Diagnosed = { hidden: Pixels; mask: Pixels; failed: { source: string; text: string }[] };
+
+/** B and M of `region`, captured in the diagnostic view, and the text whose fill would not take. */
+async function diagnose(frame: Frame, region: Rect): Promise<Diagnosed> {
   const view = await frame.diagnostic();
   const failed: { source: string; text: string }[] = [];
   const capture = async (mode: "hide" | "mask") => {
@@ -158,30 +184,11 @@ async function captureText(
   } finally {
     await restore(view, frame.signal);
   }
-  // A miss is named by its JSX line and text; the blocks holding that text go unmeasured.
-  const unforced = new Set(
-    blocks.filter((block) =>
-      failed.some(
-        (miss) =>
-          [...block.members].some((index) => elements[index]!.source === miss.source) &&
-          block.text.includes(miss.text),
-      ),
-    ),
-  );
-  const images = {
-    region,
-    shown,
-    hidden,
-    mask,
-    opacity: (index: number) => elements[index]!.opacity,
-    unforced,
-  };
-  previous.set(frame.worker, { scene, shown, images });
-  return images;
+  return { hidden, mask, failed };
 }
 
 /** Each worker's last measurement, for reuse while nothing over the region changes. */
-const previous = new WeakMap<object, { scene: string; shown: Pixels; images: TextImages }>();
+const previous = new WeakMap<object, Diagnosed & { scene: string; shown: Pixels }>();
 
 /**
  * Everything the probe knows about what paints over `region`: each element

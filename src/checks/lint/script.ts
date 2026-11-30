@@ -297,6 +297,18 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         }
         break;
       }
+      case "UpdateExpression": {
+        // `video.currentTime++` writes it as an assignment does.
+        const target = node["argument"] as Node;
+        if (
+          target.type === "MemberExpression" &&
+          keyName(target, "property") === "currentTime" &&
+          analysis.evaluate(target["object"] as Node, scope)?.kind === "media"
+        ) {
+          playback(node, "writing currentTime");
+        }
+        break;
+      }
       case "AssignmentExpression": {
         const left = node["left"] as Node;
         if (left.type !== "MemberExpression") break;

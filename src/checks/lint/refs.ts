@@ -101,7 +101,7 @@ function entry(pkg: string, manifest: Record<string, unknown>, subpath: string |
         : key === "."
           ? exported
           : undefined;
-    const target = conditional(map);
+    const target = conditional(map) ?? patterned(exported, key);
     return target === undefined ? undefined : existing(join(pkg, target));
   }
   if (subpath !== undefined) return existing(join(pkg, subpath));
@@ -110,6 +110,25 @@ function entry(pkg: string, manifest: Record<string, unknown>, subpath: string |
     if (typeof value === "string") return existing(join(pkg, value));
   }
   return existing(join(pkg, "index.js"));
+}
+
+/** A subpath pattern export: `"./*.css": "./dist/*.css"` maps `./captions.css`. */
+function patterned(exported: unknown, key: string): string | undefined {
+  if (typeof exported !== "object" || exported === null || Array.isArray(exported))
+    return undefined;
+  for (const [pattern, value] of Object.entries(exported)) {
+    const star = pattern.indexOf("*");
+    if (star < 0) continue;
+    const prefix = pattern.slice(0, star);
+    const suffix = pattern.slice(star + 1);
+    if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length < pattern.length - 1) {
+      continue;
+    }
+    const target = conditional(value);
+    const middle = key.slice(prefix.length, key.length - suffix.length);
+    if (target !== undefined) return target.replaceAll("*", middle);
+  }
+  return undefined;
 }
 
 function conditional(value: unknown): string | undefined {

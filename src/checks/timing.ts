@@ -7,7 +7,7 @@ import type { ExtraFrame, FrameCheck, FrameRecord } from "./check.ts";
 import { finding, type Finding, type Observation } from "./findings.ts";
 import type { CheckContext } from "./layout.ts";
 import { decodePng } from "./png.ts";
-import { countWords, px, quote, rounded, textBlocks, type Located } from "./text.ts";
+import { countWords, intersect, px, quote, rounded, textBlocks, type Located } from "./text.ts";
 
 export type ReadData = {
   /** Readable text per text block (by place), with where it shows. */
@@ -61,14 +61,17 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
     async frame(frame) {
       const elements = await frame.probe();
       // The marker counts while something it covers shows: not hidden, not off the canvas.
-      const held = elements.some(
-        (element) =>
-          element.allows.hold &&
-          element.visibility &&
-          element.visible.w > 0 &&
-          element.visible.h > 0 &&
-          (element.paints.length > 0 || element.words.length > 0),
-      );
+      const canvas = { x: 0, y: 0, w: context.width, h: context.height };
+      const held = elements.some((element) => {
+        if (!element.allows.hold || !element.visibility) return false;
+        const boxShows = element.visible.w > 0 && element.visible.h > 0;
+        // Text counts where its ink shows, not its box: ink pushed out of a clip shows nothing.
+        const inkShows = element.words.some((word) => {
+          const shown = intersect(intersect(word.ink, element.clipping ?? word.ink), canvas);
+          return shown.w > 0 && shown.h > 0;
+        });
+        return (boxShows && element.paints.length > 0) || inkShows;
+      });
       const observations: Observation[] = [];
       // The video's first frame is its poster and thumbnail; a clip's first
       // frame is usually mid-transition, so only the video is judged.
@@ -89,8 +92,9 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       }
       return { observations, data: { held } };
     },
-    refine: (frames) => between(stillRuns(frames.map(point), context.fps)),
-    sequence: (frames, extra) => deadStretches(frames, extra, context),
+    // Hand-picked frames (--at) say nothing of the frames between them.
+    refine: (frames) => (context.exact ? [] : between(stillRuns(frames.map(point), context.fps))),
+    sequence: (frames, extra) => (context.exact ? [] : deadStretches(frames, extra, context)),
   };
 }
 
@@ -140,15 +144,23 @@ function between(runs: Point[][]): number[] {
     // Thirds, for a motion symmetric about the sampling phase (a sine pulse
     // repeats itself at the midpoint), and the midpoint, for one that moves
     // only there.
-    const mids = run.slice(1).flatMap((one, i) =>
-      [1 / 3, 1 / 2, 2 / 3].flatMap((part) => {
-        const from = run[i]!.frame;
-        const frame = Math.round(from + (one.frame - from) * part);
-        return frame > from && frame < one.frame ? [frame] : [];
-      }),
-    );
-    const step = Math.max(1, Math.ceil(mids.length / CONFIRM));
-    return [...new Set(mids.filter((_, i) => i % step === 0))];
+    // Each offset gets its share of the captures, spread over the run, so
+    // a long run keeps its midpoints as well as its thirds.
+    const parts = [1 / 3, 1 / 2, 2 / 3];
+    const share = Math.ceil(CONFIRM / parts.length);
+    return [
+      ...new Set(
+        parts.flatMap((part) => {
+          const frames = run.slice(1).flatMap((one, i) => {
+            const from = run[i]!.frame;
+            const frame = Math.round(from + (one.frame - from) * part);
+            return frame > from && frame < one.frame ? [frame] : [];
+          });
+          const step = Math.max(1, Math.ceil(frames.length / share));
+          return frames.filter((_, i) => i % step === 0);
+        }),
+      ),
+    ].sort((x, y) => x - y);
   });
 }
 
@@ -254,7 +266,11 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     });
     // One observation per sample it shows on, so its span is the frames it was seen.
     for (let index = line.start; index <= line.end; index++) {
-      observations.push({ ...brief, frame: frames[index]!.frame, place: line.place });
+      observations.push({
+        ...brief,
+        frame: frames[index]!.frame,
+        place: `${line.place}@${line.start}`,
+      });
     }
   };
   frames.forEach((frame, index) => {

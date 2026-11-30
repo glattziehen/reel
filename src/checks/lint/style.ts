@@ -294,17 +294,39 @@ function takesTime(value: CssNode): boolean {
     if (item.some((node) => node.type === "Identifier" && node.name.toLowerCase() === "none")) {
       return false;
     }
-    let time = false;
-    for (const node of item) {
-      walk(node, {
-        visit: "Dimension",
-        enter(dimension) {
-          if (/^m?s$/i.test(dimension.unit) && Number(dimension.value) !== 0) time = true;
-        },
-      });
-    }
-    return time;
+    return item.some((node) => {
+      if (node.type === "Dimension") return seconds(node) !== 0;
+      // A calc() of times is summed; anything else is left to the runtime.
+      if (node.type === "Function" && node.name.toLowerCase() === "calc") {
+        const total = timeSum(node);
+        return total !== undefined && total !== 0;
+      }
+      return false;
+    });
   });
+}
+
+/** A time dimension in seconds; 0 for any other unit. */
+function seconds(node: CssNode): number {
+  if (node.type !== "Dimension" || !/^m?s$/i.test(node.unit)) return 0;
+  return Number(node.value) / (node.unit.toLowerCase() === "ms" ? 1000 : 1);
+}
+
+/** The value of a `calc()` that adds and subtracts times only; `undefined` for anything else. */
+function timeSum(calc: CssNode): number | undefined {
+  if (calc.type !== "Function") return undefined;
+  let total = 0;
+  let sign = 1;
+  for (const node of calc.children) {
+    if (node.type === "Operator" && (node.value === "+" || node.value === "-")) {
+      sign = node.value === "-" ? -1 : 1;
+    } else if (node.type === "Dimension" && /^m?s$/i.test(node.unit)) {
+      total += sign * seconds(node);
+    } else if (node.type !== "WhiteSpace") {
+      return undefined;
+    }
+  }
+  return total;
 }
 
 /**

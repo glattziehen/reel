@@ -34,6 +34,8 @@ export type CheckContext = {
   clips: ClipInfo[];
   /** The whole video is checked, not one clip with `--scene`. */
   video: boolean;
+  /** The frames were given with `--at`: hand-picked, they say nothing of the frames between. */
+  exact: boolean;
   /** Something in the tree is in the mix: an `<audio>`, or a `<video>` without `muted`. */
   audio: boolean;
 };
@@ -326,7 +328,8 @@ function overlaps(
       if (hits.length === 0) continue;
       // The block that paints later (the probe's paint order) is the subject; the other is named.
       const [top, under] = elements[a.root]!.z > elements[b.root]!.z ? [a, b] : [b, a];
-      add("text_overlap", [top.place, under.place], top.place, {
+      // Keyed by the pair: the same text over another label is another finding.
+      add("text_overlap", [top.place, under.place], `${top.place}|${under.place}`, {
         ...top.at,
         rect: rounded(union(hits)!),
         message: `"${quote(top.text)}" overlaps "${quote(under.text)}" (${lineOf(under.at)})`,

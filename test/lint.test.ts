@@ -84,17 +84,23 @@ export const title = <h1 style={{ fontFamily: "Inter, sans-serif" }}>Title</h1>;
     expect(await lintProject(dir)).toEqual([]);
   });
 
-  test("package CSS is found under Vite's conditions: an @import url() through the style field, a font through exports", async () => {
+  test("package CSS is found under Vite's conditions: an @import url() through the style condition, fonts through exports and a subpath pattern", async () => {
     const dir = await project({
       "src/styles.css": `@import url("theme");\n.title { font-family: "Brand", sans-serif; }`,
       "src/video.tsx": `import "brand-font";`,
-      "node_modules/theme/package.json": JSON.stringify({ name: "theme", style: "theme.css" }),
+      "node_modules/theme/package.json": JSON.stringify({
+        name: "theme",
+        exports: { ".": { style: "./theme.css" }, "./*.css": "./dist/*.css" },
+      }),
       "node_modules/theme/theme.css": `:root { --ink: #111; }`,
       "node_modules/brand-font/package.json": JSON.stringify({
         name: "brand-font",
         exports: { ".": { import: "./brand.css", require: "./missing.js" } },
       }),
       "node_modules/brand-font/brand.css": `@font-face { font-family: "Brand"; src: url(./brand.woff2); }`,
+      "src/captions.css": `.caption { font-family: "Captions", sans-serif; }`,
+      "src/captions.tsx": `import "theme/captions.css";`,
+      "node_modules/theme/dist/captions.css": `@font-face { font-family: "Captions"; src: url(./c.woff2); }`,
     });
 
     expect(await lintProject(dir)).toEqual([]);

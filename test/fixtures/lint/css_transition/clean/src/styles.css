@@ -11,3 +11,7 @@
 .panel {
   transition: none 1s;
 }
+
+.fade {
+  transition: opacity calc(200ms - 200ms);
+}

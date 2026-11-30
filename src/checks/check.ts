@@ -186,6 +186,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           end: scope.end,
           clips: info.clips,
           video: options.scene === undefined,
+          exact: options.at !== undefined,
           audio: info.media.some((one) => one.audio),
         };
         const checks = [
@@ -203,7 +204,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           0,
         );
         mix.catch(() => {});
-        const { observations, failures } = await sweep(pool, sampled, checks, windows, scope.first);
+        const { observations, failures } = await sweep(pool, sampled, checks, windows, scope);
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
@@ -245,10 +246,17 @@ function plan(info: VideoInfo, options: CheckOptions) {
       if (one < first || one > last) visited.add(one);
     }
   }
-  const captures: Window[] = [
-    { first, end: last + 1 },
-    ...[...visited].map((frame) => ({ first: frame, end: frame + 1 })),
-  ];
+  // With --at, exactly those frames and their paths: nothing looks between them.
+  const single = (frame: number): Window => ({ first: frame, end: frame + 1 });
+  const captures: Window[] =
+    options.at === undefined
+      ? [{ first, end: last + 1 }, ...[...visited].map(single)]
+      : [
+          ...new Set([
+            ...sampled,
+            ...sampled.flatMap((frame) => alternatePath(frame, info.frames, windows)),
+          ]),
+        ].map(single);
   return { scope, windows, sampled, captures };
 }
 
@@ -271,7 +279,7 @@ async function sweep(
   sampled: number[],
   checks: FrameCheck[],
   windows: FrameSpan[],
-  offset: number,
+  scope: FrameSpan,
 ): Promise<{ observations: Observation[]; failures: Finding[] }> {
   const chunks = Array.from({ length: Math.ceil(sampled.length / CHUNK) }, (_, i) =>
     sampled.slice(i * CHUNK, (i + 1) * CHUNK),
@@ -291,7 +299,8 @@ async function sweep(
         windows,
         total: pool.info.frames,
         sampled: sampledSet,
-        offset,
+        offset: scope.first,
+        scope,
         diagnostic,
       });
     });
@@ -322,7 +331,7 @@ async function sweep(
   }
   const extraFrames = [...new Set([...wanted.values()].flat())].sort((a, b) => a - b);
   const hashes = new Map<number, string | undefined>();
-  const failures: Finding[] = [];
+  const failures: Finding[] = done.flatMap((chunk) => chunk.excursions);
   if (extraFrames.length > 0) {
     // A frame that fails here is no sample: the sweep's findings stand, the
     // check that asked treats the frame as unknown, and the failure is
@@ -376,27 +385,34 @@ async function sweepChunk(
     sampled: Set<number>;
     /** The scope's first frame: messages count from it, as spans do. */
     offset: number;
+    /** The checked frames. */
+    scope: FrameSpan;
     diagnostic: Diagnostic;
   },
-): Promise<{ records: Record[]; observations: Observation[] }> {
+): Promise<{ records: Record[]; observations: Observation[]; excursions: Finding[] }> {
   const records: Record[] = [];
   const observations: Observation[] = [];
+  const excursions: Finding[] = [];
   let forward: View | undefined;
   let alternate: View | undefined;
   const shared = context.diagnostic;
   try {
     for (const at of frames) {
       // A view that failed is closed and reopened, so one bad sample does not spoil the next.
-      try {
-        [forward, alternate] = await Promise.all([
-          forward ?? session.open(signal),
-          alternate ?? session.open(signal),
-        ]);
-      } catch (error) {
-        observations.push(...failedAt(at, error, signal, context.offset));
-        await Promise.all([forward?.close(), alternate?.close()]);
-        forward = alternate = undefined;
+      // Opened apart, so a view that opens is kept, and measured, when the other fails.
+      const [one, two] = await Promise.allSettled([
+        forward ?? session.open(signal),
+        alternate ?? session.open(signal),
+      ]);
+      alternate = two.status === "fulfilled" ? two.value : undefined;
+      if (one.status === "rejected") {
+        forward = undefined;
+        observations.push(...failedAt(at, one.reason, signal, context.offset));
         continue;
+      }
+      forward = one.value;
+      if (two.status === "rejected") {
+        observations.push(...failedAt(at, two.reason, signal, context.offset));
       }
       let png: Buffer;
       try {
@@ -450,6 +466,7 @@ async function sweepChunk(
         }
       }
       records.push(record);
+      if (alternate === undefined) continue;
       try {
         for (const visit of alternatePath(at, context.total, context.windows)) {
           await alternate.seek(visit, signal);
@@ -461,13 +478,24 @@ async function sweepChunk(
           observations.push(...compareFrames(at, png, other, one, two));
         }
       } catch (error) {
-        // A sampled frame the path passes through reports its own failure.
+        // A failure on the way is the frame's that threw, not this sample's:
+        // a sampled frame reports its own, another is reported at its frame
+        // when it lies in the checked frames, and the comparison is skipped.
         const failed =
           error instanceof FindingsError
             ? error.findings.find((one) => one.frames !== undefined)?.frames?.[0]
             : undefined;
-        if (failed === undefined || failed === at || !context.sampled.has(failed)) {
+        if (failed === undefined || failed === at) {
           observations.push(...failedAt(at, error, signal, context.offset));
+        } else if (
+          !context.sampled.has(failed) &&
+          failed >= context.scope.first &&
+          failed < context.scope.end
+        ) {
+          signal.throwIfAborted();
+          excursions.push(
+            ...(error as FindingsError).findings.filter((one) => one.frames?.[0] === failed),
+          );
         }
         await alternate.close();
         alternate = undefined;
@@ -476,7 +504,7 @@ async function sweepChunk(
   } finally {
     await Promise.all([forward?.close(), alternate?.close()]);
   }
-  return { records, observations };
+  return { records, observations, excursions };
 }
 
 /**

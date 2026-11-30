@@ -494,6 +494,117 @@ export default function Video() {
     expect(result.findings).toEqual([]);
   });
 
+  test("a title over one label, then another, is two short overlaps, not one long one; two captions on one line are judged apart", async () => {
+    const result = await checkFiles(
+      {
+        "src/video.tsx": `import { Reel, useFrame } from "reel";
+const text = { position: "absolute", margin: 0, font: "16px sans-serif", color: "#fff" } as const;
+function Scene() {
+  const frame = useFrame();
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "#000" }}>
+      <p style={{ ...text, left: 100, top: 60 }}>Title</p>
+      {frame < 4 ? <p style={{ ...text, left: 105, top: 64 }}>Label A</p> : null}
+      {frame >= 4 && frame < 8 ? <p style={{ ...text, left: 105, top: 64 }}>Label B</p> : null}
+      <p style={{ ...text, left: 100, top: 120 }}>{frame < 4 ? "First caption" : frame < 8 ? "Second caption" : ""}</p>
+    </div>
+  );
+}
+export default function Video() {
+  return <Reel width={320} height={180} fps={10} frames={30}><Scene /></Reel>;
+}`,
+      },
+      "--samples",
+      "10",
+    );
+
+    expect(result.findings.filter((one) => one.code === "text_overlap")).toEqual([]);
+    const brief = result.findings.filter((one) => one.code === "line_too_brief" && one.line === 10);
+    expect(brief.map((one) => one.frames)).toEqual([
+      [0, 3],
+      [4, 7],
+    ]);
+  });
+
+  test("dead_stretch: a change on every midpoint between samples is seen; data-hold on text clipped out of sight holds nothing", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+function Blink() {
+  return <div style={{ position: "absolute", inset: 0, background: useFrame() % 6 === 3 ? "#123" : "#000" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={24}>
+      <Sequence>
+        <Clip name="blink" frames={97}><Blink /></Clip>
+        <Clip name="held" frames={106} style={{ background: "#000" }}>
+          <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, overflow: "hidden", background: "#222" }}>
+            <span data-hold style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
+          </div>
+        </Clip>
+      </Sequence>
+    </Reel>
+  );
+}`,
+    });
+
+    // The blink starts black, so frame 0 is empty too; that is not what this tests.
+    const stills = result.findings.filter((one) => one.code === "dead_stretch");
+    expect(stills.map((one) => one.frames)).toEqual([[97, 202]]);
+  });
+
+  test("--scene with --at checks only its frames: a frame elsewhere that throws on the way is not this frame's", async () => {
+    const result = await checkFiles(
+      {
+        "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+function Breaks() {
+  if (useFrame() === 1) throw new Error("broken");
+  return null;
+}
+const text = { position: "absolute", left: 100, top: 60, margin: 0, font: "16px sans-serif", color: "#fff" } as const;
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Sequence>
+        <Clip name="clean" frames={10} style={{ background: "#000" }}><p style={text}>Fine</p></Clip>
+        <Clip name="after" frames={10} style={{ background: "#000" }}><Breaks /></Clip>
+      </Sequence>
+    </Reel>
+  );
+}`,
+      },
+      "--scene",
+      "clean",
+      "--at",
+      "5",
+    );
+
+    expect(result.findings).toEqual([]);
+    expect(result.code).toBe(0);
+  });
+
+  test("contrast measured again when an element appears outside the text's region", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Reel, useFrame } from "reel";
+function Scene() {
+  const frame = useFrame();
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "#000" }}>
+      {frame >= 5 ? <div style={{ position: "absolute", left: 0, top: 0, width: 10, height: 10, zIndex: 5 }} /> : null}
+      <p style={{ position: "absolute", left: 100, top: 60, margin: 0, font: "16px sans-serif", color: "#444" }}>Grey text</p>
+    </div>
+  );
+}
+export default function Video() {
+  return <Reel width={320} height={180} fps={10} frames={20}><Scene /></Reel>;
+}`,
+    });
+
+    expect(result.findings.map((one) => [one.code, one.frames])).toEqual([
+      ["low_contrast", [0, 19]],
+    ]);
+  });
+
   test("a frame that fails between samples is reported at its frame, and the sweep's findings stand", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
