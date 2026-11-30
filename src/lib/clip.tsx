@@ -83,7 +83,15 @@ export function Clip(props: ClipProps) {
   });
   const active = state >= 0;
   const held = useMemo<FrameSource>(
-    () => ({ get: () => Math.min(Math.max(parent.get() - start, 0), frames - 1) }),
+    // Shown, the local frame as it is, fractions included (a render above the
+    // video's fps samples the last frame's second half too); hidden, the
+    // nearest whole frame it shows.
+    () => ({
+      get: () => {
+        const local = parent.get() - start;
+        return local < 0 ? 0 : local >= frames ? frames - 1 : local;
+      },
+    }),
     [parent, start, frames],
   );
   const first = parentStart + start;

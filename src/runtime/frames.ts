@@ -6,6 +6,43 @@ import type { ClipInfo } from "./index.ts";
 export type Window = { first: number; end: number };
 
 /**
+ * Frames a command captures: those of `grid` inside `[first, end)`. A grid
+ * has sample `i` at `origin + i × fps / rate`; without one, every whole
+ * frame is a sample. A render at another rate than the video's fps has a
+ * grid: at twice it, frames 0, 0.5, 1, … Every user of a sample computes it
+ * with `sampleAt` from its index, so a sample on a whole frame is exactly it.
+ */
+export type Samples = Window & { grid?: Grid };
+
+/** Samples at `origin + i × fps / rate`: `fps` the video's, `rate` the output's, both whole. */
+export type Grid = { origin: number; fps: number; rate: number };
+
+const WHOLE_FRAMES: Grid = { origin: 0, fps: 1, rate: 1 };
+
+/**
+ * Indices `[from, to)` of the samples inside `samples`. Window edges and the
+ * origin are whole frames, so each bound is one division of whole numbers.
+ */
+export function sampleIndices(samples: Samples): { from: number; to: number } {
+  const { origin, fps, rate } = samples.grid ?? WHOLE_FRAMES;
+  const from = Math.ceil(((samples.first - origin) * rate) / fps);
+  const to = Math.ceil(((samples.end - origin) * rate) / fps);
+  return { from, to: Math.max(from, to) };
+}
+
+/** The frame of sample `index`. */
+export function sampleAt(samples: Samples, index: number): number {
+  const { origin, fps, rate } = samples.grid ?? WHOLE_FRAMES;
+  return origin + (index * fps) / rate;
+}
+
+/** The index of the sample at `frame`, which must be one. */
+export function sampleIndex(samples: Samples, frame: number): number {
+  const { origin, fps, rate } = samples.grid ?? WHOLE_FRAMES;
+  return Math.round(((frame - origin) * rate) / fps);
+}
+
+/**
  * The frames on which each clip shows: its own `[start, start + frames)` cut
  * by every ancestor's window and by the video's `[0, frames)`.
  */

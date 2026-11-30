@@ -3,7 +3,8 @@ import "./styles.css";
 
 // Motions that made text jiggle: the two from a user's report (a diagonal
 // glide, a zoom out) and a slow push-in on a whole scene. Words must keep
-// their spacing while the heading translates or scales.
+// their spacing while the heading translates or scales. A fast sweep shows
+// what a render above the video's fps smooths.
 const FRAMES = 67;
 const TEXT = "Every word keeps its place";
 
@@ -31,6 +32,17 @@ function Zoom() {
   );
 }
 
+// A fast sweep, 600 px in a second: at 30 fps a frame jumps up to 56 px,
+// and a render at 60 fps halves the jump.
+function Sweep() {
+  const p = progress(useFrame(), 0, 30, ease.inOut);
+  return (
+    <h1 className="heading" style={{ fontSize: 88, translate: `${lerp(-300, 300, p)}px 0` }}>
+      {TEXT}
+    </h1>
+  );
+}
+
 // The push-in scales the whole scene about its centre, 1 → 1.04 over 105 frames.
 function PushIn() {
   const frame = useFrame();
@@ -52,6 +64,9 @@ export default function Video() {
         </Clip>
         <Clip name="zoom" frames={FRAMES} className="stage">
           <Zoom />
+        </Clip>
+        <Clip name="sweep" frames={31} className="stage">
+          <Sweep />
         </Clip>
         <Clip name="push-in" frames={105} className="stage">
           <PushIn />

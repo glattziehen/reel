@@ -58,16 +58,21 @@ const sound = new Soundtrack(sounds, (track) => {
   seen.push(unreadable(track.src, track.at));
   renderFindings();
 });
-/** The frame the stage last drew: what a reference names, not one still being sought. */
+/**
+ * The frame the stage last drew: what a reference names, not one still being
+ * sought. Whole, like every frame a finding or a command names: playback at
+ * another rate draws the samples between frames, which belong to the frame before.
+ */
 let shownFrame = 0;
 const stage = new Stage(
   booted,
-  (frame) => (shownFrame = frame),
+  (frame) => (shownFrame = Math.floor(frame)),
   (error, frame) => {
     player.pause();
     const finding = findingOf(error);
+    const whole = Math.floor(frame);
     if (!broken.some((one) => one.message === finding.message)) {
-      broken.push({ ...finding, frames: [frame, frame] });
+      broken.push({ ...finding, frames: [whole, whole] });
     }
     refresh();
   },
@@ -92,10 +97,26 @@ exact.type = "checkbox";
 const exactLabel = el("label", "toggle");
 exactLabel.title = "Show every frame in turn instead of keeping real time";
 exactLabel.append(exact, " Frame-exact");
+// Playback and draft renders at another rate than the video's fps sample
+// between its frames, as `reel render --fps` does.
+const rate = el("select", "rate");
+const videoRate = el("option", "", "Video rate");
+videoRate.value = "";
+rate.append(
+  videoRate,
+  ...[30, 60].map((one) => {
+    const option = el("option", "", `${one} fps`);
+    option.value = String(one);
+    return option;
+  }),
+);
+rate.title = "Pictures per second for playback and draft renders; the video's timing stays";
+const rateLabel = el("label", "toggle");
+rateLabel.append(rate);
 const render = el("button", "button", "Draft render");
 render.title = "Render the video with reel render --draft and play the MP4";
 const controls = el("div", "controls");
-controls.append(play, time, exactLabel, el("span", "spacer"), render);
+controls.append(play, time, exactLabel, rateLabel, el("span", "spacer"), render);
 const timeline = new Timeline((frame) => player.seek(frame));
 const footer = el("footer", "transport");
 footer.append(controls, timeline.element);
@@ -107,6 +128,9 @@ document.body.append(app, sounds);
 // Behaviour.
 play.addEventListener("click", () => player.toggle());
 exact.addEventListener("change", () => player.setExact(exact.checked));
+rate.addEventListener("change", () => {
+  player.rate = rate.value === "" ? undefined : Number(rate.value);
+});
 copy.addEventListener("click", () => void copyReference());
 render.addEventListener("click", () => void draftRender());
 draftClose.addEventListener("click", closeDraft);
@@ -206,6 +230,8 @@ function refresh(): void {
   if (page !== undefined) {
     player.frames = page.frames;
     player.fps = page.fps;
+    // The video's own rate follows its fps through hot updates; 30 and 60 stay chosen.
+    videoRate.textContent = `Video rate (${page.fps} fps)`;
     stage.resize(page.width, page.height);
     sound.set(page);
   }
@@ -375,7 +401,8 @@ async function draftRender(): Promise<void> {
   render.disabled = true;
   render.textContent = "Rendering…";
   try {
-    const response = await fetch(RENDER_PATH, {
+    const query = player.rate === undefined ? "" : `?fps=${player.rate}`;
+    const response = await fetch(`${RENDER_PATH}${query}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",

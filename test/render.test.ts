@@ -1,6 +1,18 @@
 import { describe, expect, test } from "vitest";
 import { join } from "node:path";
-import { fixtureProject, pixel, probe, project, reelIn, videoFrame, withWorkers } from "./reel.ts";
+import {
+  duration,
+  fixtureProject,
+  frameHashes,
+  linkModules,
+  pixel,
+  probe,
+  project,
+  reelIn,
+  scaffoldProject,
+  videoFrame,
+  withWorkers,
+} from "./reel.ts";
 
 describe("reel render", () => {
   test("renders two clips with a transition at the derived length", async () => {
@@ -13,6 +25,7 @@ describe("reel render", () => {
     expect(JSON.parse(run.stdout)).toEqual({
       path: join(root, "render.mp4"),
       quality: "full",
+      fps: 10,
       frames: 60,
       seconds: 6,
       findings: [],
@@ -103,6 +116,79 @@ describe("reel render", () => {
     expect(JSON.parse(run.stdout)).toEqual({
       error: "--draft and --supersample cannot be combined",
     });
+  });
+
+  test("--fps 60 renders a 30 fps video as long, with twice the frames, every other one the 30 fps frame", async () => {
+    const root = await scaffoldProject();
+    // Lossless, so equal captures decode to equal frames.
+    const render = (...args: string[]) =>
+      reelIn(root, "render", ...withWorkers(["--range", "0-29", "--crf", "0", "--json", ...args]));
+
+    const [at30, at60] = await Promise.all([
+      render("-o", "30.mp4"),
+      render("--fps", "60", "-o", "60.mp4"),
+    ]);
+
+    expect(at30.code, at30.stdout + at30.stderr).toBe(0);
+    expect(at60.code, at60.stdout + at60.stderr).toBe(0);
+    expect(JSON.parse(at30.stdout)).toMatchObject({ fps: 30, frames: 30, seconds: 1 });
+    expect(JSON.parse(at60.stdout)).toMatchObject({ fps: 60, frames: 60, seconds: 1 });
+    expect(await probe(join(root, "60.mp4"))).toMatchObject({ frames: 60, fps: "60/1" });
+    expect(await duration(join(root, "60.mp4"))).toBe(await duration(join(root, "30.mp4")));
+    const [hashes30, hashes60] = await Promise.all([
+      frameHashes(join(root, "30.mp4")),
+      frameHashes(join(root, "60.mp4")),
+    ]);
+    expect(hashes60.filter((_, i) => i % 2 === 0)).toEqual(hashes30);
+    // The frames between show the motion between, not a copy of a neighbour.
+    const between = hashes60.filter(
+      (hash, i) => i % 2 === 1 && hash !== hashes60[i - 1] && hash !== hashes60[i + 1],
+    );
+    expect(between.length).toBeGreaterThan(20);
+  });
+
+  test("at twice the fps, a one-frame clip sees the frame between: 0, then 0.5", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+
+function Probe() {
+  const frame = useFrame();
+  return <div style={{ position: "absolute", inset: 0, background: frame === 0 ? "#ff0000" : frame === 0.5 ? "#00ff00" : "#0000ff" }} />;
+}
+
+export default function Video() {
+  return (
+    <Reel width={64} height={36} fps={30}>
+      <Sequence>
+        <Clip frames={1}><Probe /></Clip>
+        <Clip frames={1}><Probe /></Clip>
+      </Sequence>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--fps", "60", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const colours = await Promise.all(
+      [0, 1, 2, 3].map(async (i) => pixel(await videoFrame(join(root, "render.mp4"), i), 32, 18)),
+    );
+    const named = colours.map(([r, g]) => (r > 200 ? "0" : g > 200 ? "0.5" : "other"));
+    expect(named).toEqual(["0", "0.5", "0", "0.5"]);
+  });
+
+  test("fails with exit 2 on a --fps that is not a whole number from 1 to 240", async () => {
+    const root = await fixtureProject("two-clips");
+
+    for (const fps of ["29.97", "0", "241"]) {
+      const run = await reelIn(root, "render", "--fps", fps, "--json");
+
+      expect(run.code, fps).toBe(2);
+      expect(JSON.parse(run.stdout).error, fps).toContain("fps");
+    }
   });
 
   test("renders an inclusive range of a scene's own frames", async () => {

@@ -3,7 +3,7 @@
 // pictures and sound agree on every boundary.
 import type { VideoInfo } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
-import { clipWindows, type Trim, type Window } from "../runtime/frames.ts";
+import { clipWindows, type Samples, type Trim, type Window } from "../runtime/frames.ts";
 import type { MediaInfo } from "../runtime/index.ts";
 import type { FrameSources } from "../runtime/media.ts";
 
@@ -13,8 +13,8 @@ export type VideoClip = {
   /** The video frame that shows the source at `trim.offset`: its clip's first frame. */
   start: number;
   trim: Trim;
-  /** Frames on which it may show: its clip's window, cut by the frames captured. */
-  frames: Window;
+  /** The captured frames on which it may show: its clip's window, cut by the captures' samples. */
+  frames: Samples;
 };
 
 /** A sound placed in the rendered output. */
@@ -51,13 +51,14 @@ function placements(info: VideoInfo): (media: MediaInfo) => { start: number; win
 }
 
 /** Every `<video>`'s frames inside each of `spans`, the frames a command captures. */
-export function videoClips(info: VideoInfo, spans: Window[]): VideoClip[] {
+export function videoClips(info: VideoInfo, spans: Samples[]): VideoClip[] {
   const place = placements(info);
   return info.media.flatMap((media) => {
     if (media.kind !== "video") return [];
     const { start, window } = place(media);
     return spans.flatMap((span) => {
-      const frames = {
+      const frames: Samples = {
+        ...span,
         first: Math.max(window.first, span.first),
         end: Math.min(window.end, span.end),
       };
