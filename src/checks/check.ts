@@ -128,12 +128,42 @@ export async function checkProject(root: string, options: CheckOptions): Promise
 /**
  * The page's findings without those lint already made at the same line: a
  * missing image the page could not load is the `missing_file` lint names.
+ * The page reports a stylesheet's missing image without a line, under the
+ * importing sheet when Vite inlined an `@import`, and by the URL as the page
+ * resolved it: Vite leaves a URL that names no file as written, so the page
+ * resolves it against the document. Lint's finding in the same sheet for a
+ * URL that resolves the same way is the one kept; a URL alone cannot tell
+ * two sheets' declarations apart, so another sheet's keeps both.
  */
 function withoutStatic(findings: Finding[], statics: Finding[]): Finding[] {
   const known = new Set(statics.map((one) => `${one.code} ${one.file}:${one.line}`));
-  return findings.filter(
-    (one) => one.file === undefined || !known.has(`${one.code} ${one.file}:${one.line}`),
+  const missing = new Set(
+    statics.flatMap((one) => {
+      const url = one.code === "missing_file" ? LINT_MISSING.exec(one.message)?.[1] : undefined;
+      return url === undefined ? [] : [`${one.file} ${pagePath(url)}`];
+    }),
   );
+  return findings.filter((one) => {
+    if (one.file === undefined) return true;
+    if (one.line !== undefined) return !known.has(`${one.code} ${one.file}:${one.line}`);
+    const path = one.code === "missing_file" ? PAGE_MISSING.exec(one.message)?.[1] : undefined;
+    return path === undefined || !missing.has(`${one.file} ${path}`);
+  });
+}
+
+/** The messages of lint's `missing_file` for a stylesheet URL and of the page's for a CSS image. */
+const LINT_MISSING = /^(?:url|image-set)\(\) (.+) is not a file in the project$/s;
+const PAGE_MISSING = /^CSS image (.+) does not exist in the project$/s;
+
+/** The path the page requests for `url` written in a stylesheet Vite left as is, as the page reports it. */
+function pagePath(url: string): string {
+  const parsed = URL.parse(url.trim(), "http://page/");
+  if (parsed === null) return url;
+  try {
+    return decodeURIComponent(parsed.pathname).replace(/^\//, "");
+  } catch {
+    return parsed.pathname.replace(/^\//, "");
+  }
 }
 
 /**
@@ -184,6 +214,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           fps: info.fps,
           first: scope.first,
           end: scope.end,
+          frames: info.frames,
           clips: info.clips,
           video: options.scene === undefined,
           exact: options.at !== undefined,
@@ -472,7 +503,24 @@ async function sweepChunk(
           await alternate.seek(visit, signal);
         }
         await alternate.seek(at, signal);
-        const other = await alternate.screenshot(signal);
+        let other = await alternate.screenshot(signal);
+        if (!other.equals(png)) {
+          // A capture right after a seek can keep stale pixels at anti-aliased
+          // edges when a seek before it moved them and was never captured, as
+          // the path's seeks are not: under a slow frame-driven scale a line's
+          // end differed by up to 12 levels, and two frames later the same page
+          // matched the forward view (see plan: Checks). State and clocks
+          // still differ after the wait; equal samples never pay for it.
+          await alternate.evaluate(
+            () =>
+              new Promise<void>((done) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => done())),
+              ),
+            undefined,
+            signal,
+          );
+          other = await alternate.screenshot(signal);
+        }
         if (!other.equals(png)) {
           const [one, two] = await Promise.all([frame.probe(), alternate.probe(signal)]);
           observations.push(...compareFrames(at, png, other, one, two));

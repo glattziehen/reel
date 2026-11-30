@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import { packageRoot, templatesDir } from "../src/assets.ts";
 import { initProject, type FileChange } from "../src/project/init.ts";
-import { probe, reel, reelIn, withWorkers } from "./reel.ts";
+import { cli, probe, reel, reelIn, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
@@ -420,6 +420,13 @@ describe("the .gitignore block", () => {
 });
 
 describe("reel init on the command line", () => {
+  test("the built CLI runs as an executable, as `npx reel` runs it in a linked project", async () => {
+    // npm sets the bit once, when it links the package; every build must keep it.
+    const { stdout } = await run(cli, ["--help"]);
+
+    expect(stdout).toMatch(/^usage: reel /);
+  });
+
   test("installs a new project that type-checks and renders, and a second run is a no-op", async () => {
     const dir = join(await fresh(), "p");
 

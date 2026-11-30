@@ -31,6 +31,8 @@ export type CheckContext = {
   /** The checked frames `[first, end)` of the video: all of it, or the `--scene` clip's. */
   first: number;
   end: number;
+  /** The video's length in frames. */
+  frames: number;
   clips: ClipInfo[];
   /** The whole video is checked, not one clip with `--scene`. */
   video: boolean;

@@ -29,6 +29,30 @@ describe("findings from the page", () => {
     });
   });
 
+  test("a Sequence takes its clips from an iterator", async () => {
+    // An empty sequence would leave frame 0 one colour: first_frame_empty.
+    const root = await fixtureProject("sequence-iterator");
+    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+
+    expect(JSON.parse(run.stdout).findings).toEqual([]);
+  });
+
+  test("timeline_invalid names the line of a component that is a Sequence's child", async () => {
+    expect(await render("timeline-sequence-child")).toEqual({
+      code: 1,
+      findings: [
+        {
+          code: "timeline_invalid",
+          severity: "error",
+          file: "src/video.tsx",
+          line: 14,
+          message: "every child of a <Sequence> must be a <Clip>",
+          fix: "wrap the content in a <Clip frames={…}>, or move it out of the <Sequence>",
+        },
+      ],
+    });
+  });
+
   test("timeline_cut warns at the clip that cuts, and the render goes on", async () => {
     expect(await render("timeline-cut")).toEqual({
       code: 0,
