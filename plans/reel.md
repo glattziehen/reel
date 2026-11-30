@@ -1156,6 +1156,8 @@ Design for that agent:
 
 The measure of success is the evals of slice R7: fewer tokens, fewer commands and fewer failed commands per finished video than the first version needed, with no `error` finding at the end.
 
+**How the evals run** (slice R7, `test/evals/`). `node test/evals/run.ts --pass <name>` builds reel, then per prompt runs `reel init` in a new temporary directory and Claude Code headless in it: `claude -p <prompt> --output-format stream-json --verbose --setting-sources project --strict-mcp-config --no-session-persistence --permission-mode auto --permission-prompts none`. Project settings only, so the user's own instructions, memory and MCP servers stay out; the agent sees the project's `AGENTS.md` block and reaches the skill through it. `auto`, not `bypassPermissions`: a managed policy can disable bypass, and `--allowedTools Bash` did not stop Bash from asking (Claude Code 2.1.332). A run is stopped after 20 minutes. Commands are counted by `hook.ts`, loaded into every Node process of the agent through `NODE_OPTIONS`, which logs each run of reel's CLI however it was started; a log in `node_modules/.bin` would be lost when the agent runs `npm install`. After the agent stops, the runner runs `check`, `frames` and `render` itself, so every run ends with the same evidence. Runs are written to `test/evals/runs/` (ignored by git and by `tsc`).
+
 ## Follow-ups
 
 - **`reel diff`:** kept, ported last (R8), and named only in a skill topic. Worth more attention if the evals show agents changing frames they did not mean to.
