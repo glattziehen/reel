@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { installDependencies, initProject } from "../../project/init.ts";
 import { defineCommand } from "../command.ts";
 
@@ -28,16 +28,15 @@ export const init = defineCommand({
 });
 
 /**
- * Whether Node resolves reel and React from the project, as Vite will. Hoisted
- * dependencies of an npm workspace count; an install that failed before
- * linking them does not.
+ * Whether reel and React are installed where Node looks for them from the
+ * project: its own `node_modules/` or an ancestor's, as in an npm workspace.
+ * An install that failed before linking them does not count.
  */
 function installed(dir: string): boolean {
-  const require = createRequire(join(dir, "package.json"));
-  try {
-    for (const name of ["reel", "react", "react-dom"]) require.resolve(`${name}/package.json`);
-    return true;
-  } catch {
-    return false;
-  }
+  return ["reel", "react", "react-dom"].every((name) => {
+    for (let at = resolve(dir); ; at = dirname(at)) {
+      if (existsSync(join(at, "node_modules", name, "package.json"))) return true;
+      if (dirname(at) === at) return false;
+    }
+  });
 }

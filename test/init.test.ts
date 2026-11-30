@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import { packageRoot } from "../src/assets.ts";
 import { initProject, type FileChange } from "../src/project/init.ts";
-import { probe, reel, withWorkers } from "./reel.ts";
+import { probe, reel, reelIn, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
@@ -425,6 +425,7 @@ describe("reel init on the command line", () => {
     // As after a failed install: init installs again.
     await rm(join(dir, "node_modules"), { recursive: true });
     const retried = await reel("init", dir);
+    const inside = await reelIn(dir, "init");
 
     expect(first.code).toBe(0);
     expect(first.stdout).toContain("created AGENTS.md\n");
@@ -439,11 +440,12 @@ describe("reel init on the command line", () => {
       height: 1080,
       fps: "30/1",
     });
-    expect(second.stdout).toBe("up to date: 5 files unchanged\n");
+    expect(second).toEqual({ code: 0, stdout: "up to date: 5 files unchanged\n", stderr: "" });
     expect(JSON.parse(json.stdout)).toEqual({
       changes: MANAGED.toSorted().map((path) => ({ path, action: "unchanged" })),
     });
     expect(retried.code).toBe(0);
+    expect(inside).toEqual({ code: 0, stdout: "up to date: 5 files unchanged\n", stderr: "" });
     expect((await stat(join(dir, "node_modules/reel"))).isDirectory()).toBe(true);
   });
 
