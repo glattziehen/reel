@@ -51,9 +51,6 @@ export type PreviewRoutes = {
  * Every WebSocket upgrade must come from the server's own origin: a page on
  * another site may open one to localhost, and browsers send no preflight.
  */
-/** Vite's route that opens a file in an editor; see `startServer`. */
-const OPEN_IN_EDITOR = "/__open-in-editor";
-
 export async function startServer(dir: string, preview?: PreviewRoutes): Promise<Server> {
   // Vite names modules by their real paths.
   const root = await realpath(dir);
@@ -128,9 +125,7 @@ export async function startServer(dir: string, preview?: PreviewRoutes): Promise
         .end(CLIENT_STUB);
       return;
     }
-    // Vite's editor launcher takes its file from the query, past containment,
-    // and starts a program: nothing a page needs.
-    if (path.startsWith(OPEN_IN_EDITOR) || !(await confined(roots, root, path))) {
+    if (!(await confined(roots, root, path))) {
       response.writeHead(403).end();
       return;
     }
@@ -177,12 +172,12 @@ export async function startServer(dir: string, preview?: PreviewRoutes): Promise
     errors: () => [...errors.values()],
     isOwnOrigin,
     async close() {
-      await new Promise<void>((done) => {
-        server.close(() => done());
-        // Keep-alive connections would otherwise hold close() open for seconds.
-        server.closeAllConnections();
-      });
+      const closed = new Promise<void>((done) => server.close(() => done()));
+      // Keep-alive connections would otherwise hold close() open for seconds.
+      server.closeAllConnections();
+      // Vite's WebSockets, upgraded from this server's connections, hold it open until closed.
       await vite.close();
+      await closed;
     },
   };
 }

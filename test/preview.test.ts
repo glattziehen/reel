@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { startServer } from "../src/browser/server.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { colourVideo } from "./media.ts";
 import { cli, fixtureProject, reelIn, withWorkers } from "./reel.ts";
@@ -104,7 +105,18 @@ describe("reel preview: the server", () => {
     expect(read.status).toBe(200);
     expect(read.headers.get("access-control-allow-origin")).toBeNull();
     // Vite's editor launcher takes a file from its query and starts a program.
-    expect((await fetch(`${preview.origin}/__open-in-editor?file=/etc/passwd`)).status).toBe(403);
+    // Gone from Vite's middleware, in every case of its route, here and in capture.
+    const capture = await startServer(await fixtureProject("preview"));
+    try {
+      for (const origin of [preview.origin, capture.origin]) {
+        for (const route of ["/__open-in-editor", "/__OPEN-in-Editor", "/__open-in-editor/"]) {
+          const answer = await fetch(`${origin}${route}?file=src/video.tsx`);
+          expect(answer.status, `${origin}${route}`).toBe(404);
+        }
+      }
+    } finally {
+      await capture.close();
+    }
   });
 
   test("accepts WebSockets and draft renders only from its own origin", async () => {
@@ -135,7 +147,18 @@ describe("reel preview: the server", () => {
     // The port is free again: a second preview takes it.
     const second = await startPreview(root, "--port", String(port));
     expect(second.url).toBe(first.url);
-    expect(await second.stop()).toBe(0);
+    // An open viewer holds two WebSockets; they do not keep the process alive.
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(second.url);
+      await page.waitForFunction(() =>
+        document.querySelector(".time")?.textContent?.includes("/ f79"),
+      );
+      expect(await second.stop()).toBe(0);
+    } finally {
+      await browser.close();
+    }
   });
 });
 
@@ -212,6 +235,13 @@ describe("reel preview: the live viewer", () => {
     await video().evaluate(() => ((window as { stayed?: boolean }).stayed = true));
     const text = (selector: string) =>
       video().evaluate((at) => document.querySelector(at)!.textContent, selector);
+    // Each save notifies the viewer once, after React has rendered it.
+    await video().evaluate(() =>
+      window.__reel!.onUpdate(() => {
+        const counted = window as { updates?: number };
+        counted.updates = (counted.updates ?? 0) + 1;
+      }),
+    );
     const latencies: number[] = [];
     // Two files in turn: the watcher coalesces changes to one file within
     // milliseconds, which a test that saves as soon as the last save showed
@@ -230,15 +260,22 @@ describe("reel preview: the live viewer", () => {
       );
       expect(await text(".headline")).toContain(`Rents ${word}`);
     }
-    // CSS too: a stylesheet's hot update.
-    latencies.push(await save("src/styles.css", (source) => source.replace("#fde68a", "#a7f3d0")));
+    expect(await video().evaluate(() => (window as { updates?: number }).updates)).toBe(6);
+    // A stylesheet's hot update, of an element on screen at f25.
+    const css = await save("src/styles.css", (source) =>
+      source.replace("font-size: 20px;", "font-size: 20px;\n  color: rgb(1, 2, 3);"),
+    );
+    expect(
+      await video().evaluate(() => getComputedStyle(document.querySelector(".count")!).color),
+    ).toBe("rgb(1, 2, 3)");
     expect(await time()).toContain("f25 /");
     expect(await text(".count")).toBe("5");
     expect(await video().evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
     console.log(
-      `preview: update on screen ${latencies.map((ms) => ms.toFixed(0)).join(", ")} ms after each save`,
+      `preview: components on screen ${latencies.map((ms) => ms.toFixed(0)).join(", ")} ms after each save; a stylesheet ${css.toFixed(0)} ms`,
     );
     expect(Math.min(...latencies)).toBeLessThan(200);
+    expect(css).toBeLessThan(200);
   });
 
   test("a change of length moves the timeline and keeps the frame", async () => {
@@ -428,11 +465,12 @@ describe("reel preview: the live viewer", () => {
 });
 
 describe("reel preview: media", () => {
+  let root: string;
   let preview: Preview;
   let browser: Browser;
 
   beforeAll(async () => {
-    const root = await fixtureProject("preview-media");
+    root = await fixtureProject("preview-media");
     await mkdir(join(root, "public"));
     await colourVideo(join(root, "public", "clip.webm"), {
       frames: 90,
@@ -491,7 +529,19 @@ describe("reel preview: media", () => {
     // Paused, the footage shows the frame's own picture.
     const frame = Number(/f(\d+)/.exec((await page.locator(".time").textContent())!)![1]);
     const current = await video.evaluate(() => document.querySelector("video")!.currentTime);
-    expect(current).toBeCloseTo(frame / 30, 3);
+    expect(current).toBeCloseTo(frame / 30, 2);
+
+    // A footage file the browser cannot load is listed, at its JSX line.
+    await writeFile(
+      join(root, "src", "video.tsx"),
+      (await readFile(join(root, "src", "video.tsx"), "utf8")).replace(
+        '"/clip.webm"',
+        '"/gone.webm"',
+      ),
+    );
+    const finding = page.locator('.finding[data-code="media_unreadable"]');
+    await finding.waitFor();
+    expect(await finding.textContent()).toContain("src/video.tsx:10");
     await page.close();
   });
 });

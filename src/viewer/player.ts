@@ -63,6 +63,13 @@ export class Player {
 
   /** Shows `frame`, clamped to the video; while playing, playback continues from there. */
   seek(frame: number): void {
+    if (this.playing && !this.exact) {
+      // A jump smaller than the drift media tolerate would leave them where
+      // they were; stopped, they start again from the new frame.
+      this.sound.stop();
+      this.setPlaying(false);
+      this.setPlaying(true);
+    }
     this.position = Math.min(Math.max(0, Math.round(frame)), this.end);
     this.anchor = { wall: performance.now(), position: this.position };
     this.stage.seek(this.position);

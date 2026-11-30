@@ -15,8 +15,11 @@ export class Soundtrack {
   private playing: Playing[] = [];
   private muted = false;
 
-  /** `container` holds the elements, hidden, so they can be inspected. */
-  constructor(private readonly container: HTMLElement) {}
+  /** `container` holds the elements, hidden, so they can be inspected. `failed` hears of a track that does not load. */
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly failed: (track: AudioTrack) => void,
+  ) {}
 
   /** Places the tracks of the page as it is now; elements for unchanged files are kept. */
   set(page: ReelPage): void {
@@ -30,6 +33,11 @@ export class Soundtrack {
         // `src` is the URL path the page loads, without its leading `/`.
         element = new Audio(`/${track.src}`);
         element.preload = "auto";
+        const failed = element;
+        failed.addEventListener("error", () => {
+          const playing = this.playing.find((one) => one.element === failed);
+          if (playing !== undefined) this.failed(playing.track);
+        });
       }
       element.volume = Math.min(1, track.volume);
       return { track, element };

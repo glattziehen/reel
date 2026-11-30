@@ -8,7 +8,12 @@ import type { ClipInfo, PageFinding } from "./index.ts";
 import { readMedia, type MediaInfo } from "./media.ts";
 
 /** The part of Vite's `import.meta.hot` the runtime uses. */
-export type HotContext = { on(event: string, listener: () => void): void };
+export type HotContext = {
+  on(
+    event: string,
+    listener: (payload: { updates?: { type: string; path: string }[] }) => void,
+  ): void;
+};
 
 declare global {
   interface Window {
@@ -43,10 +48,10 @@ export function goLive(): void {
 }
 
 /**
- * Calls `changed` after each hot update has been applied: after the bundler
- * has swapped the changed modules (CSS included) and after React Refresh has
- * re-rendered with them, which it does synchronously, 16 ms after the last
- * module arrived. `beforeRefresh` runs first, so a video that failed to
+ * Calls `changed` once after each hot update has been applied: for a
+ * stylesheet, once the bundler has swapped it; for a module, once React
+ * Refresh has re-rendered with it, which it does synchronously, 16 ms after
+ * the last module arrived (the bundler's own "after" comes before that). `beforeRefresh` runs first, so a video that failed to
  * render can be told it may have recovered. (A page whose video never
  * booted gets no updates: the viewer loads it again on the next save.)
  */
@@ -62,12 +67,26 @@ export function followUpdates(
     clearTimeout(timer);
     timer = setTimeout(() => void changed(), 0);
   };
-  hot.on("vite:afterUpdate", later);
+  // A module other than a stylesheet (which updates itself, even imported
+  // from JavaScript) is re-rendered by React Refresh; should no refresh
+  // come (a module of the author's that accepts itself), the fallback runs.
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  hot.on("vite:afterUpdate", (payload) => {
+    const refreshes = (payload.updates ?? []).some(
+      (update) => update.type === "js-update" && !STYLESHEET.test(update.path),
+    );
+    if (!refreshes) return later();
+    clearTimeout(fallback);
+    fallback = setTimeout(later, 100);
+  });
   window.__registerBeforePerformReactRefresh?.(() => {
+    clearTimeout(fallback);
     beforeRefresh();
     later();
   });
 }
+
+const STYLESHEET = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:\?|$)/;
 
 /**
  * The live page's media: what the viewer's soundtrack needs to know of every

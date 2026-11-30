@@ -38,7 +38,7 @@ export async function startVite(
   // The React plugin compiles JSX in development mode, which carries source
   // positions, only when NODE_ENV is not "production"; Vite reads it here.
   process.env["NODE_ENV"] = "development";
-  return createServer({
+  const server = await createServer({
     root,
     configFile: false,
     envFile: false,
@@ -89,6 +89,12 @@ export async function startVite(
       ...(live === undefined ? [] : [compiled(live.compiled)]),
     ],
   });
+  // Vite's editor launcher takes a file from its query, past the server's
+  // containment, and starts a program; Connect matches its route in any case.
+  server.middlewares.stack = server.middlewares.stack.filter(
+    (layer) => layer.route.toLowerCase() !== "/__open-in-editor",
+  );
+  return server;
 }
 
 /**

@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, open, readFile, rename, rm } from "node:fs/promi
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { cliPath, viewerDir } from "../assets.ts";
 import type { Server } from "../browser/server.ts";
 import type { Finding } from "../checks/findings.ts";
@@ -266,12 +267,21 @@ async function sendDraft(
     response.writeHead(404).end();
     return;
   }
-  const { size } = await handle.stat();
+  const stat = await handle.stat();
+  if (!stat.isFile()) {
+    await handle.close();
+    response.writeHead(404).end();
+    return;
+  }
+  const { size } = stat;
+  // A client that goes away ends the copy and closes the file; nothing is thrown.
+  const send = (options?: { start: number; end: number }) =>
+    pipeline(handle.createReadStream(options), response).catch(() => {});
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");
   const headers = { "content-type": "video/mp4", "accept-ranges": "bytes" };
   if (range === null) {
     response.writeHead(200, { ...headers, "content-length": size });
-    handle.createReadStream().pipe(response);
+    await send();
     return;
   }
   const [, from, to] = range;
@@ -288,7 +298,7 @@ async function sendDraft(
     "content-length": end - start + 1,
     "content-range": `bytes ${start}-${end}/${size}`,
   });
-  handle.createReadStream({ start, end }).pipe(response);
+  await send({ start, end });
 }
 
 /**

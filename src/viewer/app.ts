@@ -54,7 +54,10 @@ errorCard.hidden = true;
 
 const sounds = el("div");
 sounds.hidden = true;
-const sound = new Soundtrack(sounds);
+const sound = new Soundtrack(sounds, (track) => {
+  seen.push(unreadable(track.src, track.at));
+  renderFindings();
+});
 const stage = new Stage(
   booted,
   () => {},
@@ -183,6 +186,10 @@ async function updated(): Promise<void> {
   broken = [];
   // What the replaced code threw is gone with it; blocked requests may be repeated.
   seen = seen.filter((finding) => finding.code === "network_request_blocked");
+  // A video that failed before this update and fails still; one whose error event came meanwhile.
+  for (const video of stage.window?.document.querySelectorAll("video") ?? []) {
+    if (video.error !== null) seen.push(videoUnreadable(video));
+  }
   refresh();
   player.seek(player.frame);
   await stage.idle();
@@ -251,6 +258,15 @@ function watchPage(win: Window): void {
   for (const url of win.__reelBlocked ?? []) block(url);
   win.document.addEventListener("securitypolicyviolation", (event) => block(event.blockedURI));
   win.addEventListener("error", (event) => report(pageError(event.message)));
+  // A medium that fails to load or decode fires an error that does not bubble.
+  win.document.addEventListener(
+    "error",
+    (event) => {
+      const target = event.target as Element;
+      if (target.localName === "video") report(videoUnreadable(target));
+    },
+    true,
+  );
   win.addEventListener("unhandledrejection", (event) =>
     report(pageError(findingOf(event.reason).message)),
   );
@@ -423,6 +439,27 @@ function findingOf(error: unknown): Finding {
   const finding = (error as { finding?: PageFinding } | undefined)?.finding;
   if (finding !== undefined) return finding;
   return pageError(error instanceof Error ? error.message : String(error));
+}
+
+/** A `<video>` of the page that the browser could not load or decode, at its JSX line. */
+function videoUnreadable(video: Element): Finding {
+  const at = video.closest("[data-reel-src]")?.getAttribute("data-reel-src") ?? "";
+  const match = /^(.*):(\d+)$/.exec(at);
+  return unreadable(
+    video.getAttribute("src") ?? "",
+    match === null ? {} : { file: match[1]!, line: Number(match[2]) },
+  );
+}
+
+/** A `<video>` or a track of the soundtrack the browser could not load or decode. */
+function unreadable(src: string, at: Pick<Finding, "file" | "line">): Finding {
+  return {
+    code: "media_unreadable",
+    severity: "error",
+    ...at,
+    message: `the browser could not load or decode ${src}`,
+    fix: "check that the file exists at that path and is a format the browser plays (MP4 with H.264, WebM, MP3, WAV)",
+  };
 }
 
 function pageError(message: string): Finding {

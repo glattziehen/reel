@@ -63,6 +63,8 @@ export class Stage {
   private async boot(): Promise<void> {
     const load = ++this.loads;
     this.page = undefined;
+    // A seek still pending in the replaced document never resolves here; the new one starts its own.
+    this.running = undefined;
     const win = this.frame.contentWindow as FrameWindow;
     // The runtime boots after the load event.
     while (win.__reel === undefined && win.__reelFindings === undefined) {
@@ -94,7 +96,11 @@ export class Stage {
    */
   seek(frame: number): void {
     this.wanted = frame;
-    this.running ??= this.pump().finally(() => (this.running = undefined));
+    if (this.running !== undefined) return;
+    const running = this.pump(this.loads).finally(() => {
+      if (this.running === running) this.running = undefined;
+    });
+    this.running = running;
   }
 
   /** Whether a seek is running or waiting. */
@@ -107,16 +113,18 @@ export class Stage {
     while (this.running !== undefined) await this.running;
   }
 
-  private async pump(): Promise<void> {
-    while (this.wanted !== undefined && this.page !== undefined) {
+  /** Runs the wanted seeks in document `load`; stops once another document replaced it. */
+  private async pump(load: number): Promise<void> {
+    while (this.wanted !== undefined && this.page !== undefined && load === this.loads) {
       const frame = this.wanted;
       this.wanted = undefined;
       try {
         await this.page.seek(frame);
+        if (load !== this.loads) return;
         this.drawMarks();
         this.shown(frame);
       } catch (error) {
-        this.failed(error, frame);
+        if (load === this.loads) this.failed(error, frame);
       }
     }
   }
