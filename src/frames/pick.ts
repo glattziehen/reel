@@ -3,14 +3,14 @@
 // clip `--scene` names, whose frames the CLI counts from its first.
 
 import type { VideoInfo } from "../browser/session.ts";
-import { frameSpan, type FrameSpan } from "../render/encode.ts";
-import { clipWindows } from "../runtime/frames.ts";
+import { frameSpan } from "../render/encode.ts";
+import { clipWindows, type Window } from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 
 type Info = Pick<VideoInfo, "fps" | "frames" | "clips">;
 
 /** The frames a command works on: `[first, end)` of the video, and the clip `--scene` names. */
-export type Scope = FrameSpan & { clip?: ClipInfo };
+export type Scope = Window & { clip?: ClipInfo };
 
 /** A boundary where some clip starts or ends, and the frames around it. */
 type Cut = {
@@ -58,7 +58,7 @@ export function spread(from: number, to: number, count: number): number[] {
 }
 
 /** Each clip that shows on some frame, with its frames cut by its ancestors' and the video's. */
-export function shownWindows(info: Pick<Info, "clips" | "frames">): Map<string, FrameSpan> {
+export function shownWindows(info: Pick<Info, "clips" | "frames">): Map<string, Window> {
   return new Map(
     [...clipWindows(info.clips, info.frames)].filter(([, window]) => window.end > window.first),
   );
@@ -71,7 +71,7 @@ export function shownWindows(info: Pick<Info, "clips" | "frames">): Map<string, 
 export class Timeline {
   readonly info: Info;
   /** See `shownWindows`. */
-  readonly windows: Map<string, FrameSpan>;
+  readonly windows: Map<string, Window>;
   private readonly byId = new Map<string, ClipInfo>();
   private readonly children = new Map<string, ClipInfo[]>();
 
@@ -95,9 +95,9 @@ export class Timeline {
    * parent's middle never lands on a child's cut and frames are not repeated.
    */
   overview(scope: Scope): number[] {
-    const entries: { window: FrameSpan; inner: FrameSpan[] }[] = [];
+    const entries: { window: Window; inner: Window[] }[] = [];
     // Returns the windows of the named clips at or under `clip`, and records an entry for each named one.
-    const walk = (clip: ClipInfo): FrameSpan[] => {
+    const walk = (clip: ClipInfo): Window[] => {
       const inner = (this.children.get(clip.id) ?? []).flatMap(walk);
       const window = this.windows.get(clip.id);
       if (window === undefined || clip.name === undefined) return inner;
@@ -180,7 +180,7 @@ export function frameLabel(frame: number, fps: number): string {
   return `f${frame} · ${(frame / fps).toFixed(2)}s`;
 }
 
-function shows(window: FrameSpan, frame: number): boolean {
+function shows(window: Window, frame: number): boolean {
   return frame >= window.first && frame < window.end;
 }
 

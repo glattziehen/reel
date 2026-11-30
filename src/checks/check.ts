@@ -5,7 +5,7 @@ import { scopeOf, shownWindows } from "../frames/pick.ts";
 import { audioTracks } from "../media/clips.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
 import { planMix } from "../render/audio.ts";
-import { shift, type FrameSpan } from "../render/encode.ts";
+import { shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { textPixelsCheck } from "./contrast.ts";
@@ -305,8 +305,8 @@ async function sweep(
   pool: Pool,
   sampled: number[],
   checks: FrameCheck[],
-  windows: FrameSpan[],
-  scope: FrameSpan,
+  windows: Window[],
+  scope: Window,
 ): Promise<{ observations: Observation[]; failures: Finding[] }> {
   const chunks = Array.from({ length: Math.ceil(sampled.length / CHUNK) }, (_, i) =>
     sampled.slice(i * CHUNK, (i + 1) * CHUNK),
@@ -406,11 +406,11 @@ async function sweepChunk(
   signal: AbortSignal,
   context: {
     checks: FrameCheck[];
-    windows: FrameSpan[];
+    windows: Window[];
     total: number;
     sampled: Set<number>;
     /** The checked frames; messages count from the first, as spans do. */
-    scope: FrameSpan;
+    scope: Window;
     diagnostic: Diagnostic;
   },
 ): Promise<{ records: Sampled[]; observations: Observation[]; excursions: Finding[] }> {

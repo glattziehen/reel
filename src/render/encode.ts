@@ -5,7 +5,7 @@ import { withPool } from "../browser/pool.ts";
 import type { Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { audioTracks } from "../media/clips.ts";
-import { sampleAt, sampleIndices, type Samples } from "../runtime/frames.ts";
+import { sampleAt, sampleIndices, type Samples, type Window } from "../runtime/frames.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, type MixPlan } from "./audio.ts";
@@ -58,9 +58,6 @@ export type RenderResult = {
   findings: Finding[];
 };
 
-/** Frames `[first, end)` of the video. */
-export type FrameSpan = { first: number; end: number };
-
 type Encoding = {
   /** Frames per second of the MP4. */
   fps: number;
@@ -73,7 +70,7 @@ type Encoding = {
 };
 
 /** `chunk`: the MP4 frames `[first, end)` one worker encodes. */
-type Segment = { chunk: FrameSpan; path: string };
+type Segment = { chunk: Window; path: string };
 
 /**
  * The video's frames to render: all of them, those of the clip named
@@ -85,7 +82,7 @@ export function frameSpan(
   info: Pick<VideoInfo, "frames" | "clips">,
   range?: [number, number],
   scene?: string,
-): FrameSpan {
+): Window {
   let span = { first: 0, end: info.frames };
   if (scene !== undefined) {
     const clip = info.clips.find((one) => one.name === scene);
@@ -127,7 +124,7 @@ export function shift(findings: Finding[], offset: number): Finding[] {
 }
 
 /** Splits a span into at most `count` contiguous chunks of near-equal length. */
-export function chunks(span: FrameSpan, count: number): FrameSpan[] {
+export function chunks(span: Window, count: number): Window[] {
   const length = span.end - span.first;
   const parts = Math.min(count, length);
   return Array.from({ length: parts }, (_, i) => ({

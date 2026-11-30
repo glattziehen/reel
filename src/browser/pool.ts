@@ -1,4 +1,3 @@
-import { availableParallelism } from "node:os";
 import type { Finding } from "../checks/findings.ts";
 import { prepareVideos } from "../media/video.ts";
 import type { Samples } from "../runtime/frames.ts";
@@ -50,11 +49,6 @@ export type PoolOptions = SessionOptions & {
    */
   cacheRoot?: string;
 };
-
-/** Half the logical CPUs, at least 1. */
-export function defaultWorkers(): number {
-  return Math.max(1, Math.floor(availableParallelism() / 2));
-}
 
 /** Serves the project at `root`, opens `workers` sessions on it, runs `use`, and closes everything. */
 export async function withPool<T>(

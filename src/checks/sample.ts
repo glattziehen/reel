@@ -1,4 +1,4 @@
-import type { FrameSpan } from "../render/encode.ts";
+import type { Window } from "../runtime/frames.ts";
 
 export type SampleOptions = {
   /** Uniform samples per second, more than 0 and at most the fps; default 4. */
@@ -20,9 +20,9 @@ const SAMPLES_PER_SECOND = 4;
  * whatever the rate.
  */
 export function sampleFrames(
-  scope: FrameSpan,
+  scope: Window,
   fps: number,
-  windows: FrameSpan[],
+  windows: Window[],
   options: SampleOptions,
 ): number[] {
   const length = scope.end - scope.first;

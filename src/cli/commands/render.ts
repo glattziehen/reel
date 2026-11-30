@@ -1,10 +1,8 @@
-import { defaultWorkers } from "../../browser/pool.ts";
 import { locateVideo } from "../../project/config.ts";
 import { MAX_FPS, renderVideo } from "../../render/encode.ts";
-import { defineCommand, parseNumber, parseRange, UsageError } from "../command.ts";
+import { defineCommand, parseNumber, parseRange, parseWorkers, UsageError } from "../command.ts";
 
 export const render = defineCommand({
-  name: "render",
   usage:
     "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --supersample] [--crf <n>] [--preset <name>] [--json]",
   summary: "Encode the project's video to an MP4.",
@@ -36,10 +34,7 @@ export const render = defineCommand({
     const result = await renderVideo(root, {
       output: values.output,
       quality: values.draft ? "draft" : values.supersample ? "supersample" : "full",
-      workers:
-        values.workers === undefined
-          ? defaultWorkers()
-          : parseNumber("workers", values.workers, { integer: true, min: 1 }),
+      workers: parseWorkers(values.workers),
       ...(values.range === undefined ? {} : { range: parseRange(values.range) }),
       ...(values.scene === undefined ? {} : { scene: values.scene }),
       ...(fps === undefined ? {} : { fps }),
