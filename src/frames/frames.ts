@@ -29,6 +29,9 @@ export type FramesResult = {
   findings: Finding[];
 };
 
+/** Frames every overview has (early, middle, late of the video): browsers worth starting before planning. */
+const OVERVIEW_MIN = 3;
+
 /** Sheets of earlier runs, which this run replaces: one look at a time. */
 const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
 
@@ -48,9 +51,12 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   const asked =
     new Set(options.at ?? []).size +
     (range === undefined ? 0 : Math.min(range.count, range.to - range.from + 1));
-  // Otherwise the work is known only from the booted video: one browser
-  // boots, plans, and starts capturing while the pool grows to the work.
-  const workers = chosen && !options.cuts ? Math.min(options.workers, asked) : 1;
+  // Otherwise the work is known only from the booted video: a few browsers
+  // boot, plan, and start capturing while the pool grows to the work.
+  const workers =
+    chosen && !options.cuts
+      ? Math.min(options.workers, asked)
+      : Math.min(options.workers, OVERVIEW_MIN);
   await mkdir(output, { recursive: true });
   const staging = await makeTempDir(".staging-", output);
   let offset = 0;
