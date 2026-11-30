@@ -11,7 +11,7 @@ import {
   type Scope,
   type Value,
 } from "./scope.ts";
-import { selectsMedia, transitionTakesTime } from "./style.ts";
+import { selectsMedia, transitionTakesTime, valueUrls } from "./style.ts";
 
 /** A parsed script; `undefined` program when it does not parse (TypeScript reports why). */
 export type ParsedScript = { program: Node | undefined; lines: number[] };
@@ -69,7 +69,7 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
   const lineAt = (offset: number) => lineOf(parsed.lines, offset);
   const at = (node: Node) => ({ file, line: lineAt(node.start) });
   const report = (one: Finding) => result.findings.push(one);
-  const analysis = new Analysis(mediaFacts(program));
+  const analysis = analyse(program);
 
   const nondeterministic = (node: Node, what: string) =>
     report(
@@ -121,11 +121,17 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
     const value = node === undefined ? undefined : analysis.evaluate(node, scope);
     return value?.kind === "string" ? value.value : undefined;
   };
-  /** `x.style` where `x` may be an element; a plain object's `style` is just a property. */
-  const isStyle = (node: Node, scope: Scope) =>
-    node.type === "MemberExpression" &&
-    keyName(node, "property") === "style" &&
-    analysis.evaluate(node["object"] as Node, scope)?.kind !== "object";
+  /** `x.style` where `x` is known to be an element; anything else's `style` is just a property. */
+  const isStyle = (node: Node, scope: Scope) => {
+    if (node.type !== "MemberExpression" || keyName(node, "property") !== "style") return false;
+    const kind = analysis.evaluate(node["object"] as Node, scope)?.kind;
+    return kind === "element" || kind === "media";
+  };
+  /** Whether an expression is surely `false`, through a binding too. */
+  const isFalse = (node: Node | undefined, scope: Scope) => {
+    const value = node === undefined ? undefined : analysis.evaluate(node, scope);
+    return value?.kind === "boolean" && !value.value;
+  };
   /** `const { a: { b } } = x`: reports each banned global a pattern reaches. */
   const destructured = (pattern: Node, value: Value | undefined) => {
     if (pattern.type === "AssignmentPattern") return destructured(pattern["left"] as Node, value);
@@ -149,25 +155,37 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
       result.packages.push(url);
     }
   };
-  /** Collects the declarations of a `style` object literal, spreads of object literals included. */
-  const style = (value: Value | undefined) => {
-    if (value?.kind !== "object") return;
+  /**
+   * The declarations of a `style` object literal, spreads of object literals
+   * included, by property: a later one overrides an earlier, as in the
+   * object. A property whose value lint cannot read overrides with nothing.
+   */
+  const style = (value: Value | undefined, into = new Map<string, InlineDeclaration | null>()) => {
+    if (value?.kind !== "object") return into;
     for (const property of nodes(value.node["properties"])) {
       if (property.type === "SpreadElement") {
-        style(analysis.evaluate(property["argument"] as Node, value.scope));
+        style(analysis.evaluate(property["argument"] as Node, value.scope), into);
         continue;
       }
       const key = keyName(property);
       if (property.type !== "Property" || key === undefined) continue;
       const inner = analysis.evaluate(property["value"] as Node, value.scope);
-      if (inner?.kind !== "string" && inner?.kind !== "number") continue;
-      const declaration = {
-        property: cssName(key),
-        value: String(inner.value),
-        line: lineAt(property.start),
-      };
+      const name = cssName(key);
+      into.delete(name);
+      into.set(
+        name,
+        inner?.kind === "string" || inner?.kind === "number"
+          ? { property: name, value: String(inner.value), line: lineAt(property.start) }
+          : null,
+      );
+    }
+    return into;
+  };
+  const styleAttribute = (value: Value | undefined) => {
+    for (const declaration of style(value).values()) {
+      if (declaration === null) continue;
       result.styles.push(declaration);
-      for (const url of urlsIn(declaration.value)) {
+      for (const url of valueUrls(declaration.value)) {
         result.refs.push({ url, file, line: declaration.line, what: "url()", from: "page" });
       }
     }
@@ -247,13 +265,17 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         if (object?.kind === "media" && name === "currentTime") {
           playback(node, "writing currentTime");
         }
-        if (object?.kind === "media" && name === "autoplay" && !isFalse(node["right"] as Node)) {
+        if (
+          object?.kind === "media" &&
+          name === "autoplay" &&
+          !isFalse(node["right"] as Node, scope)
+        ) {
           playback(node, "setting autoplay");
         }
         const value = stringIn(node["right"] as Node, scope);
         if (
           isStyle(left["object"] as Node, scope) &&
-          /^transition(Duration|Delay)?$/.test(name ?? "") &&
+          /^(Webkit|Moz|ms)?[Tt]ransition(Duration|Delay)?$/.test(name ?? "") &&
           value !== undefined &&
           transitionTakesTime(value)
         ) {
@@ -270,7 +292,7 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
           const name = jsxName(attribute);
           if (name === undefined) continue;
           const value = attributeValue(attribute);
-          if (MEDIA_TAGS.has(tag) && name.toLowerCase() === "autoplay" && !isFalse(value)) {
+          if (MEDIA_TAGS.has(tag) && name.toLowerCase() === "autoplay" && !isFalse(value, scope)) {
             playback(attribute, `<${tag} ${name}>`);
           }
           const on = URL_ATTRIBUTES.get(name);
@@ -280,7 +302,8 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
               result.refs.push({ url, ...at(attribute), what: `<${tag} ${name}>`, from: "page" });
             }
           }
-          if (name === "style" && value !== undefined) style(analysis.evaluate(value, scope));
+          if (name === "style" && value !== undefined)
+            styleAttribute(analysis.evaluate(value, scope));
         }
         break;
       }
@@ -290,40 +313,55 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
 }
 
 /**
- * What the file's JSX says about media: the `id`s of its `<video>` and
- * `<audio>` elements, the names and functions passed to them as `ref`.
+ * An analysis of `program` that knows what its JSX says about elements: the
+ * `id`s of its `<video>` and `<audio>` elements, the bindings passed to
+ * host elements as `ref` (by declaration, so another `ref` elsewhere is not
+ * one), and the functions passed to media elements as `ref`. A first walk
+ * finds them, since code that uses a ref usually comes before the JSX.
  */
-function mediaFacts(program: Node): Facts {
+function analyse(program: Node): Analysis {
   const ids = new Set<string>();
-  const mediaRefs = new Set<string>();
-  const mediaCallbacks = new Set<Node>();
-  const visit = (node: Node) => {
-    if (node.type === "JSXOpeningElement" && MEDIA_TAGS.has(jsxName(node) ?? "")) {
-      for (const attribute of nodes(node["attributes"])) {
-        if (attribute.type !== "JSXAttribute") continue;
-        const value = attributeValue(attribute);
-        const name = jsxName(attribute);
-        if (name === "id" && value?.type === "Literal" && typeof value["value"] === "string") {
-          ids.add(value["value"]);
-        }
-        if (name !== "ref" || value === undefined) continue;
-        if (value.type === "Identifier") mediaRefs.add(value["name"] as string);
-        if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") {
-          mediaCallbacks.add(value);
-        }
-      }
-    }
-    for (const child of Object.values(node)) {
-      for (const one of Array.isArray(child) ? child : [child]) if (isNode(one)) visit(one);
-    }
-  };
-  visit(program);
-  return {
+  const facts: Facts = {
     selectsMedia: (selector) => selectsMedia(selector, ids),
     isMediaId: (id) => ids.has(id),
-    mediaRefs,
-    mediaCallbacks,
+    mediaRefs: new Set(),
+    elementRefs: new Set(),
+    mediaCallbacks: new Set(),
   };
+  const analysis = new Analysis(facts);
+  analysis.walk(program, (node, _parent, scope) => {
+    if (node.type !== "JSXOpeningElement") return;
+    const tag = jsxName(node);
+    if (tag === undefined || !/^[a-z]/.test(tag)) return;
+    const media = MEDIA_TAGS.has(tag);
+    for (const attribute of nodes(node["attributes"])) {
+      if (attribute.type !== "JSXAttribute") continue;
+      const value = attributeValue(attribute);
+      const name = jsxName(attribute);
+      if (
+        media &&
+        name === "id" &&
+        value?.type === "Literal" &&
+        typeof value["value"] === "string"
+      ) {
+        ids.add(value["value"]);
+      }
+      if (name !== "ref" || value === undefined) continue;
+      if (value.type === "Identifier") {
+        const declaration = scope.declaration(value["name"] as string);
+        if (declaration !== undefined) {
+          (media ? facts.mediaRefs : facts.elementRefs).add(declaration);
+        }
+      }
+      if (
+        media &&
+        (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression")
+      ) {
+        facts.mediaCallbacks.add(value);
+      }
+    }
+  });
+  return analysis;
 }
 
 /** The name of a JSX element or attribute: `video`, `autoPlay`; `undefined` for a member or namespace name. */
@@ -348,14 +386,5 @@ function cssName(key: string): string {
   return /^(webkit|moz|ms)-/.test(kebab) ? `-${kebab}` : kebab;
 }
 
-/** The URLs in a CSS value written as a string: `url(…)` with or without quotes. */
-function urlsIn(value: string): string[] {
-  return [...value.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/gi)].map((match) => match[2]!);
-}
-
 const isNode = (value: unknown): value is Node =>
   typeof value === "object" && value !== null && typeof (value as Node).type === "string";
-
-function isFalse(node: Node | undefined): boolean {
-  return node?.type === "Literal" && node["value"] === false;
-}

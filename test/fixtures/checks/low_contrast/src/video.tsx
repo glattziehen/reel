@@ -18,6 +18,19 @@ export default function Video() {
         <Clip name="faint" frames={10} style={page}>
           <p style={{ ...text, color: "#444", opacity: 0.3 }}>Grey text</p>
         </Clip>
+        <Clip name="clipped" frames={10} style={{ ...page, background: "#202020" }}>
+          {/* White text painted by its background, clipped to the glyphs. */}
+          <p
+            style={{
+              ...text,
+              color: "transparent",
+              backgroundColor: "#fff",
+              backgroundClip: "text",
+            }}
+          >
+            Grey text
+          </p>
+        </Clip>
       </Sequence>
     </Reel>
   );

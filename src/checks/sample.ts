@@ -38,7 +38,8 @@ export function sampleFrames(
     }
     return [...frames].sort((a, b) => a - b);
   }
-  const rate = options.samples ?? SAMPLES_PER_SECOND;
+  // Below 4 fps the default is every frame; an explicit rate must fit the fps.
+  const rate = options.samples ?? Math.min(SAMPLES_PER_SECOND, fps);
   if (!(rate > 0 && rate <= fps)) {
     throw new Error(
       `--samples must be more than 0 and at most the fps (${fps}: every frame), got ${rate}`,

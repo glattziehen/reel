@@ -39,7 +39,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
   const cases: [string, string, RegExp][] = [
     ["text_overflow", "error", /131\.\d×15 px but its box is 60×24 px/],
     ["text_overlap", "error", /"Second line" overlaps "First line" \(src\/video\.tsx:13\)/],
-    ["text_occluded", "error", /hidden under the div at src\/video\.tsx:22/],
+    ["text_occluded", "error", /hidden under the div at src\/video\.tsx:28/],
     ["clipped_by_ancestor", "warning", /cut off by an ancestor with overflow: hidden/],
     ["outside_safe_zone", "warning", /reaches 23 px outside the text safe zone/],
     ["text_too_small", "warning", /font size 3\.6 px on screen, minimum 4\.7 px/],
@@ -296,6 +296,89 @@ export default function Video() {
   });
 });
 
+/** `reel check --json` on a project written from `files`, with its node_modules linked. */
+async function checkFiles(files: Record<string, string>, ...args: string[]): Promise<Checked> {
+  const root = await project(files);
+  await linkModules(root);
+  const run = await reelIn(root, "check", ...withWorkers(["--json", ...args]));
+  return { code: run.code, ...JSON.parse(run.stdout), root };
+}
+
+describe.concurrent("reel check: cases that once went wrong", () => {
+  test("text_overlap names the text that paints on top, by z-index, not document order", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel } from "reel";
+const text = { position: "absolute", margin: 0, font: "16px sans-serif", color: "#fff" } as const;
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={2}>
+      <Clip frames={4} style={{ background: "#000" }}>
+        <p style={{ ...text, left: 60, top: 60, zIndex: 50 }}>First line</p>
+        <p style={{ ...text, left: 70, top: 66, zIndex: 10 }}>Second line</p>
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    // 2 fps, below the default 4 samples per second: every frame is sampled.
+    expect(result.sampled).toEqual([0, 1, 2, 3]);
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        code: "text_overlap",
+        line: 7,
+        message: expect.stringMatching(/^"First line" overlaps "Second line"/),
+      }),
+    ]);
+  });
+
+  test("faint text under a transparent overlay is low contrast, not hidden", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel } from "reel";
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Clip frames={10} style={{ background: "#202020" }}>
+        <p style={{ position: "absolute", margin: 0, left: 60, top: 70, font: "16px sans-serif", color: "#242424" }}>Faint words</p>
+        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(transparent, transparent 80%, #000)" }} />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings.map((one) => one.code)).toEqual(["low_contrast"]);
+  });
+
+  test("a frame that fails between samples is reported at its frame, and the sweep's findings stand", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Still() {
+  if (useFrame() === 1) throw new Error("frame 1");
+  return <p style={{ position: "absolute", margin: 0, left: 60, top: 70, font: "16px sans-serif", color: "#fff" }}>Still</p>;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Clip frames={42} style={{ background: "#000" }}><Still /></Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    // Frame 1 is not sampled; the dead stretch looks there and fails.
+    expect(result.sampled).not.toContain(1);
+    expect(result.sampled.length).toBeGreaterThan(5);
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        code: "runtime_error",
+        frames: [1, 1],
+        message: "the page threw: frame 1",
+      }),
+    );
+  });
+});
+
 describe("reel check: sampling and output", () => {
   test("--at, --range and --samples choose the frames; --at excludes the others", async () => {
     const root = await fixtureProject("two-clips");
@@ -317,11 +400,11 @@ describe("reel check: sampling and output", () => {
     expect(written).toEqual({ findings: result.findings, sampled: result.sampled });
   });
 
-  test("findings do not depend on how samples are spread over workers", async () => {
+  test("nondeterministic_frame from state kept between renders, the same for one worker and three", async () => {
     const [one, three] = await Promise.all(
       ["1", "3"].map(async (workers) =>
         reelIn(
-          await fixtureProject("checks/out_of_canvas"),
+          await fixtureProject("checks/frame_history"),
           "check",
           "--json",
           "--workers",
@@ -330,6 +413,17 @@ describe("reel check: sampling and output", () => {
       ),
     );
 
-    expect(JSON.parse(three!.stdout)).toEqual(JSON.parse(one!.stdout));
+    const [line] = await expectedLines("checks/frame_history");
+    const found = JSON.parse(one!.stdout) as { findings: Finding[] };
+    expect(found.findings.map(located)).toEqual([
+      {
+        code: "nondeterministic_frame",
+        file: "src/video.tsx",
+        line,
+        clip: "history",
+        frames: [0, 17],
+      },
+    ]);
+    expect(JSON.parse(three!.stdout)).toEqual(found);
   });
 });

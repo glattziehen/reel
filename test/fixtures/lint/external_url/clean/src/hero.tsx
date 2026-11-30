@@ -7,3 +7,7 @@ export function Hero() {
     </div>
   );
 }
+
+export function Quote() {
+  return <p style={{ content: '"url(https://example.test/a)"' }}>Quote</p>;
+}

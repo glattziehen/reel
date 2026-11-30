@@ -102,9 +102,11 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
   const cached = cache.get(elements);
   if (cached !== undefined) return cached;
   const where = places(elements);
+  // A `display: contents` wrapper has no box: its parent lays out its text.
+  const folds = (element: ProbedElement) => element.inlineLevel || element.contents;
   const rootOf = (index: number): number => {
     let at = index;
-    while (elements[at]!.inlineLevel && elements[at]!.parent !== null) at = elements[at]!.parent!;
+    while (folds(elements[at]!) && elements[at]!.parent !== null) at = elements[at]!.parent!;
     return at;
   };
   const byRoot = new Map<number, TextBlock>();
@@ -161,7 +163,7 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
     const collect = (index: number) => {
       block.members.add(index);
       for (const part of elements[index]!.content) {
-        if (typeof part === "number" && elements[part]!.inlineLevel) collect(part);
+        if (typeof part === "number" && folds(elements[part]!)) collect(part);
       }
     };
     collect(block.root);
@@ -213,10 +215,14 @@ export function area(rect: Rect): number {
 /** The smallest rect holding all `rects`; `undefined` when there are none. */
 export function union(rects: Rect[]): Rect | undefined {
   if (rects.length === 0) return undefined;
-  const x0 = Math.min(...rects.map((rect) => rect.x));
-  const y0 = Math.min(...rects.map((rect) => rect.y));
-  const x1 = Math.max(...rects.map((rect) => rect.x + rect.w));
-  const y1 = Math.max(...rects.map((rect) => rect.y + rect.h));
+  // A loop, not Math.min(...): a spread of a few hundred thousand rects overflows the stack.
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const rect of rects) {
+    x0 = Math.min(x0, rect.x);
+    y0 = Math.min(y0, rect.y);
+    x1 = Math.max(x1, rect.x + rect.w);
+    y1 = Math.max(y1, rect.y + rect.h);
+  }
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 

@@ -74,6 +74,16 @@ export const title = <h1 style={{ fontFamily: "Inter, sans-serif" }}>Title</h1>;
     expect(await lintProject(dir)).toEqual([]);
   });
 
+  test("a bare @import names a package's CSS, as Vite resolves it", async () => {
+    const dir = await project({
+      "src/styles.css": `@import "theme";`,
+      "node_modules/theme/package.json": JSON.stringify({ name: "theme", main: "theme.css" }),
+      "node_modules/theme/theme.css": `:root { --ink: #111; }`,
+    });
+
+    expect(await lintProject(dir)).toEqual([]);
+  });
+
   test("a file that does not parse is left to the type check", async () => {
     const dir = await project({ "src/video.tsx": "export const broken = <div>;" });
 

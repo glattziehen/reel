@@ -51,6 +51,10 @@ export type ProbedElement = {
    * per-letter spans fold into their sentence for the text checks.
    */
   inlineLevel: boolean;
+  /** `display: contents`: no box of its own; its children are laid out by its parent. */
+  contents: boolean;
+  /** The colour its glyphs are filled with (`-webkit-text-fill-color`), as computed. */
+  fill: string;
   /** Its padding box in canvas pixels, transforms applied: where its own text belongs. */
   padding: Rect;
   /**
@@ -229,6 +233,8 @@ export function probe(
       fontSize: parseFloat(style.fontSize) * scale,
       filter,
       clipText: style.backgroundClip === "text",
+      contents: style.display === "contents",
+      fill: style.webkitTextFillColor,
       allows,
     };
     list.push(entry);

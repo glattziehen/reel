@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { createRequire } from "node:module";
+import { join, posix, resolve } from "node:path";
 import { finding, type Finding } from "../findings.ts";
 
 /** A URL written in a project file, as an import, a JSX attribute or CSS names it. */
@@ -53,6 +54,10 @@ export async function checkRef(root: string, ref: Ref): Promise<Finding | undefi
   for (const candidate of candidates) {
     if ((await stat(candidate).catch(() => undefined))?.isFile()) return undefined;
   }
+  // Vite resolves a bare `@import "theme"` that names no file to a package's CSS.
+  if (ref.what === "@import" && !/^\.{0,2}\//.test(url) && resolvesToPackage(root, path)) {
+    return undefined;
+  }
   return finding("missing_file", {
     ...at,
     message: `${ref.what} ${url} is not a file in the project`,
@@ -60,4 +65,13 @@ export async function checkRef(root: string, ref: Ref): Promise<Finding | undefi
       ? `put the file at public${path}, or fix the path`
       : `fix the path, relative to ${ref.file}, or add the file`,
   });
+}
+
+function resolvesToPackage(root: string, specifier: string): boolean {
+  try {
+    createRequire(join(resolve(root), "package.json")).resolve(specifier);
+    return true;
+  } catch {
+    return false;
+  }
 }

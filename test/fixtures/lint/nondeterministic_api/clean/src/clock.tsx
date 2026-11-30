@@ -9,3 +9,10 @@ export function Clock() {
   const utc = Date.UTC(2024, 0, 1);
   return <p>{frame + launch.getTime() + utc + random(frame) + performance.now()}</p>;
 }
+
+// A class expression's own name, inside its body, is not the global Date.
+export const Stamp = class Date {
+  make() {
+    return new Date();
+  }
+};

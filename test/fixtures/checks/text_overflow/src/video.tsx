@@ -20,6 +20,14 @@ export default function Video() {
             Overflowing words
           </div>
         </Clip>
+        <Clip name="contents" frames={10} style={page}>
+          {/* A wrapper without a box: its parent lays out the text. */}
+          <div style={{ display: "grid", placeContent: "center", position: "absolute", inset: 0 }}>
+            <div style={{ display: "contents" }}>
+              <span>Inline words</span>
+            </div>
+          </div>
+        </Clip>
       </Sequence>
     </Reel>
   );

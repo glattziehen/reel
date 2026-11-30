@@ -55,7 +55,11 @@ export type FrameRecord<D> = {
 };
 
 /** A frame captured after the sweep at a check's request, by its hash. */
-export type ExtraFrame = { frame: number; hash: string };
+export type ExtraFrame = {
+  frame: number;
+  /** `undefined` when its capture failed: what it showed is unknown. */
+  hash: string | undefined;
+};
 
 /**
  * A check over the sampled frames. `frame` runs on the worker for every
@@ -187,7 +191,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           0,
         );
         mix.catch(() => {});
-        const observations = await sweep(pool, sampled, checks, windows);
+        const { observations, failures } = await sweep(pool, sampled, checks, windows, scope.first);
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
@@ -195,7 +199,10 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           (one) => !spanned.has(`${one.code} ${one.message}`),
         );
         return {
-          findings: shift([...sortFindings([...pages, ...silentFilm(context)]), ...spans], offset),
+          findings: shift(
+            [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
+            offset,
+          ),
           sampled: sampled.map((frame) => frame - offset),
         };
       },
@@ -226,7 +233,8 @@ async function sweep(
   sampled: number[],
   checks: FrameCheck[],
   windows: FrameSpan[],
-): Promise<Observation[]> {
+  offset: number,
+): Promise<{ observations: Observation[]; failures: Finding[] }> {
   const chunks = Array.from({ length: Math.ceil(sampled.length / CHUNK) }, (_, i) =>
     sampled.slice(i * CHUNK, (i + 1) * CHUNK),
   );
@@ -244,6 +252,7 @@ async function sweep(
         windows,
         total: pool.info.frames,
         sampled: new Set(sampled),
+        offset,
         diagnostic,
       });
     });
@@ -273,25 +282,43 @@ async function sweep(
     }
   }
   const extraFrames = [...new Set([...wanted.values()].flat())].sort((a, b) => a - b);
-  const hashes = new Map<number, string>();
+  const hashes = new Map<number, string | undefined>();
+  const failures: Finding[] = [];
   if (extraFrames.length > 0) {
-    const captured = await pool.map(extraFrames, async (session, frame, signal) =>
-      createHash("sha1")
-        .update(await session.capture(frame, signal))
-        .digest("hex"),
-    );
-    extraFrames.forEach((frame, i) => hashes.set(frame, captured[i]!));
+    // A frame that fails here is no sample: the sweep's findings stand, the
+    // check that asked treats the frame as unknown, and the failure is
+    // reported at its own frame.
+    const captured = await pool.map(extraFrames, async (session, frame, signal) => {
+      try {
+        return createHash("sha1")
+          .update(await session.capture(frame, signal))
+          .digest("hex");
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof FindingsError)) throw error;
+        failures.push(...error.findings.filter((one) => one.frames?.[0] === frame));
+        return undefined;
+      }
+    });
+    extraFrames.forEach((frame, i) => hashes.set(frame, captured[i]));
   }
   for (const check of checks) {
     if (check.sequence === undefined) continue;
-    const extra = (wanted.get(check) ?? []).map((frame) => ({ frame, hash: hashes.get(frame)! }));
+    const extra = (wanted.get(check) ?? []).map((frame) => ({ frame, hash: hashes.get(frame) }));
     try {
       observations.push(...check.sequence(framesOfCheck(check), extra));
     } catch (error) {
       observations.push(checkFailed(check, sampled[0]!, error));
     }
   }
-  return observations;
+  // A page whose render threw stays broken: its later captures fail the same
+  // way. Each failure is reported once, at its first frame.
+  const first = new Map<string, Finding>();
+  for (const one of failures.sort((a, b) => a.frames![0] - b.frames![0])) {
+    const key = `${one.code} ${one.message}`;
+    if (!first.has(key)) first.set(key, one);
+  }
+  return { observations, failures: [...first.values()] };
 }
 
 type Record = { frame: number; hash: string; data: Map<FrameCheck, unknown> };
@@ -308,6 +335,8 @@ async function sweepChunk(
     windows: FrameSpan[];
     total: number;
     sampled: Set<number>;
+    /** The scope's first frame: messages count from it, as spans do. */
+    offset: number;
     diagnostic: Diagnostic;
   },
 ): Promise<{ records: Record[]; observations: Observation[] }> {
@@ -325,7 +354,7 @@ async function sweepChunk(
           alternate ?? session.open(signal),
         ]);
       } catch (error) {
-        observations.push(...failedAt(at, error, signal));
+        observations.push(...failedAt(at, error, signal, context.offset));
         await Promise.all([forward?.close(), alternate?.close()]);
         forward = alternate = undefined;
         continue;
@@ -335,7 +364,7 @@ async function sweepChunk(
         await forward.seek(at, signal);
         png = await forward.screenshot(signal);
       } catch (error) {
-        observations.push(...failedAt(at, error, signal));
+        observations.push(...failedAt(at, error, signal, context.offset));
         await forward.close();
         forward = undefined;
         continue;
@@ -399,7 +428,7 @@ async function sweepChunk(
             ? error.findings.find((one) => one.frames !== undefined)?.frames?.[0]
             : undefined;
         if (failed === undefined || failed === at || !context.sampled.has(failed)) {
-          observations.push(...failedAt(at, error, signal));
+          observations.push(...failedAt(at, error, signal, context.offset));
         }
         await alternate.close();
         alternate = undefined;
@@ -416,7 +445,12 @@ async function sweepChunk(
  * failure that carries no finding, such as a crashed page, becomes a
  * `runtime_error`; an abort is rethrown.
  */
-function failedAt(frame: number, error: unknown, signal: AbortSignal): Observation[] {
+function failedAt(
+  frame: number,
+  error: unknown,
+  signal: AbortSignal,
+  offset: number,
+): Observation[] {
   signal.throwIfAborted();
   // A failed seek also carries what the page reported before it, without a
   // frame; the pool reports those once.
@@ -437,7 +471,7 @@ function failedAt(frame: number, error: unknown, signal: AbortSignal): Observati
     message:
       frames === undefined || frames[0] === frame
         ? rest.message
-        : `${rest.message} (seeking f${frames[0]} on the way to f${frame})`,
+        : `${rest.message} (seeking f${frames[0] - offset} on the way to f${frame - offset})`,
   }));
 }
 

@@ -38,14 +38,9 @@ export const check = defineCommand({
           : parseNumber("workers", values.workers, { integer: true, min: 1 }),
     });
     await writeFindings(root, result);
-    const counts = (["error", "warning", "info"] as const)
-      .map(
-        (severity) =>
-          [severity, result.findings.filter((one) => one.severity === severity).length] as const,
-      )
-      .filter(([, count]) => count > 0)
-      .map(([severity, count]) => `${count} ${severity}${count === 1 ? "" : "s"}`);
-    const summary = `${counts.length === 0 ? "no findings" : counts.join(", ")} · ${result.sampled.length} frames sampled`;
+    // Text is for agents: the findings alone, or one line when there are none.
+    const summary =
+      result.findings.length === 0 ? `no findings · ${result.sampled.length} frames sampled` : "";
     return { json: result, text: summary, findings: result.findings };
   },
 });

@@ -7,3 +7,7 @@
 .title {
   transition: opacity 0s;
 }
+
+.panel {
+  transition: none 1s;
+}

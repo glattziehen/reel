@@ -82,23 +82,35 @@ export function collector(frame: number, into: Candidate[]): Add {
 }
 
 /** Every text block's and image's state at one frame, by place. */
+/**
+ * Every text block's and painting element's state at one frame, by place,
+ * computed once per probe: layout's subjects are blocks and images,
+ * contrast's also the boxes that cover text, and all must tell motion from
+ * rest the same way.
+ */
 export function frameStates(
   elements: ProbedElement[],
   blocks: TextBlock[],
 ): Record<string, string> {
+  const cached = stateCache.get(elements);
+  if (cached !== undefined) return cached;
   const where = places(elements);
   const states: Record<string, string> = {};
-  for (const block of blocks) states[block.place] = blockState(block);
-  for (const index of imageRows(elements)) {
-    const element = elements[index]!;
+  elements.forEach((element, index) => {
+    if (element.paints.length === 0) return;
     states[where[index]!] = JSON.stringify([
       rounded(element.rect),
       Math.round(element.opacity * 50),
       element.filter,
     ]);
-  }
+  });
+  // A block's state, ink included, wins over its root's box.
+  for (const block of blocks) states[block.place] = blockState(block);
+  stateCache.set(elements, states);
   return states;
 }
+
+const stateCache = new WeakMap<ProbedElement[], Record<string, string>>();
 
 export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
   const canvas = { x: 0, y: 0, w: context.width, h: context.height };
@@ -118,7 +130,7 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
         if (!outOfCanvas(block, canvas, add)) safeZone(block, canvas, add);
         tooSmall(block, short, add);
       }
-      overlaps(readable, (a, b) => inTransition(windows, frame.frame, a, b), add);
+      overlaps(elements, readable, (a, b) => inTransition(windows, frame.frame, a, b), add);
       const where = places(elements);
       for (const index of imageRows(elements)) {
         imageBounds(elements[index]!, where[index]!, canvas, add);
@@ -266,6 +278,7 @@ function differentLines(one: Word, two: Word): boolean {
  * by design (kerning, per-letter spans) and are not compared.
  */
 function overlaps(
+  elements: ProbedElement[],
   blocks: TextBlock[],
   crossing: (a: string | undefined, b: string | undefined) => boolean,
   add: Add,
@@ -302,8 +315,8 @@ function overlaps(
         }
       }
       if (hits.length === 0) continue;
-      // The block that paints later is the subject; the other is named.
-      const [top, under] = a.root > b.root ? [a, b] : [b, a];
+      // The block that paints later (the probe's paint order) is the subject; the other is named.
+      const [top, under] = elements[a.root]!.z > elements[b.root]!.z ? [a, b] : [b, a];
       add("text_overlap", [top.place, under.place], top.place, {
         ...top.at,
         rect: rounded(union(hits)!),

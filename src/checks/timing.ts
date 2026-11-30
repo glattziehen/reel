@@ -90,7 +90,7 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       return { observations, data: { held } };
     },
     refine: (frames) => between(stillRuns(frames.map(point), context.fps)),
-    sequence: (frames, extra) => deadStretches(frames, extra, context.fps),
+    sequence: (frames, extra) => deadStretches(frames, extra, context),
   };
 }
 
@@ -160,11 +160,17 @@ function between(runs: Point[][]): number[] {
 function deadStretches(
   frames: FrameRecord<StillData>[],
   extra: ExtraFrame[],
-  fps: number,
+  { fps, first: offset }: CheckContext,
 ): Observation[] {
   const points = [
     ...frames.map(point),
-    ...extra.map((one) => ({ ...one, held: false, sampled: false })),
+    // A frame whose capture failed may have changed: it ends a stretch, as a held one does.
+    ...extra.map((one) => ({
+      frame: one.frame,
+      hash: one.hash ?? "",
+      held: one.hash === undefined,
+      sampled: false,
+    })),
   ].sort((a, b) => a.frame - b.frame);
   return stillRuns(points, fps).flatMap((run) => {
     const first = run[0]!.frame;
@@ -173,7 +179,7 @@ function deadStretches(
       .filter((one) => one.sampled)
       .map((one) => ({
         ...finding("dead_stretch", {
-          message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first}–f${last}, also between the samples), longer than ${DEAD_STRETCH} s`,
+          message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, also between the samples), longer than ${DEAD_STRETCH} s`,
           fix: "add motion in that stretch (a slow drift or scale on the background, a new element, a cut) or shorten it; put data-hold on the clip or the held element if the stillness is meant",
         }),
         frame: one.frame,
@@ -242,7 +248,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     const brief = finding("line_too_brief", {
       ...line.at,
       rect: line.rect,
-      message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame} to f${frames[line.end]!.frame}); ${words} word${words === 1 ? "" : "s"} need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
+      message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} word${words === 1 ? "" : "s"} need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
       fix: `keep it on screen for at least ${Math.ceil((needed / 0.75) * fps)} frames (0.5 s + 0.3 s per word), or shorten it`,
     });
     // One observation per sample it shows on, so its span is the frames it was seen.

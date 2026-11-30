@@ -171,10 +171,13 @@ function compare(a: string, b: string): number {
 /** The smallest rect holding all `rects`; `undefined` when there are none. */
 function unionRects(rects: Rect[]): Rect | undefined {
   if (rects.length === 0) return undefined;
-  const x0 = Math.min(...rects.map((rect) => rect.x));
-  const y0 = Math.min(...rects.map((rect) => rect.y));
-  const x1 = Math.max(...rects.map((rect) => rect.x + rect.w));
-  const y1 = Math.max(...rects.map((rect) => rect.y + rect.h));
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const rect of rects) {
+    x0 = Math.min(x0, rect.x);
+    y0 = Math.min(y0, rect.y);
+    x1 = Math.max(x1, rect.x + rect.w);
+    y1 = Math.max(y1, rect.y + rect.h);
+  }
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 

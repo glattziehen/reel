@@ -5,6 +5,7 @@ export function Hero() {
     <div
       style={{
         backgroundImage: "url(https://example.com/sky.png)", // expect
+        maskImage: 'image-set("https://example.com/mask.png" 1x)', // expect
       }}
     >
       <img src="https://example.com/logo.png" alt="" /> {/* expect */}

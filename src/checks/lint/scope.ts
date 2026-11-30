@@ -14,6 +14,11 @@ export type Value =
   | { kind: "global"; path: string }
   /** An `HTMLMediaElement`, or a list of them. */
   | { kind: "media" }
+  /** Another DOM element, whose `style` is the element's. */
+  | { kind: "element" }
+  /** A ref object whose `current` is such an element. */
+  | { kind: "elementRef" }
+  | { kind: "boolean"; value: boolean }
   | { kind: "mediaList" }
   /** A ref object whose `current` is a media element. */
   | { kind: "mediaRef" }
@@ -29,13 +34,17 @@ type Binding = () => Value | undefined;
 
 export class Scope {
   private readonly bindings = new Map<string, Binding>();
+  /** The identifier each name was declared by, to tie facts from JSX to a binding, not a name. */
+  private readonly declarations = new Map<string, Node>();
   readonly parent: Scope | undefined;
 
   constructor(parent: Scope | undefined) {
     this.parent = parent;
   }
 
-  declare(name: string, value: Binding): void {
+  declare(name: string, value: Binding, declaration?: Node): void {
+    if (declaration !== undefined) this.declarations.set(name, declaration);
+    else this.declarations.delete(name);
     let resolving = false;
     let memo: { value: Value | undefined } | undefined;
     // Lazy, because a binding may be read before its declaration is walked;
@@ -53,6 +62,12 @@ export class Scope {
   lookup(name: string): Binding | undefined {
     return this.bindings.get(name) ?? this.parent?.lookup(name);
   }
+
+  /** The identifier that declared `name` where it is visible from here. */
+  declaration(name: string): Node | undefined {
+    if (this.bindings.has(name)) return this.declarations.get(name);
+    return this.parent?.declaration(name);
+  }
 }
 
 /** What an analysis knows about the file from a first look at its JSX. */
@@ -61,8 +76,10 @@ export type Facts = {
   selectsMedia(selector: string): boolean;
   /** Whether an `id` belongs to a `<video>` or `<audio>` element of the file. */
   isMediaId(id: string): boolean;
-  /** Names passed as `ref` to a `<video>` or `<audio>`. */
-  mediaRefs: Set<string>;
+  /** Declarations of the names passed as `ref` to a `<video>` or `<audio>`. */
+  mediaRefs: Set<Node>;
+  /** Declarations of the names passed as `ref` to any other host element. */
+  elementRefs: Set<Node>;
   /** Functions passed as `ref` to a `<video>` or `<audio>`: their parameter is the element. */
   mediaCallbacks: Set<Node>;
 };
@@ -72,6 +89,15 @@ export type Visitor = (node: Node, parent: Node | undefined, scope: Scope) => vo
 const GLOBAL_OBJECT = new Set(["window", "globalThis", "self"]);
 const ARRAY_CALLBACKS = new Set(["forEach", "map", "filter", "some", "every", "find"]);
 const MEDIA_TYPES = new Set(["HTMLVideoElement", "HTMLAudioElement", "HTMLMediaElement"]);
+/** DOM element types other than media: `HTMLDivElement`, `SVGSVGElement`, `Element`. */
+const ELEMENT_TYPE = /^(HTML\w*Element|SVG\w*Element|Element)$/;
+
+/** What a value typed as `type` is: a media element, another element, or unknown. */
+function typed(type: string | undefined): Value | undefined {
+  if (type === undefined) return undefined;
+  if (MEDIA_TYPES.has(type)) return { kind: "media" };
+  return ELEMENT_TYPE.test(type) ? { kind: "element" } : undefined;
+}
 /** TypeScript nodes that hold a value; every other `TS…` node is a type and holds no reference. */
 const TS_EXPRESSIONS = new Set([
   "TSAsExpression",
@@ -177,6 +203,10 @@ export class Analysis {
           this.bind(declarator["id"] as Node, inner, value);
         }
       }
+    } else if (node.type === "ClassExpression" && isNode(node["id"])) {
+      // A class expression's name is bound inside its own body only.
+      inner = new Scope(scope);
+      this.bind(node["id"], inner, () => undefined);
     } else if (node.type === "CatchClause" && isNode(node["param"])) {
       inner = new Scope(scope);
       this.bind(node["param"], inner, () => undefined);
@@ -218,7 +248,8 @@ export class Analysis {
     index: number,
     outer: Scope,
   ): Value | undefined {
-    if (MEDIA_TYPES.has(typeName(param["typeAnnotation"]) ?? "")) return { kind: "media" };
+    const annotated = typed(typeName(param["typeAnnotation"]));
+    if (annotated !== undefined) return annotated;
     if (index !== 0) return undefined;
     if (this.facts.mediaCallbacks.has(fn)) return { kind: "media" };
     const callee = parent?.type === "CallExpression" ? (parent["callee"] as Node) : undefined;
@@ -276,9 +307,8 @@ export class Analysis {
 
   private initial(declarator: Node, scope: Scope): Value | undefined {
     const id = declarator["id"];
-    if (isNode(id) && MEDIA_TYPES.has(typeName(id["typeAnnotation"]) ?? "")) {
-      return { kind: "media" };
-    }
+    const annotated = isNode(id) ? typed(typeName(id["typeAnnotation"])) : undefined;
+    if (annotated !== undefined) return annotated;
     const init = declarator["init"];
     return isNode(init) ? this.evaluate(init, scope) : undefined;
   }
@@ -287,12 +317,13 @@ export class Analysis {
   private bind(pattern: Node, scope: Scope, value: Binding): void {
     switch (pattern.type) {
       case "Identifier": {
-        const name = pattern["name"] as string;
-        // A name passed as `ref` to a media element holds the element in `current`.
-        scope.declare(
-          name,
-          () => value() ?? (this.facts.mediaRefs.has(name) ? MEDIA_REF : undefined),
-        );
+        // A name passed as `ref` to an element holds the element in `current`.
+        const ref = this.facts.mediaRefs.has(pattern)
+          ? MEDIA_REF
+          : this.facts.elementRefs.has(pattern)
+            ? ELEMENT_REF
+            : undefined;
+        scope.declare(pattern["name"] as string, () => value() ?? ref, pattern);
         break;
       }
       case "ObjectPattern":
@@ -339,7 +370,7 @@ export class Analysis {
         return name === undefined ? element(object) : this.member(object, name);
       }
       case "CallExpression":
-        return this.call(expression);
+        return this.call(expression, scope);
       case "NewExpression": {
         const callee = this.evaluate(expression["callee"] as Node, scope);
         return callee?.kind === "global" && callee.path === "Audio" ? { kind: "media" } : undefined;
@@ -349,6 +380,9 @@ export class Analysis {
       case "ArrayExpression":
         return { kind: "array", node: expression, scope };
       case "Literal":
+        if (typeof expression["value"] === "boolean") {
+          return { kind: "boolean", value: expression["value"] };
+        }
         return typeof expression["value"] === "string"
           ? { kind: "string", value: expression["value"] }
           : typeof expression["value"] === "number"
@@ -362,10 +396,10 @@ export class Analysis {
       }
       case "TSAsExpression":
       case "TSTypeAssertion":
-        if (MEDIA_TYPES.has(typeName(expression["typeAnnotation"]) ?? "")) {
-          return { kind: "media" };
-        }
-        return this.evaluate(expression["expression"] as Node, scope);
+        return (
+          typed(typeName(expression["typeAnnotation"])) ??
+          this.evaluate(expression["expression"] as Node, scope)
+        );
       case "ChainExpression":
       case "ParenthesizedExpression":
       case "TSNonNullExpression":
@@ -385,10 +419,13 @@ export class Analysis {
     switch (object?.kind) {
       case "global": {
         if (object.path === "" && GLOBAL_OBJECT.has(name)) return object;
+        if (object.path === "document" && DOCUMENT_ELEMENTS.has(name)) return { kind: "element" };
         return { kind: "global", path: object.path === "" ? name : `${object.path}.${name}` };
       }
       case "mediaRef":
         return name === "current" ? { kind: "media" } : undefined;
+      case "elementRef":
+        return name === "current" ? { kind: "element" } : undefined;
       case "object": {
         // A later duplicate key wins, as in JavaScript.
         const property = nodes(object.node["properties"]).findLast(
@@ -405,32 +442,47 @@ export class Analysis {
     }
   }
 
-  private call(expression: Node): Value | undefined {
+  private call(expression: Node, scope: Scope): Value | undefined {
     const callee = expression["callee"] as Node;
     const args = nodes(expression["arguments"]);
     const method = callee.type === "MemberExpression" ? keyName(callee, "property") : undefined;
     const target = callee.type === "Identifier" ? (callee["name"] as string) : method;
     if (target === "useRef") {
-      const typed = nodes((expression["typeArguments"] as Node | null)?.["params"])[0];
-      return MEDIA_TYPES.has(typeName(typed) ?? "") ? MEDIA_REF : undefined;
+      const kind = typed(
+        typeName(nodes((expression["typeArguments"] as Node | null)?.["params"])[0]),
+      );
+      return kind?.kind === "media"
+        ? MEDIA_REF
+        : kind?.kind === "element"
+          ? ELEMENT_REF
+          : undefined;
     }
     const text =
       args[0]?.type === "Literal" && typeof args[0]["value"] === "string"
         ? args[0]["value"]
         : undefined;
     if (callee.type !== "MemberExpression" || text === undefined) return undefined;
+    const receiver = this.evaluate(callee["object"] as Node, scope);
+    // Element lookups on an element or the document; a factory of the
+    // author's own with the same method name is not the DOM.
+    const dom =
+      receiver?.kind === "element" ||
+      receiver?.kind === "media" ||
+      (receiver?.kind === "global" && receiver.path === "document");
+    if (!dom) return undefined;
+    const media = /^(video|audio)$/i;
     switch (method) {
       case "querySelector":
       case "closest":
-        return this.facts.selectsMedia(text) ? { kind: "media" } : undefined;
+        return this.facts.selectsMedia(text) ? { kind: "media" } : { kind: "element" };
       case "querySelectorAll":
         return this.facts.selectsMedia(text) ? { kind: "mediaList" } : undefined;
       case "getElementsByTagName":
-        return /^(video|audio)$/i.test(text) ? { kind: "mediaList" } : undefined;
+        return media.test(text) ? { kind: "mediaList" } : undefined;
       case "getElementById":
-        return this.facts.isMediaId(text) ? { kind: "media" } : undefined;
+        return this.facts.isMediaId(text) ? { kind: "media" } : { kind: "element" };
       case "createElement":
-        return /^(video|audio)$/i.test(text) ? { kind: "media" } : undefined;
+        return media.test(text) ? { kind: "media" } : { kind: "element" };
       default:
         return undefined;
     }
@@ -438,6 +490,9 @@ export class Analysis {
 }
 
 const MEDIA_REF: Value = { kind: "mediaRef" };
+const ELEMENT_REF: Value = { kind: "elementRef" };
+/** The document's own elements, reached as `document.body`. */
+const DOCUMENT_ELEMENTS = new Set(["body", "documentElement", "head"]);
 
 /** An element of a list value. */
 function element(list: Value | undefined): Value | undefined {

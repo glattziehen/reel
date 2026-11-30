@@ -5,6 +5,7 @@ export function Card() {
   useEffect(() => {
     ref.current!.style.transition = "transform 1s"; // expect
     ref.current!.style.setProperty("transition-duration", "500ms"); // expect
+    document.body.style.WebkitTransition = "opacity 1s"; // expect
   }, []);
   return (
     <div

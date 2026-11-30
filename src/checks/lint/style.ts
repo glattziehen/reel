@@ -282,14 +282,29 @@ export function transitionTakesTime(text: string): boolean {
 
 /** Whether a transition value has a duration or delay other than zero; without one nothing animates. */
 function takesTime(value: CssNode): boolean {
-  let time = false;
-  walk(value, {
-    visit: "Dimension",
-    enter(node) {
-      if (/^m?s$/i.test(node.unit) && Number(node.value) !== 0) time = true;
-    },
+  if (value.type !== "Value") return false;
+  // Each comma-separated transition animates only with a time other than
+  // zero, and not when its property is `none`.
+  const items: CssNode[][] = [[]];
+  for (const node of value.children) {
+    if (node.type === "Operator" && node.value === ",") items.push([]);
+    else items.at(-1)!.push(node);
+  }
+  return items.some((item) => {
+    if (item.some((node) => node.type === "Identifier" && node.name.toLowerCase() === "none")) {
+      return false;
+    }
+    let time = false;
+    for (const node of item) {
+      walk(node, {
+        visit: "Dimension",
+        enter(dimension) {
+          if (/^m?s$/i.test(dimension.unit) && Number(dimension.value) !== 0) time = true;
+        },
+      });
+    }
+    return time;
   });
-  return time;
 }
 
 /**
@@ -388,4 +403,22 @@ export function selectsMedia(selector: string, mediaIds: Set<string>): boolean {
         (part.type === "IdSelector" && mediaIds.has(part.name)),
     );
   });
+}
+
+/**
+ * The URLs a CSS value written as a string loads: its `url()`s and
+ * `image-set()` strings, read from the parsed value, so a string that only
+ * contains `url(` loads nothing.
+ */
+export function valueUrls(text: string): string[] {
+  const urls: string[] = [];
+  walk(parse(text, { context: "value", onParseError: () => {} }), {
+    enter(node: CssNode) {
+      if (node.type === "Url") urls.push(node.value);
+      else if (node.type === "Function" && /^(-webkit-)?image-set$/i.test(node.name)) {
+        for (const child of node.children) if (child.type === "String") urls.push(child.value);
+      }
+    },
+  });
+  return urls;
 }

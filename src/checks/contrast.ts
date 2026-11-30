@@ -315,6 +315,10 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
         arg.mode === "mask" || clips[i % clips.length] === "text" ? "none" : layer,
       );
       element.style.setProperty("background-image", kept.join(", "), "important");
+      // The colour paints in the last layer's clip: clipped to the text, it is the fill.
+      if (arg.mode === "mask" || clips.at(-1) === "text") {
+        element.style.setProperty("background-color", "transparent", "important");
+      }
     }
     if (getComputedStyle(element).webkitTextFillColor !== want) {
       missed.push({
@@ -374,10 +378,17 @@ function occluded(
     let inked = 0;
     let gone = 0;
     let reported = 0;
-    const hit: Rect[] = [];
-    const expected = 255 * images.opacity(word.element);
+    const hit = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const opacity = images.opacity(word.element);
+    const expected = 255 * opacity;
+    // A solid fill that would look like what is behind it shows nothing
+    // either way: such a pixel is no evidence of a cover.
+    const fill = rgb(own.fill);
     forPixels(images, word.shown, (x, y, at) => {
       if (maxChannel(images.mask, at) < expected * INK) return;
+      if (fill !== undefined && fillDifference(fill, images.hidden, at) * opacity < UNCHANGED) {
+        return;
+      }
       inked++;
       if (difference(images.shown, images.hidden, at) >= UNCHANGED) return;
       const under = over.find((index) => inside(elements[index]!.visible, x, y));
@@ -386,14 +397,17 @@ function occluded(
       if (word.allows.overlap || elements[under]!.allows.overlap) return;
       reported++;
       covers.add(under);
-      hit.push({ x, y, w: 1, h: 1 });
+      hit.x0 = Math.min(hit.x0, x);
+      hit.y0 = Math.min(hit.y0, y);
+      hit.x1 = Math.max(hit.x1, x + 1);
+      hit.y1 = Math.max(hit.y1, y + 1);
     });
     if (inked === 0 || gone / inked < HIDDEN) continue;
     all.add(word);
     if (reported / inked < HIDDEN) continue;
     words.add(word);
     worst = Math.max(worst, gone / inked);
-    rects.push(union(hit)!);
+    rects.push({ x: hit.x0, y: hit.y0, w: hit.x1 - hit.x0, h: hit.y1 - hit.y0 });
   }
   if (all.size === 0) return undefined;
   return {
@@ -403,6 +417,18 @@ function occluded(
     rect: union(rects) ?? block.rect,
     share: worst,
   };
+}
+
+/** An opaque computed colour, `rgb(r, g, b)`; `undefined` for anything with transparency. */
+function rgb(color: string): number[] | undefined {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function fillDifference(fill: number[], image: Pixels, at: number): number {
+  let most = 0;
+  for (let c = 0; c < 3; c++) most = Math.max(most, Math.abs(fill[c]! - channel(image, at, c)));
+  return most;
 }
 
 function ancestorOf(elements: ProbedElement[], ancestor: number, index: number): boolean {
