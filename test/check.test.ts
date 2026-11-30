@@ -183,6 +183,13 @@ describe("reel check: scenes of the kind an agent writes", () => {
     expect(result.findings).toEqual([]);
     expect(result.code).toBe(0);
   });
+
+  test("a slow scale driven by the frame, as dead_stretch's fix suggests, is deterministic", async () => {
+    // Before the fix, 9 of 10 checks of this fixture reported nondeterministic_frame.
+    const result = await check("checks/slow_scale");
+
+    expect(result.findings).toEqual([]);
+  });
 });
 
 describe.concurrent("reel check: what the page and the compiler report", () => {

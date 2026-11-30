@@ -472,7 +472,24 @@ async function sweepChunk(
           await alternate.seek(visit, signal);
         }
         await alternate.seek(at, signal);
-        const other = await alternate.screenshot(signal);
+        let other = await alternate.screenshot(signal);
+        if (!other.equals(png)) {
+          // A capture right after a seek can show stale pixels at anti-aliased
+          // edges when the seek before it moved them and was never captured,
+          // as the path's seeks are not: a slow frame-driven scale differed
+          // by up to 12 levels at a line's end, and two frames later the same
+          // page matched the forward view (see plan: Checks). State and clocks
+          // still differ after the wait; equal samples never pay for it.
+          await alternate.evaluate(
+            () =>
+              new Promise<void>((done) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => done())),
+              ),
+            undefined,
+            signal,
+          );
+          other = await alternate.screenshot(signal);
+        }
         if (!other.equals(png)) {
           const [one, two] = await Promise.all([frame.probe(), alternate.probe(signal)]);
           observations.push(...compareFrames(at, png, other, one, two));
