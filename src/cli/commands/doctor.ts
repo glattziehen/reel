@@ -1,5 +1,6 @@
 import { lstat, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { chromium } from "playwright";
 import { MODEL_ENV } from "../../audio/words.ts";
 import { locateProject } from "../../project/config.ts";
@@ -8,12 +9,14 @@ import { defineCommand } from "../command.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
 
-/** The project's `.reel/cache/`: extracted video frames, `reel diff` bases, draft renders. */
+/** The project's `.reel/`: Vite's cache, contact sheets, findings, later extracted video frames. */
 type Cache = { path: string; bytes: number };
 
 const INSTALL: Record<string, string> = {
   ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
-  chromium: "run `npx playwright install chromium`",
+  // reel's own Playwright: `npx playwright` in a project can fetch another
+  // version, which installs a Chromium revision reel does not launch.
+  chromium: `run \`node ${JSON.stringify(join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js"))} install chromium\``,
   "whisper-cli":
     "optional, for word timestamps in `reel audio`: install whisper.cpp (brew install whisper-cpp, or build github.com/ggml-org/whisper.cpp) so whisper-cli is on PATH",
   "whisper-model": `optional, for word timestamps in \`reel audio\`: download a ggml model (e.g. ggml-base.en.bin from huggingface.co/ggerganov/whisper.cpp) and set ${MODEL_ENV} to its path`,
@@ -93,14 +96,13 @@ function tool(name: string, required: boolean, line: string | undefined, pattern
 }
 
 /**
- * The cache of the project around `dir`, if any: Vite's pre-bundled
- * dependencies, later also extracted video frames, which are kept without a
- * bound; deleting the directory is always safe.
+ * The `.reel/` of the project around `dir`, if any. What reel writes there is
+ * kept without a bound, and deleting the directory is always safe.
  */
 async function projectCache(dir: string): Promise<Cache | undefined> {
   const root = await locateProject(dir).catch(() => undefined);
   if (root === undefined) return undefined;
-  const path = join(root, ".reel", "cache");
+  const path = join(root, ".reel");
   return { path, bytes: await sizeOf(path) };
 }
 

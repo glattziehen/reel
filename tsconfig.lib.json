@@ -9,6 +9,11 @@
     "rootDir": "src/lib",
     "declarationDir": "dist/types"
   },
-  "include": ["src/lib/index.ts", "src/lib/jsx-runtime.ts", "src/lib/jsx-dev-runtime.ts"],
+  "include": [
+    "src/lib/index.ts",
+    "src/lib/jsx-runtime.ts",
+    "src/lib/jsx-dev-runtime.ts",
+    "src/lib/client.ts"
+  ],
   "exclude": []
 }
