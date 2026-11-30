@@ -140,11 +140,20 @@ async function pruneTrees(cache: string, current: string): Promise<void> {
     .filter((tree) => Date.now() - tree.used > LOCK_TIMEOUT_MS);
   for (const { name } of old) {
     const lock = { timeoutMs: 0, holder: "another reel diff on this base" };
-    await withLock(join(cache, name, "lock"), lock, () =>
-      rm(join(cache, name), { recursive: true, force: true }),
-    ).catch(() => {});
+    // Moved aside under the lock, then removed: another run trying the lock
+    // meanwhile writes a file into the tree's directory, which made a removal
+    // in place fail half done (seen with two runs at once).
+    const aside = join(cache, `${REMOVING}${randomBytes(6).toString("hex")}`);
+    const moved = await withLock(join(cache, name, "lock"), lock, async () => {
+      await rename(join(cache, name), aside);
+      return true;
+    }).catch(() => false);
+    if (moved) await rm(aside, { recursive: true, force: true });
   }
 }
+
+/** A tree directory being removed; one a crash left is pruned like an unused tree. */
+const REMOVING = "removing-";
 
 /**
  * Exports `tree` into `treeDir`, through a temporary directory renamed into

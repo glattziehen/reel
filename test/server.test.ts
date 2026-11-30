@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServer } from "../src/browser/server.ts";
+import { openSession } from "../src/browser/session.ts";
 import { fixtureProject } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
@@ -25,4 +26,26 @@ test("serves the project's files, never one a symlink leads out of it", async ()
   } finally {
     await server.close();
   }
+});
+
+test("two servers on one project at once: the second builds its dependencies apart, and both pages mount", async () => {
+  const root = await fixtureProject("two-clips");
+  const one = await startServer(root);
+  const two = await startServer(root);
+  try {
+    const cache = join(root, ".reel", "cache");
+    // The first holds the project's cache; the second has a directory of its own.
+    expect((await readdir(cache)).filter((name) => name.startsWith("vite-own-"))).toHaveLength(1);
+    const [a, b] = await Promise.all([
+      openSession(one, { scale: 1 }),
+      openSession(two, { scale: 1 }),
+    ]);
+    expect([a.info.frames, b.info.frames]).toEqual([60, 60]);
+    await Promise.all([a.close(), b.close()]);
+  } finally {
+    await Promise.all([one.close(), two.close()]);
+  }
+  expect(
+    (await readdir(join(root, ".reel", "cache"))).filter((name) => name.startsWith("vite-own-")),
+  ).toEqual([]);
 });

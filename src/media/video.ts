@@ -368,9 +368,13 @@ async function extractChunk(
       "-enc_time_base",
       "demux",
       // Square pixels at the display size; JPEG's BT.601 full-range colour,
-      // which the browser assumes when it decodes the file.
+      // which the browser assumes when it decodes the file. Then each frame
+      // its own timestamp: frames that share one in the source reached the
+      // JPEG encoder with equal timestamps in about 1 run of 10 under load,
+      // and it stopped with "Invalid pts". Files are named by sequence, not
+      // by timestamp, so nothing reads them.
       "-vf",
-      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full,setsar=1`,
+      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full,setsar=1,setpts=N`,
       "-q:v",
       "2",
       "-start_number",
