@@ -707,6 +707,11 @@ describe("reel preview: review comments", () => {
     await page
       .locator('.comment-card[data-comment="5"] textarea')
       .fill("Less empty space on the right");
+    // Copy right after the edit gives the edited note.
+    await page.locator('.comment-card[data-comment="5"] button', { hasText: "Copy" }).click();
+    await page.waitForFunction(async () =>
+      (await navigator.clipboard.readText()).includes("Less empty space on the right"),
+    );
     await page.reload();
     await showsTime("f45 / f79");
     await page.locator(".comments-tab").click();

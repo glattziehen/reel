@@ -245,11 +245,12 @@ export class Annotator {
     );
   }
 
+  /** The targets, primary first; a hot update may have replaced picked elements, which drop out. */
   private selected(): Element[] {
     const primary = this.primary;
-    return primary === null
-      ? this.picks
-      : [primary, ...this.picks.filter((pick) => pick !== primary)];
+    const all =
+      primary === null ? this.picks : [primary, ...this.picks.filter((pick) => pick !== primary)];
+    return all.filter((target) => target.isConnected);
   }
 
   private drawPicks(): void {
@@ -353,7 +354,7 @@ export class Annotator {
     this.quoteView.hidden = quote === undefined;
     this.quoteView.textContent = quote ?? "";
     this.input.value = draft?.note ?? "";
-    retarget(draft?.primary ?? target);
+    retarget(draft?.primary.isConnected ? draft.primary : target);
 
     // Below the element, or above it when the box would run off the bottom.
     const rect = this.host.stage.toScreen(this.boxOf(target));

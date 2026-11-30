@@ -84,7 +84,23 @@ export class CommentList {
       );
       return;
     }
+    // A note being edited keeps its focus and caret when another comment changes.
+    const active = document.activeElement;
+    const editing =
+      active instanceof HTMLTextAreaElement && this.list.contains(active)
+        ? {
+            id: active.closest<HTMLElement>("[data-comment]")?.dataset["comment"],
+            start: active.selectionStart,
+            end: active.selectionEnd,
+          }
+        : undefined;
     this.list.replaceChildren(...this.store.comments.map((comment) => this.card(comment)));
+    if (editing === undefined) return;
+    const note = this.list.querySelector<HTMLTextAreaElement>(
+      `[data-comment="${editing.id}"] textarea`,
+    );
+    note?.focus();
+    note?.setSelectionRange(editing.start, editing.end);
   }
 
   /** Scrolls to the comment's note and focuses it. */
@@ -111,7 +127,11 @@ export class CommentList {
     jump.addEventListener("click", () => this.host.jump(comment));
     const copy = el("button", "button small", "Copy");
     copy.ariaLabel = `Copy comment ${comment.id}`;
-    copy.addEventListener("click", () => void this.copy(copy, "Copy", [comment]));
+    // By number: an edit or another tab may have replaced the record.
+    copy.addEventListener("click", () => {
+      const current = this.store.comments.find((one) => one.id === comment.id);
+      void this.copy(copy, "Copy", current === undefined ? [] : [current]);
+    });
     const remove = el("button", "button small comment-delete");
     remove.ariaLabel = `Delete comment ${comment.id}`;
     guard(
@@ -119,10 +139,11 @@ export class CommentList {
       "Delete",
       () => "Delete?",
       () => {
-        this.store.remove(comment.id);
+        const removed = this.store.remove(comment.id);
         this.changed();
+        if (removed === undefined) return;
         this.notify(`Deleted comment ${comment.id}`, () => {
-          this.store.restore([comment]);
+          this.store.restore([removed]);
           this.changed();
         });
       },

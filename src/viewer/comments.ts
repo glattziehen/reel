@@ -44,6 +44,8 @@ export class CommentStore {
   comments: Comment[] = [];
   private next = 1;
   readonly key: string;
+  /** A write failed (storage full or denied): this page's copy is newer than the stored one. */
+  private unsaved = false;
 
   constructor(
     project: string,
@@ -58,6 +60,7 @@ export class CommentStore {
 
   /** Reads what is stored, as another tab may have changed it; keeps this page's copy if storage fails. */
   sync(): void {
+    if (this.unsaved) return;
     try {
       const parsed = JSON.parse(
         (this.storage ?? localStorage).getItem(this.key) ?? "null",
@@ -79,7 +82,9 @@ export class CommentStore {
         this.key,
         JSON.stringify({ next: this.next, comments: this.comments }),
       );
+      this.unsaved = false;
     } catch {
+      this.unsaved = true;
       // Storage full or denied: the comments live on in this page.
     }
   }
@@ -100,10 +105,13 @@ export class CommentStore {
     this.write();
   }
 
-  remove(id: number): void {
+  /** Removes comment `id`; returns it as stored, for Undo. */
+  remove(id: number): Comment | undefined {
     this.sync();
+    const removed = this.comments.find((other) => other.id === id);
     this.comments = this.comments.filter((other) => other.id !== id);
     this.write();
+    return removed;
   }
 
   /** Puts back comments a delete or Clear all removed, beside any written since. */
@@ -130,10 +138,26 @@ export class CommentStore {
 function isComment(value: unknown): value is Comment {
   const comment = value as Partial<Comment> | null;
   return (
-    typeof comment?.id === "number" &&
-    typeof comment.frame === "number" &&
-    typeof comment.note === "string" &&
-    Array.isArray(comment.targets)
+    Number.isInteger(comment?.id) &&
+    Number.isInteger(comment?.frame) &&
+    typeof comment?.note === "string" &&
+    (comment.quote === undefined || typeof comment.quote === "string") &&
+    (comment.clip === undefined ||
+      (typeof comment.clip?.name === "string" && Number.isInteger(comment.clip.frame))) &&
+    Array.isArray(comment.targets) &&
+    comment.targets.every(isTarget)
+  );
+}
+
+function isTarget(value: unknown): value is Target {
+  const target = value as Partial<Target> | null;
+  const box = target?.box as Partial<CommentBox> | undefined;
+  return (
+    typeof target?.source === "string" &&
+    typeof target.label === "string" &&
+    typeof target.text === "string" &&
+    (target.path === undefined || typeof target.path === "string") &&
+    [box?.x, box?.y, box?.w, box?.h].every((n) => typeof n === "number")
   );
 }
 

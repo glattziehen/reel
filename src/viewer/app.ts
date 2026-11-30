@@ -189,6 +189,8 @@ function onKey(event: KeyboardEvent): void {
   if (event.key === "Escape" && annotator.escape()) return event.preventDefault();
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (target.closest?.("input, select, textarea, video")) return;
+  // Space activates a focused comment mark, which would vanish once playing.
+  if (event.key === " " && target.closest?.(".comment-mark")) return;
   const fps = player.fps;
   if (event.key === " ") player.toggle();
   else if (event.key === "ArrowLeft") player.step(event.shiftKey ? -fps : -1);
@@ -481,8 +483,9 @@ async function draftRender(): Promise<void> {
       player.pause();
       draftVideo.src = reply.url;
       draft.hidden = false;
-      // The draft covers the live frame a comment would name.
+      // The draft covers the live frame a comment would name; an open box keeps its text as a draft.
       frameComment.disabled = true;
+      annotator.reset();
       void draftVideo.play().catch(() => {});
     } else {
       seen.push(...(reply.findings ?? []));
