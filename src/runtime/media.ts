@@ -136,10 +136,9 @@ export class PageMedia {
     this.starts = new Map(all.map((clip) => [clip.id, clip.start]));
     // What the boot's own renders added is read below.
     hold.flush();
-    for (const element of container.querySelectorAll<HTMLMediaElement>("video, audio")) {
-      this.known.set(element, placementOf(element));
-    }
-    const read = readMedia(container, clips);
+    const elements = [...container.querySelectorAll<HTMLMediaElement>("video, audio")];
+    for (const element of elements) this.known.set(element, placementOf(element));
+    const read = readMedia(elements, clips);
     this.info.push(...read.info);
     this.videos.push(...read.videos);
     this.findings.push(...read.findings);
@@ -241,12 +240,12 @@ export class PageMedia {
 }
 
 /**
- * Every `<video>` and `<audio>` in `container` as the mix and the swap see
+ * The tree's `<video>` and `<audio>` `elements` as the mix and the swap see
  * them, and findings for files reel cannot reach. Throws `TimelineError`
  * for markup reel cannot use.
  */
 export function readMedia(
-  container: HTMLElement,
+  elements: Iterable<HTMLMediaElement>,
   clips: Map<Element, ClipInfo>,
 ): {
   info: MediaInfo[];
@@ -254,7 +253,7 @@ export function readMedia(
   findings: PageFinding[];
 } {
   const read: ReturnType<typeof readMedia> = { info: [], videos: [], findings: [] };
-  for (const element of container.querySelectorAll<HTMLMediaElement>("video, audio")) {
+  for (const element of elements) {
     const info = describe(element, clips);
     if (info === undefined) continue;
     if ("code" in info) {

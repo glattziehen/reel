@@ -58,9 +58,11 @@ const sound = new Soundtrack(sounds, (track) => {
   seen.push(unreadable(track.src, track.at));
   renderFindings();
 });
+/** The frame the stage last drew: what a reference names, not one still being sought. */
+let shownFrame = 0;
 const stage = new Stage(
   booted,
-  () => {},
+  (frame) => (shownFrame = frame),
   (error, frame) => {
     player.pause();
     const finding = findingOf(error);
@@ -358,7 +360,7 @@ function overlap(element: Element, rect: Box): number {
 }
 
 async function copyReference(): Promise<void> {
-  const frame = player.frame;
+  const frame = shownFrame;
   const clip = page === undefined ? undefined : clipAt(page.clips, page.frames, frame);
   const text = clip === undefined ? `f${frame}` : `f${frame} · ${clip}`;
   try {

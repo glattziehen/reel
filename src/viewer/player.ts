@@ -108,7 +108,8 @@ export class Player {
       // A display faster than the video's rate sees one frame several times.
       if (this.frame !== shown) this.stage.seek(this.frame);
     }
-    if (this.position >= this.end) {
+    // The last frame shows for its whole duration, its sound included.
+    if (this.position >= this.frames) {
       this.position = this.end;
       this.pause();
       return;

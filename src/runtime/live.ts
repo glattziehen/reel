@@ -111,7 +111,10 @@ export class LiveMedia {
    * markup reel cannot place.
    */
   read(clips: Map<Element, ClipInfo>, frames: number, fps: number): PageFinding[] {
-    const { info, videos, findings } = readMedia(this.container, clips);
+    const { info, videos, findings } = readMedia(
+      this.container.querySelectorAll<HTMLMediaElement>("video, audio"),
+      clips,
+    );
     for (const video of this.videos) video.stop();
     while (this.sheet.cssRules.length > 0) this.sheet.deleteRule(0);
     const all = [...clips.values()];
