@@ -184,6 +184,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           fps: info.fps,
           first: scope.first,
           end: scope.end,
+          frames: info.frames,
           clips: info.clips,
           video: options.scene === undefined,
           exact: options.at !== undefined,

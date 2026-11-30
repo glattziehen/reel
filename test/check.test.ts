@@ -202,15 +202,23 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(run.stdout).toMatch(/^no findings · \d+ frames sampled\n$/);
   });
 
-  test("the reel init scaffold passes, types included", async () => {
+  test("the reel init scaffold passes, types included, whole and scene by scene", async () => {
     const root = await tempDir();
     await initProject(root);
     await linkModules(root);
 
-    const run = await reelIn(root, "check", ...withWorkers(["--json"]));
+    // Each scene shows the other's text at its edge, during the fade: a
+    // line there may show on beyond the scene, so it is not judged.
+    const runs = await Promise.all(
+      [[], ["--scene", "intro"], ["--scene", "end"]].map((args) =>
+        reelIn(root, "check", ...withWorkers(["--json", ...args])),
+      ),
+    );
 
-    expect(JSON.parse(run.stdout).findings).toEqual([]);
-    expect(run.code).toBe(0);
+    for (const run of runs) {
+      expect(JSON.parse(run.stdout).findings).toEqual([]);
+      expect(run.code).toBe(0);
+    }
   });
 
   test("type_error names the line TypeScript reports, beside a video that renders", async () => {

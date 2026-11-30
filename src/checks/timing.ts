@@ -220,8 +220,8 @@ function singleColour(png: Buffer): boolean {
  * last sample at least, and between the samples around those at most. A
  * line is reported only when even that longest extent is shorter than its
  * read time, so no line that might have been long enough is reported. The
- * checked frames' first and last bound the extent too; a line at the edge
- * of a `--range` is not judged.
+ * video's first and last frames bound the extent too; a line at the edge
+ * of a `--range` or `--scene` that is not the video's is not judged.
  */
 function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Observation[] {
   const observations: Observation[] = [];
@@ -238,16 +238,18 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
   const open = new Map<string, Line>();
   const close = (line: Line) => {
     // Frames: the line shows at least from `frames[start]` to `frames[end]`, at most from `before` to `after` (exclusive).
+    // Past the first or last sample only the video's own edges bound it: a
+    // line at the edge of a `--range` or `--scene` may show on beyond it.
     const before =
       line.start === 0
-        ? frames[0]!.frame === context.first
-          ? context.first - 1
+        ? frames[0]!.frame === 0
+          ? -1
           : -Infinity
         : frames[line.start - 1]!.frame;
     const after =
       line.end === frames.length - 1
-        ? frames[line.end]!.frame === context.end - 1
-          ? context.end
+        ? frames[line.end]!.frame === context.frames - 1
+          ? context.frames
           : Infinity
         : frames[line.end + 1]!.frame;
     // A failed sample next to the line leaves its extent unknown.
