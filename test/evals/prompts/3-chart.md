@@ -1,0 +1,1 @@
+Animate a bar chart of our quarterly revenue for 2025: Q1 $1.2M, Q2 $1.8M, Q3 $1.5M, Q4 $2.6M. Title it "Revenue 2025". The bars should grow one after another, each with its value counting up above it. 1920×1080, about 8 seconds. Export a video file when you're done.
