@@ -30,6 +30,8 @@ export type Server = {
 export type PreviewRoutes = {
   /** Loopback port to listen on; default a free one. */
   port?: number;
+  /** Tried when `port` is not given; a free one when it is taken. */
+  preferPort?: number;
   /** Answers a request the viewer serves (its page, the draft render); false to pass it on. */
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
   /** Takes over a vetted WebSocket upgrade the viewer serves; false to pass it on to Vite. */
@@ -160,13 +162,22 @@ export async function startServer(
     hosts.has(new URL(value).host) &&
     value.startsWith("http://");
   try {
-    await new Promise<void>((done, fail) => {
-      server.once("error", fail);
-      server.listen(preview?.port ?? 0, "127.0.0.1", () => {
-        server.off("error", fail);
-        done();
+    const listen = (port: number) =>
+      new Promise<void>((done, fail) => {
+        server.once("error", fail);
+        server.listen(port, "127.0.0.1", () => {
+          server.off("error", fail);
+          done();
+        });
       });
-    });
+    const preferred = preview?.port === undefined ? preview?.preferPort : undefined;
+    if (preferred === undefined) await listen(preview?.port ?? 0);
+    else {
+      await listen(preferred).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EADDRINUSE") throw error;
+        return listen(0);
+      });
+    }
   } catch (error) {
     await vite.close();
     throw error;

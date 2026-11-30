@@ -52,6 +52,7 @@ export async function createHub(root: string): Promise<Hub> {
   let report: FindingsReport | null = null;
   let build: Finding[] = [];
   const message = (): ViewerMessage => ({ type: "findings", report });
+  const html = viewerHtml(root);
   const broadcast = (message: ViewerMessage) => {
     for (const client of clients) client.send(message);
   };
@@ -170,7 +171,7 @@ export async function createHub(root: string): Promise<Hub> {
             // A page on another site could frame it and steer a click to Draft render.
             "content-security-policy": "frame-ancestors 'none'",
           })
-          .end(VIEWER_HTML);
+          .end(html);
         return true;
       }
       if (path === VIEWER_SCRIPT) {
@@ -334,12 +335,14 @@ async function realDirectory(root: string, path: string): Promise<string> {
   return dir;
 }
 
-const VIEWER_HTML = `<!doctype html>
+/** The viewer's page; it names the project, under which the viewer keeps review comments. */
+const viewerHtml = (root: string) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="reel-project" content="${root.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">
 <title>reel preview</title>
 <script type="module" src="${VIEWER_SCRIPT}"></script>
 </head>

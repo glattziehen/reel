@@ -36,7 +36,6 @@ type Parsed<O extends ParseArgsOptionsConfig> = ReturnType<
  * `--json` and `--help` are handled by `main.ts` and stripped before parsing.
  */
 export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
-  name?: string;
   usage: string;
   summary: string;
   handlesSignals?: boolean;
