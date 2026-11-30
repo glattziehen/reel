@@ -47,10 +47,11 @@ Synthesise one line (`--sid` picks the voice; about 0.5 s of compute per second 
   --kokoro-model="$model/model.onnx" --kokoro-voices="$model/voices.bin" \
   --kokoro-tokens="$model/tokens.txt" --kokoro-data-dir="$model/espeak-ng-data" \
   --kokoro-lexicon="$model/lexicon-us-en.txt" \
-  --output-filename=/tmp/voice-raw.wav "Every year, costs rise a little more." 2>&1 | grep -iE "oov|error"
+  --output-filename=/tmp/voice-raw.wav "Every year, costs rise a little more." > /tmp/tts.log 2>&1 \
+  && test -s /tmp/voice-raw.wav && ! grep -iE "oov|error" /tmp/tts.log
 ```
 
-It prints nothing when it succeeds. A line means a word was dropped or the run failed: respell the word and run again.
+It succeeds silently. If it fails, read `/tmp/tts.log`: an `oov` line names a word the model dropped; respell the word and run again.
 
 Voices, best graded first (`--sid`, from the Kokoro-82M model card): American female `af_heart` 3, `af_bella` 2, `af_nicole` 6; American male `am_fenrir` 14, `am_michael` 16, `am_puck` 18; British female `bf_emma` 21; British male `bm_george` 26, `bm_fable` 25. For a British voice use `lexicon-gb-en.txt`. `--kokoro-length-scale=1.1` speaks 10% slower. Without a stated preference use `af_heart`, or render one sentence in two or three voices and let the user choose.
 
@@ -129,7 +130,7 @@ Put each line in a clip as long as the line (its `frames` from `reel audio`), wi
 </Reel>
 ```
 
-`Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions, `npx reel audio public/voice/01.wav --json` returns `words`, each with `f0` and `f1` frames, when `whisper-cli` is installed and a model is named with `--model <path>` or `REEL_WHISPER_MODEL` (`npx reel doctor` says how); without them, caption per line.
+`Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions, keep the whole sentence on screen and highlight the word whose `f0`–`f1` span holds the frame (a time inside the line's file, so frame 0 of its clip). `npx reel audio public/voice/01.wav --json` returns `words`, each with `f0` and `f1` frames, when `whisper-cli` is installed and a model is named with `--model <path>` or `REEL_WHISPER_MODEL` (`npx reel doctor` says how); without them, caption per line.
 
 ## 6. Credit
 

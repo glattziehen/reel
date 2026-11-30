@@ -49,7 +49,7 @@ Delete the candidates you did not use.
 
 ## 5. Place
 
-Put the effect in a clip of its own beside the scenes, not inside a scene's clip, so it is not cut off where that scene ends. Start it so its peak, not its first frame, lands on the visual event: `start` = event frame − peak frame. A sound a frame late reads as natural; a frame early reads as wrong. Give the clip at least the sound's length in frames. If event frame − peak frame is negative (an event near frame 0), trim the lead-in with `#t=` and measure again: a negative `start` is `timeline_invalid`.
+Put the effect in a clip of its own beside the scenes, not inside a scene's clip, so it is not cut off where that scene ends. Start it so its peak, not its first frame, lands on the visual event: `start` = event frame − peak frame. Give the clip at least the sound's length in frames. If event frame − peak frame is negative (an event near frame 0), make a copy without the lead-in (`ffmpeg -i in.mp3 -ss 0.1 out.mp3`) and measure the copy with `reel audio`: a negative `start` is `timeline_invalid`.
 
 ```tsx
 <Reel width={1920} height={1080} fps={30}>

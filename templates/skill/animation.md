@@ -50,7 +50,7 @@ A `@keyframes` animation in a CSS file works, infinite ones included: on every f
 Each of these runs on the browser's clock, not the frame, so two renders of one frame would differ:
 
 - `setTimeout`, `setInterval`, `requestAnimationFrame`: `timer_or_raf`. Compute the value from the frame.
-- `Date.now()`, `new Date()` and `Date()` without arguments, `performance.now()`, `Math.random()`: `nondeterministic_api`. Use frames and `random(seed)`; a fixed date such as `new Date(2025, 0, 1)` is fine.
+- `Date.now()`, `new Date()` without arguments, any `Date(…)` call without `new`, `performance.now()`, `Math.random()`: `nondeterministic_api`. Use frames and `random(seed)`; a fixed date such as `new Date(2025, 0, 1)` is fine.
 - A CSS `transition` with a duration or delay: `css_transition`. Compute the value from the frame, or use `@keyframes`.
 - What is shown depending on earlier frames (a counter in `useRef`, `useState` set in an effect, a module variable changed in render): `nondeterministic_frame`, which `reel check` reports when a sampled frame gives different pixels when reached along two seek paths. Derive the value from the frame instead. A cache that always yields the same result for the same input is fine.
 
@@ -60,5 +60,5 @@ Libraries that animate on their own clock fail the same way. Drive any library f
 
 - Frame 0 is the video's thumbnail. If it is a single colour, `first_frame_empty` warns, and a background alone is one colour: have a title, image or shape on screen at frame 0 rather than fading in from nothing.
 - Text below half opacity is not judged for layout or contrast. A layout or contrast problem is ignored while the text moves on every sampled frame, unless that motion lasts 1.5 s, so a short entrance or exit is not reported; once the text rests, the problem is reported as usual. A ticker half off the edge for 2 s is reported.
-- Text must stay readable long enough: `line_too_brief` warns when a line is on screen for less than 0.75 × (0.5 s + 0.3 s per word). Lengthen the clip or cut words.
+- Text must stay readable long enough: `line_too_brief` warns when a text block, all its lines counted together, is on screen for less than 0.75 × (0.5 s + 0.3 s per word). Lengthen the clip or cut words.
 - Nothing on screen may stay unchanged for more than 3 s: `dead_stretch`. Add slow motion (a drift, a scale of the background) or shorten the stretch. When a hold is meant, put `data-hold` on the clip or on the held element.

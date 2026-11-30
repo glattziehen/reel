@@ -9,7 +9,7 @@ Refer to a file either way:
 - Import it from `src/`: `import photo from "./photo.jpg"`, then `src={photo}`.
 - Put it in `public/` and write its path: `public/music.mp3` is `src="/music.mp3"`.
 
-A path that names no file is `missing_file`. Put the file in the tag's own `src`: `<source>` children are `timeline_invalid`, and audio or video imported inline (`?inline`, a `data:` URL) is `media_unreadable`.
+A path that names no file is `missing_file`. Set the file as the tag's own `src`: reel reads no `<source>` children, and with only those the tag is `timeline_invalid`; and audio or video imported inline (`?inline`, a `data:` URL) is `media_unreadable`.
 
 ```tsx
 // src/video.tsx
@@ -44,9 +44,9 @@ export default function Video() {
 A `<video>` or `<audio>` plays from the first frame of its enclosing clip and stops where that clip stops showing. Outside every clip it plays from frame 0 to the end of the video. To start a sound at frame 75, wrap it in `<Clip start={75} frames={…}>`; give the clip at least the sound's length in frames, or it is cut short.
 
 - Trim the source with a media fragment: `#t=4` starts 4 s into the file, `#t=4,9` also stops at 9 s. These are seconds in the file, not frames.
-- `data-volume="0.5"` scales a sound's level for the whole element; it may exceed 1. The mix reads only the clip, the `#t=` trim and `data-volume`: `loop`, `playbackRate`, styles and an opacity fade do not change what is heard. To fade music in or out, make a faded copy with FFmpeg, such as `ffmpeg -i music.mp3 -af "afade=t=out:st=25:d=3" public/music-faded.mp3`.
+- `data-volume="0.5"` scales a sound's level for the whole element; it may exceed 1. The mix reads only the clip, the `#t=` trim, `data-volume` and a `<video>`'s `muted`: `loop`, `playbackRate`, styles and an opacity fade do not change what is heard, and `muted` on an `<audio>` does not silence it; use `data-volume="0"`. To fade music in or out, make a faded copy with FFmpeg, such as `ffmpeg -i music.mp3 -af "afade=t=out:st=25:d=3" public/music-faded.mp3`.
 - A `<video>` is heard unless it has `muted`. Footage without a sound track must have `muted`, or `reel check` reports `media_unreadable`.
-- Before the source's first frame and after its last, the `<video>` paints nothing but keeps its size. `object-fit`, transforms, filters and styles computed from the frame apply as usual.
+- Before the source's first frame and after its last, the `<video>` paints nothing but keeps its size, and no check reports it. If footage must fill its clip, make sure the source, after its `#t=` start, lasts at least the clip's `frames / fps` seconds. `object-fit`, transforms, filters and styles computed from the frame apply as usual.
 - Render every `<video>` and `<audio>` on every frame with a fixed `src`, `muted` and `data-volume`; place it in time with its clip. reel reads them once, when the video loads, so one that appears, changes or disappears later (`{frame > 30 && <audio …/>}`) is `media_added_late`.
 - reel shows each video frame and mixes the audio itself, so `autoPlay`, `.play()`, `.pause()` and writing `currentTime` do nothing useful and are `media_playback_call`.
 - A video longer than 15 s with no `<audio>` and no unmuted `<video>` gets the `silent_film` note; it implies no change.
@@ -59,7 +59,7 @@ A `<video>` or `<audio>` plays from the first frame of its enclosing clip and st
 npx reel audio public/music.mp3 --json
 ```
 
-The JSON holds `frames` (the frames that hold the whole sound), `peak.frame`, and `beatFrames`, the frame of each beat, with `tempo` when it finds a steady beat; for a sound without one, `beatFrames` is empty. To cut on the beat, make each scene's clip span from one chosen beat to the next: with beats at frames 0, 15, 30, 45, …, scenes of 30 frames cut on every second beat. With transitions, remember that `enter={fade(n)}` starts the clip `n` frames early, so add `n` to the incoming clip's `frames` to keep the next cut on its beat. With `whisper-cli` and a model installed, the JSON also has `words`, each with its first and last frame, for captions; `npx reel doctor` reports whether it is installed.
+The JSON holds `frames` (the frames that hold the whole sound), `peak.frame`, and `beatFrames`, the frames of the beats it detected, which may be empty; `tempo` is there when it can fit a rate to them. To cut on the beat, make each scene's clip span from one chosen beat to the next: with beats at frames 0, 15, 30, 45, …, scenes of 30 frames cut on every second beat. A transition `enter={fade(n)}` starts the incoming clip `n` frames before the previous one ends: to start the transition on a beat, add `n` to the previous clip's `frames`; to finish it on the beat, add `n` to the incoming clip's `frames`. With `whisper-cli` and a model installed, the JSON also has `words`, each with its first and last frame, for captions; `npx reel doctor` reports whether it is installed.
 
 ## Images
 

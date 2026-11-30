@@ -43,7 +43,8 @@ export default function Video() {
 - `frames`: how long it shows. `start`: frames after the enclosing clip's first frame, default 0. Clips nest, and inside a clip `useFrame()` counts from 0 at that clip's first frame.
 - Sibling clips outside a `Sequence` all start at 0 (or their `start`) and play at the same time: that is how you layer a caption, a logo or music over a scene.
 - A clip is a block filling its parent (`position: absolute; inset: 0`) and its own stacking context. A later clip paints over an earlier one, and no `z-index` inside an earlier clip reaches above a later clip. `style` and `className` apply to that block, so a clip can be the scene's background and layout.
-- `name` labels the clip in sheets, `inspect` output and findings, and selects it with `--scene <name>` on `check`, `frames` and `render`. Name each scene; names must be unique.
+- `name` labels the clip in sheets, `inspect` output and findings, and selects it with `--scene <name>` on `check`, `frames`, `inspect` and `render`: the frames on which that clip shows, numbered from 0 at its first frame, with whatever else shows on them. Name each scene; names must be unique.
+- Keep the clip tree, its lengths and names, and the `<Reel>` size and fps the same on every frame: reel reads them once when the video loads. Change what a clip shows with `useFrame()` inside it.
 - Outside its window a clip is hidden and its children keep showing the nearest frame of it. They stay mounted for the whole video, so nothing in them loads twice.
 
 ## Sequence
@@ -57,7 +58,6 @@ export default function Video() {
 - `<Reel>` without `frames` ends where the latest-ending of its direct child clips and sequences ends.
 - A `Clip` without `frames` lasts until the latest end among its direct child clips and sequences, as `result` does above. A clip whose content is a component (`<Clip><Scene /></Clip>`) needs `frames`: reel cannot look inside a component before it renders.
 - A sequence lasts the sum of its clips' frames minus each transition's `n`. The example lasts 90 + 90 + 120 + 60 − 20 − 20 − 15 = 305 frames.
-- `useReel().frames` is the video's length, if a component needs it.
 
 ## Findings
 

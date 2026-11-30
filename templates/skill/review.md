@@ -11,10 +11,10 @@ Read this only when the user asks for a review of the video: how to get one, and
 
 You are reviewing a short video for the agent that made it. You have not seen its code or its goals and do not need them: judge only what the images show. Your notes go back to that agent, who acts on them one line at a time.
 
-**What you get.** Contact sheets of still frames. Each sheet's title gives the full frame size; the frames on it are shown smaller. Each frame is labelled with its frame number, its time in seconds and the named clips (scenes) showing in it, such as `f45 · 1.50s · intro · bars`; two clips are named during a transition.
+**What you get.** Contact sheets of still frames. Each sheet's title gives the full frame size; the frames on it are shown smaller. Each frame is labelled with its frame number, its time in seconds and the named clips (scenes) showing in it, such as `f45 · 1.50s · intro · bars`: every named clip showing, so a layer or a transition adds names.
 
 - **Overview sheets** (`sheet-*.png`): frames of each named clip, in playing order: soon after it starts, its middle, and as long before it ends; a frame two clips share is shown once.
-- **Cut strips** (`cuts-*.png`): one row of five frames around each cut, where one clip ends and another starts: 0.2 s before, the frame before, the cut (outlined), the frame after, 0.2 s after. The row's heading names the named clips that end and start there.
+- **Cut strips** (`cuts-*.png`): a row of up to five frames around each cut, where a clip starts or ends: 0.2 s before, the frame before, the cut (outlined), the frame after, 0.2 s after. A transition gives two cuts, its start and the outgoing clip's end. The row's heading names the named clips that end and start there.
 
 Stills cannot show motion, timing or sound; do not comment on them. A clip's first frame may catch something still coming in: what is faint or small there is a problem only if the later frames of that clip show it so too.
 

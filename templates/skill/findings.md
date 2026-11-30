@@ -24,12 +24,12 @@ That is: severity, code, then the JSX line that rendered the element, the frames
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
 | `type_error` | error | TypeScript reports a diagnostic | Fix the code at the line; a wrong prop name or import shows here |
-| `nondeterministic_api` | error | `Date.now()`, `new Date()` without arguments, `Date()`, `performance.now()`, `Math.random()` | Use frames and `random(seed)` |
+| `nondeterministic_api` | error | `Date.now()`, `new Date()` without arguments, any `Date(…)` call without `new`, `performance.now()`, `Math.random()` | Use frames and `random(seed)` |
 | `timer_or_raf` | error | `setTimeout`, `setInterval`, `requestAnimationFrame` | Compute the value from `useFrame()` |
 | `css_transition` | error | a CSS transition with a duration or delay, in a stylesheet, a `style` prop or an `el.style` write | Compute the value from the frame, or use `@keyframes` |
 | `media_playback_call` | error | `autoPlay` on `<video>` or `<audio>`, or `.play()`, `.pause()`, a `currentTime` write on one | Remove it; reel plays media by frame |
 | `external_url` | error | an `http(s):` or `//` URL in an import, `src`, `poster`, a loading `href`, `url()`, `@import` or `image-set()` | Download the file into the project and refer to it there |
-| `missing_file` | error | a referenced file does not exist (also when the page or the render cannot find an image, video or sound) | Fix the path: relative to the importing file, or `/name` for `public/name` |
+| `missing_file` | error | a referenced file does not exist (also when the page or the render cannot find an image, video or sound) | Fix the path: imports and stylesheet `url()`s are relative to their file; `src` and inline-style URLs are from the project root, where `/name` is `public/name` |
 | `font_not_declared` | warning | a `font-family` that is neither generic nor declared by an `@font-face` or `new FontFace(…)` | Add the font file and an `@font-face` ([fonts.md](fonts.md)), or use a generic family |
 
 ## Loading and playing the page
@@ -60,7 +60,7 @@ Measured on the sampled frames by `reel check`.
 | `outside_safe_zone` | warning | text outside the centred 80% of the frame; an image reaching into the outer 5% of a side without bleeding off it | 0.5 s | Move it towards the centre or make it smaller |
 | `text_too_small` | warning | font size on screen, after transforms, below 0.026 *S* (28 px at 1080) | – | Raise the font size |
 | `low_contrast` | warning | contrast between the glyphs and what is behind them below 4.5:1, or 3:1 for text of at least 0.04 *S* (43 px at 1080) | 0.5 s | Darken or lighten the text or its background, or put a panel behind it |
-| `line_too_brief` | warning | a line of text is readable for less than 0.75 × (0.5 s + 0.3 s per word) | – | Show it longer, or cut words |
+| `line_too_brief` | warning | a text block (all its lines and words together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow | – | Show it longer, or cut words |
 | `dead_stretch` | warning | nothing on screen changes for more than 3 s | – | Add motion, shorten the stretch, or mark a meant hold with `data-hold` |
 | `first_frame_empty` | warning | frame 0 is one colour (not judged with `--scene`) | – | Show something on frame 0 |
 | `silent_film` | info | the video is over 15 s long with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – | – |
