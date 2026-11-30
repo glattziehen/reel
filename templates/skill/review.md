@@ -13,8 +13,8 @@ You are reviewing a short video for the agent that made it. You have not seen it
 
 **What you get.** Contact sheets of still frames. Each sheet's title gives the full frame size; the frames on it are shown smaller. Each frame is labelled with its frame number, its time in seconds and the named clips (scenes) showing in it, such as `f45 · 1.50s · intro · bars`; two clips are named during a transition.
 
-- **Overview sheets** (`sheet-*.png`): three frames of each clip, in playing order: soon after it starts, its middle, and as long before it ends.
-- **Cut strips** (`cuts-*.png`): one row of five frames around each cut, where one clip ends and another starts: 0.2 s before, the frame before, the cut (outlined), the frame after, 0.2 s after. The row's heading names the clips that end and start there.
+- **Overview sheets** (`sheet-*.png`): frames of each named clip, in playing order: soon after it starts, its middle, and as long before it ends; a frame two clips share is shown once.
+- **Cut strips** (`cuts-*.png`): one row of five frames around each cut, where one clip ends and another starts: 0.2 s before, the frame before, the cut (outlined), the frame after, 0.2 s after. The row's heading names the named clips that end and start there.
 
 Stills cannot show motion, timing or sound; do not comment on them. A clip's first frame may catch something still coming in: what is faint or small there is a problem only if the later frames of that clip show it so too.
 
@@ -42,7 +42,7 @@ P2 · f540 · end · logo sits 8 px below the title it lines up with → align t
 ```
 
 - The frame: from the label of the frame that shows the problem best; for a cut, the outlined frame.
-- The clip: of the clips in that label, the one the problem is in; if you cannot tell, the first. For a cut, the clip that starts there.
+- The clip: of the clips in that label, the one the problem is in; if you cannot tell, the first. For a cut, the clip that starts there, else the one that ends there.
 - The problem: name the element by its visible text or look, then what is wrong.
 - After `→`: the exact change. Give positions and sizes in pixels of the full-size frame (scale what you measure on the sheet by the size in its title), colours as hex, text verbatim. The author cannot ask what you meant.
 

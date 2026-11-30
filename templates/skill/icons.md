@@ -64,7 +64,6 @@ export function Launch() {
 
 - The stroke scales with the icon: on screen it is `strokeWidth` × size / 24 px, so the default 2 is 20 px at 240 px. To keep a given stroke, set `strokeWidth` to that many px × 24 / size.
 - To draw an icon on, give each `path`, `circle`, `rect` and `line` `pathLength={100}`, set `strokeDasharray="100 1000"` and animate `strokeDashoffset` from 100 to 0, as above. A round cap reaches past the end of its dash, so an undrawn path still shows a dot: keep the icon hidden until the draw starts.
-- Move, scale or fade the `svg` like any element.
 
 ## 4. Credit
 

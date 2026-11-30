@@ -46,7 +46,7 @@ export function Title() {
 }
 ```
 
-Write plain HTML elements, styled inline or with imported CSS files, one scene per file in `src/scenes/`. Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
+Write plain HTML elements, styled inline or with imported CSS files. Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
 
 ## The ten names from `reel`
 
@@ -54,8 +54,8 @@ Write plain HTML elements, styled inline or with imported CSS files, one scene p
 - `Clip`: shows its children for `frames` frames from `start`; `name` labels it.
 - `Sequence`: plays its `Clip` children back to back.
 - `fade(n)`, `slide(n, from?)`, `wipe(n, from?)`: transitions for a clip's `enter`.
-- `useFrame()`: the frame, from 0 at the enclosing clip's start.
-- `useReel()`: the video's `{ width, height, fps, frames }`.
+- `useFrame()`: the frame, from 0 at the enclosing clip's start; outside any clip, the video's frame.
+- `useReel()`: the video's `{ width, height, fps, frames }`, in a component rendered inside `<Reel>` (not in the one that returns it).
 - `progress(frame, from, to, ease?)`: 0 until `from`, 1 from `to`.
 - `lerp(a, b, p)`: from `a` to `b` as `p` goes from 0 to 1.
 - `ease`: `linear`, `in`, `out`, `inOut`, `back`, `spring`.

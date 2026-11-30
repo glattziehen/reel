@@ -54,12 +54,14 @@ export default function Video() {
 
 ## Lengths
 
-- `<Reel>` without `frames` ends where its last direct child `Clip` or `Sequence` ends.
-- A `Clip` without `frames` takes its length from its direct child clips and sequences, as `result` does above. A clip whose content is a component (`<Clip><Scene /></Clip>`) needs `frames`: reel cannot look inside a component before it renders.
+- `<Reel>` without `frames` ends where the latest-ending of its direct child clips and sequences ends.
+- A `Clip` without `frames` lasts until the latest end among its direct child clips and sequences, as `result` does above. A clip whose content is a component (`<Clip><Scene /></Clip>`) needs `frames`: reel cannot look inside a component before it renders.
 - A sequence lasts the sum of its clips' frames minus each transition's `n`. The example lasts 90 + 90 + 120 + 60 − 20 − 20 − 15 = 305 frames.
 - `useReel().frames` is the video's length, if a component needs it.
 
 ## Findings
 
-- `timeline_invalid` (error): a placement reel cannot use, such as a non-integer or negative number, a non-clip child of a sequence, `start` in a sequence, `enter` on a first clip or outside a sequence, a transition longer than a neighbour, a length that cannot be derived, or a duplicate name. The video does not mount until it is fixed; the message names the line.
-- `timeline_cut` (warning): a clip ends before a clip or sequence inside it does, so the inner one is cut short. Lengthen the outer clip or drop its `frames` to derive it.
+- `timeline_invalid` (error): a placement reel cannot use, such as a number that is not a whole number (`width`, `height`, `fps`, `frames` and a transition's `n` must be at least 1; `start` may be 0), a non-clip child of a sequence, `start` in a sequence, `enter` on a first clip or outside a sequence, a transition longer than a neighbour, a length that cannot be derived, or a duplicate name. The video does not mount until it is fixed; the message names the line.
+- `timeline_cut` (warning): a clip, or the `<Reel>` with explicit `frames`, ends before a clip or sequence inside it does, so the inner one is cut short. Lengthen the outer one or drop its `frames` to derive it.
+
+The MP4 needs even dimensions: `reel render` crops an odd `width` or `height` by one pixel.

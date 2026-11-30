@@ -2,7 +2,7 @@ Read this when the video needs a typeface other than the system default: the thr
 
 # Fonts
 
-A family without an `@font-face` renders in whatever fonts the rendering machine has installed, so the same video looks different on another machine; `reel check` warns with `font_not_declared`. Generic families (`sans-serif`, `serif`, `monospace`, `system-ui`) need no declaration. Put the font file in the project and declare it.
+A family without an `@font-face` (or a `new FontFace(…)` in a script) renders in whatever fonts the rendering machine has installed, so the same video looks different on another machine; `reel check` warns with `font_not_declared`. Generic families (`sans-serif`, `serif`, `monospace`, `system-ui`) need no declaration. Put the font file in the project and declare it.
 
 Use a font file the user gives you first. Otherwise use one of these families, all under the SIL Open Font License 1.1; use any other font only when the user names it and gives you its file.
 
@@ -25,6 +25,8 @@ curl -fsSL -o src/fonts/Inter-LICENSE.txt https://raw.githubusercontent.com/rsms
 Name the files with `-o`: `SourceSerif4.woff2` and `SourceSerif4-LICENSE.md`, `JetBrainsMono.ttf` and `JetBrainsMono-OFL.txt` for the others.
 
 ## 2. Declare it in `src/styles.css`
+
+Add an `@font-face` for each file you downloaded to the existing `src/styles.css`, keeping what is there. For Inter and JetBrains Mono:
 
 ```css
 @font-face {

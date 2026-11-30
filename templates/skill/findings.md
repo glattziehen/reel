@@ -9,7 +9,7 @@ warning text_too_small (src/scenes/stats.tsx:21, f30–f89, stats): font size 20
   fix: raise the font size to at least 29 px as it shows on screen, after any scale or perspective on the text or its ancestors
 ```
 
-That is: severity, code, then the JSX line that rendered the element, the frames it spans and the innermost named clip. `--json` gives the same as objects with `code`, `severity`, `frames: [first, last]`, `clip`, `file`, `line`, `rect` (the area in video pixels), `message` and `fix`. `reel check` also writes them to `.reel/findings.json`. With `--scene <name>`, frame numbers count from that clip's first frame.
+That is: severity, code, then the JSX line that rendered the element, the frames it spans and the innermost named clip, each when it applies. With `--json`, `rect` gives the area in video pixels. `reel check` also writes the findings to `.reel/findings.json`. With `--scene <name>`, frame numbers count from that clip's first frame.
 
 - `error`: fix it; the command exits 1 while one is left.
 - `warning`: probably wrong. Fix it, or keep it on purpose and tell the user why.
@@ -21,8 +21,6 @@ That is: severity, code, then the JSX line that rendered the element, the frames
 
 ## Source and setup
 
-Found before any frame is drawn.
-
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
 | `type_error` | error | TypeScript reports a diagnostic | Fix the code at the line; a wrong prop name or import shows here |
@@ -32,17 +30,17 @@ Found before any frame is drawn.
 | `media_playback_call` | error | `autoPlay` on `<video>` or `<audio>`, or `.play()`, `.pause()`, a `currentTime` write on one | Remove it; reel plays media by frame |
 | `external_url` | error | an `http(s):` or `//` URL in an import, `src`, `poster`, a loading `href`, `url()`, `@import` or `image-set()` | Download the file into the project and refer to it there |
 | `missing_file` | error | a referenced file does not exist (also when the page or the render cannot find an image, video or sound) | Fix the path: relative to the importing file, or `/name` for `public/name` |
-| `font_not_declared` | warning | a `font-family` that is neither generic nor declared by an `@font-face` | Add the font file and an `@font-face` ([fonts.md](fonts.md)), or use a generic family |
+| `font_not_declared` | warning | a `font-family` that is neither generic nor declared by an `@font-face` or `new FontFace(…)` | Add the font file and an `@font-face` ([fonts.md](fonts.md)), or use a generic family |
 
 ## Loading and playing the page
 
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
 | `runtime_error` | error | an exception or rejected promise in the page | Fix the component that threw; the message has the error |
-| `timeline_invalid` | error | a `Reel`, `Clip` or `Sequence` placement reel cannot use, or a `<video>`/`<audio>` with a `#t=` that is not a time range or a `data-volume` that is not a number ≥ 0 ([timeline.md](timeline.md)) | As the message says; the video does not mount until it is fixed |
-| `timeline_cut` | warning | a clip ends before a clip or sequence inside it does | Lengthen the outer clip, or drop its `frames` to derive it |
+| `timeline_invalid` | error | a `Reel`, `Clip` or `Sequence` placement reel cannot use, or a `<video>`/`<audio>` with `<source>` children instead of `src`, a `#t=` that is not a time range or a `data-volume` that is not a number ≥ 0 ([timeline.md](timeline.md)) | As the message says; the video does not mount until it is fixed |
+| `timeline_cut` | warning | a clip, or a `<Reel>` with explicit `frames`, ends before a clip or sequence inside it does | Lengthen the outer clip, or drop its `frames` to derive it |
 | `media_added_late` | error | a `<video>` or `<audio>` that was not rendered when the video loaded, whose `src`, `muted` or `data-volume` changed, or that left the tree | Render it on every frame and place it with a `Clip` ([media.md](media.md)) |
-| `media_unreadable` | error | an image, video or sound file does not decode, has no samples, ends before a frame it must show, or is a `data:` URL; a `<video>` without `muted` has no sound | Replace the file, or add `muted` to silent footage |
+| `media_unreadable` | error | an image, video or sound file does not decode, or a sound has no samples; a `<video>` or `<audio>` whose `src` is a `data:` or `blob:` URL; a `<video>` without `muted` has no sound | Replace the file, or add `muted` to silent footage |
 | `animated_image` | error | a GIF, APNG, animated WebP or AVIF, or animated SVG | Convert it to a video and use `<video muted>` ([media.md](media.md)) |
 | `image_external_resource` | error | an SVG shown as an image refers to another file, which browsers never load | Inline the SVG as JSX |
 | `network_request_blocked` | error | the page asked for something on another host | Download the file into the project |
@@ -67,7 +65,7 @@ Measured on the sampled frames by `reel check`.
 | `first_frame_empty` | warning | frame 0 is one colour (not judged with `--scene`) | – | Show something on frame 0 |
 | `silent_film` | info | the video is over 15 s long with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – | – |
 
-Text below half opacity is not judged, and text still moving is judged only when the motion lasts longer than 1.5 s. Text on the two sides of a transition is not compared with each other while the transition shows.
+Text below half opacity is not judged. A layout or contrast problem whose text moves on every sampled frame is reported only when the motion lasts 1.5 s; once the text rests, the usual minimum span applies. While an `enter` transition shows, text of the two clips is not compared for `text_overlap` or `text_occluded`, and neither side is judged for `low_contrast`.
 
 ## Other commands
 
