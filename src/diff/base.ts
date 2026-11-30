@@ -125,8 +125,22 @@ export async function prepareBase(
  * reads its tree's frames after releasing the tree's lock, so a tree used
  * within the lock timeout stays even when it is not among the newest, and
  * a tree another run holds the lock on is skipped.
+ *
+ * A tree is moved under its lock into `removed`, which no run lists for
+ * trees, and removed there. Removed in place, or moved aside within `cache`,
+ * a second run's attempt at a lock in it dropped a file into the directory
+ * being removed, and the removal failed (seen with two runs at once).
+ * Entries are named by the time they were moved; one a crash left is
+ * removed once older than the lock timeout, when no run is still at it.
  */
 async function pruneTrees(cache: string, current: string): Promise<void> {
+  const removed = `${cache}${REMOVED}`;
+  await mkdir(removed, { recursive: true });
+  for (const name of await readdir(removed)) {
+    if (Date.now() - Number(name.split("-")[0]) > LOCK_TIMEOUT_MS) {
+      await rm(join(removed, name), { recursive: true, force: true });
+    }
+  }
   const names = (await readdir(cache)).filter((name) => name !== current);
   const trees = await Promise.all(
     names.map(async (name) => {
@@ -140,10 +154,7 @@ async function pruneTrees(cache: string, current: string): Promise<void> {
     .filter((tree) => Date.now() - tree.used > LOCK_TIMEOUT_MS);
   for (const { name } of old) {
     const lock = { timeoutMs: 0, holder: "another reel diff on this base" };
-    // Moved aside under the lock, then removed: another run trying the lock
-    // meanwhile writes a file into the tree's directory, which made a removal
-    // in place fail half done (seen with two runs at once).
-    const aside = join(cache, `${REMOVING}${randomBytes(6).toString("hex")}`);
+    const aside = join(removed, `${Date.now()}-${randomBytes(6).toString("hex")}`);
     const moved = await withLock(join(cache, name, "lock"), lock, async () => {
       await rename(join(cache, name), aside);
       return true;
@@ -152,8 +163,8 @@ async function pruneTrees(cache: string, current: string): Promise<void> {
   }
 }
 
-/** A tree directory being removed; one a crash left is pruned like an unused tree. */
-const REMOVING = "removing-";
+/** Beside the tree cache (`.reel/cache/rev-removed`): trees being removed. */
+const REMOVED = "-removed";
 
 /**
  * Exports `tree` into `treeDir`, through a temporary directory renamed into
