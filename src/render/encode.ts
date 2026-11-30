@@ -77,8 +77,8 @@ export function frameSpan(
   return { first: span.first + range[0], end: span.first + range[1] + 1 };
 }
 
-/** `findings` with their frames counted from `offset`. */
-function shift(findings: Finding[], offset: number): Finding[] {
+/** `findings` with their frames counted from `offset`: a scene's first frame, for `--scene`. */
+export function shift(findings: Finding[], offset: number): Finding[] {
   return findings.map((finding) =>
     finding.frames === undefined || offset === 0
       ? finding
