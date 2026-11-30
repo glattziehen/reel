@@ -3,7 +3,7 @@
 // pictures and sound agree on every boundary.
 import type { VideoInfo } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
-import { clipWindows, samplesIn, type Samples, type Trim, type Window } from "../runtime/frames.ts";
+import { clipWindows, type Samples, type Trim, type Window } from "../runtime/frames.ts";
 import type { MediaInfo } from "../runtime/index.ts";
 import type { FrameSources } from "../runtime/media.ts";
 
@@ -57,7 +57,11 @@ export function videoClips(info: VideoInfo, spans: Samples[]): VideoClip[] {
     if (media.kind !== "video") return [];
     const { start, window } = place(media);
     return spans.flatMap((span) => {
-      const frames = samplesIn(span, window);
+      const frames: Samples = {
+        ...span,
+        first: Math.max(window.first, span.first),
+        end: Math.min(window.end, span.end),
+      };
       return frames.end <= frames.first ? [] : [{ src: media.src, start, trim: media, frames }];
     });
   });

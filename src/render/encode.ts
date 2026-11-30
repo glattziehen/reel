@@ -5,7 +5,7 @@ import { withPool } from "../browser/pool.ts";
 import type { Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { audioTracks } from "../media/clips.ts";
-import { sampleCount } from "../runtime/frames.ts";
+import { sampleAt, sampleIndices, type Samples } from "../runtime/frames.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, type MixPlan } from "./audio.ts";
@@ -36,6 +36,12 @@ export type RenderOptions = {
  * size in every mode.
  */
 export type Quality = "draft" | "full" | "supersample";
+
+/**
+ * The highest `fps` a render takes: above any display's rate, and far below
+ * where FFmpeg stops keeping the rate it is given.
+ */
+export const MAX_FPS = 240;
 
 /** Captured pixels per CSS pixel. */
 const CAPTURE_SCALE: Record<Quality, number> = { draft: 0.5, full: 1, supersample: 2 };
@@ -150,9 +156,12 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
   try {
     // Every MP4 frame shows the video at its own time: frame `index / rate`
     // seconds in, so a rate other than the video's fps samples between frames.
-    const samples = (info: VideoInfo) => {
+    const samples = (info: VideoInfo): Samples => {
       const span = frameSpan(info, options.range, options.scene);
-      return { ...span, step: info.fps / (options.fps ?? info.fps) };
+      return {
+        ...span,
+        grid: { origin: span.first, fps: info.fps, rate: options.fps ?? info.fps },
+      };
     };
     const captures = (info: VideoInfo) => [samples(info)];
     return await withPool(root, { workers, scale, captures }, async (pool) => {
@@ -162,7 +171,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       // Finding frames count from the scene's first frame, not the range's.
       if (options.scene !== undefined)
         offset = frameSpan(pool.info, undefined, options.scene).first;
-      const frames = sampleCount(span);
+      const frames = sampleIndices(span).to;
       // Files are checked while frames are captured. The sound covers the
       // video's frames, whatever rate their pictures are sampled at.
       const mix = planMix(
@@ -174,8 +183,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       mix.catch(() => {});
       const encoding: Encoding = {
         fps: rate,
-        // Whole products before one division, so a sample on a whole frame is exactly it.
-        frameAt: (index) => span.first + (index * fps) / rate,
+        frameAt: (index) => sampleAt(span, index),
         crf: options.crf ?? (draft ? 28 : 18),
         preset: options.preset ?? (draft ? "ultrafast" : "medium"),
         ...(options.quality === "supersample"

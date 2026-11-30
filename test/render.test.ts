@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { join } from "node:path";
 import {
+  duration,
   fixtureProject,
   frameHashes,
+  linkModules,
   pixel,
   probe,
   project,
@@ -132,6 +134,7 @@ describe("reel render", () => {
     expect(JSON.parse(at30.stdout)).toMatchObject({ fps: 30, frames: 30, seconds: 1 });
     expect(JSON.parse(at60.stdout)).toMatchObject({ fps: 60, frames: 60, seconds: 1 });
     expect(await probe(join(root, "60.mp4"))).toMatchObject({ frames: 60, fps: "60/1" });
+    expect(await duration(join(root, "60.mp4"))).toBe(await duration(join(root, "30.mp4")));
     const [hashes30, hashes60] = await Promise.all([
       frameHashes(join(root, "30.mp4")),
       frameHashes(join(root, "60.mp4")),
@@ -144,13 +147,48 @@ describe("reel render", () => {
     expect(between.length).toBeGreaterThan(20);
   });
 
-  test("fails with exit 2 on a --fps that is not a whole number from 1", async () => {
+  test("at twice the fps, a one-frame clip sees the frame between: 0, then 0.5", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+
+function Probe() {
+  const frame = useFrame();
+  return <div style={{ position: "absolute", inset: 0, background: frame === 0 ? "#ff0000" : frame === 0.5 ? "#00ff00" : "#0000ff" }} />;
+}
+
+export default function Video() {
+  return (
+    <Reel width={64} height={36} fps={30}>
+      <Sequence>
+        <Clip frames={1}><Probe /></Clip>
+        <Clip frames={1}><Probe /></Clip>
+      </Sequence>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--fps", "60", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const colours = await Promise.all(
+      [0, 1, 2, 3].map(async (i) => pixel(await videoFrame(join(root, "render.mp4"), i), 32, 18)),
+    );
+    const named = colours.map(([r, g]) => (r > 200 ? "0" : g > 200 ? "0.5" : "other"));
+    expect(named).toEqual(["0", "0.5", "0", "0.5"]);
+  });
+
+  test("fails with exit 2 on a --fps that is not a whole number from 1 to 240", async () => {
     const root = await fixtureProject("two-clips");
 
-    const run = await reelIn(root, "render", "--fps", "29.97", "--json");
+    for (const fps of ["29.97", "0", "241"]) {
+      const run = await reelIn(root, "render", "--fps", fps, "--json");
 
-    expect(run.code).toBe(2);
-    expect(JSON.parse(run.stdout).error).toContain("--fps");
+      expect(run.code, fps).toBe(2);
+      expect(JSON.parse(run.stdout).error, fps).toContain("fps");
+    }
   });
 
   test("renders an inclusive range of a scene's own frames", async () => {

@@ -58,16 +58,21 @@ const sound = new Soundtrack(sounds, (track) => {
   seen.push(unreadable(track.src, track.at));
   renderFindings();
 });
-/** The frame the stage last drew: what a reference names, not one still being sought. */
+/**
+ * The frame the stage last drew: what a reference names, not one still being
+ * sought. Whole, like every frame a finding or a command names: playback at
+ * another rate draws the samples between frames, which belong to the frame before.
+ */
 let shownFrame = 0;
 const stage = new Stage(
   booted,
-  (frame) => (shownFrame = frame),
+  (frame) => (shownFrame = Math.floor(frame)),
   (error, frame) => {
     player.pause();
     const finding = findingOf(error);
+    const whole = Math.floor(frame);
     if (!broken.some((one) => one.message === finding.message)) {
-      broken.push({ ...finding, frames: [frame, frame] });
+      broken.push({ ...finding, frames: [whole, whole] });
     }
     refresh();
   },
@@ -114,8 +119,7 @@ document.body.append(app, sounds);
 play.addEventListener("click", () => player.toggle());
 exact.addEventListener("change", () => player.setExact(exact.checked));
 rate.addEventListener("change", () => {
-  const chosen = Number(rate.value);
-  player.rate = chosen === player.fps ? undefined : chosen;
+  player.rate = rate.value === "" ? undefined : Number(rate.value);
 });
 copy.addEventListener("click", () => void copyReference());
 render.addEventListener("click", () => void draftRender());
@@ -211,19 +215,27 @@ async function updated(): Promise<void> {
   });
 }
 
-/** The playback rates to choose from: the video's fps, 30 and 60, keeping the choice. */
+/**
+ * The playback rates to choose from: the video's own, which follows its fps
+ * through hot updates, and 30 and 60, which stay chosen when the fps changes.
+ */
 function showRates(fps: number): void {
-  const chosen = player.rate ?? fps;
-  const rates = [...new Set([fps, 30, 60, chosen])].sort((a, b) => a - b);
+  const chosen = player.rate;
+  const own = el("option", "", `${fps} fps (video)`);
+  own.value = "";
+  own.selected = chosen === undefined || chosen === fps;
+  const others = [...new Set([30, 60, chosen ?? 30])].filter((one) => one !== fps);
   rate.replaceChildren(
-    ...rates.map((one) => {
-      const option = el("option", "", `${one} fps${one === fps ? " (video)" : ""}`);
-      option.value = String(one);
-      option.selected = one === chosen;
-      return option;
-    }),
+    own,
+    ...others
+      .sort((a, b) => a - b)
+      .map((one) => {
+        const option = el("option", "", `${one} fps`);
+        option.value = String(one);
+        option.selected = one === chosen;
+        return option;
+      }),
   );
-  player.rate = chosen === fps ? undefined : chosen;
 }
 
 /** Everything that follows from the page: length, timeline, sound, error card, findings. */
@@ -401,10 +413,11 @@ async function draftRender(): Promise<void> {
   render.disabled = true;
   render.textContent = "Rendering…";
   try {
-    const response = await fetch(RENDER_PATH, {
+    const query = player.rate === undefined ? "" : `?fps=${player.rate}`;
+    const response = await fetch(`${RENDER_PATH}${query}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(player.rate === undefined ? {} : { fps: player.rate }),
+      body: "{}",
     });
     const reply = (await response.json()) as RenderReply;
     if ("url" in reply) {

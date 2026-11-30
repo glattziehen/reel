@@ -6,36 +6,40 @@ import type { ClipInfo } from "./index.ts";
 export type Window = { first: number; end: number };
 
 /**
- * Frames a command captures: `first`, then every `step` frames while below
- * `end`. `step` is 1 unless a render samples the video at another rate than
- * its fps: 0.5 at twice it, so frames 0, 0.5, 1, … are captured.
+ * Frames a command captures: those of `grid` inside `[first, end)`. A grid
+ * has sample `i` at `origin + i × fps / rate`; without one, every whole
+ * frame is a sample. A render at another rate than the video's fps has a
+ * grid: at twice it, frames 0, 0.5, 1, … Every user of a sample computes it
+ * with `sampleAt` from its index, so a sample on a whole frame is exactly it.
  */
-export type Samples = Window & { step?: number };
+export type Samples = Window & { grid?: Grid };
+
+/** Samples at `origin + i × fps / rate`: `fps` the video's, `rate` the output's, both whole. */
+export type Grid = { origin: number; fps: number; rate: number };
+
+const WHOLE_FRAMES: Grid = { origin: 0, fps: 1, rate: 1 };
 
 /**
- * Samples closer than this to a window's edge count as on it: `n * step`
- * and a whole frame differ by float error only.
+ * Indices `[from, to)` of the samples inside `samples`. Window edges and the
+ * origin are whole frames, so each bound is one division of whole numbers.
  */
-const SAMPLE_EPSILON = 1e-9;
-
-/** How many samples `samples` holds. */
-export function sampleCount(samples: Samples): number {
-  const step = samples.step ?? 1;
-  return Math.max(0, Math.ceil((samples.end - samples.first) / step - SAMPLE_EPSILON));
+export function sampleIndices(samples: Samples): { from: number; to: number } {
+  const { origin, fps, rate } = samples.grid ?? WHOLE_FRAMES;
+  const from = Math.ceil(((samples.first - origin) * rate) / fps);
+  const to = Math.ceil(((samples.end - origin) * rate) / fps);
+  return { from, to: Math.max(from, to) };
 }
 
-/** The samples of `samples` inside `window`, starting on the first of them; empty when none. */
-export function samplesIn(samples: Samples, window: Window): Samples {
-  const step = samples.step ?? 1;
-  const skipped = Math.max(0, Math.ceil((window.first - samples.first) / step - SAMPLE_EPSILON));
-  const first = samples.first + skipped * step;
-  const end = Math.min(samples.end, window.end);
-  return { first, end: Math.max(first, end), step };
+/** The frame of sample `index`. */
+export function sampleAt(samples: Samples, index: number): number {
+  const { origin, fps, rate } = samples.grid ?? WHOLE_FRAMES;
+  return origin + (index * fps) / rate;
 }
 
-/** The last sample of `samples`, which must hold one. */
-export function lastSample(samples: Samples): number {
-  return samples.first + (sampleCount(samples) - 1) * (samples.step ?? 1);
+/** The index of the sample at `frame`, which must be one. */
+export function sampleIndex(samples: Samples, frame: number): number {
+  const { origin, fps, rate } = samples.grid ?? WHOLE_FRAMES;
+  return Math.round(((frame - origin) * rate) / fps);
 }
 
 /**

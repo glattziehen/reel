@@ -4,6 +4,8 @@
 import {
   clipWindows,
   parseTrim,
+  sampleAt,
+  sampleIndex,
   sourceFrameAt,
   sourceTime,
   type Samples,
@@ -505,11 +507,11 @@ class VideoSwap {
     if (index < 0) style.setProperty("visibility", "hidden", "important");
     else style.removeProperty("visibility");
     // Capture usually asks for the following samples next; a slower source holds a frame for several.
-    const step = this.captured(frame)?.step ?? 1;
+    const samples = this.captured(frame);
     let following = index;
-    for (let ahead = 1; ahead <= 3 && following === index; ahead++) {
+    for (let ahead = 1; samples !== undefined && ahead <= 3 && following === index; ahead++) {
       // A frame that is not captured may not have been extracted.
-      const next = frame + ahead * step;
+      const next = sampleAt(samples, sampleIndex(samples, frame) + ahead);
       following = this.captured(next) === undefined ? -1 : this.indexAt(next);
     }
     this.next = following >= 0 && following !== index ? load(this.frameUrl(following)) : undefined;

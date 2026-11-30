@@ -46,9 +46,8 @@ export class Player {
 
   /** The sample under the playhead: the last one at or before it on the playback rate's grid. */
   private get sample(): number {
-    const interval = this.interval;
     // A position a float error short of a sample is on it.
-    return Math.min(this.end, Math.floor(this.position / interval + 1e-9) * interval);
+    return Math.floor(this.position / this.interval + 1e-9) * this.interval;
   }
 
   play(): void {
@@ -116,15 +115,15 @@ export class Player {
       if (!this.stage.busy && now - this.lastStep >= (1000 * this.interval) / this.fps - 1) {
         this.lastStep = now;
         this.position = this.sample + this.interval;
-        this.stage.seek(Math.min(this.sample, this.end));
+        if (this.position < this.frames) this.stage.seek(this.sample);
       }
     } else {
       const shown = this.sample;
       this.position = this.anchor.position + ((now - this.anchor.wall) / 1000) * this.fps;
       // A display faster than the playback rate sees one sample several times.
-      if (this.sample !== shown) this.stage.seek(this.sample);
+      if (this.position < this.frames && this.sample !== shown) this.stage.seek(this.sample);
     }
-    // The last frame shows for its whole duration, its sound included.
+    // The last sample shows for its whole duration, its sound included; paused, a whole frame.
     if (this.position >= this.frames) {
       this.position = this.end;
       this.pause();

@@ -10,7 +10,13 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import type { VideoInfo } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
-import { lastSample, sourceFrameAt, sourceTime, type Samples } from "../runtime/frames.ts";
+import {
+  sampleAt,
+  sampleIndices,
+  sourceFrameAt,
+  sourceTime,
+  type Samples,
+} from "../runtime/frames.ts";
 import type { FrameSource, FrameSources } from "../runtime/media.ts";
 import { mediaOrigin, videoClips, type VideoClip } from "./clips.ts";
 import { locateMedia, missingMedia } from "./files.ts";
@@ -115,18 +121,19 @@ export function neededRanges(probe: Probe, clips: VideoClip[], fps: number): [nu
       const s = sourceTime(frame, clip.start, clip.frames, clip.trim, fps);
       return s === undefined ? -1 : sourceFrameAt(probe.pts, probe.end, s, clip.trim.hold);
     };
-    const step = clip.frames.step ?? 1;
-    let first = clip.frames.first;
+    const { from, to } = sampleIndices(clip.frames);
+    const frame = (index: number) => sampleAt(clip.frames, index);
+    let first = from;
     // Before the source's first frame nothing shows; past its end nothing more will.
-    while (first < clip.frames.end && at(first) < 0) {
-      const s = sourceTime(first, clip.start, clip.frames, clip.trim, fps);
+    while (first < to && at(frame(first)) < 0) {
+      const s = sourceTime(frame(first), clip.start, clip.frames, clip.trim, fps);
       if (s === undefined || s >= probe.end) break;
-      first += step;
+      first++;
     }
-    let last = lastSample(clip.frames);
-    while (last >= first && at(last) < 0) last -= step;
+    let last = to - 1;
+    while (last >= first && at(frame(last)) < 0) last--;
     if (last < first) continue;
-    ranges.push([at(first), at(last)]);
+    ranges.push([at(frame(first)), at(frame(last))]);
   }
   ranges.sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];

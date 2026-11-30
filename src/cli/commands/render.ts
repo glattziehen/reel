@@ -1,6 +1,6 @@
 import { defaultWorkers } from "../../browser/pool.ts";
 import { locateVideo } from "../../project/config.ts";
-import { renderVideo } from "../../render/encode.ts";
+import { MAX_FPS, renderVideo } from "../../render/encode.ts";
 import { defineCommand, parseNumber, parseRange, UsageError } from "../command.ts";
 
 export const render = defineCommand({
@@ -24,6 +24,13 @@ export const render = defineCommand({
     if (values.draft && values.supersample) {
       throw new UsageError("--draft and --supersample cannot be combined");
     }
+    const fps =
+      values.fps === undefined
+        ? undefined
+        : parseNumber("fps", values.fps, { integer: true, min: 1 });
+    if (fps !== undefined && fps > MAX_FPS) {
+      throw new UsageError(`--fps must be at most ${MAX_FPS}, got ${fps}`);
+    }
     const root = await locateVideo(".");
     const started = performance.now();
     const result = await renderVideo(root, {
@@ -35,9 +42,7 @@ export const render = defineCommand({
           : parseNumber("workers", values.workers, { integer: true, min: 1 }),
       ...(values.range === undefined ? {} : { range: parseRange(values.range) }),
       ...(values.scene === undefined ? {} : { scene: values.scene }),
-      ...(values.fps === undefined
-        ? {}
-        : { fps: parseNumber("fps", values.fps, { integer: true, min: 1 }) }),
+      ...(fps === undefined ? {} : { fps }),
       ...(values.crf === undefined
         ? {}
         : { crf: parseNumber("crf", values.crf, { integer: true, min: 0 }) }),

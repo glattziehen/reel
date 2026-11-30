@@ -14,8 +14,7 @@ export const VIEWER_SCRIPT = `${VIEWER_PATH}viewer.js`;
 /** The WebSocket the server pushes messages on. Vite's own, for hot updates, is at `/`. */
 export const SOCKET_PATH = "/__reel/socket";
 
-/** Draft renders: `POST` of `RenderRequest` as JSON. */
-export type RenderRequest = { fps?: number };
+/** Draft renders: `POST`, with an `fps` query parameter for another rate than the video's. */
 export const RENDER_PATH = "/__reel/render";
 
 /** The latest draft, published by `RENDER_PATH`. */

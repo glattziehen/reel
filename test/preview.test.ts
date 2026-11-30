@@ -137,13 +137,13 @@ describe("reel preview: the server", () => {
     );
     expect(await status(`${preview.origin}/__reel/render`, own, "POST")).toBe(403);
     // A rate the viewer never asks for is refused before any render starts.
-    for (const fps of [0, 29.97, "60"]) {
-      const refused = await fetch(`${preview.origin}/__reel/render`, {
+    for (const fps of ["0", "29.97", "241", "", "6e1"]) {
+      const refused = await fetch(`${preview.origin}/__reel/render?fps=${fps}`, {
         method: "POST",
         headers: { ...json, ...own },
-        body: JSON.stringify({ fps }),
+        body: "{}",
       });
-      expect(refused.status, String(fps)).toBe(400);
+      expect(refused.status, fps).toBe(400);
     }
   });
 
@@ -503,6 +503,21 @@ describe("reel preview: the live viewer", () => {
       fps: "60/1",
       frames: 160,
     });
+    await page.keyboard.press("Escape");
+  });
+
+  test("frame-exact at 60 fps plays the last frame's second half, then stops on the last frame", async () => {
+    await video().evaluate(() => ((window as { asked?: number[] }).asked!.length = 0));
+    await page.keyboard.press("End");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+    await showsTime("f76 /");
+    await page.locator(".toggle input[type=checkbox]").check();
+    await page.locator(".play").click();
+    await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
+    const asked = await video().evaluate(() => (window as { asked?: number[] }).asked!);
+    expect(asked.slice(asked.indexOf(76.5))).toEqual([76.5, 77, 77.5, 78, 78.5, 79, 79.5, 79]);
+    await showsTime("f79 / f79");
+    await page.locator(".toggle input[type=checkbox]").uncheck();
   });
 });
 

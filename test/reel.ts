@@ -124,13 +124,27 @@ export async function frameHashes(path: string): Promise<string[]> {
     .map((line) => line.split(",").at(-1)!.trim());
 }
 
+/** A file's container duration in seconds. */
+export async function duration(path: string): Promise<number> {
+  const { stdout } = await run("ffprobe", [
+    "-v",
+    "error",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "csv=p=0",
+    path,
+  ]);
+  return Number(stdout);
+}
+
 /** The MD5 of a file's audio packets and its container's duration in seconds. */
 export async function audioOf(path: string): Promise<{ md5: string; duration: number }> {
-  const [{ stdout: md5 }, { stdout: duration }] = await Promise.all([
+  const [{ stdout: md5 }, seconds] = await Promise.all([
     run("ffmpeg", ["-v", "error", "-i", path, "-map", "0:a", "-c", "copy", "-f", "md5", "-"]),
-    run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]),
+    duration(path),
   ]);
-  return { md5: md5.trim(), duration: Number(duration) };
+  return { md5: md5.trim(), duration: seconds };
 }
 
 /**

@@ -16,9 +16,9 @@ import {
   VIEWER_SCRIPT,
   type FindingsReport,
   type RenderReply,
-  type RenderRequest,
   type ViewerMessage,
 } from "../viewer/protocol.ts";
+import { MAX_FPS } from "../render/encode.ts";
 import { accept, type Client } from "./socket.ts";
 
 /** The draft render in progress: its child once spawned, and its end, cleanup included. */
@@ -90,7 +90,6 @@ export async function createHub(root: string): Promise<Hub> {
     // Taken before the first await, so two requests cannot both pass, and
     // released only by its own render.
     if (rendering !== undefined) {
-      request.resume();
       reply(409, { error: "a draft is already rendering", busy: true });
       return;
     }
@@ -99,9 +98,9 @@ export async function createHub(root: string): Promise<Hub> {
     rendering = slot;
     let work: string | undefined;
     try {
-      const fps = await requestedFps(request);
+      const fps = requestedFps(request);
       if (fps === null) {
-        reply(400, { error: "fps must be a whole number from 1 to 240" });
+        reply(400, { error: `fps must be a whole number from 1 to ${MAX_FPS}` });
         return;
       }
       const drafts = await realDirectory(root, DRAFTS);
@@ -348,27 +347,14 @@ const VIEWER_HTML = `<!doctype html>
 </html>
 `;
 
-/** Above this, a render request's body is not one the viewer sends. */
-const REQUEST_BYTES = 1024;
-
 /**
- * The frame rate a draft render request asks for: `undefined` for the
- * video's own, `null` when the body is not a `RenderRequest` with a whole
- * `fps` from 1 to 240.
+ * The frame rate a draft render request asks for in its `fps` query
+ * parameter: `undefined` for the video's own, `null` when it is not a whole
+ * number from 1 to 240.
  */
-async function requestedFps(request: IncomingMessage): Promise<number | undefined | null> {
-  let body = "";
-  for await (const chunk of request) {
-    body += String(chunk);
-    if (body.length > REQUEST_BYTES) return null;
-  }
-  let parsed: RenderRequest;
-  try {
-    parsed = JSON.parse(body === "" ? "{}" : body) as RenderRequest;
-  } catch {
-    return null;
-  }
-  const { fps } = parsed;
-  if (fps === undefined) return undefined;
-  return Number.isInteger(fps) && fps >= 1 && fps <= 240 ? fps : null;
+function requestedFps(request: IncomingMessage): number | undefined | null {
+  const value = new URL(request.url ?? "/", "http://reel").searchParams.get("fps");
+  if (value === null) return undefined;
+  const fps = Number(value);
+  return /^\d+$/.test(value) && fps >= 1 && fps <= MAX_FPS ? fps : null;
 }
