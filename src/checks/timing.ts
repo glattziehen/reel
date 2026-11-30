@@ -241,11 +241,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     // Past the first or last sample only the video's own edges bound it: a
     // line at the edge of a `--range` or `--scene` may show on beyond it.
     const before =
-      line.start === 0
-        ? frames[0]!.frame === 0
-          ? -1
-          : -Infinity
-        : frames[line.start - 1]!.frame;
+      line.start === 0 ? (frames[0]!.frame === 0 ? -1 : -Infinity) : frames[line.start - 1]!.frame;
     const after =
       line.end === frames.length - 1
         ? frames[line.end]!.frame === context.frames - 1
