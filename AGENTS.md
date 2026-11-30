@@ -19,7 +19,7 @@ An agent video harness: HTML modules whose visible state is a function of time, 
 
 ## Rules
 
-- Write all code from scratch. Do not copy code from HyperFrames.
+- Write all code and instruction text from scratch. Copy nothing from HyperFrames or Remotion: no code, no skill text, no API names or signatures. Do not read their source while implementing the equivalent part.
 - Speed is a requirement. A slow path is a bug: measure anything that captures frames, and state the numbers in the PR.
 - Every finding uses the `Finding` schema and a code from the plan's finding catalog. A new code needs a plan change.
 - Every command supports `--json`; its shape is in the plan's CLI table.
