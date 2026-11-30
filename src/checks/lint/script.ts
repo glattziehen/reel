@@ -4,6 +4,7 @@ import { lineOf, lineStarts } from "./lines.ts";
 import type { Ref } from "./refs.ts";
 import {
   Analysis,
+  isNode,
   keyName,
   nodes,
   type Facts,
@@ -119,15 +120,12 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
     const kind = analysis.evaluate(node["object"] as Node, scope)?.kind;
     return kind === "element" || kind === "media";
   };
-  /** Whether an expression is surely `false`, through a binding too. */
   /** Whether a value is surely falsy (`false`, `null`, `undefined`, `0`, `""`), through bindings too. */
   const isFalsy = (value: Value | undefined) =>
     (value?.kind === "boolean" && !value.value) ||
     value?.kind === "null" ||
     (value?.kind === "global" && value.path === "undefined") ||
     ((value?.kind === "string" || value?.kind === "number") && !value.value);
-  const isFalse = (node: Node | undefined, scope: Scope) =>
-    node !== undefined && isFalsy(analysis.evaluate(node, scope));
   /** A write to an element's style, judged by the style rules as an inline declaration is. */
   const styleWrite = (node: Node, property: string, value: string | undefined) => {
     if (value !== undefined) result.styles.push({ property, value, line: lineAt(node.start) });
@@ -323,7 +321,7 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         if (
           object?.kind === "media" &&
           name === "autoplay" &&
-          !isFalse(node["right"] as Node, scope)
+          !isFalsy(analysis.evaluate(node["right"] as Node, scope))
         ) {
           playback(node, "setting autoplay");
         }
@@ -547,6 +545,3 @@ function cssName(key: string): string {
   const kebab = key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
   return /^(webkit|moz|ms)-/.test(kebab) ? `-${kebab}` : kebab;
 }
-
-const isNode = (value: unknown): value is Node =>
-  typeof value === "object" && value !== null && typeof (value as Node).type === "string";

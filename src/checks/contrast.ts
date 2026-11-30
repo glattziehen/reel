@@ -1,15 +1,14 @@
 // Text contrast and occlusion from captured pixels. Three images of the text
-// region, all at the same t:
+// region, all of the same frame:
 // - A, the frame as shown: cut from the forward view's capture;
 // - B, the text's fill hidden (shadows and strokes stay): the background
 //   behind the glyphs, whatever paints it;
 // - M, the glyph mask: the text forced to white on black with nothing else
 //   painting, so it shows where ink should be, covered or not.
-// B and M are captured in the chunk's diagnostic view, so nothing the page
+// B and M are captured in the worker's diagnostic view, so nothing the page
 // does in reaction to the forced styles reaches the sweep. The rules are in
 // the plan (Checks: What the measured checks measure).
 
-import type { View } from "../browser/session.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import type { Frame, FrameCheck } from "./check.ts";
 import {
@@ -60,7 +59,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<LayoutData> {
       const states = frameStates(elements, blocks);
       const candidates: Candidate[] = [];
       const readable = blocks.filter((block) => block.words.length > 0);
-      if (readable.length === 0 || frame.png === undefined) return { data: { states, candidates } };
+      if (readable.length === 0) return { data: { states, candidates } };
       const crossing = (a: string | undefined, b: string | undefined) =>
         inTransition(windows, frame.frame, a, b);
       const images = await captureText(frame, readable, elements, canvas);
@@ -101,7 +100,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<LayoutData> {
 }
 
 /** The three images of the text region, and the blocks whose styles could not be forced. */
-export type TextImages = {
+type TextImages = {
   region: Rect;
   shown: Pixels;
   hidden: Pixels;
@@ -136,7 +135,7 @@ async function captureText(
     h: Math.min(canvas.h, Math.ceil(ink.y + ink.h) + 2) - y,
   };
   if (region.w <= 0 || region.h <= 0) return undefined;
-  const shown = decodeRegion(frame.png!, region);
+  const shown = decodeRegion(frame.png, region);
   // B and M depend on the region and what paints in it, nothing else: reuse
   // them while every element over the region is unchanged and A is too.
   const scene = sceneKey(region, elements);
@@ -182,7 +181,7 @@ async function diagnose(frame: Frame, region: Rect): Promise<Diagnosed> {
     hidden = await capture("hide");
     mask = await capture("mask");
   } finally {
-    await restore(view, frame.signal);
+    await view.evaluate(force, { mode: "restore" }, frame.signal);
   }
   return { hidden, mask, failed };
 }
@@ -229,10 +228,6 @@ function equalPixels(a: Pixels, b: Pixels): boolean {
       Buffer.from(b.data.buffer, b.data.byteOffset, b.data.byteLength),
     )
   );
-}
-
-function restore(view: View, signal: AbortSignal): Promise<unknown> {
-  return view.evaluate(force, { mode: "restore" }, signal);
 }
 
 /**
@@ -570,7 +565,7 @@ function inside(rect: Rect, x: number, y: number): boolean {
 }
 
 /** WCAG 2 relative luminance of an sRGB colour with 0–255 channels. */
-export function luminance([r, g, b]: number[]): number {
+function luminance([r, g, b]: number[]): number {
   const linear = (value: number) => {
     const c = value / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;

@@ -15,22 +15,19 @@ const SAMPLES_PER_SECOND = 4;
  * The frames `check` samples, in the video's frames, ascending. Either
  * exactly `at`, or the grid: `samples` per second from the scope's first
  * frame, and the first, middle and last frame of the scope and of each clip
- * on screen (`windows`),
- * kept to the scope and to `range` when given, plus the range's first frame.
- * Work is bounded by the frames in the range, whatever the rate.
+ * on screen (`windows`), kept to the scope and to `range` when given, plus
+ * the range's first frame. Work is bounded by the frames in the range,
+ * whatever the rate.
  */
 export function sampleFrames(
   scope: FrameSpan,
   fps: number,
   windows: FrameSpan[],
-  options: SampleOptions = {},
+  options: SampleOptions,
 ): number[] {
   const length = scope.end - scope.first;
   const frames = new Set<number>();
   if (options.at !== undefined) {
-    if (options.samples !== undefined || options.range !== undefined) {
-      throw new Error("--at gives exact frames; it cannot be combined with --samples or --range");
-    }
     for (const frame of options.at) {
       if (frame >= length) {
         throw new Error(`--at ${frame} lies past the last frame, ${length - 1}`);

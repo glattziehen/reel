@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
-import { scopeOf, Timeline } from "../frames/pick.ts";
+import { scopeOf, shownWindows } from "../frames/pick.ts";
 import { audioTracks } from "../media/clips.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
 import { planMix } from "../render/audio.ts";
@@ -30,7 +30,7 @@ export type Frame = {
   /** The video's frame. */
   frame: number;
   /** The forward view's capture of `frame`. */
-  png: Buffer | undefined;
+  png: Buffer;
   /** The forward view, showing `frame`. Checks only read it: the sweep goes on from this page. */
   view: View;
   /** The rendered tree at `frame`, walked once per frame however many checks ask. */
@@ -79,21 +79,21 @@ export type FrameCheck<D = unknown> = {
   sequence?(frames: FrameRecord<D>[], extra: ExtraFrame[]): Observation[];
 };
 
-export type CheckOptions = SampleOptions & {
+type CheckOptions = SampleOptions & {
   /** Name of the clip to check alone, with frames local to it. */
   scene?: string;
   workers: number;
 };
 
 /** `sampled` counts from the scope's first frame, as the findings' spans do. */
-export type CheckResult = { findings: Finding[]; sampled: number[] };
+type CheckResult = { findings: Finding[]; sampled: number[] };
 
 /**
  * Samples per chunk. Each chunk opens two fresh views, so a larger chunk
  * spends less on page loads and seeks cold less often; see the plan's
  * determinism section for what that trades.
  */
-export const CHUNK = 8;
+const CHUNK = 8;
 
 /** Browsers to boot before the sample count is known; the pool grows to the chunks after. */
 const FIRST_WORKERS = 3;
@@ -188,15 +188,8 @@ function bootFindings(findings: Finding[], statics: Finding[]): Finding[] {
 async function sweepProject(root: string, options: CheckOptions): Promise<CheckResult> {
   let offset = 0;
   // Planned once from the booted video: footage is extracted for these frames only.
-  const plans = new WeakMap<VideoInfo, ReturnType<typeof plan>>();
-  const planOf = (info: VideoInfo) => {
-    let one = plans.get(info);
-    if (one === undefined) {
-      one = plan(info, options);
-      plans.set(info, one);
-    }
-    return one;
-  };
+  let planned: ReturnType<typeof plan> | undefined;
+  const planOf = (info: VideoInfo) => (planned ??= plan(info, options));
   try {
     return await withPool(
       root,
@@ -270,7 +263,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
  */
 function plan(info: VideoInfo, options: CheckOptions) {
   const scope = scopeOf(info, options.scene);
-  const windows = [...new Timeline(info).windows.values()];
+  const windows = [...shownWindows(info).values()];
   const sampled = sampleFrames(scope, info.fps, windows, options);
   const first = sampled[0]!;
   const last = sampled.at(-1)!;
@@ -333,7 +326,6 @@ async function sweep(
         windows,
         total: pool.info.frames,
         sampled: sampledSet,
-        offset: scope.first,
         scope,
         diagnostic,
       });
@@ -403,7 +395,7 @@ async function sweep(
   return { observations, failures: [...first.values()] };
 }
 
-type Record = { frame: number; hash: string; data: Map<FrameCheck, unknown> };
+type Sampled = { frame: number; hash: string; data: Map<FrameCheck, unknown> };
 
 /** A worker's diagnostic view, opened on first use. */
 type Diagnostic = { view: Promise<View> | undefined };
@@ -417,14 +409,12 @@ async function sweepChunk(
     windows: FrameSpan[];
     total: number;
     sampled: Set<number>;
-    /** The scope's first frame: messages count from it, as spans do. */
-    offset: number;
-    /** The checked frames. */
+    /** The checked frames; messages count from the first, as spans do. */
     scope: FrameSpan;
     diagnostic: Diagnostic;
   },
-): Promise<{ records: Record[]; observations: Observation[]; excursions: Finding[] }> {
-  const records: Record[] = [];
+): Promise<{ records: Sampled[]; observations: Observation[]; excursions: Finding[] }> {
+  const records: Sampled[] = [];
   const observations: Observation[] = [];
   const excursions: Finding[] = [];
   let forward: View | undefined;
@@ -441,19 +431,19 @@ async function sweepChunk(
       alternate = two.status === "fulfilled" ? two.value : undefined;
       if (one.status === "rejected") {
         forward = undefined;
-        observations.push(...failedAt(at, one.reason, signal, context.offset));
+        observations.push(...failedAt(at, one.reason, signal, context.scope.first));
         continue;
       }
       forward = one.value;
       if (two.status === "rejected") {
-        observations.push(...failedAt(at, two.reason, signal, context.offset));
+        observations.push(...failedAt(at, two.reason, signal, context.scope.first));
       }
       let png: Buffer;
       try {
         await forward.seek(at, signal);
         png = await forward.screenshot(signal);
       } catch (error) {
-        observations.push(...failedAt(at, error, signal, context.offset));
+        observations.push(...failedAt(at, error, signal, context.scope.first));
         await forward.close();
         forward = undefined;
         continue;
@@ -483,7 +473,7 @@ async function sweepChunk(
         worker: session,
         signal,
       };
-      const record: Record = {
+      const record: Sampled = {
         frame: at,
         hash: createHash("sha1").update(png).digest("hex"),
         data: new Map(),
@@ -537,7 +527,7 @@ async function sweepChunk(
             ? error.findings.find((one) => one.frames !== undefined)?.frames?.[0]
             : undefined;
         if (failed === undefined || failed === at) {
-          observations.push(...failedAt(at, error, signal, context.offset));
+          observations.push(...failedAt(at, error, signal, context.scope.first));
         } else if (
           !context.sampled.has(failed) &&
           failed >= context.scope.first &&

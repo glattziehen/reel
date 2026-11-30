@@ -1,6 +1,7 @@
 // Timing findings over the whole sample sequence: read time per line of text,
-// dead stretches, an empty first frame, and a long video without sound. The
-// rules are in the plan (Checks: What the measured checks measure).
+// dead stretches, a mostly still video, an empty first frame, and a long video
+// without sound. The rules are in the plan (Checks: What the measured checks
+// measure).
 
 import type { Rect } from "../runtime/probe.ts";
 import type { ExtraFrame, FrameCheck, FrameRecord } from "./check.ts";
@@ -10,7 +11,7 @@ import { clipWindows } from "../runtime/frames.ts";
 import { decodePng } from "./png.ts";
 import { countWords, intersect, px, quote, rounded, textBlocks, type Located } from "./text.ts";
 
-export type ReadData = {
+type ReadData = {
   /** Readable text per text block (by place), with where it shows. */
   texts: {
     place: string;
@@ -23,7 +24,7 @@ export type ReadData = {
   }[];
 };
 
-export type StillData = {
+type StillData = {
   /** A `data-hold` element, or something inside one, shows on screen. */
   held: boolean;
 };
@@ -32,8 +33,8 @@ export type StillData = {
 const DEAD_STRETCH = 3;
 /** A colour within this many levels per channel of frame 0's first pixel counts as the same colour. */
 const SAME_COLOUR = 2;
-/** At most this many frames between samples confirm one still stretch. */
-const CONFIRM = 16;
+/** At most this many frames per offset in `PARTS` confirm one still stretch. */
+const PER_PART = 6;
 /** At most this many pairs of equal samples are looked between to confirm how still the video is. */
 const CONFIRM_PAIRS = 8;
 /** Spreads the pair chosen in each stratum over the stratum's positions. */
@@ -43,9 +44,14 @@ const MOSTLY_STILL = 0.4;
 /** A video longer than this, in seconds, with no sound is `silent_film`. */
 const SILENT_FILM = 15;
 
-/** Seconds a line needs on screen: 0.75 × (0.5 s + 0.3 s per word). */
+/** A line must show for this share of its read time: `READ_START` s plus `READ_PER_WORD` s per word. */
+const READ_SHARE = 0.75;
+const READ_START = 0.5;
+const READ_PER_WORD = 0.3;
+
+/** Seconds a line needs on screen. */
 function readTime(words: number): number {
-  return 0.75 * (0.5 + 0.3 * words);
+  return READ_SHARE * (READ_START + READ_PER_WORD * words);
 }
 
 /** `line_too_brief`, from geometry alone. */
@@ -59,7 +65,7 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
         .filter((block) => block.words.length > 0 && block.text !== "")
         .map((block) => ({
           place: block.place,
-          source: block.place.slice(0, block.place.lastIndexOf("@")),
+          source: elements[block.root]!.source,
           clipId: block.clipId,
           at: block.at,
           text: block.text,
@@ -73,12 +79,17 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
 
 /** `dead_stretch`, `mostly_still` and `first_frame_empty`, from the captures. */
 export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
+  const canvas = { x: 0, y: 0, w: context.width, h: context.height };
+  // Frames to capture between samples: for `dead_stretch`, and for `mostly_still` when it judges.
+  const wanted = (frames: FrameRecord<StillData>[]) => ({
+    dead: between(stillRuns(frames.map(point), context.fps)),
+    still: judgesVideo(frames, context) ? pairsBetween(frames) : undefined,
+  });
   return {
     name: "stillness",
     async frame(frame) {
       const elements = await frame.probe();
       // The marker counts while something it covers shows: not hidden, not off the canvas.
-      const canvas = { x: 0, y: 0, w: context.width, h: context.height };
       const held = elements.some((element) => {
         if (!element.allows.hold || !element.visibility) return false;
         const boxShows = element.visible.w > 0 && element.visible.h > 0;
@@ -92,12 +103,7 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       const observations: Observation[] = [];
       // The video's first frame is its poster and thumbnail; a clip's first
       // frame is usually mid-transition, so only the video is judged.
-      if (
-        context.video &&
-        frame.frame === 0 &&
-        frame.png !== undefined &&
-        singleColour(frame.png)
-      ) {
+      if (context.video && frame.frame === 0 && singleColour(frame.png)) {
         observations.push({
           ...finding("first_frame_empty", {
             message:
@@ -110,28 +116,23 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       return { observations, data: { held } };
     },
     // Hand-picked frames (--at) say nothing of the frames between them.
-    refine: (frames) =>
-      context.exact
-        ? []
-        : [
-            ...new Set([
-              ...between(stillRuns(frames.map(point), context.fps)),
-              ...(judgesVideo(frames, context) ? pairsBetween(frames) : []),
-            ]),
-          ].sort((a, b) => a - b),
+    refine: (frames) => {
+      if (context.exact) return [];
+      const { dead, still } = wanted(frames);
+      return [...new Set([...dead, ...(still ?? [])])].sort((a, b) => a - b);
+    },
     // Each rule reads only the frames it asked for, so a `data-hold`, which
     // changes what `dead_stretch` asks for, cannot change `mostly_still`.
     sequence: (frames, extra) => {
       if (context.exact) return [];
-      const own = (wanted: number[]) => {
-        const set = new Set(wanted);
+      const own = (asked: number[]) => {
+        const set = new Set(asked);
         return extra.filter((one) => set.has(one.frame));
       };
+      const { dead, still } = wanted(frames);
       return [
-        ...deadStretches(frames, own(between(stillRuns(frames.map(point), context.fps))), context),
-        ...(judgesVideo(frames, context)
-          ? mostlyStill(frames, own(pairsBetween(frames)), context)
-          : []),
+        ...deadStretches(frames, own(dead), context),
+        ...(still === undefined ? [] : mostlyStill(frames, own(still), context)),
       ];
     },
   };
@@ -172,35 +173,40 @@ function stillRuns(points: Point[], fps: number): Point[][] {
 }
 
 /**
+ * How far between two samples the frames that confirm stillness lie.
+ * Thirds, for a motion symmetric about the sampling phase (a sine pulse
+ * repeats itself at the midpoint), and the midpoint, for one that moves only
+ * there: motion that repeats with the sampling period, or with half of it,
+ * looks still at the samples and at one midpoint alike.
+ */
+const PARTS = [1 / 3, 1 / 2, 2 / 3];
+
+/** The frame `part` of the way from `a` to `b`, when one lies strictly between them. */
+function partway(a: number, b: number, part: number): number[] {
+  const frame = Math.round(a + (b - a) * part);
+  return frame > a && frame < b ? [frame] : [];
+}
+
+/**
  * Frames between the samples of each candidate stretch, off the sampling
  * phase: something that repeats with the sampling period (a pulse every
- * 0.25 s) looks still at every sample and moves between them. The frames a
- * third, half and two thirds of the way between consecutive samples, at most
- * `CONFIRM` per stretch, spread evenly.
+ * 0.25 s) looks still at every sample and moves between them. The frames at
+ * each of `PARTS` between consecutive samples, at most `PER_PART` per part
+ * and stretch, spread over the stretch, so a long one keeps its midpoints as
+ * well as its thirds.
  */
 function between(runs: Point[][]): number[] {
-  return runs.flatMap((run) => {
-    // Thirds, for a motion symmetric about the sampling phase (a sine pulse
-    // repeats itself at the midpoint), and the midpoint, for one that moves
-    // only there.
-    // Each offset gets its share of the captures, spread over the run, so
-    // a long run keeps its midpoints as well as its thirds.
-    const parts = [1 / 3, 1 / 2, 2 / 3];
-    const share = Math.ceil(CONFIRM / parts.length);
-    return [
+  return runs.flatMap((run) =>
+    [
       ...new Set(
-        parts.flatMap((part) => {
-          const frames = run.slice(1).flatMap((one, i) => {
-            const from = run[i]!.frame;
-            const frame = Math.round(from + (one.frame - from) * part);
-            return frame > from && frame < one.frame ? [frame] : [];
-          });
-          const step = Math.max(1, Math.ceil(frames.length / share));
+        PARTS.flatMap((part) => {
+          const frames = run.slice(1).flatMap((one, i) => partway(run[i]!.frame, one.frame, part));
+          const step = Math.max(1, Math.ceil(frames.length / PER_PART));
           return frames.filter((_, i) => i % step === 0);
         }),
       ),
-    ].sort((x, y) => x - y);
-  });
+    ].sort((x, y) => x - y),
+  );
 }
 
 /**
@@ -249,15 +255,6 @@ function judgesVideo(frames: FrameRecord<StillData>[], context: CheckContext): b
   );
 }
 
-/** The frames a third, half and two thirds of the way from `a` to `b`, strictly between them. */
-function offsets(a: number, b: number): number[] {
-  // Several phases: motion that repeats with the sampling period, or with
-  // half of it, looks still at the samples and at one midpoint alike.
-  return [...new Set([1 / 3, 1 / 2, 2 / 3].map((part) => Math.round(a + (b - a) * part)))].filter(
-    (frame) => frame > a && frame < b,
-  );
-}
-
 /**
  * Frames between neighbouring samples with equal pixels and frames left
  * unseen between them, for at most `CONFIRM_PAIRS` such pairs spread over
@@ -275,7 +272,9 @@ function pairsBetween(frames: FrameRecord<StillData>[]): number[] {
   const chosen = pairs.filter(
     (_, i) => i % step === Math.floor(((Math.floor(i / step) * GOLDEN) % 1) * step),
   );
-  return chosen.flatMap(([a, b]) => offsets(a.frame, b.frame));
+  return chosen.flatMap(([a, b]) => [
+    ...new Set(PARTS.flatMap((part) => partway(a.frame, b.frame, part))),
+  ]);
 }
 
 /**
@@ -403,7 +402,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
       ...line.at,
       rect: line.rect,
       message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} word${words === 1 ? "" : "s"} need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
-      fix: `keep it on screen for at least ${Math.ceil((needed / 0.75) * fps)} frames (0.5 s + 0.3 s per word), or shorten it`,
+      fix: `keep it on screen for at least ${Math.ceil((needed / READ_SHARE) * fps)} frames (${READ_START} s + ${READ_PER_WORD} s per word), or shorten it`,
     });
     // One observation per sample it shows on, so its span is the frames it was seen.
     for (let index = line.start; index <= line.end; index++) {
