@@ -1,0 +1,303 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { constants, watch, type FSWatcher } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, readFile, rename, rm } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import { join } from "node:path";
+import { cliPath, viewerDir } from "../assets.ts";
+import type { Server } from "../browser/server.ts";
+import type { Finding } from "../checks/findings.ts";
+import {
+  DRAFT_PATH,
+  RENDER_PATH,
+  SOCKET_PATH,
+  VIEWER_PATH,
+  VIEWER_SCRIPT,
+  type FindingsReport,
+  type RenderReply,
+  type ViewerMessage,
+} from "../viewer/protocol.ts";
+import { accept, type Client } from "./socket.ts";
+
+/** The draft render in progress; its child once spawned. */
+type Rendering = { child?: ChildProcess };
+
+export type Hub = {
+  handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
+  upgrade(request: IncomingMessage, socket: Socket, path: string): boolean;
+  /** Must run once the server listens, so origins can be checked. */
+  attach(server: Server): void;
+  /** The modules that do not compile now; see `PreviewRoutes.errors`. */
+  errors(findings: Finding[]): void;
+  /** A file of the project changed; see `PreviewRoutes.changed`. */
+  changed(): void;
+  close(): Promise<void>;
+};
+
+const DRAFTS = ".reel/cache/drafts";
+
+/**
+ * The viewer's side of `reel preview`: its page and bundle, a WebSocket
+ * that pushes `.reel/findings.json` whenever a `reel check` rewrites it, and
+ * draft renders. `root` is the project, symlinks resolved.
+ */
+export async function createHub(root: string): Promise<Hub> {
+  const clients = new Set<Client>();
+  let server: Server | undefined;
+  let rendering: Rendering | undefined;
+  let report: FindingsReport | null = null;
+  let build: Finding[] = [];
+  const message = (): ViewerMessage => ({ type: "findings", report });
+  const broadcast = (message: ViewerMessage) => {
+    for (const client of clients) client.send(message);
+  };
+
+  // `reel check` replaces the file by rename, so the directory is watched,
+  // not the file; it exists from the start so there is one to watch.
+  const dir = join(root, ".reel");
+  await mkdir(dir, { recursive: true });
+  let reading = Promise.resolve();
+  const reload = () => {
+    reading = reading.then(async () => {
+      const next = await readReport(join(dir, "findings.json"));
+      if (JSON.stringify(next) === JSON.stringify(report)) return;
+      report = next;
+      broadcast(message());
+    });
+  };
+  const watcher: FSWatcher = watch(dir, (_, name) => {
+    if (name === "findings.json") reload();
+  });
+  watcher.on("error", () => {});
+  reload();
+  await reading;
+
+  const render = async (request: IncomingMessage, response: ServerResponse) => {
+    const reply = (status: number, body: RenderReply) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    // A form on another site can post here; only the viewer's own page may.
+    if (
+      request.method !== "POST" ||
+      !server!.isOwnOrigin(request.headers.origin) ||
+      request.headers["content-type"] !== "application/json"
+    ) {
+      reply(403, { error: "draft renders are started from the viewer" });
+      return;
+    }
+    // Taken before the first await, so two requests cannot both pass, and
+    // released only by its own render.
+    if (rendering !== undefined) {
+      reply(409, { error: "a draft is already rendering", busy: true });
+      return;
+    }
+    const slot: Rendering = {};
+    rendering = slot;
+    let work: string | undefined;
+    try {
+      const drafts = await realDirectory(root, DRAFTS);
+      // A directory only this render knows, so no file it writes can be a
+      // link placed in advance; the draft then replaces the old one by rename.
+      work = await mkdtemp(join(drafts, "render-"));
+      const output = join(work, "draft.mp4");
+      const result = await new Promise<{ code: number | null; stdout: string }>((done) => {
+        const child = spawn(
+          process.execPath,
+          [cliPath, "render", "--draft", "-o", output, "--json"],
+          { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
+        );
+        slot.child = child;
+        let stdout = "";
+        child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
+        child.stderr.resume();
+        child.on("close", (code) => done({ code, stdout }));
+      });
+      let parsed: { path?: string; findings?: Finding[]; error?: string } = {};
+      try {
+        parsed = JSON.parse(result.stdout) as typeof parsed;
+      } catch {
+        parsed = { error: `reel render exited with ${result.code}` };
+      }
+      if (result.code === 2 || parsed.error !== undefined) {
+        reply(500, { error: parsed.error ?? "the render failed" });
+        return;
+      }
+      if (parsed.path === undefined) {
+        reply(500, { error: "the video does not render", findings: parsed.findings ?? [] });
+        return;
+      }
+      await rename(output, join(drafts, "draft.mp4"));
+      // The query keeps the browser from showing the previous draft.
+      reply(200, { url: `${DRAFT_PATH}?v=${Date.now()}` });
+    } finally {
+      if (work !== undefined) await rm(work, { recursive: true, force: true });
+      if (rendering === slot) rendering = undefined;
+    }
+  };
+
+  return {
+    handle(request, response, path) {
+      if (path === "/") {
+        response.writeHead(302, { location: VIEWER_PATH }).end();
+        return true;
+      }
+      if (path === VIEWER_PATH) {
+        response
+          .writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+          })
+          .end(VIEWER_HTML);
+        return true;
+      }
+      if (path === VIEWER_SCRIPT) {
+        void readFile(join(viewerDir, "viewer.js")).then(
+          (script) =>
+            response
+              .writeHead(200, {
+                "content-type": "text/javascript; charset=utf-8",
+                "cache-control": "no-store",
+              })
+              .end(script),
+          () => response.writeHead(404).end(),
+        );
+        return true;
+      }
+      if (path === RENDER_PATH) {
+        render(request, response).catch((error: unknown) => {
+          if (response.headersSent) return;
+          const message = error instanceof Error ? error.message : String(error);
+          response
+            .writeHead(500, { "content-type": "application/json" })
+            .end(JSON.stringify({ error: message } satisfies RenderReply));
+        });
+        return true;
+      }
+      if (path === DRAFT_PATH) {
+        void sendDraft(root, request, response);
+        return true;
+      }
+      return false;
+    },
+    upgrade(request, socket, path) {
+      if (path !== SOCKET_PATH) return false;
+      const client = accept(request, socket, () => clients.delete(client!));
+      if (client === undefined) return true;
+      clients.add(client);
+      client.send(message());
+      client.send({ type: "build", findings: build });
+      return true;
+    },
+    attach(attached) {
+      server = attached;
+    },
+    errors(findings) {
+      build = findings;
+      broadcast({ type: "build", findings });
+    },
+    changed() {
+      broadcast({ type: "changed" });
+    },
+    async close() {
+      watcher.close();
+      for (const client of clients) client.close();
+      const child = rendering?.child;
+      if (child !== undefined && child.exitCode === null) {
+        const exited = new Promise((done) => child.once("close", done));
+        child.kill("SIGTERM");
+        await exited;
+      }
+    },
+  };
+}
+
+/** `.reel/findings.json`; `null` when there is none, or it is not a check's report. */
+async function readReport(path: string): Promise<FindingsReport | null> {
+  try {
+    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<FindingsReport>;
+    if (!Array.isArray(parsed.findings)) return null;
+    return {
+      findings: parsed.findings,
+      ...(typeof parsed.scene === "string" ? { scene: parsed.scene } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sends the latest draft, or the one byte range a `Range` header asks for:
+ * the draft player seeks by range requests. Its directory must be a real
+ * one inside the project, and the file is not followed if it is a link.
+ */
+async function sendDraft(
+  root: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const drafts = await realDirectory(root, DRAFTS).catch(() => undefined);
+  const handle =
+    drafts === undefined
+      ? undefined
+      : await open(join(drafts, "draft.mp4"), constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+          () => undefined,
+        );
+  if (handle === undefined) {
+    response.writeHead(404).end();
+    return;
+  }
+  const { size } = await handle.stat();
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");
+  const headers = { "content-type": "video/mp4", "accept-ranges": "bytes" };
+  if (range === null) {
+    response.writeHead(200, { ...headers, "content-length": size });
+    handle.createReadStream().pipe(response);
+    return;
+  }
+  const [, from, to] = range;
+  // `bytes=-n` asks for the last n bytes.
+  const start = from === "" ? Math.max(0, size - Number(to)) : Number(from);
+  const end = from === "" || to === "" ? size - 1 : Math.min(Number(to), size - 1);
+  if (start > end || start >= size) {
+    await handle.close();
+    response.writeHead(416, { "content-range": `bytes */${size}` }).end();
+    return;
+  }
+  response.writeHead(206, {
+    ...headers,
+    "content-length": end - start + 1,
+    "content-range": `bytes ${start}-${end}/${size}`,
+  });
+  handle.createReadStream({ start, end }).pipe(response);
+}
+
+/**
+ * The directory `path` (project-relative) inside the project, created as
+ * needed, with every component a real directory: a symlink there could send
+ * a render's output out of the project.
+ */
+async function realDirectory(root: string, path: string): Promise<string> {
+  let dir = root;
+  for (const part of path.split("/")) {
+    dir = join(dir, part);
+    const info = await lstat(dir).catch(() => undefined);
+    if (info === undefined) await mkdir(dir).catch(() => {});
+    const made = await lstat(dir);
+    if (made.isSymbolicLink() || !made.isDirectory()) {
+      throw new Error(`${path} must be a directory in the project, not a link`);
+    }
+  }
+  return dir;
+}
+
+const VIEWER_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>reel preview</title>
+<script type="module" src="${VIEWER_SCRIPT}"></script>
+</head>
+<body></body>
+</html>
+`;

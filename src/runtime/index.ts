@@ -7,10 +7,11 @@ import { setSourceRoot } from "../lib/jsx-dev-runtime.ts";
 import { Pending, stage } from "../lib/reel.tsx";
 import { TimelineError } from "../lib/timeline.ts";
 import { probe, type ProbedElement } from "./probe.ts";
+import { followUpdates, goLive, LiveMedia, type HotContext } from "./live.ts";
 import { MediaHold, PageMedia, type FrameSources, type MediaInfo } from "./media.ts";
 import { createSeek } from "./seek.ts";
 
-export type { FrameSources, MediaInfo };
+export type { FrameSources, HotContext, MediaInfo };
 
 /** A finding as the page reports it; see `Finding` in `src/checks/findings.ts`. */
 export type PageFinding = {
@@ -64,6 +65,15 @@ export type ReelPage = {
   media: MediaInfo[];
   /** Capture only: each `<video>` shows the frames extracted for `captures` from the next seek on. */
   useFrames(sources: FrameSources, captures: { first: number; end: number }[]): void;
+  /** Viewer only: whether each `<video>` plays natively between seeks. */
+  setPlaying(playing: boolean): void;
+  /**
+   * Viewer only: `listener` runs after each hot update, once the page's
+   * settings, `clips` and `media` have been read again. The page is then
+   * at the frame it showed, but CSS animations are positioned and media
+   * placed only by the next seek.
+   */
+  onUpdate(listener: () => void): void;
 };
 
 declare global {
@@ -76,18 +86,22 @@ declare global {
   }
 }
 
-/**
- * Loads the video module and mounts its default export. `root` is the
- * project directory with a trailing `/`, cut from source positions.
- */
 addEventListener("error", () => (window.__reelPageError = true));
 addEventListener("unhandledrejection", () => (window.__reelPageError = true));
 
+/**
+ * Loads the video module and mounts its default export. `root` is the
+ * project directory with a trailing `/`, cut from source positions. `hot`,
+ * the bundler's hot context, boots the page live for the viewer; see
+ * `src/runtime/live.ts`.
+ */
 export async function boot(
   load: () => Promise<{ default?: ComponentType }>,
   root: string,
+  hot?: HotContext,
 ): Promise<void> {
   setSourceRoot(root);
+  if (hot !== undefined) goLive();
   try {
     const Video = (await load()).default;
     // A function, or an object such as memo() or lazy() returns.
@@ -100,7 +114,7 @@ export async function boot(
     }
     const container = document.getElementById("reel-root")!;
     // Before the first render, so no media file starts loading.
-    const hold = new MediaHold(container);
+    const hold = new MediaHold(container, hot !== undefined);
     // React reports a render error here and unmounts the tree; the seek that
     // caused it rejects with it.
     let failed: PageFinding | undefined;
@@ -115,48 +129,104 @@ export async function boot(
     );
     await stage.ready();
     if (failed !== undefined) throw failedWith(failed);
-    if (stage.info === undefined) {
-      throw new TimelineError(
-        "the video's default export did not render a <Reel>",
-        "return <Reel width={…} height={…} fps={…}> from the default export of src/video.tsx",
-        "src/video.tsx",
+    let tree = readTree(container);
+    const seek = createSeek(() => stage.info!.fps, container);
+    const probeNow = () => {
+      const { width, height } = stage.info!;
+      return probe(
+        container.querySelector<HTMLElement>("[data-reel-stage]")!,
+        width,
+        height,
+        tree.ids,
       );
+    };
+    if (hot === undefined) {
+      const { fps, frames } = stage.info!;
+      const media = new PageMedia(container, hold, tree.ids, frames, fps, root);
+      await seek(0);
+      window.__reel = {
+        ...stage.info!,
+        async seek(frame) {
+          await seek(frame);
+          if (failed !== undefined) throw failedWith(failed);
+          await media.seek(frame);
+        },
+        async settle() {
+          const [found] = await Promise.all([media.settle(), document.fonts.ready]);
+          return found;
+        },
+        clips: tree.clips,
+        findings: tree.findings,
+        probe: probeNow,
+        media: media.info,
+        useFrames: (sources, captures) => media.useFrames(sources, captures),
+        setPlaying: () => {},
+        onUpdate: () => {},
+      };
+      return;
     }
-    const { clips, ids, findings } = readClips(container, stage.info.frames);
-    const invalid = findings.find((finding) => finding.severity === "error");
-    if (invalid !== undefined) throw failedWith(invalid);
-    const { fps, frames } = stage.info;
-    const media = new PageMedia(container, hold, ids, frames, fps, root);
-    const seek = createSeek(fps, container);
+    const media = new LiveMedia(container);
+    media.read(tree.ids, stage.info!.frames, stage.info!.fps);
     await seek(0);
-    window.__reel = {
-      ...stage.info,
+    const listeners: (() => void)[] = [];
+    const page: ReelPage = {
+      ...stage.info!,
       async seek(frame) {
         await seek(frame);
         if (failed !== undefined) throw failedWith(failed);
-        await media.seek(frame);
+        media.seek(frame);
       },
       async settle() {
-        const [found] = await Promise.all([media.settle(), document.fonts.ready]);
-        return found;
+        await document.fonts.ready;
+        return [];
       },
-      clips,
-      findings,
-      probe: () => {
-        const { width, height } = stage.info!;
-        return probe(
-          container.querySelector<HTMLElement>("[data-reel-stage]")!,
-          width,
-          height,
-          ids,
-        );
-      },
+      clips: tree.clips,
+      findings: tree.findings,
+      probe: probeNow,
       media: media.info,
-      useFrames: (sources, captures) => media.useFrames(sources, captures),
+      useFrames: () => {},
+      setPlaying: (playing) => media.setPlaying(playing),
+      onUpdate: (listener) => listeners.push(listener),
     };
+    followUpdates(
+      hot,
+      // React Refresh renders a root that failed again: it may recover.
+      () => (failed = undefined),
+      () => {
+        try {
+          if (failed !== undefined) throw failedWith(failed);
+          tree = readTree(container);
+          media.read(tree.ids, stage.info!.frames, stage.info!.fps);
+          Object.assign(page, stage.info, {
+            clips: tree.clips,
+            findings: tree.findings,
+            media: media.info,
+          });
+        } catch (error) {
+          failed = findingOf(error);
+        }
+        for (const listener of listeners) listener();
+      },
+    );
+    window.__reel = page;
   } catch (error) {
     window.__reelFindings = [findingOf(error)];
   }
+}
+
+/** The mounted video's clips; throws when it rendered no `<Reel>` or placed its clips wrongly. */
+function readTree(container: HTMLElement): ReturnType<typeof readClips> {
+  if (stage.info === undefined || container.querySelector("[data-reel-stage]") === null) {
+    throw new TimelineError(
+      "the video's default export did not render a <Reel>",
+      "return <Reel width={…} height={…} fps={…}> from the default export of src/video.tsx",
+      "src/video.tsx",
+    );
+  }
+  const read = readClips(container, stage.info.frames);
+  const invalid = read.findings.find((finding) => finding.severity === "error");
+  if (invalid !== undefined) throw failedWith(invalid);
+  return read;
 }
 
 function failedWith(finding: PageFinding): Error {

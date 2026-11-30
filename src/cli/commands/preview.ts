@@ -1,0 +1,58 @@
+import { realpath } from "node:fs/promises";
+import { startServer } from "../../browser/server.ts";
+import { createHub } from "../../preview/viewer.ts";
+import { locateVideo } from "../../project/config.ts";
+import { VIEWER_PATH } from "../../viewer/protocol.ts";
+import { defineCommand, parseNumber, UsageError } from "../command.ts";
+
+export const preview = defineCommand({
+  name: "preview",
+  usage: "reel preview [--port <n>] [--json]",
+  summary: "Serve the live viewer of the video until interrupted.",
+  options: {
+    port: { type: "string" },
+  },
+  maxPositionals: 0,
+  handlesSignals: true,
+  async run({ values }, json) {
+    const port =
+      values.port === undefined
+        ? undefined
+        : parseNumber("port", values.port, { integer: true, min: 0 });
+    if (port !== undefined && port > 65535) {
+      throw new UsageError(`--port must be at most 65535, got ${port}`);
+    }
+    const root = await realpath(await locateVideo("."));
+    // Every way out closes the server before the process ends: Ctrl-C, the
+    // terminal closing (SIGHUP), a kill, or the reader of the output going away.
+    const stop = new AbortController();
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    const onSignal = () => stop.abort();
+    for (const signal of signals) process.on(signal, onSignal);
+    process.stdout.on("error", onSignal);
+    try {
+      const hub = await createHub(root);
+      const server = await startServer(root, {
+        ...(port === undefined ? {} : { port }),
+        handle: hub.handle,
+        upgrade: hub.upgrade,
+        errors: hub.errors,
+        changed: hub.changed,
+      }).catch(async (error: unknown) => {
+        await hub.close();
+        throw error;
+      });
+      hub.attach(server);
+      const viewer = `${server.origin}${VIEWER_PATH}`;
+      console.log(json ? JSON.stringify({ viewer }) : `viewer: ${viewer}`);
+      if (!stop.signal.aborted) {
+        await new Promise((done) => stop.signal.addEventListener("abort", done, { once: true }));
+      }
+      await hub.close();
+      await server.close();
+    } finally {
+      for (const signal of signals) process.off(signal, onSignal);
+    }
+    return { json: undefined, text: "", findings: [], streamed: true };
+  },
+});

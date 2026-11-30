@@ -1,0 +1,57 @@
+.scene {
+  position: absolute;
+  inset: 0;
+  font-family: sans-serif;
+}
+.intro {
+  background: #f4efe6;
+  display: grid;
+  place-items: center;
+}
+.intro h1 {
+  margin: 0;
+  font-size: 36px;
+  color: #1f2937;
+}
+/* A CSS animation each seek positions at the clip's local time. */
+.mover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  background: #e11d48;
+  animation: move 1s linear forwards;
+}
+@keyframes move {
+  to {
+    left: 300px;
+  }
+}
+.problem {
+  background: #0b1020;
+  color: #fff;
+}
+.headline {
+  position: absolute;
+  left: 200px;
+  top: 40px;
+  margin: 0;
+  font-size: 28px;
+  white-space: nowrap;
+}
+.count {
+  position: absolute;
+  left: 20px;
+  bottom: 10px;
+  margin: 0;
+  font-size: 20px;
+}
+.label {
+  position: absolute;
+  left: 20px;
+  top: 100px;
+  margin: 0;
+  font-size: 24px;
+  color: #fde68a;
+}
