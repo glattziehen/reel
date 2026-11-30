@@ -237,7 +237,10 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
     return found;
   };
 
-  analysis.walk(program, (node, _parent, scope) => {
+  const faces: { node: Node; family: string }[] = [];
+  const parents = new Map<Node, Node>();
+  analysis.walk(program, (node, parent, scope) => {
+    if (parent !== undefined) parents.set(node, parent);
     switch (node.type) {
       case "ImportDeclaration":
       case "ExportAllDeclaration":
@@ -269,7 +272,7 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
         if (callee === "Date" && args.length === 0) nondeterministic(node, "new Date()");
         if (callee === "FontFace") {
           const family = stringIn(args[0], scope);
-          if (family !== undefined) result.fonts.push(family.toLowerCase());
+          if (family !== undefined) faces.push({ node, family: family.toLowerCase() });
         }
         break;
       }
@@ -354,7 +357,89 @@ export function lintScript(parsed: ParsedScript, file: string): ScriptLint {
       }
     }
   });
+  if (faces.length > 0) {
+    const added = fontFaceAdded(program, analysis, parents);
+    for (const face of faces) if (added(face.node)) result.fonts.push(face.family);
+  }
   return result;
+}
+
+/** Expressions whose value is the value of the expression they wrap. */
+const PASS_THROUGH = new Set([
+  "ParenthesizedExpression",
+  "AwaitExpression",
+  "ChainExpression",
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+]);
+
+/**
+ * Whether a `new FontFace(…)` may reach `document.fonts`: only an added face
+ * renders. A false warning sends an agent to change code that is fine, so
+ * every use lint cannot follow counts as added (an argument, a `then`
+ * callback, a return, an export); only a face that is surely dropped does
+ * not: one whose value, through `.load()` and `await`, is discarded, or
+ * bound to a name used only that way.
+ */
+function fontFaceAdded(
+  program: Node,
+  analysis: Analysis,
+  parents: Map<Node, Node>,
+): (face: Node) => boolean {
+  let references: Map<Node, Node[]> | undefined;
+  const referencesOf = (declaration: Node) => {
+    if (references === undefined) {
+      const found = new Map<Node, Node[]>();
+      analysis.walk(program, (node, _parent, scope) => {
+        if (node.type !== "Identifier") return;
+        const declared = scope.declaration(node["name"] as string);
+        if (declared === undefined || declared === node) return;
+        found.set(declared, [...(found.get(declared) ?? []), node]);
+      });
+      references = found;
+    }
+    return references.get(declaration) ?? [];
+  };
+  const added = (value: Node): boolean => {
+    let at = value;
+    for (;;) {
+      const parent = parents.get(at);
+      if (parent === undefined) return true;
+      if (PASS_THROUGH.has(parent.type)) {
+        at = parent;
+        continue;
+      }
+      const call = parents.get(parent);
+      if (
+        parent.type === "MemberExpression" &&
+        parent["object"] === at &&
+        keyName(parent, "property") === "load" &&
+        call?.type === "CallExpression" &&
+        call["callee"] === parent
+      ) {
+        at = call;
+        continue;
+      }
+      if (parent.type === "ExpressionStatement") return false;
+      if (parent.type === "UnaryExpression" && parent["operator"] === "void") return false;
+      const id = parent["id"] as Node | undefined;
+      if (
+        parent.type === "VariableDeclarator" &&
+        parent["init"] === at &&
+        id?.type === "Identifier"
+      ) {
+        const statement = parents.get(parent);
+        if (statement !== undefined && parents.get(statement)?.type === "ExportNamedDeclaration") {
+          return true;
+        }
+        return referencesOf(id).some(added);
+      }
+      return true;
+    }
+  };
+  return added;
 }
 
 /**
