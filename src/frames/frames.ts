@@ -154,7 +154,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         findings: shift(pool.findings(), offset),
       };
     });
-    await publish(output, staging, written.names);
+    await publish(output, staging, written.names, SHEET_FILE);
     return {
       sheets: written.names.map((name) => join(output, name)),
       frames: written.frames,
@@ -170,26 +170,36 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
 }
 
 /**
- * Moves `names` from `staging` into `output`, replacing the sheets of the
- * run before. A move that fails takes back the ones before it and restores
- * the earlier sheets, so a run publishes all or nothing.
+ * Moves `names` from `staging` into `output`, replacing the files of the
+ * run before, those `earlier` matches. A move that fails takes back the
+ * ones before it and restores the earlier files, so a run publishes all or
+ * nothing.
  */
-async function publish(output: string, staging: string, names: string[]): Promise<void> {
+export async function publish(
+  output: string,
+  staging: string,
+  names: string[],
+  earlier: RegExp,
+): Promise<void> {
   // Only files: a directory of the user's that happens to match stays.
   const stale = (await readdir(output, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && SHEET_FILE.test(entry.name))
+    .filter((entry) => entry.isFile() && earlier.test(entry.name))
     .map((entry) => entry.name);
   const kept = await makeTempDir(".previous-", staging);
-  for (const name of stale) await rename(join(output, name), join(kept, name));
+  const moved: string[] = [];
   const published: string[] = [];
   try {
+    for (const name of stale) {
+      await rename(join(output, name), join(kept, name));
+      moved.push(name);
+    }
     for (const name of names) {
       await rename(join(staging, name), join(output, name));
       published.push(name);
     }
   } catch (error) {
     await Promise.all(published.map((name) => rm(join(output, name), { force: true })));
-    for (const name of stale) await rename(join(kept, name), join(output, name));
+    for (const name of moved) await rename(join(kept, name), join(output, name));
     throw error;
   }
 }

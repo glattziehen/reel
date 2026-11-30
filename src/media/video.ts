@@ -23,7 +23,7 @@ export const VIDEO_CACHE = ".reel/cache/video";
 export const FRAMES_PATH = "/__reel/video/";
 
 /** What `index.json` records about a source: everything capture needs besides the frames. */
-type Probe = { pts: number[]; end: number; width: number; height: number };
+export type Probe = { pts: number[]; end: number; width: number; height: number };
 
 /** Frames in a run of at least this many are split across FFmpeg processes. */
 const MIN_CHUNK = 48;
@@ -35,7 +35,7 @@ const MERGE_GAP = 30;
 const LOCK_TIMEOUT_MS = 10 * 60_000;
 
 /** The source cannot be decoded: a finding about the user's file, not a failure of reel. */
-class SourceError extends Error {}
+export class SourceError extends Error {}
 
 /**
  * Probes every `<video>` source of the video and makes sure the frames it
@@ -111,7 +111,7 @@ export function neededRanges(probe: Probe, clips: VideoClip[], fps: number): [nu
   for (const clip of clips) {
     const at = (frame: number) => {
       const s = sourceTime(frame, clip.start, clip.frames, clip.trim, fps);
-      return s === undefined ? -1 : sourceFrameAt(probe.pts, probe.end, s);
+      return s === undefined ? -1 : sourceFrameAt(probe.pts, probe.end, s, clip.trim.hold);
     };
     let first = clip.frames.first;
     // Before the source's first frame nothing shows; past its end nothing more will.
@@ -188,6 +188,17 @@ async function probeSource(source: Source): Promise<Probe> {
   const index = join(source.dir, "index.json");
   const cached = await readFile(index, "utf8").catch(() => undefined);
   if (cached !== undefined) return JSON.parse(cached) as Probe;
+  const probe = await probeFile(source.file);
+  await assertUnchanged(source);
+  await cacheIo(index, () => writeAtomically(index, JSON.stringify(probe)));
+  return probe;
+}
+
+/**
+ * The frame times and display size of the video file at `file`. Throws
+ * `SourceError` for a file FFmpeg cannot read as video.
+ */
+export async function probeFile(file: string): Promise<Probe> {
   const ffprobe = (entries: string) =>
     run("ffprobe", [
       "-v",
@@ -198,19 +209,17 @@ async function probeSource(source: Source): Promise<Probe> {
       `format=start_time:stream=width,height,sample_aspect_ratio,time_base,avg_frame_rate:stream_side_data=rotation:${entries}`,
       "-of",
       "json",
-      source.file,
+      file,
     ]).catch((error: Error) => {
       throw new SourceError(error.message);
     });
   // Packets are read without decoding. A container that stores no timestamp
   // for some (B-frames in AVI) is decoded instead, so the index follows the
   // frames FFmpeg will extract.
-  let probe = parseProbe(await ffprobe("packet=pts,duration,flags"));
-  if (probe === undefined)
-    probe = parseProbe(await ffprobe("frame=best_effort_timestamp,duration"))!;
-  await assertUnchanged(source);
-  await cacheIo(index, () => writeAtomically(index, JSON.stringify(probe)));
-  return probe;
+  return (
+    parseProbe(await ffprobe("packet=pts,duration,flags")) ??
+    parseProbe(await ffprobe("frame=best_effort_timestamp,duration"))!
+  );
 }
 
 type FfprobeOutput = {
@@ -427,7 +436,7 @@ async function writeAtomically(path: string, content: string): Promise<void> {
 type Limiter = <T>(work: () => Promise<T>) => Promise<T>;
 
 /** Runs at most `count` pieces of work at a time. */
-function limiter(count: number): Limiter {
+export function limiter(count: number): Limiter {
   let active = 0;
   const waiting: (() => void)[] = [];
   return async (work) => {

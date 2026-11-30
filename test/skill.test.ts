@@ -30,6 +30,19 @@ const ASSETS: Record<string, string[]> = {
   "public/whoosh.mp3": ["-f", "lavfi", "-i", "anoisesrc=d=0.6:a=0.2", "-af", "afade=t=out:d=0.5"],
   "src/footage.mp4": ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-pix_fmt", "yuv420p"],
   "public/photo.jpg": ["-f", "lavfi", "-i", "testsrc2=s=1280x720:d=1", "-frames:v", "1"],
+  // The example zooms in by the pixels of a 1920×1080 recording.
+  "public/signup.mp4": [
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=1920x1080:r=30:d=9",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+  ],
+  "public/voice/01.wav": ["-f", "lavfi", "-i", "sine=f=330:d=4.68"],
+  "public/voice/02.wav": ["-f", "lavfi", "-i", "sine=f=330:d=5.18"],
 };
 
 /**

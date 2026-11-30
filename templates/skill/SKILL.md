@@ -61,7 +61,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - Interpolate a value that changes with `progress` and `lerp` rather than jumping it between steps.
 - Show one idea per scene, in type larger than a slide's: headings of 100 px or more at 1080p.
 
-## The eleven names from `reel`
+## The twelve names from `reel`
 
 - `Reel`: the video; `width`, `height`, `fps`, and optional `frames`.
 - `Clip`: shows its children for `frames` frames from `start`; `name` labels it.
@@ -74,6 +74,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - `lerp(a, b, p)`: from `a` to `b` as `p` goes from 0 to 1.
 - `ease`: `linear`, `in`, `out`, `inOut`, `back`, `spring`.
 - `random(seed)`: a number in [0, 1), the same for the same seed.
+- `zoom([x, y, w, h], p)`: the `objectViewBox` of a `<video>` or `<img>`, from the whole picture to that region of the file's pixels; see [media.md](media.md).
 
 ## The loop
 

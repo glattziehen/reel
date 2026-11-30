@@ -34,10 +34,15 @@ const TIME_EPSILON = 1e-6;
  * Index of the source frame a player shows at source time `s`: the last one
  * whose timestamp is at or before `s`. `pts` are the source's frame times in
  * seconds from its start, ascending; `end` is when its last frame stops. -1
- * before the first frame and from `end` on.
+ * before the first frame, and from `end` on unless `hold` keeps the last.
  */
-export function sourceFrameAt(pts: readonly number[], end: number, s: number): number {
-  if (s + TIME_EPSILON >= end) return -1;
+export function sourceFrameAt(
+  pts: readonly number[],
+  end: number,
+  s: number,
+  hold = false,
+): number {
+  if (s + TIME_EPSILON >= end) return hold ? pts.length - 1 : -1;
   let low = 0;
   let high = pts.length;
   // First index whose timestamp lies after s.
@@ -49,13 +54,18 @@ export function sourceFrameAt(pts: readonly number[], end: number, s: number): n
   return low - 1;
 }
 
-/** A medium's placement in its file: seconds from the `#t=` fragment. */
-export type Trim = { offset: number; end?: number };
+/**
+ * A medium's placement in its file: seconds from the `#t=` fragment, the
+ * rate (`data-speed`, source seconds per second of video) and whether it
+ * holds its end (`data-hold`).
+ */
+export type Trim = { offset: number; end?: number; speed: number; hold: boolean };
 
 /**
  * Where a medium's sound or picture plays on video frame `frame`, or
  * `undefined` when it does not: before its clip's first frame `start`,
- * outside the clip's `window`, or from the fragment's end on.
+ * outside the clip's `window`, or from the fragment's end on. A medium that
+ * holds stays at the fragment's end; past the file's end is the caller's.
  */
 export function sourceTime(
   frame: number,
@@ -65,8 +75,9 @@ export function sourceTime(
   fps: number,
 ): number | undefined {
   if (frame < window.first || frame >= window.end || frame < start) return undefined;
-  const s = trim.offset + (frame - start) / fps;
-  return trim.end !== undefined && s + TIME_EPSILON >= trim.end ? undefined : s;
+  const s = trim.offset + ((frame - start) * trim.speed) / fps;
+  if (trim.end === undefined || s + TIME_EPSILON < trim.end) return s;
+  return trim.hold ? trim.end : undefined;
 }
 
 /**
@@ -75,7 +86,7 @@ export function sourceTime(
  * fragment has a `t` that is not a valid time range; `{ offset: 0 }` when it
  * has none.
  */
-export function parseTrim(hash: string): Trim | undefined {
+export function parseTrim(hash: string): { offset: number; end?: number } | undefined {
   const fields = new URLSearchParams(hash.replace(/^#/, ""));
   const value = fields.get("t");
   if (value === null) return { offset: 0 };
@@ -96,5 +107,16 @@ function clockTime(text: string): number | undefined {
   if (match === null) return undefined;
   const [, hours = "0", minutes, seconds] = match;
   if (minutes !== undefined && Number(seconds) >= 60) return undefined;
-  return Number(hours) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds);
+  const time = Number(hours) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds);
+  // Hundreds of digits parse as Infinity, which no file reaches.
+  return Number.isFinite(time) ? time : undefined;
+}
+
+/**
+ * The nearest rate a browser plays natively: Chromium throws outside
+ * 1/16–16. Outside it the picture plays at the limit and drift corrections
+ * keep it at the right frame.
+ */
+export function nativeRate(speed: number): number {
+  return Math.min(16, Math.max(1 / 16, speed));
 }
