@@ -88,6 +88,17 @@ describe("findings from the page", () => {
     const { code, findings } = await render("late-blocked");
 
     expect(code).toBe(1);
+    // The image was blocked at boot: no frame of its own.
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        code: "network_request_blocked",
+        message:
+          "blocked a request to https://example.com/boot.png; renders may only load files from the project",
+      }),
+    );
+    expect(
+      findings.find((one: { message: string }) => one.message.includes("boot.png")).frames,
+    ).toBe(undefined);
     expect(findings).toContainEqual(
       expect.objectContaining({
         code: "network_request_blocked",

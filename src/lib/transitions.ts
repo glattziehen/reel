@@ -34,7 +34,8 @@ export function transitionStyle(
   const rest = `${((1 - p) * 100).toFixed(4)}%`;
   switch (transition.kind) {
     case "fade":
-      return { opacity: p * Number(opacity) };
+      // A percentage or another CSS value: let CSS multiply.
+      return { opacity: typeof opacity === "number" ? p * opacity : `calc(${p} * ${opacity})` };
     case "slide": {
       const sign = transition.from === "left" || transition.from === "top" ? "-" : "";
       // `translate`, not `transform`, so a transform in the clip's own style still applies.

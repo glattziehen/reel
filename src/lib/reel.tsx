@@ -22,9 +22,9 @@ export const stage = {
   /** Fallbacks of the video's Suspense boundary on screen: 0 when nothing is suspended. */
   pending: 0,
   idle: [] as (() => void)[],
-  /** Resolves once no fallback of the video's boundary is on screen. */
-  ready(): Promise<void> {
-    return stage.pending === 0 ? Promise.resolve() : new Promise((done) => stage.idle.push(done));
+  /** Resolves once no fallback of the video's boundaries is on screen. */
+  async ready(): Promise<void> {
+    while (stage.pending > 0) await new Promise<void>((done) => stage.idle.push(done));
   },
 };
 
@@ -69,8 +69,11 @@ export function Pending() {
     stage.pending++;
     return () => {
       stage.pending--;
-      if (stage.pending > 0) return;
-      for (const done of stage.idle.splice(0)) done();
+      // One commit can remove the outer fallback and mount an inner one;
+      // their cleanup runs first. Waiters look again once it is done.
+      queueMicrotask(() => {
+        if (stage.pending === 0) for (const done of stage.idle.splice(0)) done();
+      });
     };
   }, []);
   return null;

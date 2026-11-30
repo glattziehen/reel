@@ -73,14 +73,18 @@ describe("capture", () => {
   test("a seek waits for suspended content, at boot and when a frame first needs it", async () => {
     const root = await fixtureProject("suspense");
 
-    const [first, later] = await withPool(root, { workers: 1, scale: 1 }, (pool) =>
-      pool.map([0, 10], (session, frame, signal) => session.capture(frame, signal)),
-    );
+    const [clips, first, later] = await withPool(root, { workers: 1, scale: 1 }, async (pool) => [
+      pool.info.clips.map((clip) => clip.name),
+      ...(await pool.map([0, 10], (session, frame, signal) => session.capture(frame, signal))),
+    ]);
+
+    // The clip is known only once the inner boundary has shown it.
+    expect(clips).toEqual(["card"]);
 
     // The video suspends on a fetch before it renders <Reel>, and the title
     // takes its colour from it; the badge is a lazy import from frame 5 on.
-    expect(await pixel(first!, 100, 25)).toEqual([22, 163, 74]);
-    expect(await pixel(first!, 290, 150)).toEqual([255, 255, 255]);
-    expect(await pixel(later!, 290, 150)).toEqual([37, 99, 235]);
+    expect(await pixel(first as Buffer, 100, 25)).toEqual([22, 163, 74]);
+    expect(await pixel(first as Buffer, 290, 150)).toEqual([255, 255, 255]);
+    expect(await pixel(later as Buffer, 290, 150)).toEqual([37, 99, 235]);
   });
 });

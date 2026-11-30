@@ -76,16 +76,36 @@ export function chromiumArgs(server: Server, scale: number): string[] {
  * Throws `FindingsError` when it does not mount.
  */
 export async function openSession(server: Server, options: SessionOptions): Promise<Session> {
-  const browser = await chromium.launch({ args: chromiumArgs(server, options.scale) });
+  const open = async (deviceScale: number, clipScale: number) => {
+    const browser = await chromium.launch({ args: chromiumArgs(server, deviceScale) });
+    try {
+      return await boot(browser, server, options, clipScale);
+    } catch (error) {
+      await browser.close();
+      throw error;
+    }
+  };
   try {
-    return await boot(browser, server, options);
+    return await open(options.scale, 1);
   } catch (error) {
-    await browser.close();
-    throw error;
+    if (!(error instanceof ViewportChanged)) throw error;
+    // Rasters at full size and scales the capture: slower, same layout.
+    return open(1, options.scale);
   }
 }
 
-async function boot(browser: Browser, server: Server, options: SessionOptions): Promise<Session> {
+/**
+ * A device scale factor below 1 rounds an odd viewport side up (181 CSS px
+ * became 182 at 0.5), which changes layout against the full render.
+ */
+class ViewportChanged extends Error {}
+
+async function boot(
+  browser: Browser,
+  server: Server,
+  options: SessionOptions,
+  clipScale: number,
+): Promise<Session> {
   const context = await browser.newContext({ ...networkContextOptions, viewport: GUESS });
   const findings: Finding[] = [];
   blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
@@ -152,12 +172,19 @@ async function boot(browser: Browser, server: Server, options: SessionOptions): 
     }
   }
   booting = false;
+  if (options.scale !== 1 && clipScale === 1) {
+    const [w, h] = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+    if (w !== booted.info.width || h !== booted.info.height) {
+      throw new ViewportChanged();
+    }
+  }
   const cdp = await context.newCDPSession(page);
   const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
   const close = () => browser.close();
   let sheetPage: Page | undefined;
 
   const seek = async (frame: number): Promise<void> => {
+    const before = findings.length;
     // The page rejects with an error carrying its finding;
     // page.evaluate would keep only the message.
     const result = await page.evaluate(async (at) => {
@@ -174,15 +201,17 @@ async function boot(browser: Browser, server: Server, options: SessionOptions): 
     if (result === undefined) return;
     // As at boot: a module Vite could not transform, or a blocked request,
     // says more than the page's "Failed to fetch" does.
+    // Findings from before this seek keep no frame; those it caused get it.
     const transform = server.errors();
-    throw new FindingsError(
-      [...findings, ...(transform.length > 0 ? transform : [result])].map((finding) => ({
-        ...finding,
-        frames: [frame, frame] as [number, number],
-      })),
-    );
+    const at = (finding: Finding): Finding => ({ ...finding, frames: [frame, frame] });
+    throw new FindingsError([
+      ...findings.slice(0, before),
+      ...findings.slice(before).map(at),
+      ...(transform.length > 0 ? transform : [result]).map(at),
+    ]);
   };
-  const screenshot = async (scale: number): Promise<Buffer> => {
+  const screenshot = async (asked: number): Promise<Buffer> => {
+    const scale = asked * clipScale;
     // CDP directly: Playwright's page.screenshot adds work per call that a
     // fixed viewport does not need. optimizeForSpeed trades PNG size for a
     // faster zlib level; it measured fastest end to end (see plan: Rendering).

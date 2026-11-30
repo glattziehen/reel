@@ -39,6 +39,17 @@ describe("reel render", () => {
     expect(middle).toBeLessThan(before - 80);
   });
 
+  test("a draft of an odd-sized video lays out as the full render does", async () => {
+    const root = await fixtureProject("odd-size");
+
+    const run = await reelIn(root, "render", ...withWorkers(["--draft", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const [red, green] = await pixel(await videoFrame(join(root, "render.mp4"), 0), 40, 40);
+    expect(green).toBeGreaterThan(200);
+    expect(red).toBeLessThan(60);
+  });
+
   test("renders an inclusive range of a scene's own frames", async () => {
     const root = await fixtureProject("two-clips");
 

@@ -14,6 +14,7 @@ export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
       <Clip frames={10}>
+        <img src="https://example.com/boot.png" alt="" />
         <Late />
       </Clip>
     </Reel>

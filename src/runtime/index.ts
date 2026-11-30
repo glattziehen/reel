@@ -221,14 +221,23 @@ function readClips(
   return { clips, findings };
 }
 
+const decoded = new WeakMap<HTMLImageElement, string>();
+
 /** Fonts, and every image the current frame shows. */
 async function settle(): Promise<void> {
   const images: Promise<void>[] = [];
   for (const image of document.images) {
+    // Already decoded for the source it shows: nothing to wait for.
+    if (image.complete && decoded.get(image) === image.currentSrc) continue;
     if (!image.checkVisibility()) continue;
     // decode() waits for a lazy image forever.
     if (image.loading === "lazy") image.loading = "eager";
-    images.push(image.decode().catch(() => {}));
+    images.push(
+      image.decode().then(
+        () => void decoded.set(image, image.currentSrc),
+        () => {},
+      ),
+    );
   }
   await Promise.all([document.fonts.ready, ...images]);
 }
