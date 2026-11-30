@@ -1,0 +1,1 @@
+Create a lower-third for an interview clip: name "Dr. Amara Okafor", title "Climate Scientist, University of Lagos". It should slide in, stay for about 4 seconds, and slide out, 6 seconds in total, 1920×1080. I'll key it over the footage in my editor, so put it on a solid #00FF00 background. Render the file.

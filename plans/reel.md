@@ -207,10 +207,10 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 ### Instructions are a short `AGENTS.md` block and a skill read on demand
 
 **Chosen:** `reel init` writes two things.
-- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, render when asked), and where the skill is. Until `reel check` exists (slice R4) the block's loop is write, `reel frames --at`, render when asked.
+- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, render when asked), and where the skill is.
 - A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the ten names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
-All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Slice R2 ships only `SKILL.md`, describing what exists then; R7 writes the topics.
+All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a `video.tsx` get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
 
 **Rejected:**
 - The whole manual in the `AGENTS.md` block (3,391 words in the first version): loaded into every session, most of it unused in any one.
@@ -1123,7 +1123,11 @@ templates/skill/                 NEW       SKILL.md and one file per topic
 templates/blocks/AGENTS.md, gitignore   MODIFIED  the short block; the .gitignore block
 templates/module/, templates/reel/, templates/config/, templates/guides/   REMOVED
 test/fixtures/                   MODIFIED  React projects; each finding code keeps a fixture that yields it and one that does not
-test/evals/                      NEW       fixed prompts, a runner for a headless agent, recorded tokens, time, commands and final findings
+test/skill.test.ts               NEW       the skill's examples pass reel check; findings.md lists the catalog; the router links every topic
+test/evals/prompts/*.md          NEW       five fixed requests a user would type, without reel's vocabulary
+test/evals/run.ts                NEW       per prompt: reel init in a temporary directory, Claude Code headless, then the runner's own check, frames and render; writes runs/<pass>/<prompt>/manifest.json
+test/evals/hook.ts               NEW       loaded into the agent's Node processes (NODE_OPTIONS): logs every run of reel's CLI with its arguments, exit code and duration
+test/evals/summary.ts            NEW       one Markdown table over all runs
 ```
 
 ## Delivery
@@ -1151,6 +1155,8 @@ Design for that agent:
 - Several agents can work at once, one scene file each; only `src/video.tsx` is shared.
 
 The measure of success is the evals of slice R7: fewer tokens, fewer commands and fewer failed commands per finished video than the first version needed, with no `error` finding at the end.
+
+**How the evals run** (slice R7, `test/evals/`). `node test/evals/run.ts --pass <name>` builds reel, then per prompt runs `reel init` in a new temporary directory and Claude Code headless in it: `claude -p <prompt> --output-format stream-json --verbose --setting-sources project --strict-mcp-config --no-session-persistence --permission-mode auto --permission-prompts none`. Project settings only, so the user's own instructions, memory and MCP servers stay out; the agent sees the project's `AGENTS.md` block and reaches the skill through it. `auto`, not `bypassPermissions`: a managed policy can disable bypass, and `--allowedTools Bash` did not stop Bash from asking (Claude Code 2.1.332). A run is stopped after 20 minutes. Commands are counted by `hook.ts`, loaded into every Node process of the agent through `NODE_OPTIONS`, which logs each run of reel's CLI however it was started; a log in `node_modules/.bin` would be lost when the agent runs `npm install`. After the agent stops, the runner runs `check`, `frames` and `render` itself, so every run ends with the same evidence. Runs are written to `test/evals/runs/` (ignored by git and by `tsc`).
 
 ## Follow-ups
 
