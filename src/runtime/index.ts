@@ -10,6 +10,7 @@ import { probe, type ProbedElement } from "./probe.ts";
 import { followUpdates, goLive, LiveMedia, type HotContext } from "./live.ts";
 import { MediaHold, PageMedia, type FrameSources, type MediaInfo } from "./media.ts";
 import { createSeek } from "./seek.ts";
+import type { Samples } from "./frames.ts";
 
 export type { FrameSources, HotContext, MediaInfo };
 
@@ -66,7 +67,7 @@ export type ReelPage = {
   /** Every `<video>` and `<audio>` in the tree at boot. */
   media: MediaInfo[];
   /** Capture only: each `<video>` shows the frames extracted for `captures` from the next seek on. */
-  useFrames(sources: FrameSources, captures: { first: number; end: number }[]): void;
+  useFrames(sources: FrameSources, captures: Samples[]): void;
   /** Viewer only: whether each `<video>` plays natively between seeks. */
   setPlaying(playing: boolean): void;
   /**

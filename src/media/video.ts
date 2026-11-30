@@ -10,7 +10,13 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import type { VideoInfo } from "../browser/session.ts";
 import type { Finding } from "../checks/findings.ts";
-import { sourceFrameAt, sourceTime, type Window } from "../runtime/frames.ts";
+import {
+  sampleAt,
+  sampleIndices,
+  sourceFrameAt,
+  sourceTime,
+  type Samples,
+} from "../runtime/frames.ts";
 import type { FrameSource, FrameSources } from "../runtime/media.ts";
 import { mediaOrigin, videoClips, type VideoClip } from "./clips.ts";
 import { locateMedia, missingMedia } from "./files.ts";
@@ -49,7 +55,7 @@ export class SourceError extends Error {}
 export async function prepareVideos(
   root: string,
   info: VideoInfo,
-  spans: Window[],
+  spans: Samples[],
   cacheRoot = root,
 ): Promise<{ sources: FrameSources; findings: Finding[] }> {
   // The first <video> of each file names it in findings.
@@ -104,7 +110,9 @@ type Source = { file: string; src: string; dir: string; identity: string };
 /**
  * Indexes of source frames the clips show, as inclusive ranges, merged when
  * they overlap or nearly touch. A clip's source time only grows with its
- * frames, so its first and last shown frames bound what it needs.
+ * frames, so its first and last shown samples bound what it needs; a render
+ * above the video's fps samples between frames, where a faster source shows
+ * frames that no whole frame does.
  */
 export function neededRanges(probe: Probe, clips: VideoClip[], fps: number): [number, number][] {
   const ranges: [number, number][] = [];
@@ -113,17 +121,19 @@ export function neededRanges(probe: Probe, clips: VideoClip[], fps: number): [nu
       const s = sourceTime(frame, clip.start, clip.frames, clip.trim, fps);
       return s === undefined ? -1 : sourceFrameAt(probe.pts, probe.end, s, clip.trim.hold);
     };
-    let first = clip.frames.first;
+    const { from, to } = sampleIndices(clip.frames);
+    const frame = (index: number) => sampleAt(clip.frames, index);
+    let first = from;
     // Before the source's first frame nothing shows; past its end nothing more will.
-    while (first < clip.frames.end && at(first) < 0) {
-      const s = sourceTime(first, clip.start, clip.frames, clip.trim, fps);
+    while (first < to && at(frame(first)) < 0) {
+      const s = sourceTime(frame(first), clip.start, clip.frames, clip.trim, fps);
       if (s === undefined || s >= probe.end) break;
       first++;
     }
-    let last = clip.frames.end - 1;
-    while (last >= first && at(last) < 0) last--;
+    let last = to - 1;
+    while (last >= first && at(frame(last)) < 0) last--;
     if (last < first) continue;
-    ranges.push([at(first), at(last)]);
+    ranges.push([at(frame(first)), at(frame(last))]);
   }
   ranges.sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];

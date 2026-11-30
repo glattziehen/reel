@@ -18,6 +18,7 @@ import {
   type RenderReply,
   type ViewerMessage,
 } from "../viewer/protocol.ts";
+import { MAX_FPS } from "../render/encode.ts";
 import { accept, type Client } from "./socket.ts";
 
 /** The draft render in progress: its child once spawned, and its end, cleanup included. */
@@ -97,6 +98,11 @@ export async function createHub(root: string): Promise<Hub> {
     rendering = slot;
     let work: string | undefined;
     try {
+      const fps = requestedFps(request);
+      if (fps === null) {
+        reply(400, { error: `fps must be a whole number from 1 to ${MAX_FPS}` });
+        return;
+      }
       const drafts = await realDirectory(root, DRAFTS);
       // A directory only this render knows, so no file it writes can be a
       // link placed in advance; the draft then replaces the old one by rename.
@@ -109,7 +115,15 @@ export async function createHub(root: string): Promise<Hub> {
       const result = await new Promise<{ code: number | null; stdout: string }>((done) => {
         const child = spawn(
           process.execPath,
-          [cliPath, "render", "--draft", "-o", output, "--json"],
+          [
+            cliPath,
+            "render",
+            "--draft",
+            ...(fps === undefined ? [] : ["--fps", String(fps)]),
+            "-o",
+            output,
+            "--json",
+          ],
           { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
         );
         slot.child = child;
@@ -332,3 +346,15 @@ const VIEWER_HTML = `<!doctype html>
 <body></body>
 </html>
 `;
+
+/**
+ * The frame rate a draft render request asks for in its `fps` query
+ * parameter: `undefined` for the video's own, `null` when it is not a whole
+ * number from 1 to 240.
+ */
+function requestedFps(request: IncomingMessage): number | undefined | null {
+  const value = new URL(request.url ?? "/", "http://reel").searchParams.get("fps");
+  if (value === null) return undefined;
+  const fps = Number(value);
+  return /^\d+$/.test(value) && fps >= 1 && fps <= MAX_FPS ? fps : null;
+}

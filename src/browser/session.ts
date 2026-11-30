@@ -1,6 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
-import type { Window } from "../runtime/frames.ts";
+import type { Samples } from "../runtime/frames.ts";
 import type { ClipInfo, FrameSources, MediaInfo, PageFinding } from "../runtime/index.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { untilAborted } from "../abort.ts";
@@ -59,7 +59,7 @@ export type Session = Renderer & {
    * Makes each `<video>` show extracted frames from the next capture on, in
    * this page and every view opened after; see `src/media/video.ts`.
    */
-  useFrames(sources: FrameSources, captures: Window[]): Promise<void>;
+  useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
   /**
    * Opens a fresh view in this browser: a new context, page load and mount,
    * so nothing a seek left behind in another page reaches it. Throws
@@ -158,7 +158,7 @@ type Loaded = {
   seek(frame: number): Promise<void>;
   screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
   probe(): Promise<ProbedElement[]>;
-  useFrames(sources: FrameSources, captures: Window[]): Promise<void>;
+  useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
 };
 
 /**
@@ -256,7 +256,9 @@ async function openPage(
         // says more than the page's "Failed to fetch" does.
         // Findings from before this seek keep no frame; those it caused get it.
         const transform = server.errors();
-        const at = (finding: Finding): Finding => ({ ...finding, frames: [frame, frame] });
+        // A render above the video's fps seeks between frames; findings name the frame it falls in.
+        const whole = Math.floor(frame);
+        const at = (finding: Finding): Finding => ({ ...finding, frames: [whole, whole] });
         throw new FindingsError([
           ...findings.slice(0, before),
           ...findings.slice(before).map(at),
@@ -329,7 +331,7 @@ async function start(
   const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
   const close = () => browser.close();
   let sheetPage: Page | undefined;
-  let frames: [FrameSources, Window[]] | undefined;
+  let frames: [FrameSources, Samples[]] | undefined;
 
   return {
     info,
@@ -441,7 +443,9 @@ async function guarded<T>(
     throw new FindingsError([
       {
         ...runtimeError(`${what} did not settle within ${timeoutMs / 1000} s`),
-        ...(frame === undefined ? {} : { frames: [frame, frame] as [number, number] }),
+        ...(frame === undefined
+          ? {}
+          : { frames: [Math.floor(frame), Math.floor(frame)] as [number, number] }),
       },
     ]);
   } finally {
