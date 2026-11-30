@@ -20,14 +20,21 @@ export function wipe(frames: number, from: Side = "left"): Transition {
   return { kind: "wipe", frames, from };
 }
 
-/** The incoming clip's style on its local `frame`; none once the transition is over. */
-export function transitionStyle(transition: Transition, frame: number): CSSProperties {
+/**
+ * The incoming clip's style on its local `frame`; none once the transition
+ * is over. A fade rises to the clip's own `opacity`, so it ends without a jump.
+ */
+export function transitionStyle(
+  transition: Transition,
+  frame: number,
+  opacity: CSSProperties["opacity"] = 1,
+): CSSProperties {
   if (frame >= transition.frames) return {};
   const p = frame / transition.frames;
   const rest = `${((1 - p) * 100).toFixed(4)}%`;
   switch (transition.kind) {
     case "fade":
-      return { opacity: p };
+      return { opacity: p * Number(opacity) };
     case "slide": {
       const sign = transition.from === "left" || transition.from === "top" ? "-" : "";
       // `translate`, not `transform`, so a transform in the clip's own style still applies.

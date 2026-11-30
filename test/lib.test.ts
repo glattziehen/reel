@@ -56,6 +56,8 @@ describe("transitions", () => {
     expect(transitionStyle(fade(10), 0)).toEqual({ opacity: 0 });
     expect(transitionStyle(fade(10), 5)).toEqual({ opacity: 0.5 });
     expect(transitionStyle(fade(10), 10)).toEqual({});
+    // It rises to the clip's own opacity, so it ends without a jump.
+    expect(transitionStyle(fade(10), 5, 0.5)).toEqual({ opacity: 0.25 });
   });
 
   test("slide moves in from its side, by default the right", () => {

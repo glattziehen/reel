@@ -66,7 +66,8 @@ export function Clip(props: ClipProps) {
   }
   const start = slot?.start ?? props.start ?? 0;
   if (slot === null) checkCount(start, "<Clip> start", 0, source);
-  const frames = clipLength(props, source);
+  // Deriving a length walks the children's elements: once per change of them, not per seek.
+  const frames = useMemo(() => clipLength(props, source), [props.frames, props.children, source]);
   // Active: the local frame; inactive: -1 before the clip, -2 after it, so
   // the snapshot stays the same while the clip stays hidden.
   const state = useSyncExternalStore(videoFrame.subscribe, () => {
@@ -86,7 +87,7 @@ export function Clip(props: ClipProps) {
       ? { display: "none" }
       : slot?.enter === undefined
         ? {}
-        : transitionStyle(slot.enter, state)),
+        : transitionStyle(slot.enter, state, props.style?.opacity)),
   };
   return (
     <div

@@ -70,7 +70,8 @@ export async function boot(
   setSourceRoot(root);
   try {
     const Video = (await load()).default;
-    if (typeof Video !== "function") {
+    // A function, or an object such as memo() or lazy() returns.
+    if (Video === undefined || Video === null) {
       throw new TimelineError(
         "src/video.tsx has no default export",
         "export the video component: export default function Video() { return <Reel …> }",
@@ -196,11 +197,13 @@ function readClips(
     const outer =
       parentElement == null
         ? {
+            start: 0,
             end: videoFrames,
             what: "the video",
             source: container.querySelector<HTMLElement>("[data-reel-stage]")?.dataset["reelSrc"],
           }
         : {
+            start: parent!.start,
             end: parent!.start + parent!.frames,
             what: `its enclosing clip`,
             source: (parentElement as HTMLElement).dataset["reelSrc"],
@@ -211,7 +214,7 @@ function readClips(
         severity: "warning",
         ...location(outer.source),
         message: `${name === undefined ? "a clip" : `clip "${name}"`} runs to frame ${end}, but ${outer.what} ends at frame ${outer.end}: its last ${end - outer.end} frames never show`,
-        fix: `lengthen ${outer.what} to ${end} frames, or shorten the clip inside it`,
+        fix: `lengthen ${outer.what} to ${end - outer.start} frames, or shorten the clip inside it`,
       });
     }
   }

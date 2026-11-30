@@ -142,6 +142,14 @@ async function boot(browser: Browser, server: Server, options: SessionOptions): 
   if (width !== GUESS.width || height !== GUESS.height) {
     await page.setViewportSize({ width, height });
     booted = await load();
+    if (booted.info.width !== width || booted.info.height !== height) {
+      throw new FindingsError([
+        ...findings,
+        runtimeError(
+          `the video's size depends on the window's: ${width}×${height} at 1920×1080, then ${booted.info.width}×${booted.info.height} at ${width}×${height}; give <Reel> a fixed width and height`,
+        ),
+      ]);
+    }
   }
   booting = false;
   const cdp = await context.newCDPSession(page);
@@ -163,7 +171,16 @@ async function boot(browser: Browser, server: Server, options: SessionOptions): 
       await window.__reel!.settle();
       return undefined;
     }, frame);
-    if (result !== undefined) throw new FindingsError([{ ...result, frames: [frame, frame] }]);
+    if (result === undefined) return;
+    // As at boot: a module Vite could not transform, or a blocked request,
+    // says more than the page's "Failed to fetch" does.
+    const transform = server.errors();
+    throw new FindingsError(
+      [...findings, ...(transform.length > 0 ? transform : [result])].map((finding) => ({
+        ...finding,
+        frames: [frame, frame] as [number, number],
+      })),
+    );
   };
   const screenshot = async (scale: number): Promise<Buffer> => {
     // CDP directly: Playwright's page.screenshot adds work per call that a

@@ -116,7 +116,9 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
     return await withPool(root, { workers, scale }, async (pool) => {
       const { fps } = pool.info;
       const span = frameSpan(pool.info, options.range, options.scene);
-      if (options.scene !== undefined) offset = span.first;
+      // Finding frames count from the scene's first frame, not the range's.
+      if (options.scene !== undefined)
+        offset = frameSpan(pool.info, undefined, options.scene).first;
       const frames = span.end - span.first;
       const encoding: Encoding = {
         fps,

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Clip, Reel } from "reel";
 
 // Reads the window, as a layout helper might: it must see the video's size on frame 0.
@@ -8,7 +9,7 @@ function Probe() {
   );
 }
 
-export default function Video() {
+function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
       <Clip frames={5}>
@@ -17,3 +18,6 @@ export default function Video() {
     </Reel>
   );
 }
+
+// A memo() component is an object, not a function: still a video.
+export default memo(Video);

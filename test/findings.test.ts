@@ -39,7 +39,7 @@ describe("findings from the page", () => {
           file: "src/video.tsx",
           line: 6,
           message:
-            'clip "inner" runs to frame 30, but its enclosing clip ends at frame 20: its last 10 frames never show',
+            'clip "inner" runs to frame 35, but its enclosing clip ends at frame 25: its last 10 frames never show',
           fix: "lengthen its enclosing clip to 30 frames, or shorten the clip inside it",
         },
       ],
@@ -79,6 +79,36 @@ describe("findings from the page", () => {
     // The clip starts at video frame 10 and throws on its own frame 5.
     expect(await render("runtime-error")).toEqual(threw(15));
     expect(await render("runtime-error", "--scene", "countdown")).toEqual(threw(5));
+    expect(await render("runtime-error", "--scene", "countdown", "--range", "4-6")).toEqual(
+      threw(5),
+    );
+  });
+
+  test("network_request_blocked is kept when the blocked request stops a seek", async () => {
+    const { code, findings } = await render("late-blocked");
+
+    expect(code).toBe(1);
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        code: "network_request_blocked",
+        frames: [5, 5],
+        message:
+          "blocked a request to https://example.com/late.json; renders may only load files from the project",
+      }),
+    );
+  });
+
+  test("runtime_error when the video's size depends on the window's", async () => {
+    const { code, findings } = await render("window-size");
+
+    expect(code).toBe(1);
+    expect(findings).toEqual([
+      expect.objectContaining({
+        code: "runtime_error",
+        message:
+          "the page threw: the video's size depends on the window's: 400×180 at 1920×1080, then 300×180 at 400×180; give <Reel> a fixed width and height",
+      }),
+    ]);
   });
 
   test("network_request_blocked is kept when the blocked request stops the boot", async () => {
