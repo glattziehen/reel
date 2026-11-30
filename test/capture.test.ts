@@ -47,6 +47,29 @@ describe("capture", () => {
     expect(await pixel(canvas!, 20, 165)).toEqual([224, 82, 82]);
   });
 
+  test("a later clip paints over an earlier one's positioned, z-indexed content", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const [overlap] = await withPool(root, { workers: 1, scale: 1 }, (pool) =>
+      pool.map([29], (session, frame, signal) => session.capture(frame, signal)),
+    );
+
+    // The intro's mover (red, z-index 1) is at x = 290–309 on frame 29, under
+    // the chart, which is at 90% opacity there.
+    const [red] = await pixel(overlap!, 300, 10);
+    expect(red).toBeLessThan(60);
+  });
+
+  test("the first render sees the video's viewport", async () => {
+    const root = await fixtureProject("viewport");
+
+    const [first] = await withPool(root, { workers: 1, scale: 1 }, (pool) =>
+      pool.map([0], (session, frame, signal) => session.capture(frame, signal)),
+    );
+
+    expect(await pixel(first!, 10, 10)).toEqual([0, 255, 0]);
+  });
+
   test("a seek waits for suspended content, at boot and when a frame first needs it", async () => {
     const root = await fixtureProject("suspense");
 
@@ -54,7 +77,8 @@ describe("capture", () => {
       pool.map([0, 10], (session, frame, signal) => session.capture(frame, signal)),
     );
 
-    // The title's colour comes from a fetch; the badge is a lazy import from frame 5 on.
+    // The video suspends on a fetch before it renders <Reel>, and the title
+    // takes its colour from it; the badge is a lazy import from frame 5 on.
     expect(await pixel(first!, 100, 25)).toEqual([22, 163, 74]);
     expect(await pixel(first!, 290, 150)).toEqual([255, 255, 255]);
     expect(await pixel(later!, 290, 150)).toEqual([37, 99, 235]);

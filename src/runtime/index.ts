@@ -1,10 +1,10 @@
 // The page runtime: mounts the project's video, and exposes the page
 // contract the renderer drives as `window.__reel`.
-import { createElement, type ComponentType } from "react";
+import { createElement, Suspense, type ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { setSourceRoot } from "../lib/jsx-dev-runtime.ts";
-import { stage } from "../lib/reel.tsx";
+import { Pending, stage } from "../lib/reel.tsx";
 import { TimelineError } from "../lib/timeline.ts";
 import { createSeek } from "./seek.ts";
 
@@ -51,6 +51,8 @@ declare global {
     __reel?: ReelPage;
     /** Set instead of `__reel` when the video cannot mount. */
     __reelFindings?: PageFinding[];
+    /** Set when an uncaught error reached the page, which may stop the boot. */
+    __reelPageError?: boolean;
   }
 }
 
@@ -58,6 +60,9 @@ declare global {
  * Loads the video module and mounts its default export. `root` is the
  * project directory with a trailing `/`, cut from source positions.
  */
+addEventListener("error", () => (window.__reelPageError = true));
+addEventListener("unhandledrejection", () => (window.__reelPageError = true));
+
 export async function boot(
   load: () => Promise<{ default?: ComponentType }>,
   root: string,
@@ -79,7 +84,13 @@ export async function boot(
     const react = createRoot(container, {
       onUncaughtError: (error) => (failed ??= findingOf(error)),
     });
-    flushSync(() => react.render(createElement(Video)));
+    // A boundary of its own: the video may suspend before it renders <Reel>.
+    flushSync(() =>
+      react.render(
+        createElement(Suspense, { fallback: createElement(Pending) }, createElement(Video)),
+      ),
+    );
+    await stage.ready();
     if (failed !== undefined) throw failedWith(failed);
     if (stage.info === undefined) {
       throw new TimelineError(
@@ -88,8 +99,6 @@ export async function boot(
         "src/video.tsx",
       );
     }
-    await stage.ready();
-    if (failed !== undefined) throw failedWith(failed);
     const { clips, findings } = readClips(container, stage.info.frames);
     const invalid = findings.find((finding) => finding.severity === "error");
     if (invalid !== undefined) throw failedWith(invalid);

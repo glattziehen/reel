@@ -23,6 +23,9 @@ export async function startVite(
   root: string,
   onError: (error: unknown) => void,
 ): Promise<ViteDevServer> {
+  // The React plugin compiles JSX in development mode, which carries source
+  // positions, only when NODE_ENV is not "production"; Vite reads it here.
+  process.env["NODE_ENV"] = "development";
   return createServer({
     root,
     configFile: false,

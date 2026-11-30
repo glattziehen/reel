@@ -1,6 +1,6 @@
-import { Suspense, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { childrenEnd } from "./clip.tsx";
-import { FrameContext, ReelContext, type ReelInfo } from "./frame.ts";
+import { ReelContext, type ReelInfo } from "./frame.ts";
 import { checkCount, SOURCE, sourceOf, TimelineError } from "./timeline.ts";
 
 export type ReelProps = {
@@ -13,34 +13,20 @@ export type ReelProps = {
 };
 
 /**
- * What the page runtime drives: the frame every `<Reel>` reads, and whether
- * its Suspense boundary shows its fallback. One video per page.
+ * What the page runtime reads: the mounted video's settings, and whether a
+ * Suspense boundary of the video shows its fallback. One video per page.
  */
 export const stage = {
-  frame: 0,
   /** The mounted `<Reel>`'s settings; `undefined` until one has rendered. */
   info: undefined as ReelInfo | undefined,
   /** Fallbacks of the video's Suspense boundary on screen: 0 when nothing is suspended. */
   pending: 0,
-  listeners: new Set<() => void>(),
   idle: [] as (() => void)[],
-  /** Sets the frame; React renders it when the caller flushes. */
-  setFrame(frame: number): void {
-    if (frame === stage.frame) return;
-    stage.frame = frame;
-    for (const listener of stage.listeners) listener();
-  },
   /** Resolves once no fallback of the video's boundary is on screen. */
   ready(): Promise<void> {
     return stage.pending === 0 ? Promise.resolve() : new Promise((done) => stage.idle.push(done));
   },
 };
-
-const subscribe = (listener: () => void) => {
-  stage.listeners.add(listener);
-  return () => stage.listeners.delete(listener);
-};
-const currentFrame = () => stage.frame;
 
 /** The video: its size, frame rate and length, and the stage its clips fill. */
 export function Reel(props: ReelProps) {
@@ -57,7 +43,6 @@ export function Reel(props: ReelProps) {
       source,
     );
   }
-  const frame = useSyncExternalStore(subscribe, currentFrame);
   const { width, height, fps } = props;
   const info = useMemo(() => ({ width, height, fps, frames }), [width, height, fps, frames]);
   useLayoutEffect(() => {
@@ -71,17 +56,15 @@ export function Reel(props: ReelProps) {
       style={{ position: "relative", width, height, overflow: "hidden" }}
     >
       <ReelContext value={info}>
-        <FrameContext value={frame}>
-          <Suspense fallback={<Pending />}>{props.children}</Suspense>
-        </FrameContext>
+        <Suspense fallback={<Pending />}>{props.children}</Suspense>
       </ReelContext>
     </div>
   );
 }
 Object.assign(Reel, { [SOURCE]: true });
 
-/** On screen while something in the video is suspended. */
-function Pending() {
+/** On screen while something in the video is suspended; the runtime also wraps the video in one. */
+export function Pending() {
   useLayoutEffect(() => {
     stage.pending++;
     return () => {

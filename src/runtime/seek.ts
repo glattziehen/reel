@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { videoFrame } from "../lib/frame.ts";
 import { stage } from "../lib/reel.tsx";
 
 /**
@@ -13,7 +14,7 @@ export function createSeek(fps: number, root: HTMLElement): (frame: number) => P
   // every animation seen until it is cancelled or its element leaves the tree.
   const animations = new Set<Animation>();
   return async (frame) => {
-    flushSync(() => stage.setFrame(frame));
+    flushSync(() => videoFrame.set(frame));
     await stage.ready();
     for (const animation of root.getAnimations({ subtree: true })) animations.add(animation);
     for (const animation of animations) {

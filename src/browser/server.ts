@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { packageRoot } from "../assets.ts";
 import type { Finding } from "../checks/findings.ts";
 import { CLIENT_PATH, CLIENT_STUB, ENTRY_PATH, startVite } from "./vite.ts";
 
@@ -27,6 +28,7 @@ const PAGE_PATH = "/__reel/page";
 export async function startServer(dir: string): Promise<Server> {
   // Vite names modules by their real paths.
   const root = await realpath(dir);
+  const roots = [root, await realpath(packageRoot)];
   const errors = new Map<string, Finding>();
   const vite = await startVite(root, (error) => {
     for (const finding of transformErrors(error, root)) {
@@ -34,7 +36,7 @@ export async function startServer(dir: string): Promise<Server> {
     }
   });
   let hosts = new Set<string>();
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     if (!hosts.has(request.headers.host ?? "")) {
       response.writeHead(403).end();
       return;
@@ -50,6 +52,10 @@ export async function startServer(dir: string): Promise<Server> {
       response
         .writeHead(200, { "content-type": "text/javascript; charset=utf-8" })
         .end(CLIENT_STUB);
+      return;
+    }
+    if (!(await confined(roots, root, path))) {
+      response.writeHead(403).end();
       return;
     }
     // Vite answers a failed transform with a 500 itself and reports the
@@ -84,6 +90,30 @@ export async function startServer(dir: string): Promise<Server> {
       await vite.close();
     },
   };
+}
+
+/**
+ * Whether every file a request could name lies, after symlinks, inside one
+ * of `roots` (the project and the reel package). Vite's own check does not
+ * cover `public/`, whose middleware follows a symlink to anywhere.
+ */
+async function confined(roots: string[], root: string, path: string): Promise<boolean> {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return false;
+  }
+  const candidates = decoded.startsWith("/@fs/")
+    ? [decoded.slice("/@fs".length)]
+    : [join(root, "public", decoded), join(root, decoded)];
+  for (const candidate of candidates) {
+    const real = await realpath(candidate).catch(() => undefined);
+    if (real !== undefined && !roots.some((one) => real === one || real.startsWith(one + sep))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 type ModuleError = {

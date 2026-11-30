@@ -4,10 +4,11 @@ import {
   isValidElement,
   useContext,
   useMemo,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { FrameContext } from "./frame.ts";
+import { FrameContext, videoFrame, type FrameSource } from "./frame.ts";
 import { checkCount, SOURCE, sourceOf, TimelineError, type Elementish } from "./timeline.ts";
 import { transitionStyle, type Transition } from "./transitions.ts";
 
@@ -33,18 +34,29 @@ const SlotContext = createContext<Slot | null>(null);
 /** The enclosing clip's first frame in the video's frames. */
 const StartContext = createContext(0);
 
-const BLOCK: CSSProperties = { position: "absolute", inset: 0 };
+// `isolation` makes each clip a stacking context, so a positioned
+// descendant with a z-index cannot paint over a later clip.
+const BLOCK: CSSProperties = { position: "absolute", inset: 0, isolation: "isolate" };
 
 /**
  * Shows its children on `frames` frames from `start` in the enclosing clip.
  * Stays mounted: outside its frames it is `display: none` and its children
  * keep reading the nearest frame it showed, so they do not render again.
+ * It subscribes to its own frame, not its parent's: a seek that leaves an
+ * inactive clip inactive does not render it.
  */
 export function Clip(props: ClipProps) {
   const slot = useContext(SlotContext);
   const parentStart = useContext(StartContext);
-  const parentFrame = useContext(FrameContext);
+  const parent = useContext(FrameContext);
   const source = sourceOf(props);
+  if (slot === null && props.enter !== undefined) {
+    throw new TimelineError(
+      "enter only applies to a clip in a <Sequence>, which it enters over the clip before",
+      "remove enter, or put the clip in a <Sequence> after another clip",
+      source,
+    );
+  }
   if (slot !== null && props.start !== undefined) {
     throw new TimelineError(
       "a clip in a <Sequence> takes no start: the sequence places it",
@@ -55,9 +67,17 @@ export function Clip(props: ClipProps) {
   const start = slot?.start ?? props.start ?? 0;
   if (slot === null) checkCount(start, "<Clip> start", 0, source);
   const frames = clipLength(props, source);
-  const local = parentFrame - start;
-  const active = local >= 0 && local < frames;
-  const held = Math.min(Math.max(local, 0), frames - 1);
+  // Active: the local frame; inactive: -1 before the clip, -2 after it, so
+  // the snapshot stays the same while the clip stays hidden.
+  const state = useSyncExternalStore(videoFrame.subscribe, () => {
+    const local = parent.get() - start;
+    return local < 0 ? -1 : local >= frames ? -2 : local;
+  });
+  const active = state >= 0;
+  const held = useMemo<FrameSource>(
+    () => ({ get: () => Math.min(Math.max(parent.get() - start, 0), frames - 1) }),
+    [parent, start, frames],
+  );
   const first = parentStart + start;
   const style: CSSProperties = {
     ...BLOCK,
@@ -66,7 +86,7 @@ export function Clip(props: ClipProps) {
       ? { display: "none" }
       : slot?.enter === undefined
         ? {}
-        : transitionStyle(slot.enter, local)),
+        : transitionStyle(slot.enter, state)),
   };
   return (
     <div

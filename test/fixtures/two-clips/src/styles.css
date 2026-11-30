@@ -21,6 +21,8 @@ body {
   width: 20px;
   height: 20px;
   background: #e11d48;
+  /* Above its siblings, but not above the next clip: each clip isolates. */
+  z-index: 1;
   animation: move 3s linear forwards;
 }
 @keyframes move {

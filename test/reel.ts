@@ -7,6 +7,9 @@ import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
 
+/** The TypeScript compiler this checkout uses. */
+export const tsc = fileURLToPath(new URL("../node_modules/.bin/tsc", import.meta.url));
+
 /** The built CLI. */
 export const cli = fileURLToPath(new URL("../dist/cli/reel.js", import.meta.url));
 
@@ -28,11 +31,11 @@ export async function fixtureProject(name: string): Promise<string> {
   return root;
 }
 
-/** Links this checkout as `reel`, and its `react` and `react-dom`, into `root/node_modules`. */
+/** Links this checkout as `reel`, and its React and React's types, into `root/node_modules`. */
 export async function linkModules(root: string): Promise<void> {
-  await mkdir(join(root, "node_modules"), { recursive: true });
+  await mkdir(join(root, "node_modules", "@types"), { recursive: true });
   await symlink(repo, join(root, "node_modules", "reel"), "dir");
-  for (const name of ["react", "react-dom"]) {
+  for (const name of ["react", "react-dom", "@types/react", "@types/react-dom"]) {
     await symlink(join(repo, "node_modules", name), join(root, "node_modules", name), "dir");
   }
 }

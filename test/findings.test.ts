@@ -2,9 +2,9 @@ import { describe, expect, test } from "vitest";
 import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 
 /** `reel render --json` in a copy of the fixture: exit code and findings. */
-async function render(name: string) {
+async function render(name: string, ...args: string[]) {
   const root = await fixtureProject(name);
-  const run = await reelIn(root, "render", ...withWorkers(["--json"]));
+  const run = await reelIn(root, "render", ...withWorkers(["--json", ...args]));
   return { code: run.code, findings: JSON.parse(run.stdout).findings };
 }
 
@@ -46,19 +46,52 @@ describe("findings from the page", () => {
     });
   });
 
-  test("runtime_error at the frame whose render threw", async () => {
-    expect(await render("runtime-error")).toEqual({
+  test("timeline_invalid for enter on a clip outside a sequence", async () => {
+    expect(await render("timeline-enter")).toEqual({
+      code: 1,
+      findings: [
+        {
+          code: "timeline_invalid",
+          severity: "error",
+          file: "src/video.tsx",
+          line: 6,
+          message:
+            "enter only applies to a clip in a <Sequence>, which it enters over the clip before",
+          fix: "remove enter, or put the clip in a <Sequence> after another clip",
+        },
+      ],
+    });
+  });
+
+  test("runtime_error at the frame whose render threw, local to --scene", async () => {
+    const threw = (frame: number) => ({
       code: 1,
       findings: [
         {
           code: "runtime_error",
           severity: "error",
-          frames: [5, 5],
+          frames: [frame, frame],
           message: "the page threw: no frame 5",
           fix: "fix the error in the component that threw",
         },
       ],
     });
+    // The clip starts at video frame 10 and throws on its own frame 5.
+    expect(await render("runtime-error")).toEqual(threw(15));
+    expect(await render("runtime-error", "--scene", "countdown")).toEqual(threw(5));
+  });
+
+  test("network_request_blocked is kept when the blocked request stops the boot", async () => {
+    const { code, findings } = await render("blocked-fetch");
+
+    expect(code).toBe(1);
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        code: "network_request_blocked",
+        message:
+          "blocked a request to https://example.com/data.json; renders may only load files from the project",
+      }),
+    );
   });
 
   test("runtime_error at the file and line of each error in a module that does not compile", async () => {

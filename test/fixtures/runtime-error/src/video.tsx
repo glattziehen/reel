@@ -9,7 +9,7 @@ function Countdown() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Clip frames={10}>
+      <Clip name="countdown" start={10} frames={10}>
         <Countdown />
       </Clip>
     </Reel>

@@ -12,13 +12,22 @@
   ],
   "type": "module",
   "exports": {
-    ".": "./dist/lib/index.js",
-    "./jsx-runtime": "./dist/lib/jsx-runtime.js",
-    "./jsx-dev-runtime": "./dist/lib/jsx-dev-runtime.js",
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/lib/index.js"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/types/jsx-runtime.d.ts",
+      "default": "./dist/lib/jsx-runtime.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/types/jsx-dev-runtime.d.ts",
+      "default": "./dist/lib/jsx-dev-runtime.js"
+    },
     "./runtime": "./dist/lib/runtime.js"
   },
   "scripts": {
-    "build": "vite build --app",
+    "build": "vite build --app && tsc -p tsconfig.lib.json",
     "test": "vitest run",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",

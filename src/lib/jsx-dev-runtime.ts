@@ -7,6 +7,7 @@ import type { ElementType, Key, ReactElement } from "react";
 import { SOURCE } from "./timeline.ts";
 
 export { Fragment };
+export type { JSX } from "react/jsx-runtime";
 
 type Source = { fileName?: string; lineNumber?: number };
 

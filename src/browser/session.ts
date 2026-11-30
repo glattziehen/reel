@@ -48,6 +48,9 @@ export type SessionOptions = {
 };
 
 const BOOT_TIMEOUT_MS = 30_000;
+const GUESS = { width: 1920, height: 1080 };
+
+type Booted = { info: VideoInfo; findings: PageFinding[] };
 const CAPTURE_TIMEOUT_MS = 30_000;
 
 export function chromiumArgs(server: Server, scale: number): string[] {
@@ -83,7 +86,7 @@ export async function openSession(server: Server, options: SessionOptions): Prom
 }
 
 async function boot(browser: Browser, server: Server, options: SessionOptions): Promise<Session> {
-  const context = await browser.newContext(networkContextOptions);
+  const context = await browser.newContext({ ...networkContextOptions, viewport: GUESS });
   const findings: Finding[] = [];
   blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
   const page = await context.newPage();
@@ -92,46 +95,55 @@ async function boot(browser: Browser, server: Server, options: SessionOptions): 
   // of suspended content on one, and a paused clock never fired it (the
   // first frame of a video that suspends at boot never came).
   await page.clock.setFixedTime(0);
-  const bootErrors: Finding[] = [];
   let booting = true;
-  const pageError = new Promise<never>((_, reject) => {
-    page.on("pageerror", (error) => {
-      (booting ? bootErrors : findings).push(runtimeError(error.message));
-      reject(error);
-    });
+  let bootErrors: Finding[] = [];
+  page.on("pageerror", (error) => {
+    (booting ? bootErrors : findings).push(runtimeError(error.message));
   });
-  pageError.catch(() => {});
-  await page.goto(server.pageUrl);
-  try {
-    await Promise.race([
-      page.waitForFunction(
-        () => window.__reel !== undefined || window.__reelFindings !== undefined,
+  const load = async (): Promise<Booted> => {
+    bootErrors = [];
+    await page.goto(server.pageUrl);
+    try {
+      await page.waitForFunction(
+        () =>
+          window.__reel !== undefined ||
+          window.__reelFindings !== undefined ||
+          window.__reelPageError === true,
         null,
         { timeout: BOOT_TIMEOUT_MS },
-      ),
-      pageError,
-    ]);
-  } catch {
-    if (bootErrors.length === 0) {
+      );
+    } catch {
       bootErrors.push(
         runtimeError(`the video did not finish mounting within ${BOOT_TIMEOUT_MS / 1000} s`),
       );
     }
-    throw new FindingsError([...server.errors(), ...bootErrors]);
+    const booted = await page.evaluate(() => {
+      const reel = window.__reel;
+      if (reel === undefined) return { failed: window.__reelFindings ?? [] };
+      const { width, height, fps, frames, clips, findings } = reel;
+      return { info: { width, height, fps, frames, clips }, findings };
+    });
+    if ("failed" in booted || bootErrors.length > 0) {
+      // A module Vite could not transform explains a failed import better
+      // than the page can; a blocked request may be why the page failed.
+      const transform = server.errors();
+      const page = "failed" in booted ? booted.failed : [];
+      throw new FindingsError([
+        ...findings,
+        ...(transform.length > 0 ? transform : [...bootErrors, ...page]),
+      ]);
+    }
+    return booted;
+  };
+  // Most videos are 1920×1080. Another size reloads at that size, so the
+  // first render already sees the viewport it is captured at.
+  let booted = await load();
+  const { width, height } = booted.info;
+  if (width !== GUESS.width || height !== GUESS.height) {
+    await page.setViewportSize({ width, height });
+    booted = await load();
   }
   booting = false;
-  const booted = await page.evaluate(() => {
-    const reel = window.__reel;
-    if (reel === undefined) return { failed: window.__reelFindings! };
-    const { width, height, fps, frames, clips, findings } = reel;
-    return { info: { width, height, fps, frames, clips }, findings };
-  });
-  // A module Vite could not transform explains a failed import better than the page can.
-  if ("failed" in booted) {
-    const transform = server.errors();
-    throw new FindingsError(transform.length > 0 ? transform : booted.failed);
-  }
-  await page.setViewportSize({ width: booted.info.width, height: booted.info.height });
   const cdp = await context.newCDPSession(page);
   const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
   const close = () => browser.close();

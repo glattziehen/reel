@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { Session, VideoInfo } from "../browser/session.ts";
-import type { Finding } from "../checks/findings.ts";
+import { FindingsError, type Finding } from "../checks/findings.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 
@@ -77,6 +77,15 @@ export function frameSpan(
   return { first: span.first + range[0], end: span.first + range[1] + 1 };
 }
 
+/** `findings` with their frames counted from `offset`. */
+function shift(findings: Finding[], offset: number): Finding[] {
+  return findings.map((finding) =>
+    finding.frames === undefined || offset === 0
+      ? finding
+      : { ...finding, frames: [finding.frames[0] - offset, finding.frames[1] - offset] },
+  );
+}
+
 /** Splits a span into at most `count` contiguous chunks of near-equal length. */
 export function chunks(span: FrameSpan, count: number): FrameSpan[] {
   const length = span.end - span.first;
@@ -97,10 +106,17 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
   const scale = options.draft ? 0.5 : 1;
   const output = resolve(options.output);
   const work = await makeTempDir("reel-render-");
+  // A short range needs no more browsers than frames.
+  const workers =
+    options.range === undefined
+      ? options.workers
+      : Math.min(options.workers, options.range[1] - options.range[0] + 1);
+  let offset = 0;
   try {
-    return await withPool(root, { workers: options.workers, scale }, async (pool) => {
+    return await withPool(root, { workers, scale }, async (pool) => {
       const { fps } = pool.info;
       const span = frameSpan(pool.info, options.range, options.scene);
+      if (options.scene !== undefined) offset = span.first;
       const frames = span.end - span.first;
       const encoding: Encoding = {
         fps,
@@ -116,8 +132,17 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       );
       await mkdir(dirname(output), { recursive: true });
       await concatSegments(segments, fps, output);
-      return { path: output, frames, seconds: frames / fps, findings: pool.findings() };
+      return {
+        path: output,
+        frames,
+        seconds: frames / fps,
+        findings: shift(pool.findings(), offset),
+      };
     });
+  } catch (error) {
+    // With --scene, frame numbers are the clip's own.
+    if (error instanceof FindingsError) throw new FindingsError(shift(error.findings, offset));
+    throw error;
   } finally {
     await removeTempDir(work);
   }
