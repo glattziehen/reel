@@ -68,7 +68,7 @@ Write plain HTML elements, styled inline or with imported CSS files. Import the 
 3. Run `npx reel frames` and look at the sheets whose paths it prints.
 4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`.
 
-Every command takes `--json`; it exits 1 when it reports an error finding, 2 when it could not run. `npx reel inspect --at <frame>` prints a frame as text (each element's clip, source line, box and text) for exact positions; the text view groups repeated elements and cuts long text, `--json` lists each. If the user wants to watch, start `npx reel preview` in the background and give them its URL.
+Every command takes `--json`; it exits 1 when it reports an error finding (`reel doctor`: when FFmpeg or Chromium is missing), 2 when it could not run. `npx reel inspect --at <frame>` prints a frame as text (each element's clip, source line, box and text) for exact positions; the text view groups repeated elements, which `--json` lists one by one; both cut text at 80 characters. If the user wants to watch, start `npx reel preview` in the background and give them its URL.
 
 ## Topics, read when the task needs one
 

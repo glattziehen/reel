@@ -51,7 +51,7 @@ export default function Video() {
 
 - Its children must be `Clip` elements written right there or produced by a `map` (with a `key`). A component that returns a clip is not a clip to the sequence: wrap it, `<Clip frames={90}><Scene /></Clip>`.
 - Its clips take no `start`; the sequence places them.
-- `enter={fade(n)}`, `slide(n, from)` or `wipe(n, from)` on a clip other than the first starts it `n` frames before the previous clip ends and transitions it in over those frames: `fade` raises its opacity, `slide` moves it in from a side (default `"right"`), `wipe` reveals it from a side (default `"left"`). The outgoing clip stays as it is underneath, so during a `fade` both clips show at once and their text mixes; `slide` and `wipe` keep each part of the frame showing one clip. `n` may not exceed either clip's `frames`. The incoming clip's own frame 0 is the transition's first frame, so its entrance plays while it comes in.
+- `enter={fade(n)}`, `slide(n, from)` or `wipe(n, from)` on a clip other than the first starts it `n` frames before the previous clip ends and transitions it in over those frames: `fade` raises its opacity, `slide` moves it in from a side (default `"right"`), `wipe` reveals it from a side (default `"left"`). The outgoing clip stays as it is underneath, so during a `fade` both clips show at once and their text mixes. With `slide` or `wipe`, the outgoing clip shows through the incoming clip's transparent areas: give the incoming clip an opaque, full-frame background to replace the picture. `n` may not exceed either clip's `frames`. The incoming clip's own frame 0 is the transition's first frame, so its entrance plays while it comes in.
 
 ## Lengths
 
