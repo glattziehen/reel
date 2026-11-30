@@ -48,7 +48,9 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   const asked =
     new Set(options.at ?? []).size +
     (range === undefined ? 0 : Math.min(range.count, range.to - range.from + 1));
-  const workers = chosen && !options.cuts ? Math.min(options.workers, asked) : options.workers;
+  // Otherwise the work is known only from the booted video: one browser
+  // boots, plans, and starts capturing while the pool grows to the work.
+  const workers = chosen && !options.cuts ? Math.min(options.workers, asked) : 1;
   await mkdir(output, { recursive: true });
   const staging = await makeTempDir(".staging-", output);
   let offset = 0;
@@ -81,6 +83,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
       const cutScale = captureScale("cuts", info.width, info.height);
       for (const strip of strips) for (const frame of strip.frames) need(frame, cutScale);
       const captures = [...scales.entries()];
+      pool.grow(Math.min(options.workers, captures.length));
       const captured = await pool.map(captures, (session, [frame, scale], signal) =>
         session.capture(frame, signal, scale),
       );
@@ -156,7 +159,10 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
  * the earlier sheets, so a run publishes all or nothing.
  */
 async function publish(output: string, staging: string, names: string[]): Promise<void> {
-  const stale = (await readdir(output)).filter((name) => SHEET_FILE.test(name));
+  // Only files: a directory of the user's that happens to match stays.
+  const stale = (await readdir(output, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && SHEET_FILE.test(entry.name))
+    .map((entry) => entry.name);
   const kept = await makeTempDir(".previous-", staging);
   for (const name of stale) await rename(join(output, name), join(kept, name));
   const published: string[] = [];

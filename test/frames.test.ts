@@ -171,6 +171,18 @@ describe("choosing and labelling frames", () => {
     expect(html).toContain("<figcaption>f160 · 5.33s · outro · credits</figcaption>");
   });
 
+  test("a sheet gives a long label as many lines as it needs", () => {
+    const label = "f120 · 4.00s · chapter-one-opening · long-introduction-headline";
+    const rows = [{ heading: "cut at f120 · 4.00s", tiles: [{ image: Buffer.alloc(0), label }] }];
+
+    const [sheet] = paginate("cuts", "cuts", { width: 1080, height: 1920 }, rows);
+
+    // A 180 px tile holds 18 characters a line.
+    expect(sheet!.tile.width).toBe(180);
+    expect(sheet!.text.caption).toBe(4);
+    expect(sheetHtml(sheet!)).toContain("height: 84px");
+  });
+
   test("a cut names the clips that end and start at it", () => {
     expect(
       new Timeline(eyes)

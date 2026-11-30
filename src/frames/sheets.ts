@@ -17,8 +17,12 @@ export type Sheet = {
   /** Displayed tile size in CSS pixels; images are scaled to it. */
   tile: { width: number; height: number };
   columns: number;
+  /** Lines of label under each tile, and of heading over each strip. */
+  text: TextLines;
   rows: Row[];
 };
+
+type TextLines = { caption: number; heading: number };
 
 /** Largest sheet, in pixels: near what a vision model takes without shrinking much. */
 export const SHEET_BUDGET = 1_800_000;
@@ -29,15 +33,16 @@ const TILE_AREA = { frames: 800 * 450, cuts: 320 * 180 } as const;
 const STRIP = 5;
 const MAX_GRID = 8;
 
-// Every height on the sheet is fixed, so `sheetSize` is exact.
+// Every height on the sheet is known before it is drawn, so `sheetSize` is
+// exact: labels and headings break at any character of a monospace font.
 const PAD = 16;
 const GAP = 12;
 const LINE = 20;
 const TITLE = 24;
-/** Two lines of label under each tile, after 4 px of space. */
-const CAPTION = 4 + 2 * LINE;
-/** Two lines of cut heading over each strip, then 6 px of space. */
-const HEADING = 2 * LINE + 6;
+/** Advance of one character of the sheet's 16 px monospace font, rounded up. */
+const CHAR = 9.7;
+/** Labels and headings get at least two lines; a long one gets as many as it needs. */
+const MIN_LINES = 2;
 
 /** Scale at which frames of a `width` × `height` canvas are captured for a sheet kind. */
 export function captureScale(kind: SheetKind, width: number, height: number): number {
@@ -49,21 +54,29 @@ function tileSize(kind: SheetKind, width: number, height: number) {
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-/** Pixel size of a sheet with `columns` × `rows` tiles of `tile`; cut strips add a heading per row. */
+/** Lines `texts` need at most in a column `width` px wide. */
+function linesFor(texts: string[], width: number): number {
+  const perLine = Math.max(1, Math.floor(width / CHAR));
+  return Math.max(MIN_LINES, ...texts.map((text) => Math.ceil(text.length / perLine)));
+}
+
+/**
+ * Pixel size of a sheet with `columns` × `rows` tiles of `tile`, `text.caption`
+ * lines of label under each (after 4 px), and on cut strips `text.heading`
+ * lines of heading over each row (then 6 px).
+ */
 export function sheetSize(
   kind: SheetKind,
   tile: { width: number; height: number },
   columns: number,
   rows: number,
+  text: TextLines = { caption: MIN_LINES, heading: MIN_LINES },
 ): { width: number; height: number } {
+  const caption = 4 + text.caption * LINE;
+  const heading = kind === "cuts" ? text.heading * LINE + 6 : 0;
   return {
     width: 2 * PAD + columns * tile.width + (columns - 1) * GAP,
-    height:
-      2 * PAD +
-      TITLE +
-      GAP +
-      rows * (tile.height + CAPTION + (kind === "cuts" ? HEADING : 0)) +
-      (rows - 1) * GAP,
+    height: 2 * PAD + TITLE + GAP + rows * (tile.height + caption + heading) + (rows - 1) * GAP,
   };
 }
 
@@ -71,13 +84,20 @@ export function sheetSize(
  * The grid with the most tiles that fits `SHEET_BUDGET`, the squarest of
  * those; a cut strip is always one row of five per cut. At least one tile.
  */
-export function layout(kind: SheetKind, width: number, height: number) {
+export function layout(kind: SheetKind, width: number, height: number, rows: Row[] = []) {
   const tile = tileSize(kind, width, height);
+  const labels = rows.flatMap((row) => row.tiles.map((one) => one.label));
+  const headings = rows.flatMap((row) => row.heading ?? []);
   let best = { tile, columns: kind === "cuts" ? STRIP : 1, rows: 1, score: [0, 0] };
+  let bestText: TextLines = { caption: MIN_LINES, heading: MIN_LINES };
   for (let columns = 1; columns <= MAX_GRID; columns++) {
     if (kind === "cuts" && columns !== STRIP) continue;
+    const text = {
+      caption: linesFor(labels, tile.width),
+      heading: linesFor(headings, sheetSize(kind, tile, columns, 1).width - 2 * PAD),
+    };
     for (let rows = 1; rows <= MAX_GRID; rows++) {
-      const size = sheetSize(kind, tile, columns, rows);
+      const size = sheetSize(kind, tile, columns, rows, text);
       if (size.width * size.height > SHEET_BUDGET) continue;
       const squareness = -Math.abs(Math.log(size.width / size.height));
       const score = [kind === "cuts" ? rows : columns * rows, squareness];
@@ -86,10 +106,11 @@ export function layout(kind: SheetKind, width: number, height: number) {
         (score[0] === best.score[0] && score[1]! > best.score[1]!)
       ) {
         best = { tile, columns, rows, score };
+        bestText = text;
       }
     }
   }
-  return { tile: best.tile, columns: best.columns, rows: best.rows };
+  return { tile: best.tile, columns: best.columns, rows: best.rows, text: bestText };
 }
 
 /**
@@ -102,7 +123,7 @@ export function paginate(
   size: { width: number; height: number },
   rows: Row[],
 ): Sheet[] {
-  const { tile, columns, rows: perSheet } = layout(kind, size.width, size.height);
+  const { tile, columns, rows: perSheet, text } = layout(kind, size.width, size.height, rows);
   const grid: Row[] =
     kind === "cuts"
       ? rows
@@ -116,6 +137,7 @@ export function paginate(
     title: `${title} · sheet ${index + 1} of ${pages.length}`,
     tile,
     columns,
+    text,
     rows: page,
   }));
 }
@@ -128,7 +150,7 @@ function chunk<T>(items: T[], size: number): T[][] {
 
 /** CSS width of the page that holds `sheet`. */
 export function sheetWidth(sheet: Sheet): number {
-  return sheetSize(sheet.kind, sheet.tile, sheet.columns, sheet.rows.length).width;
+  return sheetSize(sheet.kind, sheet.tile, sheet.columns, sheet.rows.length, sheet.text).width;
 }
 
 export function sheetHtml(sheet: Sheet): string {
@@ -146,13 +168,13 @@ export function sheetHtml(sheet: Sheet): string {
 html, body { margin: 0; background: #18181b; color: #f4f4f5; }
 body { padding: ${PAD}px; font: 16px/${LINE}px ui-monospace, "DejaVu Sans Mono", monospace; }
 h1 { margin: 0 0 ${GAP}px; height: ${TITLE}px; font-size: 18px; line-height: ${TITLE}px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-h2 { margin: 0 0 6px; height: ${2 * LINE}px; font-size: 16px; color: #fbbf24; overflow: hidden; overflow-wrap: anywhere; }
+h2 { margin: 0 0 6px; height: ${sheet.text.heading * LINE}px; font-size: 16px; color: #fbbf24; overflow: hidden; word-break: break-all; }
 section + section { margin-top: ${GAP}px; }
 .grid { display: grid; grid-template-columns: repeat(${sheet.columns}, ${width}px); gap: ${GAP}px; }
 figure { margin: 0; }
 img { display: block; width: ${width}px; height: ${height}px; outline: 1px solid #52525b; outline-offset: -1px; }
 .mark img { outline: 3px solid #fbbf24; outline-offset: -3px; }
-figcaption { box-sizing: border-box; height: ${CAPTION}px; padding-top: 4px; overflow: hidden; overflow-wrap: anywhere; }
+figcaption { box-sizing: border-box; height: ${4 + sheet.text.caption * LINE}px; padding-top: 4px; overflow: hidden; word-break: break-all; }
 </style></head><body><h1>${escape(sheet.title)}</h1>${rows.join("")}</body></html>
 `;
 }
