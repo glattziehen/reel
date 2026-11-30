@@ -512,7 +512,7 @@ Text output: the findings, each one line and its `fix`; a check without findings
 
 An element without the attribute (made by code not compiled against `reel`'s JSX runtime: a component shipped prebuilt in a dependency, or `innerHTML`) takes its nearest ancestor's line, the closest JSX the agent can edit.
 
-**Checked in slice R1:** Vite 8's development JSX transform (Oxc, through `@vitejs/plugin-react` 6 with `jsxImportSource: "reel"`) imports `jsxDEV` from `reel/jsx-dev-runtime` and passes `{ fileName, lineNumber, columnNumber }` for every element. `fileName` is the module's real path; the runtime cuts the project root from it, so the attribute reads `src/scenes/intro.tsx:9`. `reel`'s own `Reel` and `Clip` receive it too, so a `timeline_*` finding names the line of the offending element. The factory hands over to React's `jsx`, not `jsxDEV`, so it works with either React build.
+**Checked in slice R1:** Vite 8's development JSX transform (Oxc, through `@vitejs/plugin-react` 6 with `jsxImportSource: "reel"`) imports `jsxDEV` from `reel/jsx-dev-runtime` and passes `{ fileName, lineNumber, columnNumber }` for every element. `fileName` is the module's real path; the runtime cuts the project root from it, so the attribute reads `src/scenes/intro.tsx:9`. `reel`'s own `Reel` and `Clip` receive it too, so a `timeline_*` finding names the line of the offending element. An element of the author's own component keeps its props as written; the factory keeps its line beside it (a `WeakMap` keyed by the element), so a component placed directly in a `Sequence` is reported at its own line, not the sequence's (found by the R7 evals). The factory hands over to React's `jsx`, not `jsxDEV`, so it works with either React build.
 
 ### Types are the first check
 

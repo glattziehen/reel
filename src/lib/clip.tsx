@@ -9,7 +9,14 @@ import {
   type ReactNode,
 } from "react";
 import { FrameContext, videoFrame, type FrameSource } from "./frame.ts";
-import { checkCount, SOURCE, sourceOf, TimelineError, type Elementish } from "./timeline.ts";
+import {
+  checkCount,
+  SOURCE,
+  sourceOf,
+  sourceOfElement,
+  TimelineError,
+  type Elementish,
+} from "./timeline.ts";
 import { transitionStyle, type Transition } from "./transitions.ts";
 
 export type ClipProps = {
@@ -137,14 +144,18 @@ export function Sequence(props: { children?: ReactNode }) {
 Object.assign(Sequence, { [SOURCE]: true });
 
 function sequenceClips(children: ReactNode, source: string | undefined): Elementish[] {
-  return Children.toArray(children).map((child) => {
-    if (isValidElement(child) && child.type === Clip) return child as Elementish;
+  // The children as written: toArray clones them, and a clone has lost the
+  // line the JSX runtime keeps beside a component's element.
+  Children.forEach(children, (child) => {
+    if (child === null || child === undefined || typeof child === "boolean") return;
+    if (isValidElement(child) && child.type === Clip) return;
     throw new TimelineError(
       "every child of a <Sequence> must be a <Clip>",
       "wrap the content in a <Clip frames={…}>, or move it out of the <Sequence>",
-      isValidElement(child) ? (sourceOf(child.props as object) ?? source) : source,
+      isValidElement(child) ? (sourceOfElement(child) ?? source) : source,
     );
   });
+  return Children.toArray(children) as Elementish[];
 }
 
 function place(clips: Elementish[]): Slot[] {

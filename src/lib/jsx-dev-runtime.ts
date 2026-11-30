@@ -4,7 +4,7 @@
 // probe, findings and the viewer can name the line that drew an element.
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import type { ElementType, Key, ReactElement } from "react";
-import { SOURCE } from "./timeline.ts";
+import { elementSources, SOURCE } from "./timeline.ts";
 
 export { Fragment };
 export type { JSX } from "react/jsx-runtime";
@@ -28,16 +28,19 @@ export function jsxDEV(
   source?: Source,
 ): ReactElement {
   const factory = isStaticChildren ? jsxs : jsx;
-  if (
-    source?.fileName === undefined ||
-    (typeof type !== "string" && (type as { [SOURCE]?: boolean })[SOURCE] !== true)
-  ) {
-    return factory(type, props, key);
-  }
+  if (source?.fileName === undefined) return factory(type, props, key);
   let name = names.get(source.fileName);
   if (name === undefined) {
     name = source.fileName.startsWith(root) ? source.fileName.slice(root.length) : source.fileName;
     names.set(source.fileName, name);
   }
-  return factory(type, { ...props, "data-reel-src": `${name}:${source.lineNumber}` }, key);
+  const line = `${name}:${source.lineNumber}`;
+  if (typeof type === "string" || (type as { [SOURCE]?: boolean })[SOURCE] === true) {
+    return factory(type, { ...props, "data-reel-src": line }, key);
+  }
+  // The author's own components keep their props as written; the line is
+  // kept beside the element, for a finding about the element itself.
+  const element = factory(type, props, key);
+  elementSources.set(element, line);
+  return element;
 }

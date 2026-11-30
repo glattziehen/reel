@@ -24,6 +24,14 @@ export function sourceOf(props: object): string | undefined {
   return (props as { "data-reel-src"?: string })["data-reel-src"];
 }
 
+/** The JSX line of each element of another component, which takes no `data-reel-src`. */
+export const elementSources = new WeakMap<object, string>();
+
+/** The JSX line of `element`, whatever its type. */
+export function sourceOfElement(element: ReactElement): string | undefined {
+  return sourceOf(element.props as object) ?? elementSources.get(element);
+}
+
 /** Throws unless `value` is a whole number of at least `min`. */
 export function checkCount(
   value: unknown,
