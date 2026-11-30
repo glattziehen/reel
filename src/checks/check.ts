@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Session, View } from "../browser/session.ts";
 import { scopeOf, Timeline } from "../frames/pick.ts";
+import { audioTracks } from "../media/clips.ts";
+import { planMix } from "../render/audio.ts";
 import { shift, type FrameSpan } from "../render/encode.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { textPixelsCheck } from "./contrast.ts";
@@ -106,7 +108,10 @@ export async function checkProject(root: string, options: CheckOptions): Promise
   const statics = [...(await types), ...(await lint)];
   const outcome = await swept;
   if ("result" in outcome) {
-    return { findings: [...statics, ...outcome.result.findings], sampled: outcome.result.sampled };
+    return {
+      findings: [...statics, ...withoutStatic(outcome.result.findings, statics)],
+      sampled: outcome.result.sampled,
+    };
   }
   if (!(outcome.error instanceof FindingsError)) throw outcome.error;
   return {
@@ -116,16 +121,30 @@ export async function checkProject(root: string, options: CheckOptions): Promise
 }
 
 /**
+ * The page's findings without those lint already made at the same line: a
+ * missing image the page could not load is the `missing_file` lint names.
+ */
+function withoutStatic(findings: Finding[], statics: Finding[]): Finding[] {
+  const known = new Set(statics.map((one) => `${one.code} ${one.file}:${one.line}`));
+  return findings.filter(
+    (one) => one.file === undefined || !known.has(`${one.code} ${one.file}:${one.line}`),
+  );
+}
+
+/**
  * A page that does not mount reports why; a file that does not compile,
  * which the type check names at its line, also fails Vite's transform.
  * Keep one report per file: the type error's.
  */
 function bootFindings(findings: Finding[], statics: Finding[]): Finding[] {
   const typed = new Set(statics.filter((one) => one.code === "type_error").map((one) => one.file));
-  return dedupeFindings(
-    findings.filter(
-      (one) => !(one.code === "runtime_error" && one.file !== undefined && typed.has(one.file)),
+  return withoutStatic(
+    dedupeFindings(
+      findings.filter(
+        (one) => !(one.code === "runtime_error" && one.file !== undefined && typed.has(one.file)),
+      ),
     ),
+    statics,
   );
 }
 
@@ -160,11 +179,21 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           stillnessCheck(context),
         ] as FrameCheck[];
         pool.grow(Math.min(options.workers, Math.ceil(sampled.length / CHUNK)));
+        // The sound files are checked as render checks them, while frames are captured.
+        const mix = planMix(
+          root,
+          audioTracks(info, scope),
+          (scope.end - scope.first) / info.fps,
+          0,
+        );
+        mix.catch(() => {});
         const observations = await sweep(pool, sampled, checks, windows);
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
-        const pages = pool.findings().filter((one) => !spanned.has(`${one.code} ${one.message}`));
+        const pages = [...pool.findings(), ...(await mix).findings].filter(
+          (one) => !spanned.has(`${one.code} ${one.message}`),
+        );
         return {
           findings: shift([...sortFindings([...pages, ...silentFilm(context)]), ...spans], offset),
           sampled: sampled.map((frame) => frame - offset),

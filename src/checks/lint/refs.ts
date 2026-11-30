@@ -1,6 +1,5 @@
 import { stat } from "node:fs/promises";
-import { posix } from "node:path";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { finding, type Finding } from "../findings.ts";
 
 /** A URL written in a project file, as an import, a JSX attribute or CSS names it. */
@@ -14,7 +13,7 @@ export type Ref = {
   /**
    * What a relative URL resolves against: the file it is written in (an
    * import, CSS, which the bundler resolves), or the page (a JSX attribute,
-   * which the browser resolves against the page's URL).
+   * which the browser resolves against the page's `<base href="/">`).
    */
   from: "file" | "page";
 };
@@ -24,9 +23,9 @@ const CODE = /(^|\/)[^./]+$|\.(m|c)?(t|j)sx?$/;
 
 /**
  * `external_url` for a URL on the network, `missing_file` for a project
- * path with nothing there; `undefined` when it is fine. A root-relative URL
- * names a file in `public/`, or else in the project, as the bundler serves
- * them.
+ * path with nothing there; `undefined` when it is fine. A root-relative URL,
+ * and any URL the page resolves, names a file in `public/`, or else in the
+ * project, as the bundler serves them.
  */
 export async function checkRef(root: string, ref: Ref): Promise<Finding | undefined> {
   const url = ref.url.trim();
@@ -46,14 +45,8 @@ export async function checkRef(root: string, ref: Ref): Promise<Finding | undefi
   } catch {
     // An invalid escape stays as written; the file will not be found either way.
   }
-  if (!path.startsWith("/") && ref.from === "page") {
-    return finding("missing_file", {
-      ...at,
-      message: `${ref.what} ${url} is relative to the page reel serves, not to ${ref.file}, so nothing loads`,
-      fix: `import the file (import file from "./${path}") and pass that, or put it in public/ and write "/${path}"`,
-    });
-  }
   if (ref.what === "import" && CODE.test(path)) return undefined;
+  if (ref.from === "page") path = posix.join("/", path);
   const candidates = path.startsWith("/")
     ? [join(root, "public", path), join(root, path)]
     : [join(root, posix.dirname(ref.file), path)];

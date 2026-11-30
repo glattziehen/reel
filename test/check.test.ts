@@ -263,6 +263,19 @@ export default function Video() {
     ]);
   });
 
+  test("media findings from the page, and a missing image once though lint and the page both see it", async () => {
+    const result = await check("images-broken");
+
+    expect(result.findings.map((one) => [one.code, one.line])).toEqual(
+      expect.arrayContaining([
+        ["missing_file", 7],
+        ["missing_file", 9],
+        ["media_unreadable", 8],
+      ]),
+    );
+    expect(result.findings.filter((one) => one.line === 7)).toHaveLength(1);
+  });
+
   test("network_request_blocked from the page, also when a seek runs into it", async () => {
     const [boot, late] = await Promise.all([check("blocked-fetch"), check("late-blocked")]);
 
