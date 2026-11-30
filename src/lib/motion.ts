@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { ease, lerp, progress } from "./math.ts";
+import { lerp, progress } from "./math.ts";
 
 // The default motion: one value each, used by `appear` and by a transition
 // given no length. Durations are seconds, turned into frames at the video's
