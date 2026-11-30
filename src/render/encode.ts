@@ -16,14 +16,26 @@ export type RenderOptions = {
   /** Name of the clip to render alone, with `range` local to it. */
   scene?: string;
   workers: number;
-  /** Half resolution, preset `ultrafast`, CRF 28, unless `crf` or `preset` say otherwise. */
-  draft: boolean;
+  quality: Quality;
   crf?: number;
   preset?: string;
 };
 
+/**
+ * `draft`: captured at half resolution, preset `ultrafast`, CRF 28, unless
+ * `crf` or `preset` say otherwise. `supersample`: captured at twice the
+ * resolution and scaled down once by FFmpeg, so text that moves or scales
+ * slowly lands nearer its exact position. The CSS viewport is the video's
+ * size in every mode.
+ */
+export type Quality = "draft" | "full" | "supersample";
+
+/** Captured pixels per CSS pixel. */
+const CAPTURE_SCALE: Record<Quality, number> = { draft: 0.5, full: 1, supersample: 2 };
+
 export type RenderResult = {
   path: string;
+  quality: Quality;
   frames: number;
   /** Length of the encoded video. */
   seconds: number;
@@ -33,7 +45,13 @@ export type RenderResult = {
 /** Frames `[first, end)` of the video. */
 export type FrameSpan = { first: number; end: number };
 
-type Encoding = { fps: number; crf: number; preset: string };
+type Encoding = {
+  fps: number;
+  crf: number;
+  preset: string;
+  /** The video's size, when frames are captured larger and must be scaled down to it. */
+  downscale?: { width: number; height: number };
+};
 
 type Segment = { chunk: FrameSpan; path: string };
 
@@ -105,7 +123,8 @@ export function chunks(span: FrameSpan, count: number): FrameSpan[] {
  * so a keyframe.
  */
 export async function renderVideo(root: string, options: RenderOptions): Promise<RenderResult> {
-  const scale = options.draft ? 0.5 : 1;
+  const scale = CAPTURE_SCALE[options.quality];
+  const draft = options.quality === "draft";
   const output = resolve(options.output);
   const work = await makeTempDir("reel-render-");
   // A short range needs no more browsers than frames.
@@ -128,8 +147,11 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       mix.catch(() => {});
       const encoding: Encoding = {
         fps,
-        crf: options.crf ?? (options.draft ? 28 : 18),
-        preset: options.preset ?? (options.draft ? "ultrafast" : "medium"),
+        crf: options.crf ?? (draft ? 28 : 18),
+        preset: options.preset ?? (draft ? "ultrafast" : "medium"),
+        ...(options.quality === "supersample"
+          ? { downscale: { width: pool.info.width, height: pool.info.height } }
+          : {}),
       };
       const segments = chunks(span, pool.size).map((chunk, index) => ({
         chunk,
@@ -143,6 +165,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       await concatSegments(segments, fps, output, plan);
       return {
         path: output,
+        quality: options.quality,
         frames,
         seconds: frames / fps,
         findings: shift([...pool.findings(), ...findings], offset),
@@ -172,10 +195,16 @@ async function encodeChunk(
     "png",
     "-i",
     "pipe:0",
-    // yuv420p needs even dimensions of at least 2: pad a 1-pixel side, then
-    // crop an odd row or column away.
+    // A supersampled capture is scaled to the video's size first, the only
+    // resampling: bilinear kept words nearest their intended positions among
+    // area, bilinear, bicubic and lanczos (see plan: Rendering). yuv420p then
+    // needs even dimensions of at least 2: pad a 1-pixel side, then crop an
+    // odd row or column away; the last scale only converts colour.
     "-vf",
-    "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
+    (encoding.downscale === undefined
+      ? ""
+      : `scale=${encoding.downscale.width}:${encoding.downscale.height}:flags=bilinear,`) +
+      "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
     "-c:v",
     "libx264",
     "-preset",

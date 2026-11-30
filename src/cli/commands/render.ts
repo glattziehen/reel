@@ -1,12 +1,12 @@
 import { defaultWorkers } from "../../browser/pool.ts";
 import { locateVideo } from "../../project/config.ts";
 import { renderVideo } from "../../render/encode.ts";
-import { defineCommand, parseNumber, parseRange } from "../command.ts";
+import { defineCommand, parseNumber, parseRange, UsageError } from "../command.ts";
 
 export const render = defineCommand({
   name: "render",
   usage:
-    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--draft] [--crf <n>] [--preset <name>] [--json]",
+    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--draft | --supersample] [--crf <n>] [--preset <name>] [--json]",
   summary: "Encode the project's video to an MP4.",
   options: {
     output: { type: "string", short: "o", default: "render.mp4" },
@@ -14,16 +14,20 @@ export const render = defineCommand({
     scene: { type: "string" },
     workers: { type: "string" },
     draft: { type: "boolean", default: false },
+    supersample: { type: "boolean", default: false },
     crf: { type: "string" },
     preset: { type: "string" },
   },
   maxPositionals: 0,
   async run({ values }) {
+    if (values.draft && values.supersample) {
+      throw new UsageError("--draft and --supersample cannot be combined");
+    }
     const root = await locateVideo(".");
     const started = performance.now();
     const result = await renderVideo(root, {
       output: values.output,
-      draft: values.draft,
+      quality: values.draft ? "draft" : values.supersample ? "supersample" : "full",
       workers:
         values.workers === undefined
           ? defaultWorkers()

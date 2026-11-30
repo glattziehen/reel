@@ -98,6 +98,12 @@ export function chromiumArgs(server: Server, scale: number): string[] {
     // Chromium turns it on or off by a layer's history, so frames differed by
     // seek path.
     "--disable-lcd-text",
+    // Hinting snaps glyphs to the pixel grid, so text that moves or scales
+    // slowly jumps between grid positions and its word gaps change from frame
+    // to frame. Unhinted glyphs follow their exact positions; measured on a
+    // slow zoom, the largest frame-to-frame change of a word gap fell from
+    // 2.0 to 0.7 px, at no measured cost (see plan: Rendering).
+    "--font-render-hinting=none",
     // Rasters at `scale` while CSS keeps the project's viewport, so vw units
     // and media queries match the full render. Playwright's deviceScaleFactor
     // still rasters at full size, and a smaller viewport changes layout.
@@ -124,7 +130,9 @@ export async function openSession(server: Server, options: SessionOptions): Prom
     return await open(options.scale, 1);
   } catch (error) {
     if (!(error instanceof ViewportChanged)) throw error;
-    // Rasters at full size and scales the capture: slower, same layout.
+    // A draft rasters at full size and scales the capture: slower, same
+    // layout. Enlarging the capture that way would only stretch 1× pixels.
+    if (options.scale > 1) throw new Error(error.message);
     return open(1, options.scale);
   }
 }
@@ -133,7 +141,13 @@ export async function openSession(server: Server, options: SessionOptions): Prom
  * A device scale factor below 1 rounds an odd viewport side up (181 CSS px
  * became 182 at 0.5), which changes layout against the full render.
  */
-class ViewportChanged extends Error {}
+class ViewportChanged extends Error {
+  constructor(scale: number, actual: [number, number], wanted: VideoInfo) {
+    super(
+      `at device scale ${scale} Chromium laid the page out at ${actual[0]}×${actual[1]} CSS px, not the video's ${wanted.width}×${wanted.height}`,
+    );
+  }
+}
 
 /** A page in a context of its own, with the unguarded steps every view and the session use. */
 type Loaded = {
@@ -308,7 +322,9 @@ async function start(
   const { info } = booted;
   if (options.scale !== 1 && clipScale === 1) {
     const [w, h] = await main.page.evaluate(() => [window.innerWidth, window.innerHeight]);
-    if (w !== info.width || h !== info.height) throw new ViewportChanged();
+    if (w !== info.width || h !== info.height) {
+      throw new ViewportChanged(options.scale, [w!, h!], info);
+    }
   }
   const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
   const close = () => browser.close();
