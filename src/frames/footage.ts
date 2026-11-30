@@ -2,7 +2,6 @@
 // the source's own pixels and the times where its picture changes, so the
 // agent can choose `#t=` times, holds and `zoom` regions before placing it.
 // See plan: Agent surface: Eyes, Footage.
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
@@ -11,6 +10,7 @@ import type { Finding } from "../checks/findings.ts";
 import { sourceFrameAt } from "../runtime/frames.ts";
 import { limiter, probeFile, SourceError, type Probe } from "../media/video.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
+import { run } from "../tools.ts";
 import { findChanges, type Change } from "./changes.ts";
 import { publish } from "./frames.ts";
 import {
@@ -199,7 +199,7 @@ function time(probe: Probe, t: number): string {
 }
 
 /** Frame `index` of `file` as a PNG of `size`, decoded with the accurate seek extraction uses. */
-function frameImage(
+async function frameImage(
   file: string,
   probe: Probe,
   index: number,
@@ -232,17 +232,7 @@ function frameImage(
     "png",
     "-",
   ];
-  return new Promise((resolve, reject) => {
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
-    const out: Buffer[] = [];
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    child.once("error", reject);
-    child.once("close", (code) => {
-      const png = Buffer.concat(out);
-      if (code === 0 && png.length > 0) resolve(png);
-      else reject(new SourceError(stderr.trim().split("\n").at(-1) || `no frame ${index}`));
-    });
-  });
+  const { stdout } = await run("ffmpeg", args, (message) => new SourceError(message));
+  if (stdout.length === 0) throw new SourceError(`no frame ${index}`);
+  return stdout;
 }
