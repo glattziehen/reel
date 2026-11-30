@@ -1,22 +1,36 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startServer } from "../src/browser/server.ts";
+import { projectPort } from "../src/cli/commands/preview.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { colourVideo } from "./media.ts";
 import { cli, fixtureProject, probe, reelIn, withWorkers } from "./reel.ts";
 
 /** A running `reel preview --json` in `root`. */
-type Preview = { url: string; origin: string; child: ChildProcess; stop(): Promise<number | null> };
+type Preview = {
+  url: string;
+  origin: string;
+  child: ChildProcess;
+  /** Resolves once the command has written `text` to stderr. */
+  stderr(text: string): Promise<void>;
+  stop(): Promise<number | null>;
+};
 
 async function startPreview(root: string, ...args: string[]): Promise<Preview> {
   const child = spawn(process.execPath, [cli, "preview", "--json", ...args], {
     cwd: root,
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let errors = "";
+  child.stderr!.on("data", (chunk: Buffer) => {
+    errors += chunk.toString();
+    process.stderr.write(chunk);
   });
   const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
   const line = await new Promise<string>((done, fail) => {
@@ -28,6 +42,11 @@ async function startPreview(root: string, ...args: string[]): Promise<Preview> {
     url,
     origin: new URL(url).origin,
     child,
+    async stderr(text) {
+      while (!errors.includes(text)) {
+        await new Promise((done) => child.stderr!.once("data", done));
+      }
+    },
     async stop() {
       child.kill("SIGTERM");
       return exited;
@@ -169,15 +188,32 @@ describe("reel preview: the server", () => {
       await browser.close();
     }
   });
-  test("without --port, a restarted preview takes the same port, so the viewer keeps its comments", async () => {
-    const root = await fixtureProject("preview");
-    const first = await startPreview(root);
-    expect(await first.stop()).toBe(0);
-    const second = await startPreview(root);
+  test("without --port, the port comes from the project's path, below every ephemeral range", () => {
+    // The same project, the same port, so a restarted viewer keeps its comments.
+    expect(projectPort("/home/a/video")).toBe(projectPort("/home/a/video"));
+    const ports = ["/home/a/video", "/home/b/video", "/tmp/x"].map(projectPort);
+    expect(new Set(ports).size).toBe(3);
+    for (const port of ports) {
+      expect(port).toBeGreaterThanOrEqual(24000);
+      expect(port).toBeLessThan(32000);
+    }
+  });
+
+  test("when the project's port is taken, the preview takes another and says so", async () => {
+    const root = await realpath(await fixtureProject("preview"));
+    const usual = projectPort(root);
+    const holder = createNetServer();
+    await new Promise<void>((done) => holder.listen(usual, "127.0.0.1", done));
     try {
-      expect(second.url).toBe(first.url);
+      const other = await startPreview(root);
+      try {
+        expect(new URL(other.url).port).not.toBe(String(usual));
+        await other.stderr(`port ${usual} is taken`);
+      } finally {
+        await other.stop();
+      }
     } finally {
-      await second.stop();
+      await new Promise((done) => holder.close(done));
     }
   });
 });

@@ -7,16 +7,17 @@ import { VIEWER_PATH } from "../../viewer/protocol.ts";
 import { defineCommand, parseNumber, UsageError } from "../command.ts";
 
 /**
- * A port in 41000–48999 from the project's path. The viewer keeps review
+ * A port in 24000–31999 from the project's path. The viewer keeps review
  * comments in localStorage, which is per origin: a restarted preview on the
- * same port opens the same comments.
+ * same port opens the same comments. Below the ports the system hands out
+ * for outgoing connections and port 0 (Linux 32768–60999; macOS and Windows
+ * 49152–65535), so one of those rarely holds it.
  */
 export function projectPort(root: string): number {
-  return 41000 + (createHash("sha256").update(root).digest().readUInt32BE(0) % 8000);
+  return 24000 + (createHash("sha256").update(root).digest().readUInt32BE(0) % 8000);
 }
 
 export const preview = defineCommand({
-  name: "preview",
   usage: "reel preview [--port <n>] [--json]",
   summary: "Serve the live viewer of the video until interrupted.",
   options: {
@@ -55,6 +56,13 @@ export const preview = defineCommand({
       hub.attach(server);
       const viewer = `${server.origin}${VIEWER_PATH}`;
       console.log(json ? JSON.stringify({ viewer }) : `viewer: ${viewer}`);
+      const usual = projectPort(root);
+      if (port === undefined && new URL(server.origin).port !== String(usual)) {
+        // On stderr, so `--json` stays one line of JSON.
+        console.error(
+          `port ${usual} is taken, so the viewer is on another port; review comments saved at http://127.0.0.1:${usual} do not show here`,
+        );
+      }
       if (!stop.signal.aborted) {
         await new Promise((done) => stop.signal.addEventListener("abort", done, { once: true }));
       }
