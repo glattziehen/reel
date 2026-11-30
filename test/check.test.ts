@@ -334,6 +334,30 @@ export default function Video() {
     ]);
   });
 
+  test("mostly_still: motion in every other interval between samples is found in the pairs looked between", async () => {
+    // At 24 fps the samples fall every 6 frames, all on x = 0; the dot moves
+    // inside every second interval, so half the video moves.
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+function Dot() {
+  const frame = useFrame();
+  const moving = Math.floor(frame / 6) % 2 === 1;
+  return <div style={{ position: "absolute", left: 100 + (moving ? (frame % 6) * 20 : 0), top: 80, width: 20, height: 20, background: "#fff" }} />;
+}
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={24}>
+      <Clip frames={96} style={{ background: "#000" }}>
+        <Dot />
+      </Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings.filter((one) => one.code === "mostly_still")).toEqual([]);
+  });
+
   test("mostly_still: a flash every fifth frame of an otherwise still picture is 60% still", async () => {
     // At 5 fps most samples are adjacent frames: those equal pairs are known still.
     const result = await checkFiles({
@@ -357,8 +381,9 @@ export default function Video() {
     expect(result.findings[0]!.message).toMatch(/does not change for (5\d|6\d)% of the video/);
   });
 
-  test("a transition without a length fits clips shorter than it, and a one-frame clip cuts", async () => {
-    // fade() is 18 frames at 30 fps: 9 frames into the 10-frame clip, then none into the 1-frame one.
+  test("a transition without a length fits short clips, leaving each a whole frame", async () => {
+    // fade() is 18 frames at 30 fps. The 2-frame clip fades in over 1 frame
+    // and keeps its second whole, so the next clip cuts; so does the 1-frame one.
     const result = await checkFiles(
       {
         "src/video.tsx": `import { Clip, Reel, Sequence, fade } from "reel";
@@ -368,6 +393,7 @@ export default function Video() {
     <Reel width={320} height={180} fps={30}>
       <Sequence>
         <Clip frames={10} style={page} />
+        <Clip frames={2} style={{ background: "#fff" }} enter={fade()} />
         <Clip frames={10} style={page} enter={fade()} />
         <Clip frames={1} style={{ background: "#fff" }} enter={fade()} />
       </Sequence>
@@ -380,7 +406,8 @@ export default function Video() {
     );
 
     expect(result.findings.filter((one) => one.code === "timeline_invalid")).toEqual([]);
-    expect(result.sampled.at(-1)).toBe(11);
+    // 10 + 2 − 1 + 10 + 1 frames.
+    expect(result.sampled.at(-1)).toBe(21);
   });
 
   test("timeline_invalid when appear() is called in the component that returns <Reel>", async () => {

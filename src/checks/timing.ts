@@ -36,6 +36,8 @@ const SAME_COLOUR = 2;
 const CONFIRM = 16;
 /** At most this many pairs of equal samples are looked between to confirm how still the video is. */
 const CONFIRM_PAIRS = 8;
+/** Spreads the pair chosen in each stratum over the stratum's positions. */
+const GOLDEN = 0.618034;
 /** Above this share of the video unchanged between neighbouring captures, it is `mostly_still`. */
 const MOSTLY_STILL = 0.4;
 /** A video longer than this, in seconds, with no sound is `silent_film`. */
@@ -117,10 +119,21 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
               ...(judgesVideo(frames, context) ? pairsBetween(frames) : []),
             ]),
           ].sort((a, b) => a - b),
-    sequence: (frames, extra) =>
-      context.exact
-        ? []
-        : [...deadStretches(frames, extra, context), ...mostlyStill(frames, extra, context)],
+    // Each rule reads only the frames it asked for, so a `data-hold`, which
+    // changes what `dead_stretch` asks for, cannot change `mostly_still`.
+    sequence: (frames, extra) => {
+      if (context.exact) return [];
+      const own = (wanted: number[]) => {
+        const set = new Set(wanted);
+        return extra.filter((one) => set.has(one.frame));
+      };
+      return [
+        ...deadStretches(frames, own(between(stillRuns(frames.map(point), context.fps))), context),
+        ...(judgesVideo(frames, context)
+          ? mostlyStill(frames, own(pairsBetween(frames)), context)
+          : []),
+      ];
+    },
   };
 }
 
@@ -255,8 +268,14 @@ function pairsBetween(frames: FrameRecord<StillData>[]): number[] {
     .slice(1)
     .map((one, i) => [frames[i]!, one] as const)
     .filter(([a, b]) => a.hash === b.hash && b.frame - a.frame > 1);
+  // One pair from each of `CONFIRM_PAIRS` equal strata, at a position that
+  // varies from stratum to stratum: a fixed one can fall on every resting
+  // pair of a motion that recurs every other interval.
   const step = Math.max(1, Math.ceil(pairs.length / CONFIRM_PAIRS));
-  return pairs.filter((_, i) => i % step === 0).flatMap(([a, b]) => offsets(a.frame, b.frame));
+  const chosen = pairs.filter(
+    (_, i) => i % step === Math.floor(((Math.floor(i / step) * GOLDEN) % 1) * step),
+  );
+  return chosen.flatMap(([a, b]) => offsets(a.frame, b.frame));
 }
 
 /**
@@ -274,7 +293,6 @@ function mostlyStill(
   extra: ExtraFrame[],
   context: CheckContext,
 ): Observation[] {
-  if (!judgesVideo(frames, context)) return [];
   let known = 0;
   let confirmed = 0;
   let refuted = 0;
