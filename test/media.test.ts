@@ -235,6 +235,20 @@ describe("video", () => {
     expect(await pixel(frame!, 60, 70)).toEqual(WHITE);
   });
 
+  test("reel frames extracts only the source frames its frames show", async () => {
+    const fresh = await fixtureProject("video");
+    await colourVideo(join(fresh, "src/vfr.mp4"), { frames: 50, size: "64x36", pts: "N/30" });
+
+    const run = await reelIn(fresh, "frames", "--at", "10", "--json");
+
+    expect(run.code, run.stdout).toBe(0);
+    const cache = join(fresh, ".reel/cache/video");
+    const [hash] = (await readdir(cache)).filter((name) => name !== "keys");
+    const extracted = (await readdir(join(cache, hash!))).filter((name) => name.endsWith(".jpg"));
+    // Frame 10 is 0.2 s into the clip, from 0.45 s: source frame 19 of 30 fps.
+    expect(extracted).toEqual(["19.jpg"]);
+  });
+
   test("extracts once: concurrent renders share the cache, clean up after a crash, and a warm run writes nothing", async () => {
     const cache = join(root, ".reel/cache/video");
     const [hash] = (await readdir(cache)).filter((name) => name !== "keys");
