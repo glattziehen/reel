@@ -40,6 +40,12 @@ export type PoolOptions = SessionOptions & {
    * leaves footage alone, for a command that only reads the video's info.
    */
   captures?: (info: VideoInfo) => Window[];
+  /**
+   * A project the served one lives inside and borrows from (`reel diff`'s
+   * base tree): its footage cache serves extracted frames, and its files,
+   * such as the dependencies the base links to, may be served. Default: none.
+   */
+  cacheRoot?: string;
 };
 
 /** Half the logical CPUs, at least 1. */
@@ -53,7 +59,7 @@ export async function withPool<T>(
   options: PoolOptions,
   use: (pool: Pool) => Promise<T>,
 ): Promise<T> {
-  const server = await startServer(root);
+  const server = await startServer(root, undefined, options.cacheRoot);
   try {
     const opened = await Promise.allSettled(
       Array.from({ length: options.workers }, () => openSession(server, options)),
@@ -71,7 +77,9 @@ export async function withPool<T>(
       const spans = options.captures?.(first.info) ?? [{ first: 0, end: first.info.frames }];
       // A command that captures nothing (`reel audio` reading the fps) touches no footage.
       const videos =
-        spans.length === 0 ? { findings: [] } : await prepareVideos(server.root, first.info, spans);
+        spans.length === 0
+          ? { findings: [] }
+          : await prepareVideos(server.root, first.info, spans, server.cacheRoot);
       // Every capture swaps frames in, even with nothing extracted: a video
       // outside the captured frames must still hide, at its source's size.
       const useFrames = (session: Session) =>

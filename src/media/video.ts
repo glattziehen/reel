@@ -40,7 +40,7 @@ class SourceError extends Error {}
 /**
  * Probes every `<video>` source of the video and makes sure the frames it
  * shows on `spans`, the frames a command captures, exist in the cache under
- * `root`, extracting what is missing, files in parallel. A source no clip
+ * `cacheRoot` (default `root`, where sources are found), extracting what is missing, files in parallel. A source no clip
  * shows in `spans` is probed but not extracted, so its element keeps its
  * size. Returns the frame sources for the page; a missing or undecodable
  * file gets `null` and a finding. A failure of the cache itself
@@ -50,6 +50,7 @@ export async function prepareVideos(
   root: string,
   info: VideoInfo,
   spans: Window[],
+  cacheRoot = root,
 ): Promise<{ sources: FrameSources; findings: Finding[] }> {
   // The first <video> of each file names it in findings.
   const files = new Map<string, Pick<Finding, "file" | "line">>();
@@ -70,8 +71,8 @@ export async function prepareVideos(
         return;
       }
       try {
-        const { hash, identity } = await contentHash(root, located.real);
-        const dir = join(root, VIDEO_CACHE, hash);
+        const { hash, identity } = await contentHash(cacheRoot, located.real);
+        const dir = join(cacheRoot, VIDEO_CACHE, hash);
         await cacheIo(dir, () => mkdir(dir, { recursive: true }));
         const source = { file: located.real, src: located.path, dir, identity };
         const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel extracting this video" };

@@ -43,6 +43,8 @@ export type ClipInfo = {
   frames: number;
   /** Frames shared with the previous clip of its sequence (its `enter`), else 0. */
   overlap: number;
+  /** The JSX line of its `<Clip>`, "src/video.tsx:9": `reel diff` reads what the clip shows from there. */
+  source?: string;
 };
 
 /** The page contract; see the plan's Interfaces: Page contract. */
@@ -295,6 +297,7 @@ function readClips(
       start: Number(data["reelStart"]),
       frames: Number(data["reelFrames"]),
       overlap: Number(data["reelOverlap"]),
+      ...(data["reelSrc"] === undefined ? {} : { source: data["reelSrc"] }),
     };
     ids.set(element, clip);
     clips.push(clip);

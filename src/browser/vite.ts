@@ -2,7 +2,6 @@ import react from "@vitejs/plugin-react";
 import { join } from "node:path";
 import type { EventEmitter } from "node:events";
 import { createLogger, createServer, type Plugin, type ViteDevServer } from "vite";
-import { packageRoot } from "../assets.ts";
 
 /** URL of the module that boots the runtime on the project's video. */
 export const ENTRY_PATH = "/__reel/entry.js";
@@ -26,6 +25,7 @@ const ENTRY_ID = "\0reel-entry";
  */
 export async function startVite(
   root: string,
+  allow: string[],
   onError: (error: unknown) => void,
   live?: {
     /** Emits the upgrades Vite's WebSocket takes. */
@@ -56,8 +56,9 @@ export async function startVite(
       hmr: hmr === undefined ? false : { overlay: false },
       // A stand-in for the HTTP server: Vite listens on it for upgrades.
       ws: hmr === undefined ? false : { server: hmr as never },
-      // The reel package is linked into the project from outside it.
-      fs: { strict: true, allow: [root, packageRoot] },
+      // The reel package is linked into the project from outside it; `allow`
+      // adds it and, for a base tree of `reel diff`, the working project.
+      fs: { strict: true, allow },
       ...(hmr === undefined
         ? {}
         : {

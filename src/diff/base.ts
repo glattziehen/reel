@@ -1,0 +1,380 @@
+// The base side of `reel diff`: the project as a commit had it, exported
+// under .reel/cache/rev/<tree>/ and captured there, frames cached on disk so
+// a second run captures only the working tree. See plan: Checks, `reel diff`.
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { chromium } from "playwright";
+import { packageRoot } from "../assets.ts";
+import { withPool } from "../browser/pool.ts";
+import type { VideoInfo } from "../browser/session.ts";
+import { FindingsError, type Rect } from "../checks/findings.ts";
+import { withLock } from "../media/lock.ts";
+import { VIDEO_FILE } from "../project/config.ts";
+import type { ProbedElement } from "../runtime/probe.ts";
+import { exportTree, ignoredFiles, listTree, projectTree, type Repo } from "./git.ts";
+import type { PageInfo } from "./pair.ts";
+
+/** What the base shows: its page, or why it shows nothing to compare with. */
+export type BaseInfo = (PageInfo & { width: number; height: number }) | { absent: string };
+
+/** One captured base frame and the boxes of the clips it shows, by `ClipInfo.id`. */
+export type BaseFrame = { image: Buffer; boxes: Record<string, Rect> };
+
+export type Base = {
+  info: BaseInfo;
+  /** The exported tree; absent when the project did not exist at the commit. */
+  tree?: string;
+  /** Reads a frame `plan` asked for from the cache. */
+  frame(n: number): Promise<BaseFrame>;
+};
+
+/** The cache directory of exported trees, relative to the project root. */
+const REV_CACHE = ".reel/cache/rev";
+
+/** A base capture of a long video takes minutes; waiting longer means something is wrong. */
+const LOCK_TIMEOUT_MS = 10 * 60_000;
+
+/** Exported trees kept, the one in use included: the most recently used. */
+const KEEP_TREES = 3;
+
+/** The file in a tree's cache directory whose mtime is its last use. */
+const USED = "used";
+
+/** A Git LFS pointer file starts with this line; real content does not. */
+const LFS_POINTER = "version https://git-lfs.github.com/spec/";
+
+/** npm writes this on every install: its mtime says the dependencies changed. */
+const INSTALLED = "node_modules/.package-lock.json";
+
+/** Which base frames to compare with, given the base's page. */
+export type Plan = (info: BaseInfo) => number[];
+
+/**
+ * Materialises the project as `commit` has it and makes sure the frames
+ * `plan` asks for are captured; `prepare` makes the plan once the base tree
+ * is on disk (or known to be absent).
+ * Exported trees are keyed by the project's tree id, so commits that leave
+ * the project alone share one; frames are keyed by that tree, the reel and
+ * Chromium builds and what the base borrows from the working tree.
+ * Concurrent runs take turns on one lock per tree; a second run waits, then
+ * finds the frames.
+ */
+export async function prepareBase(
+  root: string,
+  repo: Repo,
+  commit: string,
+  workers: number,
+  prepare: (tree: string | undefined) => Promise<Plan>,
+): Promise<Base> {
+  const tree = await projectTree(repo, commit);
+  const short = commit.slice(0, 12);
+  if (tree === undefined) {
+    const info = { absent: `the project does not exist at ${short}` };
+    await prepare(undefined);
+    return { info, frame: () => Promise.reject(new Error("the base has no frames")) };
+  }
+  const cache = join(root, REV_CACHE);
+  const dir = join(cache, tree);
+  const treeDir = join(dir, "tree");
+  await mkdir(dir, { recursive: true });
+  // Its own file's mtime records the last use: the directory's changes with
+  // every lock taken in it, also by another run's pruning.
+  await writeFile(join(dir, USED), "");
+  await pruneTrees(cache, tree);
+  const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel diff on this base" };
+  const { framesDir, info } = await withLock(join(dir, "lock"), lock, async () => {
+    await removeTemporary(dir);
+    if (!existsSync(treeDir)) await materialise(repo, tree, dir, treeDir, short);
+    const borrowed = await borrow(root, dir, treeDir);
+    const key = cacheKey([await reelBuild(), chromium.executablePath(), borrowed]);
+    const framesDir = join(dir, "frames", key);
+    await mkdir(framesDir, { recursive: true });
+    const plan = await prepare(treeDir);
+    const info = await captureMissing(root, treeDir, framesDir, short, workers, plan);
+    return { framesDir, info };
+  });
+  return {
+    info,
+    tree: treeDir,
+    async frame(n) {
+      const [image, boxes] = await Promise.all([
+        readFile(join(framesDir, `${n}.png`)),
+        readFile(join(framesDir, `${n}.json`), "utf8"),
+      ]);
+      return { image, boxes: JSON.parse(boxes) as Record<string, Rect> };
+    },
+  };
+}
+
+/**
+ * Removes exported trees beyond the `KEEP_TREES` most recently used. A run
+ * reads its tree's frames after releasing the tree's lock, so a tree used
+ * within the lock timeout stays even when it is not among the newest, and
+ * a tree another run holds the lock on is skipped.
+ */
+async function pruneTrees(cache: string, current: string): Promise<void> {
+  const names = (await readdir(cache)).filter((name) => name !== current);
+  const trees = await Promise.all(
+    names.map(async (name) => {
+      const info = await stat(join(cache, name, USED)).catch(() => undefined);
+      return { name, used: info?.mtimeMs ?? 0 };
+    }),
+  );
+  const old = trees
+    .sort((a, b) => b.used - a.used)
+    .slice(KEEP_TREES - 1)
+    .filter((tree) => Date.now() - tree.used > LOCK_TIMEOUT_MS);
+  for (const { name } of old) {
+    const lock = { timeoutMs: 0, holder: "another reel diff on this base" };
+    await withLock(join(cache, name, "lock"), lock, () =>
+      rm(join(cache, name), { recursive: true, force: true }),
+    ).catch(() => {});
+  }
+}
+
+/**
+ * Exports `tree` into `treeDir`, through a temporary directory renamed into
+ * place, so a crash never leaves a partial tree. Submodules cannot be
+ * exported from one tree, and a Git LFS pointer is not the file it stands
+ * for; both stop the command, naming the path.
+ */
+async function materialise(
+  repo: Repo,
+  tree: string,
+  dir: string,
+  treeDir: string,
+  short: string,
+): Promise<void> {
+  const entries = await listTree(repo, tree);
+  const submodule = entries.find((entry) => entry.mode === "160000");
+  if (submodule !== undefined) {
+    throw new Error(
+      `${submodule.path} is a git submodule at ${short}; reel diff cannot export submodules`,
+    );
+  }
+  const temporary = join(dir, `tmp-${randomBytes(6).toString("hex")}`);
+  try {
+    await mkdir(temporary);
+    await exportTree(repo, tree, `${join(temporary, "tree")}/`, join(temporary, "index"));
+    for (const entry of entries) {
+      if (entry.size > 1024 || entry.mode === "120000") continue;
+      const head = await readFile(join(temporary, "tree", entry.path), "latin1");
+      if (head.startsWith(LFS_POINTER)) {
+        throw new Error(
+          `${entry.path} is a Git LFS pointer at ${short}; install git-lfs (\`git lfs install\`) so checkouts carry the file`,
+        );
+      }
+    }
+    await rename(join(temporary, "tree"), treeDir);
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+async function removeTemporary(dir: string): Promise<void> {
+  const names = await readdir(dir);
+  await Promise.all(
+    names
+      .filter((name) => name.startsWith("tmp-"))
+      .map((name) => rm(join(dir, name), { recursive: true, force: true })),
+  );
+}
+
+/**
+ * What git does not hold the base takes from the working tree: the
+ * dependencies (`node_modules/`, linked whole: one symlink, where an install
+ * would take seconds to minutes) and ignored files such as large media,
+ * which have no version at the base. An ignored directory is linked whole,
+ * an ignored file hard-linked (copied where links fail), unless the base
+ * has something at that path. Entries an earlier run borrowed that are no
+ * longer ignored are removed. Returns a fingerprint of what was borrowed,
+ * for the frame cache key.
+ */
+async function borrow(root: string, dir: string, treeDir: string): Promise<string> {
+  const ledger = join(dir, "borrowed.json");
+  const before = JSON.parse(await readFile(ledger, "utf8").catch(() => "[]")) as string[];
+  const wanted = (await ignoredFiles(root)).map((path) => path.replace(/\/$/, ""));
+  if (existsSync(join(root, "node_modules"))) wanted.push("node_modules");
+  const keep = new Set(wanted);
+  await Promise.all(
+    before
+      .filter((path) => !keep.has(path))
+      .map((path) => rm(join(treeDir, path), { recursive: true, force: true })),
+  );
+  const mine = new Set(before);
+  const borrowed: string[] = [];
+  const fingerprint: string[] = [];
+  for (const path of keep) {
+    const source = join(root, path);
+    const target = join(treeDir, path);
+    const [from, to] = await Promise.all([
+      stat(source).catch(() => undefined),
+      lstat(target).catch(() => undefined),
+    ]);
+    if (from === undefined) continue;
+    // The base's own file or directory there wins.
+    if (to !== undefined && !mine.has(path)) continue;
+    borrowed.push(path);
+    if (from.isDirectory()) {
+      fingerprint.push(`${path}/\0${await directoryPrint(root, path)}`);
+      if (to === undefined) {
+        await mkdir(dirname(target), { recursive: true });
+        await symlink(source, target, "dir");
+      }
+      continue;
+    }
+    fingerprint.push(`${path}\0${from.size}\0${from.mtimeMs}`);
+    const same =
+      to !== undefined &&
+      ((to.ino === from.ino && to.dev === from.dev) ||
+        (to.size === from.size && to.mtimeMs === from.mtimeMs));
+    if (same) continue;
+    await mkdir(dirname(target), { recursive: true });
+    await rm(target, { force: true });
+    await link(source, target).catch(async () => {
+      await copyFile(source, target);
+      // A copy keeps the mtime the comparison above looks at.
+      await utimes(target, from.atime, from.mtime);
+    });
+  }
+  await writeFile(ledger, JSON.stringify(borrowed));
+  return fingerprint.sort().join("\n");
+}
+
+/**
+ * What says a borrowed directory's content changed: for `node_modules/`,
+ * npm's record of the last install (statting every installed file would cost
+ * more than the capture it saves); for any other, every file's size and mtime.
+ */
+async function directoryPrint(root: string, path: string): Promise<string> {
+  if (path === "node_modules") {
+    const installed = await stat(join(root, INSTALLED)).catch(() => undefined);
+    return String(installed?.mtimeMs ?? 0);
+  }
+  const entries = await readdir(join(root, path), { recursive: true, withFileTypes: true });
+  const files = await Promise.all(
+    entries
+      .filter((entry) => entry.isFile())
+      .map(async (entry) => {
+        const file = join(entry.parentPath, entry.name);
+        const info = await stat(file);
+        return `${file}\0${info.size}\0${info.mtimeMs}`;
+      }),
+  );
+  return files.sort().join("\n");
+}
+
+/** The running reel: its version and when its page runtime was built, so a rebuild recaptures. */
+async function reelBuild(): Promise<string> {
+  const manifest = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")) as {
+    version: string;
+  };
+  const runtime = await stat(join(packageRoot, "dist/lib/runtime.js")).catch(() => undefined);
+  return `${manifest.version}\0${runtime?.mtimeMs ?? 0}`;
+}
+
+function cacheKey(parts: string[]): string {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 24);
+}
+
+/**
+ * Captures the base frames `plan` asks for that the cache lacks, writing
+ * each image and its clips' boxes, and returns the base's page. Boots the
+ * base only when something is missing. A base that cannot boot stops the
+ * command and is not recorded: the failure may be load, and the next run
+ * tries again.
+ */
+async function captureMissing(
+  root: string,
+  treeDir: string,
+  framesDir: string,
+  short: string,
+  workers: number,
+  plan: Plan,
+): Promise<BaseInfo> {
+  const infoFile = join(framesDir, "info.json");
+  const missingOf = (info: BaseInfo) =>
+    plan(info).filter((n) => !existsSync(join(framesDir, `${n}.png`)));
+  const known = await readFile(infoFile, "utf8").catch(() => undefined);
+  const cached = known === undefined ? undefined : (JSON.parse(known) as BaseInfo);
+  if (cached !== undefined && missingOf(cached).length === 0) return cached;
+  if (!existsSync(join(treeDir, VIDEO_FILE))) {
+    const info = { absent: `${VIDEO_FILE} does not exist at ${short}` };
+    await writeAtomically(infoFile, JSON.stringify(info));
+    return info;
+  }
+  const pageOf = ({ width, height, fps, frames, clips }: VideoInfo): BaseInfo => ({
+    width,
+    height,
+    fps,
+    frames,
+    clips,
+  });
+  // With the page known, no more workers than frames; otherwise booting tells.
+  const size = cached === undefined ? workers : Math.min(workers, missingOf(cached).length);
+  try {
+    return await withPool(
+      treeDir,
+      {
+        workers: size,
+        scale: 1,
+        cacheRoot: root,
+        // Footage is extracted for the frames captured here only.
+        captures: (info) => missingOf(pageOf(info)).map((n) => ({ first: n, end: n + 1 })),
+      },
+      async (pool) => {
+        const page = pageOf(pool.info);
+        await pool.map(missingOf(page), async (session, n, signal) => {
+          const image = await session.capture(n, signal);
+          const boxes = clipBoxes(await session.probe(n, signal));
+          // The image goes last: its presence says the frame is complete.
+          await writeAtomically(join(framesDir, `${n}.json`), JSON.stringify(boxes));
+          await writeAtomically(join(framesDir, `${n}.png`), image);
+        });
+        await writeAtomically(infoFile, JSON.stringify(page));
+        return page;
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof FindingsError)) throw error;
+    throw new Error(
+      `the base ${short} does not render with this reel: ${error.findings.map((one) => one.message).join("; ")}; pass --base a revision that renders`,
+    );
+  }
+}
+
+/**
+ * The visible box of each clip the probe shows, by `ClipInfo.id`: a clip's
+ * own element is the first in its clip, under an element of another clip
+ * or none.
+ */
+export function clipBoxes(probe: ProbedElement[]): Record<string, Rect> {
+  const boxes: Record<string, Rect> = {};
+  for (const element of probe) {
+    if (element.clipId === undefined || element.clipId in boxes) continue;
+    const parent = element.parent === null ? undefined : probe[element.parent];
+    if (parent?.clipId !== element.clipId) boxes[element.clipId] = element.visible;
+  }
+  return boxes;
+}
+
+async function writeAtomically(path: string, data: string | Buffer): Promise<void> {
+  const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(temporary, data);
+  await rename(temporary, path);
+}

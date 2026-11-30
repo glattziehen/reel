@@ -1,4 +1,5 @@
-import { constants, inflateSync } from "node:zlib";
+import { promisify } from "node:util";
+import { constants, inflate, inflateSync } from "node:zlib";
 import type { Rect } from "./findings.ts";
 
 /** Decoded pixels: `channels` bytes per pixel, rows top to bottom. */
@@ -19,6 +20,14 @@ export function decodePng(png: Buffer): Pixels {
   const parsed = parsePng(png);
   return unfilter(parsed, inflateSync(parsed.compressed));
 }
+
+/** As `decodePng`, but zlib runs on libuv's thread pool, so captures on other workers go on meanwhile. */
+async function decodePngAsync(png: Buffer): Promise<Pixels> {
+  const parsed = parsePng(png);
+  return unfilter(parsed, await inflateAsync(parsed.compressed));
+}
+
+const inflateAsync = promisify(inflate);
 
 /**
  * Decodes only `rect` (whole pixels inside the image). Chromium's fast
@@ -181,6 +190,53 @@ export function differingRect(a: Buffer, b: Buffer): Rect | undefined {
     }
   }
   return x1 < 0 ? undefined : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+/**
+ * Which `cell` x `cell` squares hold pixels that differ, as a row-major grid
+ * of `columns` x `rows` flags (cells at the right and bottom edges may be
+ * partial), or `undefined` when the PNGs show the same pixels. `reel diff`
+ * sorts changes by cell, where one rect would merge an expected change with
+ * an unexpected one elsewhere in the frame. Both PNGs must have one size.
+ * Equal rows are skipped with one native comparison each.
+ */
+export async function differingCells(
+  a: Buffer,
+  b: Buffer,
+  cell: number,
+): Promise<{ columns: number; rows: number; changed: Uint8Array } | undefined> {
+  if (a.equals(b)) return undefined;
+  const [one, two] = await Promise.all([decodePngAsync(a), decodePngAsync(b)]);
+  if (one.width !== two.width || one.height !== two.height) {
+    throw new Error(
+      `frames of different sizes: ${one.width}x${one.height}, ${two.width}x${two.height}`,
+    );
+  }
+  const { width, height } = one;
+  const columns = Math.ceil(width / cell);
+  const rows = Math.ceil(height / cell);
+  const changed = new Uint8Array(columns * rows);
+  const sameLayout = one.channels === two.channels;
+  const stride = width * one.channels;
+  const left = Buffer.from(one.data.buffer, one.data.byteOffset, one.data.byteLength);
+  const right = Buffer.from(two.data.buffer, two.data.byteOffset, two.data.byteLength);
+  let any = false;
+  for (let y = 0; y < height; y++) {
+    if (
+      sameLayout &&
+      left.compare(right, y * stride, (y + 1) * stride, y * stride, (y + 1) * stride) === 0
+    ) {
+      continue;
+    }
+    const row = Math.floor(y / cell) * columns;
+    for (let x = 0; x < width; x++) {
+      const index = row + Math.floor(x / cell);
+      if (changed[index] === 1 || samePixel(one, two, y * width + x)) continue;
+      changed[index] = 1;
+      any = true;
+    }
+  }
+  return any ? { columns, rows, changed } : undefined;
 }
 
 /**
