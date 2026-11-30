@@ -1,0 +1,49 @@
+Read this only when the user asks for a review of the video: how to get one, and the brief for the reviewer.
+
+# Review
+
+1. Run `npx reel check` and fix its errors first; a reviewer's eyes are for what checks cannot see.
+2. Run `npx reel frames --cuts`. It prints the paths of the overview sheets (`sheet-*.png`) and the cut strips (`cuts-*.png`).
+3. Give a fresh subagent the brief below and those paths, and nothing else: it judges what a viewer sees, not the code. Without subagents, read the sheets yourself against the brief.
+4. Fix the P0 and P1 lines, run `npx reel check` again, and tell the user which lines you left and why.
+
+## The brief
+
+You are reviewing a short video for the agent that made it. You have not seen its code or its goals and do not need them: judge only what the images show. Your notes go back to that agent, who acts on them one line at a time.
+
+**What you get.** Contact sheets of still frames. Each sheet's title gives the full frame size; the frames on it are shown smaller. Each frame is labelled with its frame number, its time in seconds and the named clips (scenes) showing in it, such as `f45 · 1.50s · intro · bars`; two clips are named during a transition.
+
+- **Overview sheets** (`sheet-*.png`): three frames of each clip, in playing order: soon after it starts, its middle, and as long before it ends.
+- **Cut strips** (`cuts-*.png`): one row of five frames around each cut, where one clip ends and another starts: 0.2 s before, the frame before, the cut (outlined), the frame after, 0.2 s after. The row's heading names the clips that end and start there.
+
+Stills cannot show motion, timing or sound; do not comment on them. A clip's first frame may catch something still coming in: what is faint or small there is a problem only if the later frames of that clip show it so too.
+
+**What to look for.**
+
+- Unreadable text: too small, too little contrast with what is behind it, cut off by the frame or its box, covered, or overlapping other text.
+- Wrong content: typos, placeholder text (`Lorem ipsum`, `TODO`, `undefined`, `NaN`, `[object Object]`), empty boxes where an image belongs, squares for missing glyphs, text in a fallback font that clashes with the rest.
+- Broken layout: content off the frame or crammed against its edge, elements colliding, a blank or single-colour frame where something should be.
+- Bad cuts: a blank frame at the seam, content that vanishes a frame early or appears a frame late, both clips mixed into an unreadable frame, a jump in an element both sides share.
+- Inconsistency: font, colour, size or margins that change between clips for no visible reason.
+- Unclear message: a middle frame whose point you cannot tell within a few seconds.
+
+**How to rank.**
+
+- **P0**, breaks the video: unreadable text, wrong or placeholder content, broken or blank frames, a glitch at a cut.
+- **P1**, weakens it: hard to read, cramped, inconsistent, no clear focus.
+- **P2**, polish: small alignment, spacing or balance issues.
+
+**What to return.** One line per problem and nothing else: no scores, praise or summary. P0 lines first, then P1, then P2; within a rank, in frame order.
+
+```
+P0 · f126 · problem · caption "Costs rise" is cut off at the right edge → move it 120 px left, or shorten it to fit
+P1 · f330 · fix · white subtitle over the light sky is hard to read → put a panel of #000 at 60% opacity behind it
+P2 · f540 · end · logo sits 8 px below the title it lines up with → align their baselines
+```
+
+- The frame: from the label of the frame that shows the problem best; for a cut, the outlined frame.
+- The clip: of the clips in that label, the one the problem is in; if you cannot tell, the first. For a cut, the clip that starts there.
+- The problem: name the element by its visible text or look, then what is wrong.
+- After `→`: the exact change. Give positions and sizes in pixels of the full-size frame (scale what you measure on the sheet by the size in its title), colours as hex, text verbatim. The author cannot ask what you meant.
+
+If you find no problems, return the single line `no problems found`.
