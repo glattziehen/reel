@@ -64,11 +64,11 @@ describe("reel doctor", () => {
     ]);
   });
 
-  test("reports the size of the project's cache, and none outside a project", async () => {
+  test("reports the size of the project's .reel/, and none outside a project", async () => {
     const dir = await project({});
     await mkdir(join(dir, ".reel/cache/video/abc"), { recursive: true });
     await writeFile(join(dir, ".reel/cache/video/abc/0.jpg"), Buffer.alloc(1500));
-    await writeFile(join(dir, ".reel/cache/video/abc/1.jpg"), Buffer.alloc(500));
+    await writeFile(join(dir, ".reel/findings.json"), Buffer.alloc(500));
     const path = await pathWith(["ffmpeg"]);
 
     const inside = await doctor({ PATH: path }, dir, "--json");
@@ -76,10 +76,10 @@ describe("reel doctor", () => {
     const outside = await doctor({ PATH: path }, path, "--json");
 
     expect(JSON.parse(inside.stdout).cache).toEqual({
-      path: join(dir, ".reel/cache"),
+      path: join(dir, ".reel"),
       bytes: 2000,
     });
-    expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel\/cache; delete it/m);
+    expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel; delete it/m);
     expect(JSON.parse(outside.stdout)).not.toHaveProperty("cache");
   });
 });

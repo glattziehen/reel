@@ -7,6 +7,7 @@ import { UsageError, type Command } from "./command.ts";
 // and Vite, which take hundreds of milliseconds to load, and `audio` and
 // `doctor` never serve the project. In the order `--help` lists them.
 const commands: Record<string, () => Promise<Command>> = {
+  init: async () => (await import("./commands/init.ts")).init,
   frames: async () => (await import("./commands/frames.ts")).frames,
   render: async () => (await import("./commands/render.ts")).render,
   audio: async () => (await import("./commands/audio.ts")).audio,

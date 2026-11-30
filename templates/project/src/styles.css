@@ -1,0 +1,47 @@
+:root {
+  --paper: #f4efe6;
+  --ink: #1f2937;
+  --accent: #e11d48;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: var(--ink);
+}
+
+.intro,
+.end {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 32px;
+  background: var(--paper);
+}
+
+.intro {
+  position: absolute;
+  inset: 0;
+}
+
+.intro h1 {
+  margin: 0;
+  font-size: 140px;
+}
+
+.intro .line {
+  width: 640px;
+  height: 12px;
+  background: var(--accent);
+  transform-origin: left;
+}
+
+.end p {
+  margin: 0;
+}
+
+.end {
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 72px;
+}

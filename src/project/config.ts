@@ -30,7 +30,8 @@ export async function locateVideo(dir: string): Promise<string> {
   return root;
 }
 
-async function dependsOnReel(path: string): Promise<boolean> {
+/** Whether the `package.json` at `path` lists reel; false when there is none. */
+export async function dependsOnReel(path: string): Promise<boolean> {
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (text === undefined) return false;
   let manifest: unknown;
