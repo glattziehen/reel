@@ -8,6 +8,7 @@ import { UsageError, type Command } from "./command.ts";
 // `doctor` never serve the project. In the order `--help` lists them.
 const commands: Record<string, () => Promise<Command>> = {
   init: async () => (await import("./commands/init.ts")).init,
+  check: async () => (await import("./commands/check.ts")).check,
   frames: async () => (await import("./commands/frames.ts")).frames,
   inspect: async () => (await import("./commands/inspect.ts")).inspect,
   render: async () => (await import("./commands/render.ts")).render,

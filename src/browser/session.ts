@@ -1,8 +1,8 @@
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { FindingsError, type Finding } from "../checks/findings.ts";
-import type { ProbedElement } from "../runtime/probe.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ClipInfo, FrameSources, MediaInfo, PageFinding } from "../runtime/index.ts";
+import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { untilAborted } from "../abort.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
 import type { Server } from "./server.ts";
@@ -28,17 +28,44 @@ export type Renderer = {
   capture(frame: number, signal?: AbortSignal, scale?: number): Promise<Buffer>;
 };
 
+/**
+ * A page of its own: a fresh browser context (no storage, cache or window
+ * state from another page) that has loaded and mounted the video. Each call
+ * works on the frame the page shows now. A step that overruns the capture
+ * timeout, or whose `signal` aborts, closes the view and rejects.
+ */
+export type View = {
+  /** Seeks to `frame`; fails with a `FindingsError` carrying the page's finding, at `frame`. */
+  seek(frame: number, signal?: AbortSignal): Promise<void>;
+  /** Screenshots what the page shows now, without seeking; only `clip` (canvas pixels) when given. */
+  screenshot(signal?: AbortSignal, clip?: Rect): Promise<Buffer>;
+  /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
+  probe(signal?: AbortSignal): Promise<ProbedElement[]>;
+  /** Runs `fn` in the page, for measurements that change it, such as hiding text before a screenshot. */
+  evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A, signal?: AbortSignal): Promise<R>;
+  close(): Promise<void>;
+};
+
 /** One Chromium process with one page that has mounted the video. */
 export type Session = Renderer & {
   info: VideoInfo;
-  /** Problems seen after boot (blocked requests, page errors); boot problems throw instead. */
+  /** Problems seen after boot (blocked requests, page errors), from every page; boot problems throw instead. */
   findings: Finding[];
   /** Warnings the page found at boot (`timeline_cut`). */
   bootFindings: Finding[];
   /** Seeks to `frame` as `capture` does and walks the rendered tree; see `src/runtime/probe.ts`. */
   probe(frame: number, signal?: AbortSignal): Promise<ProbedElement[]>;
-  /** Makes each `<video>` show extracted frames from the next capture on; see `src/media/video.ts`. */
+  /**
+   * Makes each `<video>` show extracted frames from the next capture on, in
+   * this page and every view opened after; see `src/media/video.ts`.
+   */
   useFrames(sources: FrameSources, captures: Window[]): Promise<void>;
+  /**
+   * Opens a fresh view in this browser: a new context, page load and mount,
+   * so nothing a seek left behind in another page reaches it. Throws
+   * `FindingsError` when the video does not mount.
+   */
+  open(signal?: AbortSignal): Promise<View>;
   /**
    * Screenshots a standalone HTML document, `width` CSS pixels wide and as
    * tall as its content, in a second page of this browser. Contact sheets use
@@ -56,10 +83,10 @@ export type SessionOptions = {
 };
 
 const BOOT_TIMEOUT_MS = 30_000;
+const CAPTURE_TIMEOUT_MS = 30_000;
 const GUESS = { width: 1920, height: 1080 };
 
 type Booted = { info: VideoInfo; findings: PageFinding[] };
-const CAPTURE_TIMEOUT_MS = 30_000;
 
 export function chromiumArgs(server: Server, scale: number): string[] {
   return [
@@ -87,7 +114,7 @@ export async function openSession(server: Server, options: SessionOptions): Prom
   const open = async (deviceScale: number, clipScale: number) => {
     const browser = await chromium.launch({ args: chromiumArgs(server, deviceScale) });
     try {
-      return await boot(browser, server, options, clipScale);
+      return await start(browser, server, options, clipScale);
     } catch (error) {
       await browser.close();
       throw error;
@@ -108,68 +135,167 @@ export async function openSession(server: Server, options: SessionOptions): Prom
  */
 class ViewportChanged extends Error {}
 
-async function boot(
+/** A page in a context of its own, with the unguarded steps every view and the session use. */
+type Loaded = {
+  context: BrowserContext;
+  page: Page;
+  /** Loads the page and waits for the mount; throws `FindingsError` when it fails. */
+  load(): Promise<Booted>;
+  seek(frame: number): Promise<void>;
+  screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
+  probe(): Promise<ProbedElement[]>;
+  useFrames(sources: FrameSources, captures: Window[]): Promise<void>;
+};
+
+/**
+ * Opens a context and page on the video's page. Problems after boot go to
+ * `shared`; problems during a `load` are thrown with it.
+ */
+async function openPage(
+  browser: Browser,
+  server: Server,
+  viewport: { width: number; height: number },
+  shared: Finding[],
+): Promise<Loaded> {
+  const context = await browser.newContext({ ...networkContextOptions, viewport });
+  // This page's own, so a failed seek takes the frame only for what this page saw meanwhile.
+  const findings: Finding[] = [];
+  const report = (...found: Finding[]) => {
+    findings.push(...found);
+    shared.push(...found);
+  };
+  try {
+    blockExternalRequests(context, server.origin, report);
+    const page = await context.newPage();
+    // Date stands at 0, so a video that reads the clock draws the same on
+    // every worker and run. Timers keep running: React schedules the reveal
+    // of suspended content on one, and a paused clock never fired it (the
+    // first frame of a video that suspends at boot never came). A video
+    // driven by a timer is caught by lint and by the determinism check.
+    await page.clock.setFixedTime(0);
+    let booting = true;
+    let bootErrors: Finding[] = [];
+    page.on("pageerror", (error) => {
+      if (booting) bootErrors.push(runtimeError(error.message));
+      else report(runtimeError(error.message));
+    });
+    const cdp = await context.newCDPSession(page);
+    return {
+      context,
+      page,
+      async load() {
+        booting = true;
+        bootErrors = [];
+        await page.goto(server.pageUrl);
+        try {
+          await page.waitForFunction(
+            () =>
+              window.__reel !== undefined ||
+              window.__reelFindings !== undefined ||
+              window.__reelPageError === true,
+            null,
+            { timeout: BOOT_TIMEOUT_MS },
+          );
+        } catch {
+          bootErrors.push(
+            runtimeError(`the video did not finish mounting within ${BOOT_TIMEOUT_MS / 1000} s`),
+          );
+        }
+        const booted = await page.evaluate(() => {
+          const reel = window.__reel;
+          if (reel === undefined) return { failed: window.__reelFindings ?? [] };
+          const { width, height, fps, frames, clips, findings, media } = reel;
+          return { info: { width, height, fps, frames, clips, media }, findings };
+        });
+        if ("failed" in booted || bootErrors.length > 0) {
+          // A module Vite could not transform explains a failed import better
+          // than the page can; a blocked request may be why the page failed.
+          const transform = server.errors();
+          const failed = "failed" in booted ? booted.failed : [];
+          throw new FindingsError([
+            ...findings,
+            ...(transform.length > 0 ? transform : [...bootErrors, ...failed]),
+          ]);
+        }
+        booting = false;
+        return booted;
+      },
+      async seek(frame) {
+        const before = findings.length;
+        // The page rejects with an error carrying its finding;
+        // page.evaluate would keep only the message.
+        const result = await page.evaluate(async (at) => {
+          try {
+            await window.__reel!.seek(at);
+          } catch (error) {
+            const finding = (error as { finding?: PageFinding }).finding;
+            if (finding !== undefined) return finding;
+            throw error;
+          }
+          return { settled: await window.__reel!.settle() };
+        }, frame);
+        if ("settled" in result) {
+          report(...result.settled);
+          return;
+        }
+        // As at boot: a module Vite could not transform, or a blocked request,
+        // says more than the page's "Failed to fetch" does.
+        // Findings from before this seek keep no frame; those it caused get it.
+        const transform = server.errors();
+        const at = (finding: Finding): Finding => ({ ...finding, frames: [frame, frame] });
+        throw new FindingsError([
+          ...findings.slice(0, before),
+          ...findings.slice(before).map(at),
+          ...(transform.length > 0 ? transform : [result]).map(at),
+        ]);
+      },
+      async screenshot(info, scale, clip) {
+        // CDP directly: Playwright's page.screenshot adds work per call that a
+        // fixed viewport does not need. optimizeForSpeed trades PNG size for a
+        // faster zlib level; it measured fastest end to end (see plan: Rendering).
+        const { data } = await cdp.send("Page.captureScreenshot", {
+          format: "png",
+          optimizeForSpeed: true,
+          ...(clip !== undefined
+            ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
+            : scale === 1
+              ? {}
+              : { clip: { x: 0, y: 0, width: info.width, height: info.height, scale } }),
+        });
+        return Buffer.from(data, "base64");
+      },
+      // One JSON string: Playwright's value serializer took ten times longer
+      // than the walk on a frame of a thousand elements.
+      probe: async () =>
+        JSON.parse(await page.evaluate(() => JSON.stringify(window.__reel!.probe()))),
+      async useFrames(sources, captures) {
+        await page.evaluate(([one, two]) => window.__reel!.useFrames(one, two), [
+          sources,
+          captures,
+        ] as const);
+      },
+    };
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
+
+async function start(
   browser: Browser,
   server: Server,
   options: SessionOptions,
   clipScale: number,
 ): Promise<Session> {
-  const context = await browser.newContext({ ...networkContextOptions, viewport: GUESS });
   const findings: Finding[] = [];
-  blockExternalRequests(context, server.origin, (finding) => findings.push(finding));
-  const page = await context.newPage();
-  // Date stands at 0, so a video that reads the clock draws the same on
-  // every worker and run. Timers keep running: React schedules the reveal
-  // of suspended content on one, and a paused clock never fired it (the
-  // first frame of a video that suspends at boot never came).
-  await page.clock.setFixedTime(0);
-  let booting = true;
-  let bootErrors: Finding[] = [];
-  page.on("pageerror", (error) => {
-    (booting ? bootErrors : findings).push(runtimeError(error.message));
-  });
-  const load = async (): Promise<Booted> => {
-    bootErrors = [];
-    await page.goto(server.pageUrl);
-    try {
-      await page.waitForFunction(
-        () =>
-          window.__reel !== undefined ||
-          window.__reelFindings !== undefined ||
-          window.__reelPageError === true,
-        null,
-        { timeout: BOOT_TIMEOUT_MS },
-      );
-    } catch {
-      bootErrors.push(
-        runtimeError(`the video did not finish mounting within ${BOOT_TIMEOUT_MS / 1000} s`),
-      );
-    }
-    const booted = await page.evaluate(() => {
-      const reel = window.__reel;
-      if (reel === undefined) return { failed: window.__reelFindings ?? [] };
-      const { width, height, fps, frames, clips, findings, media } = reel;
-      return { info: { width, height, fps, frames, clips, media }, findings };
-    });
-    if ("failed" in booted || bootErrors.length > 0) {
-      // A module Vite could not transform explains a failed import better
-      // than the page can; a blocked request may be why the page failed.
-      const transform = server.errors();
-      const page = "failed" in booted ? booted.failed : [];
-      throw new FindingsError([
-        ...findings,
-        ...(transform.length > 0 ? transform : [...bootErrors, ...page]),
-      ]);
-    }
-    return booted;
-  };
+  const main = await openPage(browser, server, GUESS, findings);
   // Most videos are 1920×1080. Another size reloads at that size, so the
   // first render already sees the viewport it is captured at.
-  let booted = await load();
+  let booted = await main.load();
   const { width, height } = booted.info;
   if (width !== GUESS.width || height !== GUESS.height) {
-    await page.setViewportSize({ width, height });
-    booted = await load();
+    await main.page.setViewportSize({ width, height });
+    booted = await main.load();
     if (booted.info.width !== width || booted.info.height !== height) {
       throw new FindingsError([
         ...findings,
@@ -179,93 +305,89 @@ async function boot(
       ]);
     }
   }
-  booting = false;
+  const { info } = booted;
   if (options.scale !== 1 && clipScale === 1) {
-    const [w, h] = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
-    if (w !== booted.info.width || h !== booted.info.height) {
-      throw new ViewportChanged();
-    }
+    const [w, h] = await main.page.evaluate(() => [window.innerWidth, window.innerHeight]);
+    if (w !== info.width || h !== info.height) throw new ViewportChanged();
   }
-  const cdp = await context.newCDPSession(page);
   const timeoutMs = options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS;
   const close = () => browser.close();
   let sheetPage: Page | undefined;
-
-  const seek = async (frame: number): Promise<void> => {
-    const before = findings.length;
-    // The page rejects with an error carrying its finding;
-    // page.evaluate would keep only the message.
-    const result = await page.evaluate(async (at) => {
-      try {
-        await window.__reel!.seek(at);
-      } catch (error) {
-        const finding = (error as { finding?: PageFinding }).finding;
-        if (finding !== undefined) return finding;
-        throw error;
-      }
-      return { settled: await window.__reel!.settle() };
-    }, frame);
-    if ("settled" in result) {
-      findings.push(...result.settled);
-      return;
-    }
-    // As at boot: a module Vite could not transform, or a blocked request,
-    // says more than the page's "Failed to fetch" does.
-    // Findings from before this seek keep no frame; those it caused get it.
-    const transform = server.errors();
-    const at = (finding: Finding): Finding => ({ ...finding, frames: [frame, frame] });
-    throw new FindingsError([
-      ...findings.slice(0, before),
-      ...findings.slice(before).map(at),
-      ...(transform.length > 0 ? transform : [result]).map(at),
-    ]);
-  };
-  const screenshot = async (asked: number): Promise<Buffer> => {
-    const scale = asked * clipScale;
-    // CDP directly: Playwright's page.screenshot adds work per call that a
-    // fixed viewport does not need. optimizeForSpeed trades PNG size for a
-    // faster zlib level; it measured fastest end to end (see plan: Rendering).
-    const { width, height } = booted.info;
-    const { data } = await cdp.send("Page.captureScreenshot", {
-      format: "png",
-      optimizeForSpeed: true,
-      ...(scale === 1 ? {} : { clip: { x: 0, y: 0, width, height, scale } }),
-    });
-    return Buffer.from(data, "base64");
-  };
+  let frames: [FrameSources, Window[]] | undefined;
 
   return {
-    info: booted.info,
+    info,
     findings,
     bootFindings: booted.findings,
-    async useFrames(sources, captures) {
-      await page.evaluate(([one, two]) => window.__reel!.useFrames(one, two), [
-        sources,
-        captures,
-      ] as const);
-    },
     capture: (frame, signal, scale = 1) =>
       guarded(
         timeoutMs,
+        `seek(${frame})`,
         frame,
-        seek(frame).then(() => screenshot(scale)),
+        main.seek(frame).then(() => main.screenshot(info, scale * clipScale)),
         close,
         signal,
       ),
     probe: (frame, signal) =>
       guarded(
         timeoutMs,
+        `seek(${frame})`,
         frame,
-        seek(frame).then(async () =>
-          // One JSON string: Playwright's value serializer took ten times
-          // longer than the walk on a frame of a thousand elements.
-          JSON.parse(await page.evaluate(() => JSON.stringify(window.__reel!.probe()))),
-        ),
+        main.seek(frame).then(() => main.probe()),
         close,
         signal,
       ),
+    async useFrames(sources, captures) {
+      frames = [sources, captures];
+      await main.useFrames(sources, captures);
+    },
+    async open(signal) {
+      let opened: Loaded | undefined;
+      const loading = openPage(browser, server, info, findings).then(async (loaded) => {
+        opened = loaded;
+        await loaded.load();
+        if (frames !== undefined) await loaded.useFrames(...frames);
+        return loaded;
+      });
+      // A load that overruns closes only its own context, once it exists.
+      const view = await guarded(
+        timeoutMs,
+        "loading the page",
+        undefined,
+        loading,
+        async () => {
+          await loading.catch(() => {});
+          await opened?.context.close().catch(() => {});
+        },
+        signal,
+      ).catch(async (error: unknown) => {
+        await opened?.context.close().catch(() => {});
+        throw error;
+      });
+      const shut = () => view.context.close().catch(() => {});
+      const step = <T>(
+        what: string,
+        frame: number | undefined,
+        work: Promise<T>,
+        s?: AbortSignal,
+      ) => guarded(timeoutMs, what, frame, work, shut, s);
+      return {
+        seek: (frame, s) => step(`seek(${frame})`, frame, view.seek(frame), s),
+        screenshot: (s, clip) =>
+          step("a screenshot", undefined, view.screenshot(info, clipScale, clip), s),
+        probe: (s) => step("probing the page", undefined, view.probe(), s),
+        evaluate: (fn, arg, s) =>
+          step(
+            "an in-page measurement",
+            undefined,
+            view.page.evaluate(fn as (arg: unknown) => unknown, arg) as Promise<never>,
+            s,
+          ),
+        close: shut,
+      };
+    },
     async screenshotHtml(html, width) {
-      sheetPage ??= await context.newPage();
+      sheetPage ??= await main.context.newPage();
       await sheetPage.setViewportSize({ width, height: 1 });
       await sheetPage.setContent(html);
       return sheetPage.screenshot({ fullPage: true });
@@ -275,15 +397,16 @@ async function boot(
 }
 
 /**
- * Runs one seek and capture with the capture timeout. When it overruns or
- * `signal` aborts, `stop` ends the stuck page and the step rejects: with
- * `signal.reason`, or with a `runtime_error` at `frame`.
+ * Runs one step with the capture timeout. When it overruns or `signal`
+ * aborts, `stop` ends the stuck page and the step rejects: with
+ * `signal.reason`, or with a `runtime_error` naming `what`, at `frame` if given.
  */
 async function guarded<T>(
   timeoutMs: number,
-  frame: number,
+  what: string,
+  frame: number | undefined,
   step: Promise<T>,
-  stop: () => Promise<void>,
+  stop: () => Promise<unknown>,
   signal?: AbortSignal,
 ): Promise<T> {
   // One controller per step, fed by the timeout and by `signal`, with
@@ -301,8 +424,8 @@ async function guarded<T>(
     if (signal?.aborted) throw signal.reason;
     throw new FindingsError([
       {
-        ...runtimeError(`seek(${frame}) did not settle within ${timeoutMs / 1000} s`),
-        frames: [frame, frame],
+        ...runtimeError(`${what} did not settle within ${timeoutMs / 1000} s`),
+        ...(frame === undefined ? {} : { frames: [frame, frame] as [number, number] }),
       },
     ]);
   } finally {

@@ -1,0 +1,7 @@
+.title {
+  font-family: "Brand Sans", sans-serif; /* expect */
+}
+
+.body {
+  font: 700 40px Inter; /* expect */
+}

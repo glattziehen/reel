@@ -144,7 +144,12 @@ export async function boot(
       findings,
       probe: () => {
         const { width, height } = stage.info!;
-        return probe(container.querySelector<HTMLElement>("[data-reel-stage]")!, width, height);
+        return probe(
+          container.querySelector<HTMLElement>("[data-reel-stage]")!,
+          width,
+          height,
+          ids,
+        );
       },
       media: media.info,
       useFrames: (sources, captures) => media.useFrames(sources, captures),

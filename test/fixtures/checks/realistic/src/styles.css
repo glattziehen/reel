@@ -1,0 +1,78 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+.card {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 24px;
+  background: linear-gradient(135deg, #0f172a, #1e3a8a);
+  color: #f8fafc;
+}
+.card h1 {
+  margin: 0;
+  font-size: 120px;
+  letter-spacing: -2px;
+  line-height: 0.9;
+}
+.card p {
+  margin: 0;
+  font-size: 40px;
+  color: #cbd5e1;
+}
+.letter {
+  display: inline-block;
+}
+.lower {
+  position: absolute;
+  left: 160px;
+  bottom: 140px;
+  padding: 24px 40px;
+  background: rgba(15, 23, 42, 0.85);
+  border-left: 8px solid #f43f5e;
+  color: #fff;
+}
+.lower .name {
+  font-size: 56px;
+  font-weight: 700;
+  margin: 0;
+}
+.lower .role {
+  font-size: 36px;
+  margin: 8px 0 0;
+  color: #e2e8f0;
+}
+.photo {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 30% 40%, #f59e0b, #7c2d12);
+}
+.list {
+  position: absolute;
+  inset: 0;
+  padding: 160px 240px;
+  background: #f8fafc;
+  color: #0f172a;
+}
+.list h2 {
+  font-size: 80px;
+  margin: 0 0 48px;
+}
+.list li {
+  font-size: 48px;
+  margin: 16px 0;
+}
+.spinner {
+  width: 80px;
+  height: 80px;
+  border: 10px solid #334155;
+  border-top-color: #f43f5e;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

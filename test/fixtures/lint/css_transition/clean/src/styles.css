@@ -1,0 +1,17 @@
+.card {
+  transition: none;
+  transition-property: opacity;
+  transition-timing-function: ease-in;
+}
+
+.title {
+  transition: opacity 0s;
+}
+
+.panel {
+  transition: none 1s;
+}
+
+.fade {
+  transition: opacity calc(200ms - 200ms);
+}
