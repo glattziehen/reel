@@ -65,40 +65,23 @@ describe("reel render", () => {
     expect(red).toBeLessThan(60);
   });
 
-  test("a supersampled render has the video's size and differs from the 1× render", async () => {
-    const root = await fixtureProject("moving-text");
-    const render = (...args: string[]) =>
-      reelIn(root, "render", ...withWorkers(["--scene", "zoom", "--range", "30-31", ...args]));
+  test("--scale 2 renders the video at twice its size with the same layout", async () => {
+    const root = await fixtureProject("two-clips");
 
-    const [full, supersampled] = await Promise.all([
-      render("-o", "full.mp4"),
-      render("--supersample", "-o", "super.mp4", "--json"),
-    ]);
+    const run = await reelIn(root, "render", ...withWorkers(["--scale", "2", "--json"]));
 
-    expect(full.code, full.stdout + full.stderr).toBe(0);
-    expect(supersampled.code, supersampled.stdout + supersampled.stderr).toBe(0);
-    expect(JSON.parse(supersampled.stdout)).toMatchObject({
-      quality: "supersample",
-      frames: 2,
-      findings: [],
-    });
-    expect(await probe(join(root, "super.mp4"))).toEqual({
-      frames: 2,
-      width: 1920,
-      height: 1080,
-      fps: "30/1",
-    });
-    const [a, b] = await Promise.all([
-      videoFrame(join(root, "full.mp4"), 0),
-      videoFrame(join(root, "super.mp4"), 0),
-    ]);
-    expect(a.equals(b)).toBe(false);
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ quality: "full", frames: 60, findings: [] });
+    const video = join(root, "render.mp4");
+    expect(await probe(video)).toMatchObject({ width: 640, height: 360 });
+    // The intro's background, where the 1× render has it at (300, 10).
+    expect((await pixel(await videoFrame(video, 19), 600, 20))[0]).toBeGreaterThan(230);
   });
 
-  test("a supersampled odd-sized video loses its odd row, as the 1× render does", async () => {
+  test("an odd-sized video loses its odd row from the 2× capture", async () => {
     const root = await fixtureProject("odd-size");
 
-    const run = await reelIn(root, "render", ...withWorkers(["--supersample", "--json"]));
+    const run = await reelIn(root, "render", ...withWorkers(["--json"]));
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     expect(await probe(join(root, "render.mp4"))).toMatchObject({ width: 322, height: 180 });
@@ -107,14 +90,14 @@ describe("reel render", () => {
     expect(red).toBeLessThan(60);
   });
 
-  test("fails with exit 2 on --draft with --supersample", async () => {
+  test("fails with exit 2 on --draft with --scale", async () => {
     const root = await fixtureProject("two-clips");
 
-    const run = await reelIn(root, "render", "--draft", "--supersample", "--json");
+    const run = await reelIn(root, "render", "--draft", "--scale", "2", "--json");
 
     expect(run.code).toBe(2);
     expect(JSON.parse(run.stdout)).toEqual({
-      error: "--draft and --supersample cannot be combined",
+      error: "--draft and --scale cannot be combined",
     });
   });
 
