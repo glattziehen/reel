@@ -19,6 +19,16 @@ export type RenderOptions = {
   workers: number;
   quality: Quality;
   /**
+   * Output pixels per CSS pixel: 2 renders a 1920×1080 video at 3840×2160
+   * with the same layout. At least 1; only with `full`.
+   */
+  scale: number;
+  /**
+   * Captured pixels per CSS pixel, at least `scale`; default the larger of
+   * 2 and `scale`. Only with `full`.
+   */
+  capture?: number;
+  /**
    * Frames per second of the MP4; default the video's fps. Another rate
    * samples the same timeline more or less densely: at twice the fps, video
    * frames 0, 0.5, 1, …
@@ -29,13 +39,12 @@ export type RenderOptions = {
 };
 
 /**
- * `draft`: captured at half resolution, preset `ultrafast`, CRF 28, unless
- * `crf` or `preset` say otherwise. `supersample`: captured at twice the
- * resolution and scaled down once by FFmpeg, so text that moves or scales
- * slowly lands nearer its exact position. The CSS viewport is the video's
- * size in every mode.
+ * `full`: captured at `capture` and scaled down once by FFmpeg, so text
+ * that moves or scales slowly lands nearer its exact position. `draft`:
+ * captured at half resolution, preset `ultrafast`, CRF 28, unless `crf` or
+ * `preset` say otherwise. The CSS viewport is the video's size in both.
  */
-export type Quality = "draft" | "full" | "supersample";
+export type Quality = "draft" | "full";
 
 /**
  * The highest `fps` a render takes: above any display's rate, and far below
@@ -43,8 +52,23 @@ export type Quality = "draft" | "full" | "supersample";
  */
 export const MAX_FPS = 240;
 
-/** Captured pixels per CSS pixel. */
-const CAPTURE_SCALE: Record<Quality, number> = { draft: 0.5, full: 1, supersample: 2 };
+/**
+ * Captured pixels per CSS pixel. A full render defaults to at least 2: a 1×
+ * capture made slow text motion jiggle (see plan: Rendering).
+ */
+function captureScale(options: RenderOptions): number {
+  if (options.quality === "draft") {
+    if (options.scale !== 1 || options.capture !== undefined) {
+      throw new Error("a draft renders at scale 1 and its own capture");
+    }
+    return 0.5;
+  }
+  const capture = options.capture ?? Math.max(2, options.scale);
+  // A capture below the output would be enlarged: blur, not detail.
+  if (capture < options.scale)
+    throw new Error(`capture ${capture} is below scale ${options.scale}`);
+  return capture;
+}
 
 export type RenderResult = {
   path: string;
@@ -65,7 +89,7 @@ type Encoding = {
   frameAt: (index: number) => number;
   crf: number;
   preset: string;
-  /** The video's size, when frames are captured larger and must be scaled down to it. */
+  /** The output size, when frames are captured larger and must be scaled down to it. */
   downscale?: { width: number; height: number };
 };
 
@@ -140,7 +164,7 @@ export function chunks(span: Window, count: number): Window[] {
  * so a keyframe.
  */
 export async function renderVideo(root: string, options: RenderOptions): Promise<RenderResult> {
-  const scale = CAPTURE_SCALE[options.quality];
+  const capture = captureScale(options);
   const draft = options.quality === "draft";
   const output = resolve(options.output);
   const work = await makeTempDir("reel-render-");
@@ -161,8 +185,10 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       };
     };
     const captures = (info: VideoInfo) => [samples(info)];
-    return await withPool(root, { workers, scale, captures }, async (pool) => {
+    return await withPool(root, { workers, scale: capture, captures }, async (pool) => {
       const { fps } = pool.info;
+      const width = Math.round(pool.info.width * options.scale);
+      const height = Math.round(pool.info.height * options.scale);
       const rate = options.fps ?? fps;
       const span = samples(pool.info);
       // Finding frames count from the scene's first frame, not the range's.
@@ -183,9 +209,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         frameAt: (index) => sampleAt(span, index),
         crf: options.crf ?? (draft ? 28 : 18),
         preset: options.preset ?? (draft ? "ultrafast" : "medium"),
-        ...(options.quality === "supersample"
-          ? { downscale: { width: pool.info.width, height: pool.info.height } }
-          : {}),
+        ...(draft || capture === options.scale ? {} : { downscale: { width, height } }),
       };
       const segments = chunks({ first: 0, end: frames }, pool.size).map((chunk, index) => ({
         chunk,
@@ -230,9 +254,10 @@ async function encodeChunk(
     "png",
     "-i",
     "pipe:0",
-    // A supersampled capture is scaled to the video's size first, the only
-    // resampling: bilinear kept words nearest their intended positions among
-    // area, bilinear, bicubic and lanczos (see plan: Rendering). yuv420p then
+    // A capture larger than the output is scaled to the output's size first,
+    // the only resampling: bilinear kept words nearest their intended
+    // positions among area, bilinear, bicubic and lanczos, at 2×, 3× and 4×
+    // (see plan: Rendering). yuv420p then
     // needs even dimensions of at least 2: pad a 1-pixel side, then crop an
     // odd row or column away; the last scale only converts colour.
     "-vf",

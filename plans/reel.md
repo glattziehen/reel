@@ -338,7 +338,8 @@ Measurements marked slice 1 or slice 6 were taken on the first version. The path
 **Chosen:**
 - Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires, with a minimum of 2×2 (a 1-pixel side is padded).
 - `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (see the constraint below), so capture time also drops, not just disk.
-- `--supersample`: captured at twice the resolution and scaled down once to the video's size; see Supersample below. It cannot be combined with `--draft` (exit 2). `--json` reports the mode as `quality`: `"draft"`, `"full"` or `"supersample"`.
+- A full render is captured at twice the resolution and scaled down once to the video's size; see Supersample below. `--json` reports the mode as `quality`: `"draft"` or `"full"`.
+- `--scale <n>` (a number, at least 1, default 1): the MP4 is *n* times the video's width and height, with the same layout; see Output scale below. `--capture <n>` (at least `--scale`, default the larger of 2 and `--scale`): captured pixels per CSS pixel; see Capture factor below. Neither can be combined with `--draft` (exit 2).
 
 **Rejected:** only one quality level: wastes render time and disk on intermediate renders.
 
@@ -360,7 +361,7 @@ Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the lay
 
 ### Supersample: capture at 2×, scale down once
 
-**Chosen:** `reel render --supersample` launches Chromium with `--force-device-scale-factor=2`, so the page keeps the video's `width`×`height` CSS viewport and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bilinear` ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. A switch, not a factor: 2 was the measured case, and a factor is one more decision for the agent. `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling barely changes, and `reel diff` compares its own 1× captures of both trees, never MP4s. A viewport that differs at device scale 2 fails the render with both sizes; only a draft falls back to scaling the capture (see Encoder defaults).
+**Chosen:** every full `reel render` launches Chromium with `--force-device-scale-factor=2`, so the page keeps the video's `width`×`height` CSS viewport and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bilinear` ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. The default, not an opt-in flag: 1× was the default first, and a user found slow text motion at 1× too jumpy and 2× good (a slow push-in on a title card). `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling barely changes, and `reel diff` compares its own 1× captures of both trees, never MP4s. A viewport that differs at device scale 2 fails the render with both sizes; only a draft falls back to scaling the capture (see Encoder defaults).
 
 The raster scale is not visible to the page: `devicePixelRatio` stays 1 and the viewport is the same, so text, transforms and fractional positions lay out as at 1×. Two things differ. Chromium snaps border widths to device pixels, so a sub-pixel border lays out differently: a box with `1.5px` borders measured 12 CSS px wide at 1× and 13 at 2×, moving its sibling by 1 px (found in review). And a `<canvas>` sized by `devicePixelRatio` keeps its 1× backing store, so it is upscaled and gains no detail.
 
@@ -382,7 +383,7 @@ The raster scale is not visible to the page: `devicePixelRatio` stays 1 and the 
 
 Cost, best of 3 at the default 8 workers on a 16-core machine shared with other work (load about 14), wall time including boot:
 
-| Project | Frames | 1× | `--supersample` |
+| Project | Frames | 1× | 2× |
 |---|---|---|---|
 | scaffold (with its push-in) | 162 | 2.5 s, 66 fps | 4.9 s, 33 fps |
 | moving-text `diagonal` | 67 | 1.4 s, 48 fps | 2.2 s, 30 fps |
@@ -394,7 +395,53 @@ The largest process grew from about 535 MB to 815 MB on the scaffold.
 **Rejected:**
 - Only turning hinting off: it is free and gets most of the gain, so reel does it for every render; 2× on top still roughly halves the remaining change on the zoom and the push-in.
 - Downsampling in Chromium (CDP `clip.scale: 0.5` at device scale 2): not measured; FFmpeg's scaler already runs on every frame for the colour conversion and lets the filter be chosen by measurement.
-- A larger factor or a flag that takes one: not measured to be needed, and 2× already halves throughput.
+- A larger default factor: 2× already halves throughput, and more buys less (see Capture factor).
+- 1× by default with `--supersample` to opt in (the first version): the 1× render is what users saw, and it jiggled.
+- `will-change: transform` on the scaled element, so Chromium moves one raster instead of re-placing glyphs, and `text-rendering: geometricPrecision`: on the `push-in` scene (lossless, 1×), word centroids off a straight-line fit kept their largest frame-to-frame jump at 0.30 and 0.31 px against 0.31 without; neither helped.
+
+### Output scale: a larger raster of the same layout
+
+**Chosen:** `reel render --scale <n>` writes an MP4 of *n*·W×*n*·H, rounded, with the CSS viewport still W×H, so the layout, every `px` and every finding are those of the video. Chromium rasters at device scale max(2, *n*); when that is above *n* (any *n* below 2), FFmpeg scales down to *n*·W×*n*·H as in Supersample. At *n* = 2 the capture is the output: no downscale. Images and footage gain detail up to their source's size; a `<canvas>` sized by `devicePixelRatio` does not (see Supersample).
+
+**Why:** a 4K file from a 1080p project without rewriting its layout. Measured on `moving-text` `push-in` (105 frames, lossless; word centroids off a straight-line fit, in 1080p pixels, so 4K values are halved), and wall time at the default CRF, best of 2, 8 workers, load about 18:
+
+| Output | Capture | RMS | Largest jump | Wall time |
+|---|---|---|---|---|
+| 1920×1080 | 1× | 0.079 | 0.31 | 2.1 s |
+| 1920×1080 | 2× | 0.047 | 0.20 | 3.3 s |
+| 3840×2160 | 2× | 0.040 | 0.17 | 4.2 s |
+| 3840×2160 | 4×, scaled down | 0.023 | 0.13 | 9.2 s |
+
+**Rejected:**
+- Supersampling 4K (capture at 2*n*): 2.2 times the time of the 2× capture for 0.04 px less jump; 4K at 2× already moves text as smoothly as the 1080p default.
+- A `--width`/`--height` pair: a size of another aspect would need a policy for the difference; a factor keeps the aspect.
+
+### Capture factor: denser capture on request
+
+**Chosen:** `reel render --capture <n>` rasters at device scale *n* and scales down once to the output, with `bilinear` as at 2×. *n* is at least `--scale` (exit 2 otherwise): a smaller capture would be enlarged, adding blur and no detail. So `--capture 4` makes a 1080p file from a 4K capture, and `--scale 2 --capture 4` a 4K file from an 8K one.
+
+**Why:** a user wanted the smoothest final export of slow motion and accepted the time. Measured on `moving-text` `push-in` as in Output scale (load about 14):
+
+| Output | Capture | RMS | Largest jump | Wall time |
+|---|---|---|---|---|
+| 1920×1080 | 2× | 0.047 | 0.20 | 3.3 s |
+| 1920×1080 | 3× | 0.041 | 0.16 | 5.4 s |
+| 1920×1080 | 4× | 0.037 | 0.14 | 8.2 s |
+
+Largest jump per downscale filter, lower is better:
+
+| Output, capture | `bilinear` | `bicubic` | `area` | `lanczos` |
+|---|---|---|---|---|
+| 1080p, 2× | 0.20 | 0.18 | 0.28 | 0.20 |
+| 1080p, 3× | 0.16 | 0.19 | 0.21 | 0.21 |
+| 1080p, 4× | 0.14 | 0.15 | 0.19 | 0.14 |
+| 4K, 4× | 0.13 | 0.16 | 0.15 | 0.14 |
+
+`bilinear` has the lowest RMS in every row, so one filter serves every factor.
+
+**Rejected:**
+- A higher default: 4× takes 2.5 times as long as 2× for 0.06 px less jump.
+- A filter per factor: no factor where another filter led on both RMS and jump.
 
 ### Output frame rate: sample the timeline, not rewrite it
 
@@ -414,7 +461,7 @@ The largest process grew from about 535 MB to 815 MB on the scaffold.
 
 **Why:** the user wants to compare 30 and 60 fps smoothness without rewriting the video. Measured on a 16-core machine at the default 8 workers, best of 3 at load 6 to 13:
 - `test/fixtures/moving-text`, clip `sweep` (a heading eased 600 px across in a second): the heading's left edge moves at most 56 px between MP4 frames at 30 fps and 29 px at 60.
-- The scaffold, 162 frames at 30 fps: 2.4 s (66 frames/s) at its own rate; with `--fps 60`, 324 frames in 3.9 s (82 frames/s); with `--fps 60 --supersample`, 8.5 s (38 frames/s). Boot and concat are paid once, so twice the frames cost 1.6 times the wall time.
+- The scaffold, 162 frames at 30 fps: 2.4 s (66 frames/s) at its own rate; with `--fps 60`, 324 frames in 3.9 s (82 frames/s); with `--fps 60` and the 2× capture, then opt-in, 8.5 s (38 frames/s). Boot and concat are paid once, so twice the frames cost 1.6 times the wall time.
 - Lossless renders (`--crf 0`) of the scaffold at 30 and 60 fps: every even frame of the 60 fps render is byte-identical to the 30 fps render's frame (`test/render.test.ts`). The audio-mix fixture at 20 and 40 fps: identical AAC packets and duration (`test/media.test.ts`).
 
 ### Seek by rendering, fix the clock, pause animations
@@ -1194,7 +1241,7 @@ Every command accepts `--json` and runs in the project of the current directory 
 | `reel frames <file>` | A source file's sheet with a pixel grid, and where its picture changes; times in seconds of the file | `--at <s,…>`, `--range <a-b> --count <n>`, `-o <dir>` (default `.reel/frames/` in a project, else `./.reel/frames/`) | `{ sheets: string[], times: number[], width, height, duration, changes?: { t0, t1, box: Rect }[], findings }`; `changes` only without `--at` and `--range`; paths absolute |
 | `reel inspect` | Text dump of one frame | `--at <f>` (required), `--scene <name>` | `FrameDump` |
 | `reel preview` | The live viewer; runs until interrupted; its rate menu plays and draft-renders at another rate (see Rendering: Output frame rate) | `--port <n>` | `{ viewer }` |
-| `reel render` | Encode an MP4 | `-o <file>` (default `render.mp4`), `--range <a-b>` (frames *a* to *b* inclusive), `--scene <name>`, `--fps <n>` (the MP4's rate; default the video's fps; samples between frames, timing unchanged), `--draft`, `--supersample` (2× capture, scaled down once; not with `--draft`), `--crf <n>`, `--preset <name>`, `--workers <n>` | `{ path, quality, fps, frames, seconds, findings }`; `fps` and `frames` are the MP4's; `quality` is `"draft"`, `"full"` or `"supersample"` |
+| `reel render` | Encode an MP4 | `-o <file>` (default `render.mp4`), `--range <a-b>` (frames *a* to *b* inclusive), `--scene <name>`, `--fps <n>` (the MP4's rate; default the video's fps; samples between frames, timing unchanged), `--draft`, `--scale <n>` (the MP4 at *n* times the video's size, same layout), `--capture <n>` (captured pixels per CSS pixel, at least `--scale`; default the larger of 2 and `--scale`; neither with `--draft`), `--crf <n>`, `--preset <name>`, `--workers <n>` | `{ path, quality, fps, frames, seconds, findings }`; `fps` and `frames` are the MP4's; `quality` is `"draft"` or `"full"` |
 | `reel audio <file>` | Duration, peak, loudness, beats and word timestamps, with times in seconds and, in a project, in frames at its fps | `--model <path>` | `{ duration, frames?, fps?, peak?: { t, frame?, db }, loudness?, tempo?, beats: number[], beatFrames?: number[], words?: { text, t0, t1, f0?, f1? }[], findings }`; the frame keys only in a project |
 | `reel doctor` | Report FFmpeg, Chromium, whisper.cpp, and the size of `.reel/` | | `{ tools: { name, found, version?, required }[], cache?: { path, bytes } }` |
 | `reel diff` | Compare frames with a git revision; see Checks: `reel diff` compares against a git revision | `--base <rev>` (default `HEAD`), `--at <f,…>`, `--workers <n>` | `{ findings, images: { finding, frame, path }[] }`; paths absolute |
