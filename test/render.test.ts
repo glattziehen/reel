@@ -90,15 +90,37 @@ describe("reel render", () => {
     expect(red).toBeLessThan(60);
   });
 
-  test("fails with exit 2 on --draft with --scale", async () => {
+  test("--capture 4 renders at the video's size from a larger capture", async () => {
+    const root = await fixtureProject("moving-text");
+    const render = (...args: string[]) =>
+      reelIn(root, "render", ...withWorkers(["--scene", "zoom", "--range", "30-31", ...args]));
+
+    const [two, four] = await Promise.all([
+      render("-o", "two.mp4"),
+      render("--capture", "4", "-o", "four.mp4"),
+    ]);
+
+    expect(two.code, two.stdout + two.stderr).toBe(0);
+    expect(four.code, four.stdout + four.stderr).toBe(0);
+    expect(await probe(join(root, "four.mp4"))).toMatchObject({ width: 1920, height: 1080 });
+    const [a, b] = await Promise.all([
+      videoFrame(join(root, "two.mp4"), 0),
+      videoFrame(join(root, "four.mp4"), 0),
+    ]);
+    expect(a.equals(b)).toBe(false);
+  });
+
+  test.each([
+    [["--draft", "--scale", "2"], "--draft cannot be combined with --scale or --capture"],
+    [["--draft", "--capture", "4"], "--draft cannot be combined with --scale or --capture"],
+    [["--scale", "2", "--capture", "1"], '--capture must be a number >= 2, got "1"'],
+  ])("fails with exit 2 on %j", async (args, error) => {
     const root = await fixtureProject("two-clips");
 
-    const run = await reelIn(root, "render", "--draft", "--scale", "2", "--json");
+    const run = await reelIn(root, "render", ...args, "--json");
 
     expect(run.code).toBe(2);
-    expect(JSON.parse(run.stdout)).toEqual({
-      error: "--draft and --scale cannot be combined",
-    });
+    expect(JSON.parse(run.stdout)).toEqual({ error });
   });
 
   test("--fps 60 renders a 30 fps video as long, with twice the frames, every other one the 30 fps frame", async () => {

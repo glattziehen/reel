@@ -4,7 +4,7 @@ import { defineCommand, parseNumber, parseRange, parseWorkers, UsageError } from
 
 export const render = defineCommand({
   usage:
-    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --scale <n>] [--crf <n>] [--preset <name>] [--json]",
+    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --scale <n> --capture <n>] [--crf <n>] [--preset <name>] [--json]",
   summary: "Encode the project's video to an MP4.",
   options: {
     output: { type: "string", short: "o", default: "render.mp4" },
@@ -14,14 +14,20 @@ export const render = defineCommand({
     fps: { type: "string" },
     draft: { type: "boolean", default: false },
     scale: { type: "string" },
+    capture: { type: "string" },
     crf: { type: "string" },
     preset: { type: "string" },
   },
   maxPositionals: 0,
   async run({ values }) {
-    if (values.draft && values.scale !== undefined) {
-      throw new UsageError("--draft and --scale cannot be combined");
+    if (values.draft && (values.scale !== undefined || values.capture !== undefined)) {
+      throw new UsageError("--draft cannot be combined with --scale or --capture");
     }
+    const scale = values.scale === undefined ? 1 : parseNumber("scale", values.scale, { min: 1 });
+    const capture =
+      values.capture === undefined
+        ? undefined
+        : parseNumber("capture", values.capture, { min: scale });
     const fps =
       values.fps === undefined
         ? undefined
@@ -34,7 +40,8 @@ export const render = defineCommand({
     const result = await renderVideo(root, {
       output: values.output,
       quality: values.draft ? "draft" : "full",
-      scale: values.scale === undefined ? 1 : parseNumber("scale", values.scale, { min: 1 }),
+      scale,
+      ...(capture === undefined ? {} : { capture }),
       workers: parseWorkers(values.workers),
       ...(values.range === undefined ? {} : { range: parseRange(values.range) }),
       ...(values.scene === undefined ? {} : { scene: values.scene }),

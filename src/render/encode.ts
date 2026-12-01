@@ -24,6 +24,11 @@ export type RenderOptions = {
    */
   scale: number;
   /**
+   * Captured pixels per CSS pixel, at least `scale`; default the larger of
+   * 2 and `scale`. Only with `full`.
+   */
+  capture?: number;
+  /**
    * Frames per second of the MP4; default the video's fps. Another rate
    * samples the same timeline more or less densely: at twice the fps, video
    * frames 0, 0.5, 1, …
@@ -34,11 +39,10 @@ export type RenderOptions = {
 };
 
 /**
- * `full`: captured at twice the video's resolution, or at `scale` when that
- * is higher, and scaled down once by FFmpeg, so text that moves or scales
- * slowly lands nearer its exact position. `draft`: captured at half
- * resolution, preset `ultrafast`, CRF 28, unless `crf` or `preset` say
- * otherwise. The CSS viewport is the video's size in both.
+ * `full`: captured at `capture` and scaled down once by FFmpeg, so text
+ * that moves or scales slowly lands nearer its exact position. `draft`:
+ * captured at half resolution, preset `ultrafast`, CRF 28, unless `crf` or
+ * `preset` say otherwise. The CSS viewport is the video's size in both.
  */
 export type Quality = "draft" | "full";
 
@@ -49,11 +53,21 @@ export type Quality = "draft" | "full";
 export const MAX_FPS = 240;
 
 /**
- * Captured pixels per CSS pixel. A full render never captures below 2: a
- * 1× capture made slow text motion jiggle (see plan: Rendering).
+ * Captured pixels per CSS pixel. A full render defaults to at least 2: a 1×
+ * capture made slow text motion jiggle (see plan: Rendering).
  */
-function captureScale(quality: Quality, scale: number): number {
-  return quality === "draft" ? 0.5 : Math.max(2, scale);
+function captureScale(options: RenderOptions): number {
+  if (options.quality === "draft") {
+    if (options.scale !== 1 || options.capture !== undefined) {
+      throw new Error("a draft renders at scale 1 and its own capture");
+    }
+    return 0.5;
+  }
+  const capture = options.capture ?? Math.max(2, options.scale);
+  // A capture below the output would be enlarged: blur, not detail.
+  if (capture < options.scale)
+    throw new Error(`capture ${capture} is below scale ${options.scale}`);
+  return capture;
 }
 
 export type RenderResult = {
@@ -150,10 +164,7 @@ export function chunks(span: Window, count: number): Window[] {
  * so a keyframe.
  */
 export async function renderVideo(root: string, options: RenderOptions): Promise<RenderResult> {
-  if (options.quality === "draft" && options.scale !== 1) {
-    throw new Error("a draft renders at scale 1");
-  }
-  const capture = captureScale(options.quality, options.scale);
+  const capture = captureScale(options);
   const draft = options.quality === "draft";
   const output = resolve(options.output);
   const work = await makeTempDir("reel-render-");
@@ -243,9 +254,10 @@ async function encodeChunk(
     "png",
     "-i",
     "pipe:0",
-    // A capture larger than the output is scaled to the output's size first, the only
-    // resampling: bilinear kept words nearest their intended positions among
-    // area, bilinear, bicubic and lanczos (see plan: Rendering). yuv420p then
+    // A capture larger than the output is scaled to the output's size first,
+    // the only resampling: bilinear kept words nearest their intended
+    // positions among area, bilinear, bicubic and lanczos, at 2×, 3× and 4×
+    // (see plan: Rendering). yuv420p then
     // needs even dimensions of at least 2: pad a 1-pixel side, then crop an
     // odd row or column away; the last scale only converts colour.
     "-vf",

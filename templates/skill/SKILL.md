@@ -81,7 +81,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 1. Write or edit the components.
 2. Run `npx reel check` until it reports no error. Fix each warning too, or keep it on purpose and tell the user why.
 3. Run `npx reel frames` and look at the sheets whose paths it prints.
-4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`. For smoother motion, `--fps 60` renders a 30 fps video at 60 with the same timing and twice the frames. For a higher resolution, `--scale 2` renders a 1920×1080 video at 3840×2160 with the same layout; it takes about 1.3 times as long.
+4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`. For smoother motion, `--fps 60` renders a 30 fps video at 60 with the same timing and twice the frames. For a higher resolution, `--scale 2` renders a 1920×1080 video at 3840×2160 with the same layout; it takes about 1.3 times as long. Renders capture at 2× and scale down; `--capture 4` captures at 4× for the smoothest slow motion, at about 2.5 times the time.
 
 Every command takes `--json`; it exits 1 when it reports an error finding (`reel doctor`: when FFmpeg or Chromium is missing), 2 when it could not run. `npx reel inspect --at <frame>` prints a frame as text (each element's clip, source line, box and text) for exact positions; the text view groups repeated elements, which `--json` lists one by one; both cut text at 80 characters. If the user wants to watch, start `npx reel preview` in the background and give them its URL.
 
