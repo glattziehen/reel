@@ -177,6 +177,87 @@ export async function gif(path: string, frames: number): Promise<void> {
   ]);
 }
 
+/**
+ * A looping GIF of `width`×`height` whose frames are each one solid colour,
+ * shown for its delay in hundredths of a second, exactly as written: FFmpeg
+ * rounds per-frame delays to its own clock. At most four colours.
+ */
+export function solidGif(
+  width: number,
+  height: number,
+  frames: { rgb: [number, number, number]; delay: number }[],
+): Buffer {
+  const palette = [...new Set(frames.map(({ rgb }) => rgb.join()))];
+  const bytes: number[] = [];
+  const u16 = (n: number) => bytes.push(n & 255, n >> 8);
+  bytes.push(...Buffer.from("GIF89a"));
+  u16(width);
+  u16(height);
+  // A global table of four colours.
+  bytes.push(0xf1, 0, 0);
+  for (let i = 0; i < 4; i++) bytes.push(...(palette[i]?.split(",").map(Number) ?? [0, 0, 0]));
+  // NETSCAPE2.0: loop forever.
+  bytes.push(0x21, 0xff, 11, ...Buffer.from("NETSCAPE2.0"), 3, 1, 0, 0, 0);
+  for (const { rgb, delay } of frames) {
+    bytes.push(0x21, 0xf9, 4, 0);
+    u16(delay);
+    bytes.push(0, 0, 0x2c);
+    u16(0);
+    u16(0);
+    u16(width);
+    u16(height);
+    bytes.push(0, 2);
+    // LZW of 3-bit codes, a clear code before each pixel, so the code size never grows.
+    const pixel = palette.indexOf(rgb.join());
+    const data: number[] = [];
+    let bits = 0;
+    let count = 0;
+    const put = (code: number) => {
+      bits |= code << count;
+      count += 3;
+      for (; count >= 8; count -= 8, bits >>= 8) data.push(bits & 255);
+    };
+    for (let i = 0; i < width * height; i++) {
+      put(4);
+      put(pixel);
+    }
+    put(5);
+    if (count > 0) data.push(bits & 255);
+    for (let i = 0; i < data.length; i += 255) {
+      const block = data.slice(i, i + 255);
+      bytes.push(block.length, ...block);
+    }
+    bytes.push(0);
+  }
+  bytes.push(0x3b);
+  return Buffer.from(bytes);
+}
+
+/**
+ * A looping animated image of four 8×8 frames, red, lime, blue and yellow,
+ * 0.1 s each, in the format the extension names: `.apng`, `.webp` or `.avif`.
+ */
+export async function colourAnimation(path: string): Promise<void> {
+  const codec: Record<string, string[]> = {
+    apng: ["-plays", "0", "-f", "apng"],
+    webp: ["-c:v", "libwebp_anim", "-lossless", "1", "-loop", "0"],
+    avif: ["-c:v", "libaom-av1", "-crf", "10", "-pix_fmt", "yuv420p"],
+  };
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=black:s=8x8:r=10:d=0.4",
+    "-vf",
+    "format=rgb24,geq=r='255*(eq(N,0)+eq(N,3))':g='255*(eq(N,1)+eq(N,3))':b='255*eq(N,2)'",
+    ...codec[path.split(".").pop()!]!,
+    path,
+  ]);
+}
+
 /** Every frame of the project's video, captured as `reel render` does, and the pool's findings. */
 export async function captureAll(
   root: string,

@@ -1,6 +1,6 @@
 import { Clip, Reel } from "reel";
 
-// The test writes public/clip.webm and public/tone.wav. The footage is
+// The test writes public/clip.webm, public/tone.wav and public/spin.gif. The footage is
 // muted, so only the tone is in the mix: from frame 15, half a second into
 // the file.
 export default function Video() {
@@ -12,6 +12,8 @@ export default function Video() {
       <Clip name="sound" start={15} frames={60}>
         <audio src="/tone.wav#t=0.5" />
       </Clip>
+      {/* public/spin.gif: red 0.1 s, lime 0.2 s, blue 0.3 s, yellow 0.4 s, looping. */}
+      <img src="/spin.gif" alt="" style={{ position: "absolute", width: 40, height: 40 }} />
     </Reel>
   );
 }
