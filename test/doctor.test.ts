@@ -67,6 +67,6 @@ describe("reel doctor", () => {
 
     expect(text.code).toBe(1);
     expect(text.stdout).toMatch(/^ffmpeg +missing: install FFmpeg/m);
-    expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel; delete it/m);
+    expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel; delete .*\.reel\/cache to free/m);
   });
 });

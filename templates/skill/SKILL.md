@@ -93,5 +93,5 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 - [fonts.md](fonts.md): any typeface other than the system default.
 - [canvas-3d.md](canvas-3d.md): drawing on a `<canvas>`, WebGL or three.js.
 - [findings.md](findings.md): a finding whose message and fix do not tell you what to change.
-- [review.md](review.md): only when the user asks for a review, or pastes comments from `reel preview`.
+- [review.md](review.md): only when the user asks for a review, or has comments from `reel preview` (`.reel/comments.md`).
 - [sound-effects.md](sound-effects.md), [voiceover.md](voiceover.md), [icons.md](icons.md): before adding that kind of asset.

@@ -12,6 +12,7 @@ const commands: Record<string, () => Promise<Command>> = {
   frames: async () => (await import("./commands/frames.ts")).frames,
   inspect: async () => (await import("./commands/inspect.ts")).inspect,
   preview: async () => (await import("./commands/preview.ts")).preview,
+  comments: async () => (await import("./commands/comments.ts")).comments,
   render: async () => (await import("./commands/render.ts")).render,
   audio: async () => (await import("./commands/audio.ts")).audio,
   doctor: async () => (await import("./commands/doctor.ts")).doctor,
