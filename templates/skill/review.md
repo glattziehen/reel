@@ -2,7 +2,7 @@ Read this when the user asks for a review of the video (how to get one, and the 
 
 # The user's comments
 
-The user's open comments from `reel preview` are in `.reel/comments.md`; read it again each round, as the user may add more. It opens with a line stating its units, then has one section per comment: `## 3 · f45 · label f5` (comment 3, video frame 45, frame 5 of the named clip `label`), a line per target, an optional `> quote` of text the user selected, and the note. A target reads `` `src/scenes/problem.tsx:9` h2 "Rents doubled…" at 200,40 344×32 ``: the JSX line that drew the element, its tag, the start of its text, and its box in video pixels at that frame.
+The user's open comments from `reel preview` are in `.reel/comments.md` (each video's in `.reel/comments-<name>.md` in a project of several); read it again each round, as the user may add more. It opens with a line stating its units, then has one section per comment: `## 3 · f45 · label f5` (comment 3, video frame 45, frame 5 of the named clip `label`), a line per target, an optional `> quote` of text the user selected, and the note. A target reads `` `src/scenes/problem.tsx:9` h2 "Rents doubled…" at 200,40 344×32 ``: the JSX line that drew the element, its tag, the start of its text, and its box in video pixels at that frame. In a project of several videos the opening line names the video; pass its `--video <name>` to every command for those comments, `reel comments` included.
 
 - Edit the element at the target's line. When one line draws several elements (a list), the text and box tell which. A `› svg > path` after the line names an element inside what that line drew; `the whole frame` is a note about the frame as a whole.
 - Read a comment with several targets as one note about them together, such as aligning them.
@@ -13,7 +13,7 @@ The user's open comments from `reel preview` are in `.reel/comments.md`; read it
 # Review
 
 1. Run `npx reel check` and fix its errors first; a reviewer's eyes are for what checks cannot see.
-2. Run `npx reel frames --cuts`. It prints the paths of the overview sheets (`sheet-*.png`) and the cut strips (`cuts-*.png`).
+2. Run `npx reel frames --cuts` (with `--video <name>` in a project of several videos, once per video under review). It prints the paths of the overview sheets (`sheet-*.png`) and the cut strips (`cuts-*.png`).
 3. Give a fresh subagent the brief below and those paths, and nothing else: it judges what a viewer sees, not the code. Without subagents, read the sheets yourself against the brief.
 4. Fix the P0 and P1 lines, run `npx reel check` again, and tell the user which lines you left and why.
 

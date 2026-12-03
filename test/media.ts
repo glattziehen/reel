@@ -264,7 +264,7 @@ export async function captureAll(
   workers = 2,
 ): Promise<{ frames: Buffer[]; findings: Finding[] }> {
   const captures = (info: VideoInfo) => [{ first: 0, end: info.frames }];
-  return withPool(root, { workers, scale: 1, captures }, async (pool) => {
+  return withPool(root, { workers, scale: 1, video: "video", captures }, async (pool) => {
     const parts = await pool.map(
       chunks({ first: 0, end: pool.info.frames }, pool.size),
       async (session, chunk, signal) => {
@@ -282,12 +282,15 @@ export async function captureAll(
 /** Captures the project's video at each frame in order, in one session. */
 export async function captureSequence(root: string, frames: number[]): Promise<Buffer[]> {
   const captures = () => frames.map((frame) => ({ first: frame, end: frame + 1 }));
-  const [images] = await withPool(root, { workers: 1, scale: 1, captures }, (pool) =>
-    pool.map([frames], async (session, sequence, signal) => {
-      const captured: Buffer[] = [];
-      for (const frame of sequence) captured.push(await session.capture(frame, signal));
-      return captured;
-    }),
+  const [images] = await withPool(
+    root,
+    { workers: 1, scale: 1, video: "video", captures },
+    (pool) =>
+      pool.map([frames], async (session, sequence, signal) => {
+        const captured: Buffer[] = [];
+        for (const frame of sequence) captured.push(await session.capture(frame, signal));
+        return captured;
+      }),
   );
   return images!;
 }

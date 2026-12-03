@@ -1,13 +1,23 @@
-import { locateVideo } from "../../project/config.ts";
+import { locateVideos, type Video } from "../../project/config.ts";
 import { MAX_FPS, renderVideo } from "../../render/encode.ts";
-import { defineCommand, parseNumber, parseRange, parseWorkers, UsageError } from "../command.ts";
+import { FindingsError } from "../../checks/findings.ts";
+import {
+  defineCommand,
+  parseNumber,
+  parseRange,
+  parseWorkers,
+  perVideo,
+  UsageError,
+} from "../command.ts";
 
 export const render = defineCommand({
   usage:
-    "reel render [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --scale <n> --capture <n>] [--crf <n>] [--preset <name>] [--json]",
-  summary: "Encode the project's video to an MP4.",
+    "reel render [--video <name>] [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --scale <n> --capture <n>] [--crf <n>] [--preset <name>] [--json]",
+  summary:
+    "Encode the video to an MP4, or every video without --video: render.mp4, or render-<name>.mp4 for src/videos/<name>.tsx.",
   options: {
-    output: { type: "string", short: "o", default: "render.mp4" },
+    video: { type: "string" },
+    output: { type: "string", short: "o" },
     range: { type: "string" },
     scene: { type: "string" },
     workers: { type: "string" },
@@ -35,11 +45,14 @@ export const render = defineCommand({
     if (fps !== undefined && fps > MAX_FPS) {
       throw new UsageError(`--fps must be at most ${MAX_FPS}, got ${fps}`);
     }
-    const root = await locateVideo(".");
-    const started = performance.now();
-    const result = await renderVideo(root, {
-      output: values.output,
-      quality: values.draft ? "draft" : "full",
+    const { root, videos } = await locateVideos(".", values.video);
+    if (videos.length > 1 && (values.output ?? values.range ?? values.scene) !== undefined) {
+      throw new UsageError(
+        "-o, --range and --scene name the file, frames or a clip of one video; add --video <name>",
+      );
+    }
+    const options = {
+      quality: values.draft ? ("draft" as const) : ("full" as const),
       scale,
       ...(capture === undefined ? {} : { capture }),
       workers: parseWorkers(values.workers),
@@ -50,12 +63,33 @@ export const render = defineCommand({
         ? {}
         : { crf: parseNumber("crf", values.crf, { integer: true, min: 0 }) }),
       ...(values.preset === undefined ? {} : { preset: values.preset }),
-    });
-    const wall = (performance.now() - started) / 1000;
-    return {
-      json: result,
-      text: `wrote ${result.path}: ${result.frames} frames at ${result.fps} fps, ${result.seconds} s, rendered in ${wall.toFixed(1)} s (${(result.frames / wall).toFixed(0)} frames/s)`,
-      findings: result.findings,
     };
+    const each = [];
+    for (const video of videos) {
+      try {
+        each.push({ video: video.name, ...(await one(video)) });
+      } catch (error) {
+        // One video that does not mount leaves the others to render.
+        if (!(error instanceof FindingsError) || videos.length === 1) throw error;
+        const { findings } = error;
+        each.push({ video: video.name, json: { findings }, text: "", findings });
+      }
+    }
+    return each.length === 1 ? each[0]! : perVideo(each);
+
+    async function one(video: Video) {
+      const started = performance.now();
+      const result = await renderVideo(root, {
+        ...options,
+        video: video.name,
+        output: values.output ?? video.render,
+      });
+      const wall = (performance.now() - started) / 1000;
+      return {
+        json: result,
+        text: `wrote ${result.path}: ${result.frames} frames at ${result.fps} fps, ${result.seconds} s, rendered in ${wall.toFixed(1)} s (${(result.frames / wall).toFixed(0)} frames/s)`,
+        findings: result.findings,
+      };
+    }
   },
 });

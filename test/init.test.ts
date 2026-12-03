@@ -411,6 +411,7 @@ describe("the .gitignore block", () => {
       ".reel/cache/vite/deps.json",
       ".reel/frames/sheet-1.png",
       "render.mp4",
+      "render-tall.mp4",
       "AGENTS.md.reel-123-abc.tmp",
       "src/video.tsx",
       "public/render.mp4",
@@ -421,7 +422,7 @@ describe("the .gitignore block", () => {
       (error: { stdout: string }) => error,
     );
 
-    expect(stdout.trim().split("\n")).toEqual(paths.slice(0, 5));
+    expect(stdout.trim().split("\n")).toEqual(paths.slice(0, 6));
   });
 });
 

@@ -25,6 +25,13 @@ const style = document.createElement("style");
 style.textContent = css;
 document.head.append(style);
 
+/** The project's videos; the URL's `video` names the one shown, else the first. */
+const videos = (document.querySelector<HTMLMetaElement>('meta[name="reel-videos"]')?.content ?? "")
+  .split(" ")
+  .filter((name) => name !== "");
+const asked = new URLSearchParams(location.search).get("video");
+const video = asked !== null && videos.includes(asked) ? asked : (videos[0] ?? "video");
+
 let page: ReelPage | undefined;
 /** Whether the last document in the stage failed to boot: it gets no hot updates, so a save loads it again. */
 let failedBoot = false;
@@ -43,7 +50,23 @@ const status = el("span", "status", "connecting…");
 const frameComment = el("button", "button frame-comment", "Comment on frame");
 frameComment.title = "Comment on the whole frame shown; or pause and click an element";
 const header = el("header", "bar");
-header.append(el("span", "brand", "reel"), status, el("span", "spacer"), frameComment);
+header.append(el("span", "brand", "reel"));
+if (videos.length > 1) {
+  // Each video loads in a page of its own: its frames, findings and comments are its own.
+  const picker = el("select", "video-picker");
+  picker.title = "The video shown; reel commands name it with --video";
+  for (const name of videos) {
+    const option = el("option", "", name);
+    option.value = name;
+    picker.append(option);
+  }
+  picker.value = video;
+  picker.addEventListener("change", () => {
+    location.search = `?video=${encodeURIComponent(picker.value)}`;
+  });
+  header.append(picker);
+}
+header.append(status, el("span", "spacer"), frameComment);
 
 const stageArea = el("div", "stage-area");
 const errorCard = el("div", "stage-error");
@@ -68,6 +91,7 @@ const sound = new Soundtrack(sounds, (track) => {
  */
 let shownFrame = 0;
 const stage = new Stage(
+  video,
   booted,
   (frame) => {
     shownFrame = Math.floor(frame);
@@ -92,9 +116,16 @@ const player = new Player(
 stageArea.append(stage.element, errorCard, draft);
 
 const panel = new FindingsPanel(select, () => player.fps);
-const video = () => ({ width: page?.width ?? 0, height: page?.height ?? 0, fps: player.fps });
+// The Markdown's intro names the video when the project has several.
+const size = () => ({
+  width: page?.width ?? 0,
+  height: page?.height ?? 0,
+  fps: player.fps,
+  ...(videos.length > 1 ? { name: video } : {}),
+});
 const store = new CommentStore({
-  video,
+  name: video,
+  video: size,
   changed: () => commentsChanged(),
   failed: (message) => comments.notify(`Comments not saved: ${message}`),
 });
@@ -211,7 +242,10 @@ renderFindings();
 
 /** Pushes from the server: the findings of each `reel check`, compile errors, comments, saves. */
 function connect(): void {
-  const socket = new WebSocket(new URL(SOCKET_PATH, location.href.replace(/^http/, "ws")));
+  const url = new URL(SOCKET_PATH, location.href.replace(/^http/, "ws"));
+  // The server sends compile errors only of the modules this video loads.
+  url.searchParams.set("video", video);
+  const socket = new WebSocket(url);
   socket.addEventListener("open", () => {
     setStatus(true);
     store.connected();
@@ -219,6 +253,7 @@ function connect(): void {
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data)) as ViewerMessage;
     if (message.type === "findings") {
+      if (message.video !== video) return;
       report = message.report;
       renderFindings();
     } else if (message.type === "comments") {
@@ -475,7 +510,7 @@ async function draftRender(): Promise<void> {
   render.disabled = true;
   render.textContent = "Rendering…";
   try {
-    const query = player.rate === undefined ? "" : `?fps=${player.rate}`;
+    const query = `?video=${encodeURIComponent(video)}${player.rate === undefined ? "" : `&fps=${player.rate}`}`;
     const response = await fetch(`${RENDER_PATH}${query}`, {
       method: "POST",
       headers: { "content-type": "application/json" },

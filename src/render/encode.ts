@@ -19,6 +19,8 @@ import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, type MixPlan } from "./audio.ts";
 
 export type RenderOptions = {
+  /** The name of the project's video to render. */
+  video: string;
   output: string;
   /** Frames `[a, b]`, inclusive, of the video or of `scene` (negative: from its end); all of them when absent. */
   range?: [number, number];
@@ -198,7 +200,8 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       };
     };
     const captures = (info: VideoInfo) => [samples(info)];
-    return await withPool(root, { workers, scale: capture, captures }, async (pool) => {
+    const pooled = { workers, scale: capture, video: options.video, captures };
+    return await withPool(root, pooled, async (pool) => {
       const { fps } = pool.info;
       const width = Math.round(pool.info.width * options.scale);
       const height = Math.round(pool.info.height * options.scale);

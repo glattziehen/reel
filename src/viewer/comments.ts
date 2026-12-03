@@ -33,15 +33,21 @@ export type Comment = {
   done?: boolean;
 };
 
-/** What the Markdown's intro states. */
-export type VideoSize = { width: number; height: number; fps: number };
+/** What the Markdown's intro states; `name` only in a project of several videos. */
+export type VideoSize = { width: number; height: number; fps: number; name?: string };
 
 /**
  * The comments as the viewer shows them. `rev` grows with every change, so a
  * tab drops an older copy; `project` is the project's path, since another
  * project's preview may later serve the same port.
  */
-export type CommentState = { project: string; rev: number; comments: Comment[] };
+export type CommentState = {
+  project: string;
+  /** The name of the video they are on: each video has comments of its own. */
+  video: string;
+  rev: number;
+  comments: Comment[];
+};
 
 /** One change the viewer asks the server for. */
 export type CommentChange =
@@ -52,14 +58,19 @@ export type CommentChange =
   /** Puts back comments a delete or Clear all removed, numbers kept. */
   | { op: "restore"; comments: Comment[] };
 
-/** What the viewer posts: a change, the video's size for the Markdown's intro, and the project it shows. */
-export type CommentRequest = { change: CommentChange; video: VideoSize; project: string };
+/** What the viewer posts: a change, the video it is on and its size for the Markdown's intro, and the project it shows. */
+export type CommentRequest = {
+  change: CommentChange;
+  name: string;
+  video: VideoSize;
+  project: string;
+};
 
 export type CommentReply = { state: CommentState; removed?: Comment[] } | { error: string };
 
 /**
- * The viewer's copy of the project's comments. The server owns them, in
- * `.reel/comments.json`: every change is posted to it, in order, and every
+ * The viewer's copy of its video's comments. The server owns them, in
+ * the video's comments file: every change is posted to it, in order, and every
  * tab gets the result over the socket, so two tabs never reuse a number.
  */
 export class CommentStore {
@@ -75,6 +86,8 @@ export class CommentStore {
 
   constructor(
     private readonly host: {
+      /** The name of the video shown, whose comments these are. */
+      name: string;
       video(): VideoSize;
       /** The comments changed, here or in another tab or by `reel comments --done`. */
       changed(): void;
@@ -91,7 +104,7 @@ export class CommentStore {
   receive(state: CommentState): void {
     // Another project's preview took the port: this page shows a project it no longer serves.
     if (state.project !== this.project) return location.reload();
-    if (state.rev <= this.rev) return;
+    if (state.video !== this.host.name || state.rev <= this.rev) return;
     this.rev = state.rev;
     this.comments = state.comments;
     this.host.changed();
@@ -150,6 +163,7 @@ export class CommentStore {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             change: typeof change === "function" ? change() : change,
+            name: this.host.name,
             video: this.host.video(),
             project: this.project,
           } satisfies CommentRequest),
@@ -233,7 +247,7 @@ export function toMarkdown(comments: Comment[], video: VideoSize): string {
       ? ""
       : `; "${example.name} f${example.frame}" is frame ${example.frame} counted from the start of the named clip ${example.name}`;
   const intro =
-    `Review from reel preview: ${countLabel(comments.length)} open. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
+    `Review from reel preview: ${countLabel(comments.length)} open${video.name === undefined ? "" : ` on the video ${video.name} (--video ${video.name})`}. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
     ` Boxes are x,y width×height in video pixels (${video.width}×${video.height}, origin top left).` +
     " Each target is the JSX line that drew it." +
     " Once one is fixed, mark it done: `npx reel comments --done <number>`.";

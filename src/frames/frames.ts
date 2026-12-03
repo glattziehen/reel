@@ -26,8 +26,10 @@ export type FramesOptions = {
   cuts: boolean;
   /** Name of the clip to look at alone, with frame numbers local to it. */
   scene?: string;
-  /** Output directory; default `.reel/frames/` in the project. */
-  output?: string;
+  /** Output directory. */
+  output: string;
+  /** The name of the project's video to look at. */
+  video: string;
   workers: number;
 };
 
@@ -54,7 +56,7 @@ const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
  * behind.
  */
 export async function captureFrames(root: string, options: FramesOptions): Promise<FramesResult> {
-  const output = resolve(options.output ?? join(root, ".reel", "frames"));
+  const output = resolve(options.output);
   const { range } = options;
   const chosen = options.at !== undefined || range !== undefined;
   // Known before the browsers start, these bound how many are worth starting;
@@ -105,7 +107,8 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     const planOf = (info: VideoInfo) => (planned ??= plan(info));
     const captures = (info: VideoInfo) =>
       planOf(info).captures.map(([frame]) => ({ first: frame, end: frame + 1 }));
-    const written = await withPool(root, { workers, scale: 1, captures }, async (pool) => {
+    const pooled = { workers, scale: 1, video: options.video, captures };
+    const written = await withPool(root, pooled, async (pool) => {
       const { info } = pool;
       const { scope, timeline, gridFrames, strips, single, captures } = planOf(info);
       offset = scope.first;

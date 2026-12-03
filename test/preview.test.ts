@@ -111,7 +111,7 @@ describe("reel preview: the server", () => {
     // A page on another site reaching the port through a rebound DNS name.
     expect(await status(preview.url, { host: "evil.example" })).toBe(403);
     // The live page may load nothing from other hosts.
-    const page = await fetch(`${preview.origin}/__reel/page`);
+    const page = await fetch(`${preview.origin}/__reel/page?video=video`);
     expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
     // Only the viewer may frame the page, and nothing may frame the viewer.
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
@@ -211,7 +211,7 @@ describe("reel preview: the server", () => {
     };
     const video = { width: 320, height: 180, fps: 30 };
     const body = Buffer.from(
-      JSON.stringify({ change: { op: "add", comment }, video, project: root }),
+      JSON.stringify({ change: { op: "add", comment }, name: "video", video, project: root }),
     );
     // Split inside the two bytes of "é".
     expect(await post(body, body.indexOf("é") + 1)).toBe(200);
@@ -224,7 +224,12 @@ describe("reel preview: the server", () => {
     expect(await post(large, 10)).toBe(400);
     // A tab left open on another project, whose preview had this port.
     const other = Buffer.from(
-      JSON.stringify({ change: { op: "add", comment }, video, project: "/elsewhere" }),
+      JSON.stringify({
+        change: { op: "add", comment },
+        name: "video",
+        video,
+        project: "/elsewhere",
+      }),
     );
     expect(await post(other, 10)).toBe(409);
   });
@@ -244,6 +249,7 @@ describe("reel preview: the server", () => {
           headers: { "content-type": "application/json", origin },
           body: JSON.stringify({
             change: { op: "add", comment: { frame: 1, targets: [target], note } },
+            name: "video",
             video: { width: 320, height: 180, fps: 30 },
             project: root,
           }),
@@ -321,6 +327,7 @@ describe("reel preview: the server", () => {
             op: "add",
             comment: { frame: 0, targets: [], note: "kept" },
           },
+          name: "video",
           video: { width: 320, height: 180, fps: 30 },
           project,
         }),
@@ -943,6 +950,7 @@ describe("reel preview: review comments", () => {
       headers: { "content-type": "application/json", origin: preview.origin },
       body: JSON.stringify({
         change: { op: "note", id: 2, note: "Edited in another tab" },
+        name: "video",
         video: { width: 320, height: 180, fps: 30 },
         project: await realpath(root),
       }),

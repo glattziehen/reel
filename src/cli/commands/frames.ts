@@ -17,10 +17,11 @@ const RANGE_COUNT = 8;
 
 export const frames = defineCommand({
   usage:
-    "reel frames [--at <f,…>] [--range <a-b> [--count <n>]] [--cuts] [--scene <name>] [-o <dir>] [--workers <n>] [--json]\n       reel frames <file> [--at <s,…>] [--range <a-b> [--count <n>]] [-o <dir>] [--json]",
+    "reel frames [--video <name>] [--at <f,…>] [--range <a-b> [--count <n>]] [--cuts] [--scene <name>] [-o <dir>] [--workers <n>] [--json]\n       reel frames <file> [--at <s,…>] [--range <a-b> [--count <n>]] [-o <dir>] [--json]",
   summary:
     "Write labelled contact sheets: with no flag every named clip early, middle and late; --at those frames (one at full size); --range a spread; --cuts a strip across every cut. With a video file, its frames with a pixel grid and the times its picture changes; times in seconds of the file.",
   options: {
+    video: { type: "string" },
     at: { type: "string" },
     range: { type: "string" },
     count: { type: "string" },
@@ -43,6 +44,9 @@ export const frames = defineCommand({
     if (ofFile && values.workers !== undefined) {
       throw new UsageError("--workers sets browsers for the video; a file is read by FFmpeg alone");
     }
+    if (ofFile && values.video !== undefined) {
+      throw new UsageError("--video names a video of the project, not a file");
+    }
     if (ofFile && values.scene !== undefined) {
       throw new UsageError("--scene names a clip of the video, not of a file");
     }
@@ -64,12 +68,14 @@ export const frames = defineCommand({
           }),
     };
     if (file !== undefined) return footage(file, options, values.output);
-    const result = await captureFrames(await locateVideo("."), {
+    const { root, video } = await locateVideo(".", values.video);
+    const result = await captureFrames(root, {
       ...options,
+      video: video.name,
+      output: values.output ?? join(root, video.frames),
       cuts: values.cuts,
       ...(values.scene === undefined ? {} : { scene: values.scene }),
       workers: parseWorkers(values.workers),
-      ...(values.output === undefined ? {} : { output: values.output }),
     });
     return { json: result, text: result.sheets.join("\n"), findings: result.findings };
   },

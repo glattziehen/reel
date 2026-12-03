@@ -1,6 +1,6 @@
-// The project's review comments on disk: `.reel/comments.json`, which the
+// A video's review comments on disk: `.reel/comments.json`, which the
 // viewer and `reel comments --done` change, and `.reel/comments.md`, the open
-// ones as the agent reads them. Both are replaced by rename, so a reader
+// ones as the agent reads them (`comments-<name>.*` for `src/videos/<name>.tsx`). Both are replaced by rename, so a reader
 // never sees half a file.
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -26,19 +26,16 @@ export type CommentFile = {
   comments: Comment[];
 };
 
-export const COMMENTS_JSON = "comments.json";
-const COMMENTS_MD = "comments.md";
-
 /** The project's `.reel/`, created as needed; a link there is refused, as for every file the viewer reads. */
 export const commentsDir = (root: string): Promise<string> => realDirectory(root, ".reel");
 
 /**
- * `comments.json` in `dir`; none when it is missing. A file that is not
+ * `<stem>.json` in `dir` (a video's `comments`); none when it is missing. A file that is not
  * comments throws rather than reading as none, which the next change would
  * write over. A link in its place is not followed.
  */
-export async function readComments(dir: string): Promise<CommentFile> {
-  const path = join(dir, COMMENTS_JSON);
+export async function readComments(dir: string, stem: string): Promise<CommentFile> {
+  const path = join(dir, `${stem}.json`);
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
@@ -85,14 +82,15 @@ export async function readComments(dir: string): Promise<CommentFile> {
  */
 export function changeComments(
   dir: string,
+  stem: string,
   change: CommentChange,
   video?: VideoSize,
 ): Promise<{ file: CommentFile; removed?: Comment[] }> {
   const lock = { timeoutMs: 5000, holder: "another reel changing the review comments" };
-  return withLock(join(dir, "comments.lock"), lock, async () => {
-    const stored = await readComments(dir);
+  return withLock(join(dir, `${stem}.lock`), lock, async () => {
+    const stored = await readComments(dir, stem);
     const applied = applyChange(video === undefined ? stored : { ...stored, video }, change);
-    await writeComments(dir, applied.file);
+    await writeComments(dir, stem, applied.file);
     return applied;
   });
 }
@@ -103,9 +101,9 @@ export function changeComments(
  * change, which a retried Add would repeat. The Markdown is then only behind,
  * and the next change brings it up.
  */
-async function writeComments(dir: string, file: CommentFile): Promise<void> {
-  await replace(dir, COMMENTS_JSON, `${JSON.stringify(file, null, 2)}\n`);
-  await replace(dir, COMMENTS_MD, toMarkdown(openComments(file.comments), file.video)).catch(
+async function writeComments(dir: string, stem: string, file: CommentFile): Promise<void> {
+  await replace(dir, `${stem}.json`, `${JSON.stringify(file, null, 2)}\n`);
+  await replace(dir, `${stem}.md`, toMarkdown(openComments(file.comments), file.video)).catch(
     () => {},
   );
 }

@@ -1,14 +1,19 @@
 import react from "@vitejs/plugin-react";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { EventEmitter } from "node:events";
 import { createLogger, createServer, type Plugin, type ViteDevServer } from "vite";
 import { tryLock } from "../media/lock.ts";
+import { isVideoName, VIDEO_FILE, VIDEOS_DIR, videoNamed } from "../project/config.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 
-/** URL of the module that boots the runtime on the project's video. */
-export const ENTRY_PATH = "/__reel/entry.js";
-const ENTRY_ID = "\0reel-entry";
+/** URL of the module that boots the runtime on the project's video `name`. */
+export const entryPath = (name: string) => `/__reel/entry/${name}.js`;
+const ENTRY_URL = /^\/__reel\/entry\/([^/]+)\.js$/;
+const ENTRY_ID = "\0reel-entry:";
+/** The module id Vite gives the entry of video `name`. */
+export const entryId = (name: string) => `${ENTRY_ID}${name}`;
 
 /**
  * Vite's development server in middleware mode for the project at `root`:
@@ -82,7 +87,7 @@ export async function startVite(
     // imports it: a linked reel would otherwise bring its own.
     resolve: { dedupe: ["react", "react-dom"] },
     optimizeDeps: {
-      entries: ["src/video.tsx"],
+      entries: [VIDEO_FILE, `${VIDEOS_DIR}/*.tsx`],
       include: ["react", "react/jsx-runtime", "react-dom", "react-dom/client"],
       // reel's modules hold the page's state (the frame, the source root):
       // a pre-bundled copy would be a second instance beside the one the
@@ -149,7 +154,7 @@ function errorsTo(onError: (error: unknown) => void) {
 
 /**
  * Serves the module the page loads: the runtime, booting the project's
- * video. Live, React Refresh's preamble runs first, before any module it
+ * video the URL names; a name that is no video boots into a finding. Live, React Refresh's preamble runs first, before any module it
  * transforms, and the runtime gets the entry's hot context to follow updates.
  */
 function entry(root: string, live: boolean): Plugin {
@@ -163,10 +168,19 @@ function entry(root: string, live: boolean): Plugin {
         config.optimizeDeps!.include = include.filter((id) => !/^reel(\/|$)/.test(id));
       }
     },
-    resolveId: (id) => (id === ENTRY_PATH ? ENTRY_ID : undefined),
+    resolveId(id) {
+      const name = ENTRY_URL.exec(id)?.[1];
+      return name === undefined ? undefined : entryId(name);
+    },
     load(id) {
-      if (id !== ENTRY_ID) return undefined;
-      const load = `() => import("/src/video.tsx"), ${JSON.stringify(`${root}/`)}`;
+      if (!id.startsWith(ENTRY_ID)) return undefined;
+      const name = id.slice(ENTRY_ID.length);
+      const video = isVideoName(name) ? videoNamed(name) : undefined;
+      const module =
+        video === undefined || !existsSync(join(root, video.file))
+          ? `() => Promise.reject(new Error(${JSON.stringify(`the project has no video named ${name}`)}))`
+          : `() => import(${JSON.stringify(`/${video.file}`)})`;
+      const load = `${module}, ${JSON.stringify(`${root}/`)}, ${JSON.stringify(video?.file ?? VIDEO_FILE)}`;
       return live
         ? [
             `import "@vitejs/plugin-react/preamble";`,

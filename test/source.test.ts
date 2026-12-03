@@ -9,7 +9,7 @@ test("every host element, and each Clip, carries its JSX file and line", async (
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    await page.goto(server.pageUrl);
+    await page.goto(`${server.pageUrl}?video=video`);
     await page.waitForFunction(() => window.__reel !== undefined);
 
     const sources = await page.evaluate(() =>

@@ -9,7 +9,7 @@ warning text_too_small (src/scenes/stats.tsx:21, f30–f89, stats): font size 20
   fix: raise the font size to at least 29 px as it shows on screen, after any scale or perspective on the text or its ancestors
 ```
 
-That is: severity, code, then the JSX line that rendered the element, the frames it spans and the innermost named clip, each when it applies. With `--json`, `rect` gives the area in video pixels. `reel check` also writes the findings to `.reel/findings.json`. With `--scene <name>`, frame numbers count from that clip's first frame.
+That is: severity, code, then the JSX line that rendered the element, the frames it spans and the innermost named clip, each when it applies. With `--json`, `rect` gives the area in video pixels. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
 
 - `error`: fix it; the command exits 1 while one is left.
 - `warning`: probably wrong. Fix it, or keep it on purpose and tell the user why.

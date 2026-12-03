@@ -1,5 +1,5 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Rect } from "../runtime/probe.ts";
 import { union } from "./text.ts";
 
@@ -175,15 +175,16 @@ export function compare(a: string, b: string): number {
 }
 
 /**
- * Writes `report` as `.reel/findings.json` in the project, through a rename,
- * so a reader (the preview) never sees half a file.
+ * Writes `report` to `file` in the project (a video's `findings`, such as
+ * `.reel/findings.json`), through a rename, so a reader (the preview) never
+ * sees half a file.
  */
-export async function writeFindings(root: string, report: unknown): Promise<void> {
-  const dir = join(root, ".reel");
-  await mkdir(dir, { recursive: true });
-  const staged = join(dir, `.findings-${process.pid}.json`);
+export async function writeFindings(root: string, file: string, report: unknown): Promise<void> {
+  const path = join(root, file);
+  await mkdir(dirname(path), { recursive: true });
+  const staged = join(dirname(path), `.${basename(path)}-${process.pid}`);
   await writeFile(staged, `${JSON.stringify(report, null, 2)}\n`);
-  await rename(staged, join(dir, "findings.json"));
+  await rename(staged, path);
 }
 
 /** Aborts a command with findings that explain why it cannot go on. */

@@ -80,6 +80,8 @@ export type Session = Renderer & {
 export type SessionOptions = {
   /** Captured pixels per CSS pixel: 1 for full size, 0.5 for drafts. */
   scale: number;
+  /** The name of the project's video the page mounts. */
+  video: string;
 };
 
 const BOOT_TIMEOUT_MS = 30_000;
@@ -170,6 +172,7 @@ type Loaded = {
 async function openPage(
   browser: Browser,
   server: Server,
+  video: string,
   viewport: { width: number; height: number },
   shared: Finding[],
 ): Promise<Loaded> {
@@ -254,7 +257,7 @@ async function openPage(
       async load() {
         booting = true;
         bootErrors = [];
-        await page.goto(server.pageUrl);
+        await page.goto(`${server.pageUrl}?video=${video}`);
         try {
           await page.waitForFunction(
             () =>
@@ -329,7 +332,7 @@ async function start(
   clipScale: number,
 ): Promise<Session> {
   const findings: Finding[] = [];
-  const main = await openPage(browser, server, GUESS, findings);
+  const main = await openPage(browser, server, options.video, GUESS, findings);
   // Most videos are 1920×1080. Another size reloads at that size, so the
   // first render already sees the viewport it is captured at.
   let booted = await main.load();
@@ -391,12 +394,14 @@ async function start(
     },
     async open(signal) {
       let opened: Loaded | undefined;
-      const loading = openPage(browser, server, info, findings).then(async (loaded) => {
-        opened = loaded;
-        await loaded.load();
-        if (frames !== undefined) await loaded.useFrames(...frames);
-        return loaded;
-      });
+      const loading = openPage(browser, server, options.video, info, findings).then(
+        async (loaded) => {
+          opened = loaded;
+          await loaded.load();
+          if (frames !== undefined) await loaded.useFrames(...frames);
+          return loaded;
+        },
+      );
       // A load that overruns closes only its own context, once it exists.
       const view = await guarded(
         "loading the page",

@@ -37,8 +37,8 @@ test("two servers on one project at once: the second builds its dependencies apa
     // The first holds the project's cache; the second has a directory of its own.
     expect((await readdir(cache)).filter((name) => name.startsWith("vite-own-"))).toHaveLength(1);
     const [a, b] = await Promise.all([
-      openSession(one, { scale: 1 }),
-      openSession(two, { scale: 1 }),
+      openSession(one, { scale: 1, video: "video" }),
+      openSession(two, { scale: 1, video: "video" }),
     ]);
     expect([a.info.frames, b.info.frames]).toEqual([60, 60]);
     await Promise.all([a.close(), b.close()]);

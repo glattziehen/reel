@@ -25,7 +25,7 @@ import { withPool } from "../browser/pool.ts";
 import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError } from "../checks/findings.ts";
 import { withLock } from "../media/lock.ts";
-import { VIDEO_FILE } from "../project/config.ts";
+import type { Video } from "../project/config.ts";
 import { writeAtomically } from "../temp.ts";
 import { layoutOf, type Layout } from "./classify.ts";
 import { exportTree, ignoredFiles, listTree, projectTree, type Repo } from "./git.ts";
@@ -79,6 +79,7 @@ export async function prepareBase(
   repo: Repo,
   commit: string,
   workers: number,
+  video: Video,
   prepare: (tree: string | undefined) => Promise<Plan>,
 ): Promise<Base> {
   const tree = await projectTree(repo, commit);
@@ -102,11 +103,13 @@ export async function prepareBase(
     if (!existsSync(treeDir)) await materialise(repo, commit, short, tree, dir, treeDir);
     const borrowed = await borrow(root, dir, treeDir);
     const key = cacheKey([await reelBuild(), chromium.executablePath(), borrowed]);
-    const framesDir = join(dir, "frames", key);
+    // One set per video, so diffing one video keeps another's frames.
+    const sets = join(dir, "frames", video.name);
+    const framesDir = join(sets, key);
     await mkdir(framesDir, { recursive: true });
-    await pruneFrames(join(dir, "frames"), key);
+    await pruneFrames(sets, key);
     const plan = await prepare(treeDir);
-    const info = await captureMissing(root, treeDir, framesDir, short, workers, plan);
+    const info = await captureMissing(root, treeDir, framesDir, short, workers, video, plan);
     return { framesDir, info };
   });
   return {
@@ -325,6 +328,7 @@ async function captureMissing(
   framesDir: string,
   short: string,
   workers: number,
+  video: Video,
   plan: Plan,
 ): Promise<BaseInfo> {
   const infoFile = join(framesDir, "info.json");
@@ -334,8 +338,8 @@ async function captureMissing(
   const known = await readFile(infoFile, "utf8").catch(() => undefined);
   const cached = known === undefined ? undefined : (JSON.parse(known) as BaseInfo);
   if (cached !== undefined && missingOf(cached).length === 0) return cached;
-  if (!existsSync(join(treeDir, VIDEO_FILE))) {
-    const info = { absent: `${VIDEO_FILE} does not exist at ${short}` };
+  if (!existsSync(join(treeDir, video.file))) {
+    const info = { absent: `${video.file} does not exist at ${short}` };
     await writeAtomically(infoFile, JSON.stringify(info));
     return info;
   }
@@ -354,6 +358,7 @@ async function captureMissing(
       {
         workers: size,
         scale: 1,
+        video: video.name,
         cacheRoot: root,
         // Footage is extracted for the frames captured here only.
         captures: (info) => missingOf(pageOf(info)).map((n) => ({ first: n, end: n + 1 })),

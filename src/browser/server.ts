@@ -8,7 +8,8 @@ import { packageRoot } from "../assets.ts";
 import type { Finding } from "../checks/findings.ts";
 import { FRAMES_PATH, VIDEO_CACHE } from "../media/video.ts";
 import { PAGE_PATH } from "../viewer/protocol.ts";
-import { CLIENT_PATH, CLIENT_STUB, ENTRY_PATH, startVite } from "./vite.ts";
+import { isVideoFile, isVideoName, nameOfVideoFile } from "../project/config.ts";
+import { CLIENT_PATH, CLIENT_STUB, entryId, entryPath, startVite } from "./vite.ts";
 
 export type Server = {
   /** The project directory, symlinks resolved. */
@@ -17,10 +18,15 @@ export type Server = {
   cacheRoot: string;
   /** Origin the page is served from, e.g. `http://127.0.0.1:41234`. */
   origin: string;
-  /** URL of the page that mounts the video. */
+  /** URL of the page that mounts a video, named by its `video` query parameter. */
   pageUrl: string;
   /** Modules Vite could not transform (a syntax error, an import that does not resolve), as findings. */
   errors(): Finding[];
+  /**
+   * The project files the page of video `name` has loaded, through its
+   * entry: what a compile error must be in to concern that video.
+   */
+  modules(name: string): Set<string>;
   /** Whether an `Origin` header names this server: only its own pages may post to it or open a WebSocket. */
   isOwnOrigin(origin: string | undefined): boolean;
   close(): Promise<void>;
@@ -94,6 +100,16 @@ export async function startServer(
     for (const event of ["add", "change", "unlink"]) {
       vite.watcher.on(event, () => preview.changed());
     }
+    // A video's entry says whether its file exists; Vite keeps the answer
+    // until told, so a video added or removed meanwhile needs a fresh one.
+    for (const event of ["add", "unlink"]) {
+      vite.watcher.on(event, (path: string) => {
+        const file = relative(root, path);
+        if (!isVideoFile(file)) return;
+        const entry = vite.moduleGraph.getModuleById(entryId(nameOfVideoFile(file)));
+        if (entry !== undefined) vite.moduleGraph.invalidateModule(entry);
+      });
+    }
     // A removed file's compile error describes nothing any more.
     vite.watcher.on("unlink", (path: string) => {
       const file = relative(root, path);
@@ -112,9 +128,16 @@ export async function startServer(
       response.writeHead(403).end();
       return;
     }
-    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const path = url.pathname;
     if (preview?.handle(request, response, path)) return;
     if (path === PAGE_PATH) {
+      // The name goes into the page as is, so it must be one a video can have.
+      const name = url.searchParams.get("video") ?? "";
+      if (!isVideoName(name)) {
+        response.writeHead(404).end();
+        return;
+      }
       response
         .writeHead(200, {
           "content-type": "text/html; charset=utf-8",
@@ -123,7 +146,7 @@ export async function startServer(
           // capture's Chromium has; this keeps the live page off it too.
           ...(preview === undefined ? {} : { "content-security-policy": LIVE_CSP }),
         })
-        .end(PAGE);
+        .end(page(name));
       return;
     }
     if (path.startsWith(FRAMES_PATH)) {
@@ -191,6 +214,19 @@ export async function startServer(
     origin,
     pageUrl: `${origin}${PAGE_PATH}`,
     errors: () => [...errors.values()],
+    modules(name) {
+      const files = new Set<string>();
+      const queue = [vite.moduleGraph.getModuleById(entryId(name))];
+      for (let module = queue.pop(); module !== undefined; module = queue.pop()) {
+        if (module.file !== null) {
+          const file = relative(root, module.file);
+          if (files.has(file)) continue;
+          files.add(file);
+        }
+        queue.push(...module.importedModules);
+      }
+      return files;
+    },
     isOwnOrigin,
     async close() {
       const closed = new Promise<void>((done) => server.close(() => done()));
@@ -326,7 +362,7 @@ const LIVE_CSP = [
 // Every CSS animation starts paused, so none plays on the page's own clock
 // before the first seek positions it. A relative URL resolves from the
 // root, as in a page Vite serves at /, so "clip.mp4" is public/clip.mp4.
-const PAGE = `<!doctype html>
+const page = (name: string) => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -335,7 +371,7 @@ const PAGE = `<!doctype html>
 html, body { margin: 0; overflow: hidden; }
 *, *::before, *::after { animation-play-state: paused !important; }
 </style>
-<script type="module" src="${ENTRY_PATH}"></script>
+<script type="module" src="${entryPath(name)}"></script>
 </head>
 <body><div id="reel-root"></div></body>
 </html>
