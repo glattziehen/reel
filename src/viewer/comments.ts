@@ -1,6 +1,6 @@
 // Review comments: what one records, the viewer's copy of them, and the
-// Markdown the agent reads in `.reel/comments.md`. No DOM, so the server and
-// `reel comments` share it.
+// Markdown the agent reads in `.reel/comments.md`. The DOM is touched only
+// when the viewer's store is made, so the server and `reel comments` share it.
 import { COMMENTS_PATH } from "./protocol.ts";
 
 /** Box in video pixels, origin top left. */
@@ -36,8 +36,12 @@ export type Comment = {
 /** What the Markdown's intro states. */
 export type VideoSize = { width: number; height: number; fps: number };
 
-/** The comments as the viewer shows them; `rev` grows with every change, so a tab drops an older copy. */
-export type CommentState = { rev: number; comments: Comment[] };
+/**
+ * The comments as the viewer shows them. `rev` grows with every change, so a
+ * tab drops an older copy; `project` is the project's path, since another
+ * project's preview may later serve the same port.
+ */
+export type CommentState = { project: string; rev: number; comments: Comment[] };
 
 /** One change the viewer asks the server for. */
 export type CommentChange =
@@ -48,8 +52,8 @@ export type CommentChange =
   /** Puts back comments a delete or Clear all removed, numbers kept. */
   | { op: "restore"; comments: Comment[] };
 
-/** What the viewer posts: a change, and the video's size for the Markdown's intro. */
-export type CommentRequest = { change: CommentChange; video: VideoSize };
+/** What the viewer posts: a change, the video's size for the Markdown's intro, and the project it shows. */
+export type CommentRequest = { change: CommentChange; video: VideoSize; project: string };
 
 export type CommentReply = { state: CommentState; removed?: Comment[] } | { error: string };
 
@@ -64,6 +68,10 @@ export class CommentStore {
   private queue: Promise<unknown> = Promise.resolve();
   /** Notes typed but not yet posted, by comment. */
   private readonly notes = new Map<number, string>();
+
+  /** The project the page was served for, from its `reel-project` meta tag. */
+  private readonly project =
+    document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "";
 
   constructor(
     private readonly host: {
@@ -81,6 +89,8 @@ export class CommentStore {
 
   /** The latest comments, from the socket or a reply; an older copy is dropped. */
   receive(state: CommentState): void {
+    // Another project's preview took the port: this page shows a project it no longer serves.
+    if (state.project !== this.project) return location.reload();
     if (state.rev <= this.rev) return;
     this.rev = state.rev;
     this.comments = state.comments;
@@ -88,7 +98,7 @@ export class CommentStore {
   }
 
   get open(): Comment[] {
-    return this.comments.filter((comment) => comment.done !== true);
+    return openComments(this.comments);
   }
 
   /** Whether the server stored it. */
@@ -136,6 +146,7 @@ export class CommentStore {
           body: JSON.stringify({
             change: typeof change === "function" ? change() : change,
             video: this.host.video(),
+            project: this.project,
           } satisfies CommentRequest),
         });
         const reply = (await response.json()) as CommentReply;
@@ -202,6 +213,9 @@ export function targetName(target: Target): string {
 export const WHOLE_FRAME = "the whole frame";
 
 const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
+
+export const openComments = (comments: Comment[]): Comment[] =>
+  comments.filter((comment) => comment.done !== true);
 
 /** `.reel/comments.md`: the open comments, for the agent. */
 export function toMarkdown(comments: Comment[], video: VideoSize): string {

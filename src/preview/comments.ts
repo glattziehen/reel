@@ -10,6 +10,7 @@ import { withLock } from "../media/lock.ts";
 import { realDirectory } from "../project/config.ts";
 import {
   isComment,
+  openComments,
   sortComments,
   toMarkdown,
   type Comment,
@@ -57,12 +58,19 @@ export async function readComments(dir: string): Promise<CommentFile> {
   } finally {
     await handle.close();
   }
+  const ids = Array.isArray(parsed?.comments)
+    ? parsed.comments.map((comment: Partial<Comment>) => comment.id)
+    : [];
   if (
     parsed === undefined ||
-    !Number.isInteger(parsed.next) ||
+    parsed === null ||
+    !Number.isSafeInteger(parsed.next) ||
     !isVideo(parsed.video) ||
     !Array.isArray(parsed.comments) ||
-    !parsed.comments.every(isComment)
+    !parsed.comments.every(isComment) ||
+    // Numbers are never given twice: none repeats, and `next` is past them all.
+    new Set(ids).size !== ids.length ||
+    ids.some((id) => id! < 1 || id! >= parsed.next!)
   ) {
     throw new Error(`${path} is not reel's review comments; fix or delete it`);
   }
@@ -89,13 +97,16 @@ export function changeComments(
 }
 
 /**
- * The JSON, then the Markdown made from it: if the second write fails, the
- * Markdown is only behind the JSON, and the next change brings it up.
+ * The JSON, then the Markdown made from it. Once the JSON is written the
+ * change is made: a failed Markdown write is not reported as a failed
+ * change, which a retried Add would repeat. The Markdown is then only behind,
+ * and the next change brings it up.
  */
 async function writeComments(dir: string, file: CommentFile): Promise<void> {
-  const pending = file.comments.filter((comment) => comment.done !== true);
   await replace(dir, COMMENTS_JSON, `${JSON.stringify(file, null, 2)}\n`);
-  await replace(dir, COMMENTS_MD, toMarkdown(pending, file.video));
+  await replace(dir, COMMENTS_MD, toMarkdown(openComments(file.comments), file.video)).catch(
+    () => {},
+  );
 }
 
 /** Writes a new file (`wx`: never through a link placed there), then renames it over `name`. */
@@ -149,9 +160,14 @@ function applyChange(
       };
     }
     case "restore": {
-      // Numbers are never given twice, so a removed comment's is still free.
+      // Numbers are never given twice, so a removed comment's is still free;
+      // one already here, or twice in the batch, comes back once.
       const taken = new Set(comments.map((comment) => comment.id));
-      const back = change.comments.filter((comment) => !taken.has(comment.id));
+      const back = change.comments.filter((comment) => {
+        if (taken.has(comment.id) || comment.id >= file.next) return false;
+        taken.add(comment.id);
+        return true;
+      });
       return { file: { ...file, comments: sortComments([...comments, ...back]) } };
     }
   }
@@ -160,17 +176,16 @@ function applyChange(
 /** Whether a posted change is well formed; the server takes nothing else. */
 export function isChange(value: unknown): value is CommentChange {
   const change = value as Record<string, unknown> | null;
-  const ids = (key: string) =>
-    Array.isArray(change?.[key]) && (change[key] as unknown[]).every(Number.isInteger);
+  const ids = () => Array.isArray(change?.["ids"]) && change["ids"].every(Number.isInteger);
   switch (change?.["op"]) {
     case "add":
       return isComment({ ...(change["comment"] as object), id: 0 });
     case "note":
       return Number.isInteger(change["id"]) && typeof change["note"] === "string";
     case "done":
-      return ids("ids") && typeof change["done"] === "boolean";
+      return ids() && typeof change["done"] === "boolean";
     case "remove":
-      return ids("ids");
+      return ids();
     case "restore":
       return Array.isArray(change["comments"]) && change["comments"].every(isComment);
     default:

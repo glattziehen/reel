@@ -63,8 +63,9 @@ export async function createHub(root: string): Promise<Hub> {
   let closed = false;
   let report: FindingsReport | null = null;
   let build: Finding[] = [];
-  let comments: CommentState = { rev: 0, comments: [] };
+  let comments: CommentState = { project: root, rev: 0, comments: [] };
   const message = (): ViewerMessage => ({ type: "findings", report });
+  const html = viewerHtml(root);
   const broadcast = (message: ViewerMessage) => {
     for (const client of clients) client.send(message);
   };
@@ -87,7 +88,7 @@ export async function createHub(root: string): Promise<Hub> {
   let commenting: Promise<unknown> = Promise.resolve();
   const publish = (next: CommentState["comments"]) => {
     if (JSON.stringify(next) === JSON.stringify(comments.comments)) return;
-    comments = { rev: comments.rev + 1, comments: next };
+    comments = { project: root, rev: comments.rev + 1, comments: next };
     broadcast({ type: "comments", state: comments });
   };
   const rereadComments = () => {
@@ -124,9 +125,14 @@ export async function createHub(root: string): Promise<Hub> {
       reply(400, { error: "not a comment change" });
       return;
     }
-    const { change, video } = body ?? {};
+    const { change, video, project } = body ?? {};
     if (!isChange(change) || !isVideo(video)) {
       reply(400, { error: "not a comment change" });
+      return;
+    }
+    // A tab left open on another project whose preview used this port.
+    if (project !== root) {
+      reply(409, { error: "this page shows another project; reload it" });
       return;
     }
     const done = commenting.then(async () => {
@@ -234,7 +240,7 @@ export async function createHub(root: string): Promise<Hub> {
             // A page on another site could frame it and steer a click to Draft render.
             "content-security-policy": "frame-ancestors 'none'",
           })
-          .end(VIEWER_HTML);
+          .end(html);
         return true;
       }
       if (path === VIEWER_SCRIPT) {
@@ -390,12 +396,14 @@ async function sendDraft(
   await send({ start, end });
 }
 
-const VIEWER_HTML = `<!doctype html>
+/** The viewer's page; it names the project, so a tab can tell another project's preview on its port. */
+const viewerHtml = (root: string) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="reel-project" content="${root.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">
 <title>reel preview</title>
 <script type="module" src="${VIEWER_SCRIPT}"></script>
 </head>
@@ -407,11 +415,13 @@ const VIEWER_HTML = `<!doctype html>
 async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let bytes = 0;
+  // Read to the end, keeping nothing past the limit: an answer sent before
+  // the body has arrived resets the connection under the client's write.
   for await (const chunk of request as AsyncIterable<Buffer>) {
     bytes += chunk.length;
-    if (bytes > 1 << 20) throw new Error("request too large");
-    chunks.push(chunk);
+    if (bytes <= 1 << 20) chunks.push(chunk);
   }
+  if (bytes > 1 << 20) throw new Error("request too large");
   // Decoded once: a character split across chunks stays whole.
   return Buffer.concat(chunks).toString("utf8");
 }

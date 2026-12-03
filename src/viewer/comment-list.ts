@@ -73,8 +73,9 @@ export class CommentList {
     const shown = new Set<number>();
     const items = this.store.comments.map((comment) => {
       shown.add(comment.id);
-      // Without the note, so typing in a card does not rebuild it.
-      const key = JSON.stringify({ ...comment, note: "" });
+      // Without the note and done, which change in place: a card being typed in is not rebuilt.
+      const { note: _, done: __, ...fixed } = comment;
+      const key = JSON.stringify(fixed);
       let card = this.cards.get(comment.id);
       if (card?.key !== key) {
         card = { key, item: this.card(comment) };
@@ -83,6 +84,7 @@ export class CommentList {
       const note = card.item.querySelector("textarea")!;
       // The server's copy may lag the keys typed since.
       if (note !== document.activeElement) note.value = comment.note;
+      showDone(card.item, comment);
       return card.item;
     });
     for (const id of this.cards.keys()) if (!shown.has(id)) this.cards.delete(id);
@@ -107,18 +109,18 @@ export class CommentList {
   }
 
   private card(comment: Comment): HTMLElement {
-    const done = comment.done === true;
-    const item = el("li", done ? "comment-card done" : "comment-card");
+    const item = el("li", "comment-card");
     item.dataset["comment"] = String(comment.id);
     const top = el("div", "comment-head");
     const jump = el("button", "comment-jump");
     jump.title = "Show this frame";
     jump.append(el("span", "comment-id", String(comment.id)), el("span", "", place(comment)));
-    if (done) jump.append(el("span", "comment-done", "done"));
+    jump.append(el("span", "comment-done", "done"));
     jump.addEventListener("click", () => this.host.jump(comment));
-    const toggle = el("button", "button small comment-toggle", done ? "Reopen" : "Done");
-    toggle.ariaLabel = `${done ? "Reopen" : "Mark done"} comment ${comment.id}`;
-    toggle.addEventListener("click", () => this.store.setDone(comment.id, !done));
+    const toggle = el("button", "button small comment-toggle");
+    toggle.addEventListener("click", () =>
+      this.store.setDone(comment.id, !item.classList.contains("done")),
+    );
     const remove = el("button", "button small comment-delete");
     remove.ariaLabel = `Delete comment ${comment.id}`;
     guard(
@@ -164,6 +166,16 @@ export class CommentList {
     this.toast.hidden = false;
     this.toastTimer = setTimeout(() => (this.toast.hidden = true), TOAST_MS);
   }
+}
+
+/** A card's done state, set in place so a note being typed in keeps its focus. */
+function showDone(item: HTMLElement, comment: Comment): void {
+  const done = comment.done === true;
+  item.classList.toggle("done", done);
+  item.querySelector<HTMLElement>(".comment-done")!.hidden = !done;
+  const toggle = item.querySelector<HTMLButtonElement>(".comment-toggle")!;
+  toggle.textContent = done ? "Reopen" : "Done";
+  toggle.ariaLabel = `${done ? "Reopen" : "Mark done"} comment ${comment.id}`;
 }
 
 const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;

@@ -385,7 +385,8 @@ export class Annotator {
     const frame = this.host.frame();
     const clip = clipAt(page.clips, page.frames, frame);
     const key = this.openKey;
-    this.add.disabled = true;
+    // Text typed while it saves would be cleared with what was saved.
+    this.add.disabled = this.input.readOnly = true;
     const saved = await this.store.add({
       frame,
       ...(clip?.name === undefined ? {} : { clip: { name: clip.name, frame: frame - clip.start } }),
@@ -393,7 +394,7 @@ export class Annotator {
       ...(this.quote === undefined ? {} : { quote: this.quote }),
       note,
     });
-    this.add.disabled = false;
+    this.add.disabled = this.input.readOnly = false;
     if (!saved) return;
     // Closed meanwhile by a seek or play, the box left its text as a draft.
     this.drafts.delete(key);

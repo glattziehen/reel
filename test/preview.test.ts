@@ -93,7 +93,8 @@ describe("reel preview: the server", () => {
   let preview: Preview;
 
   beforeAll(async () => {
-    root = await fixtureProject("preview");
+    // As the server names it, symlinks resolved: a comment change must name it.
+    root = await realpath(await fixtureProject("preview"));
     preview = await startPreview(root);
   });
 
@@ -209,7 +210,9 @@ describe("reel preview: the server", () => {
       note: "café",
     };
     const video = { width: 320, height: 180, fps: 30 };
-    const body = Buffer.from(JSON.stringify({ change: { op: "add", comment }, video }));
+    const body = Buffer.from(
+      JSON.stringify({ change: { op: "add", comment }, video, project: root }),
+    );
     // Split inside the two bytes of "é".
     expect(await post(body, body.indexOf("é") + 1)).toBe(200);
     expect(await readFile(join(root, ".reel", "comments.md"), "utf8")).toContain("café");
@@ -219,6 +222,11 @@ describe("reel preview: the server", () => {
       JSON.stringify({ change: { op: "note", id: 1, note: "é".repeat(600_000) }, video }),
     );
     expect(await post(large, 10)).toBe(400);
+    // A tab left open on another project, whose preview had this port.
+    const other = Buffer.from(
+      JSON.stringify({ change: { op: "add", comment }, video, project: "/elsewhere" }),
+    );
+    expect(await post(other, 10)).toBe(409);
   });
 
   test("two previews of one project add comments at once without losing one", async () => {
@@ -237,6 +245,7 @@ describe("reel preview: the server", () => {
           body: JSON.stringify({
             change: { op: "add", comment: { frame: 1, targets: [target], note } },
             video: { width: 320, height: 180, fps: 30 },
+            project: root,
           }),
         });
       const replies = await Promise.all(
@@ -271,6 +280,20 @@ describe("reel preview: the server", () => {
     expect(refused.code).toBe(2);
     expect(refused.stderr).toContain("is not reel's review comments");
     expect(await readFile(join(project, ".reel", "comments.json"), "utf8")).toBe("{ not json");
+    // Well formed, but it would give number 1 twice.
+    const comment = { id: 1, frame: 0, targets: [], note: "x" };
+    for (const store of [
+      "null",
+      JSON.stringify({ next: 1, video: { width: 1, height: 1, fps: 1 }, comments: [comment] }),
+      JSON.stringify({
+        next: 3,
+        video: { width: 1, height: 1, fps: 1 },
+        comments: [comment, comment],
+      }),
+    ]) {
+      await writeFile(join(project, ".reel", "comments.json"), store);
+      expect((await reelIn(project, "comments", "--done", "1")).code, store).toBe(2);
+    }
 
     const linked = await fixtureProject("preview");
     const elsewhere = await fixtureProject("preview");
@@ -281,6 +304,32 @@ describe("reel preview: the server", () => {
     const outside = await reelIn(linked, "comments");
     expect(outside.code).toBe(2);
     expect(outside.stderr).toContain("not a link");
+  });
+
+  test("a comment change stands once its JSON is written, though the Markdown cannot be", async () => {
+    const project = await realpath(await fixtureProject("preview"));
+    await mkdir(join(project, ".reel", "comments.md"), { recursive: true });
+    const other = await startPreview(project);
+    try {
+      const reply = await fetch(`${other.origin}/__reel/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: other.origin },
+        body: JSON.stringify({
+          change: {
+            op: "add",
+            comment: { frame: 0, targets: [], note: "kept" },
+          },
+          video: { width: 320, height: 180, fps: 30 },
+          project,
+        }),
+      });
+      // Not an error: retrying it would add the comment twice.
+      expect(reply.status).toBe(200);
+      const stored = await readFile(join(project, ".reel", "comments.json"), "utf8");
+      expect(stored).toContain('"kept"');
+    } finally {
+      await other.stop();
+    }
   });
 
   test("--port picks the port, and a signal shuts it down cleanly", async () => {
@@ -871,6 +920,18 @@ describe("reel preview: review comments", () => {
     expect(open.map((comment) => comment.id)).toEqual([1, 2, 4, 5]);
     await page.locator('.comment-card.done[data-comment="3"]').waitFor();
     expect(await page.locator(".comments-tab").textContent()).toBe("Comments 4");
+    // Marked done while the user types in it: the note keeps its focus and text.
+    const note = page.locator('.comment-card[data-comment="4"] textarea');
+    await note.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" now");
+    expect((await reelIn(root, "comments", "--done", "4")).code).toBe(0);
+    await page.locator('.comment-card.done[data-comment="4"]').waitFor();
+    expect(await note.evaluate((element) => element === document.activeElement)).toBe(true);
+    await page.keyboard.type("!");
+    expect(await note.inputValue()).toBe("Say rose, not doubled now!");
+    await page.locator('.comment-card[data-comment="4"] .comment-toggle').click();
+    await page.locator('.comment-card:not(.done)[data-comment="4"]').waitFor();
     // Its marks leave the stage: comment 3 had two targets.
     await page.waitForFunction(() => document.querySelectorAll(".comment-mark").length === 4);
     await expect.poll(agentFile).not.toContain("## 3 ");
