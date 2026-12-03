@@ -108,7 +108,9 @@ describe("the skill", () => {
   });
 
   // The examples are what an agent copies: each must pass `reel check` as written.
-  describe.concurrent("examples pass reel check", () => {
+  // Each is a whole 1920×1080 video, media.md's with footage to extract: on a
+  // 4-vCPU CI runner media.md ran past the suite's 60 s beside the others.
+  describe.concurrent("examples pass reel check", { timeout: 180_000 }, () => {
     test.each(["SKILL.md", ...topics])("%s", async (name) => {
       const files = examples(await read(name));
       if (files.length === 0) return;
