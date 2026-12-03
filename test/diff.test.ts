@@ -240,8 +240,8 @@ describe("reel diff", () => {
     }
   });
 
-  test("a base without the project is all expected_change; --at picks the frames", async () => {
-    const { code, json } = await diff(video, "--base", "HEAD~2", "--at", "25,30");
+  test("a base without the project is all expected_change; --at picks the frames, negative ones from the end", async () => {
+    const { code, json } = await diff(video, "--base", "HEAD~2", "--at", "25,-30");
 
     expect(code).toBe(0);
     expect(

@@ -35,7 +35,7 @@ describe("frameSpan", () => {
     expect(frameSpan(info, undefined, "intro")).toEqual({ first: 0, end: 30 });
     expect(frameSpan(info, undefined, "outro")).toEqual({ first: 25, end: 60 });
     expect(frameSpan(info, [0, 4], "outro")).toEqual({ first: 25, end: 30 });
-    expect(() => frameSpan(info, [0, 35], "outro")).toThrow('last frame, 34 of "outro"');
+    expect(() => frameSpan(info, [0, 35], "outro")).toThrow('last frame of "outro", 34');
   });
 
   test("names the named clips when the scene does not exist", () => {

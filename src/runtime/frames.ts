@@ -157,3 +157,59 @@ function clockTime(text: string): number | undefined {
 export function nativeRate(speed: number): number {
   return Math.min(16, Math.max(1 / 16, speed));
 }
+
+/**
+ * Frame numbers given on the command line, resolved in a scope of `length`
+ * frames: a negative one counts from the end, -1 the last, so the last frame
+ * can be named without knowing the length. Throws, naming `flag` and the
+ * scope (`of`, such as ` of "intro"`), when one lies outside.
+ */
+export function fromEnd(
+  frames: readonly number[],
+  length: number,
+  flag: string,
+  of = "",
+): number[] {
+  const resolved = frames.map((frame) => resolve(frame, length));
+  const past = frames.filter((_, i) => resolved[i]! >= length);
+  if (past.length > 0) {
+    throw new Error(`${flag} ${past.join(",")} lies past the last frame${of}, ${length - 1}`);
+  }
+  const before = frames.filter((_, i) => resolved[i]! < 0);
+  if (before.length > 0) {
+    throw new Error(
+      `${flag} ${before.join(",")} lies before the first frame${of}, ${-length} from the end`,
+    );
+  }
+  return resolved;
+}
+
+/** An inclusive `--range`, resolved as `fromEnd`; throws when it leaves the scope or ends before it starts. */
+export function rangeFromEnd(
+  range: readonly [number, number],
+  length: number,
+  of = "",
+): [number, number] {
+  const given = `--range ${range[0]}-${range[1]}`;
+  const from = resolve(range[0], length);
+  const to = resolve(range[1], length);
+  if (to >= length) throw new Error(`${given} ends after the last frame${of}, ${length - 1}`);
+  if (from < 0) {
+    throw new Error(`${given} starts before the first frame${of}, ${-length} from the end`);
+  }
+  if (to < 0) throw new Error(`${given} ends before the first frame${of}, ${-length} from the end`);
+  if (to < from) throw new Error(`${given} ends before it starts: ${from}-${to}`);
+  return [from, to];
+}
+
+/**
+ * Frames in an inclusive range, when known before the scope is: not when one
+ * end counts from the end and the other does not.
+ */
+export function rangeLength([from, to]: readonly [number, number]): number | undefined {
+  return from < 0 === to < 0 ? to - from + 1 : undefined;
+}
+
+function resolve(frame: number, length: number): number {
+  return frame < 0 ? length + frame : frame;
+}

@@ -1,7 +1,7 @@
 import { inspectFrame } from "../../frames/inspect.ts";
 import { inspectRange } from "../../frames/motion.ts";
 import { locateVideo } from "../../project/config.ts";
-import { defineCommand, parseNumber, parseRange, UsageError } from "../command.ts";
+import { defineCommand, parseFrame, parseRange, UsageError } from "../command.ts";
 
 export const inspect = defineCommand({
   usage:
@@ -26,8 +26,7 @@ export const inspect = defineCommand({
       ...(values.source === undefined ? {} : { source: values.source }),
     };
     const range = values.range === undefined ? undefined : parseRange(values.range);
-    const at =
-      values.at === undefined ? undefined : parseNumber("at", values.at, { integer: true, min: 0 });
+    const at = values.at === undefined ? undefined : parseFrame(values.at);
     const root = await locateVideo(".");
     if (range !== undefined) {
       const [from, to] = range;
