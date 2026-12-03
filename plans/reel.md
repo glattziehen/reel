@@ -462,7 +462,7 @@ Draft launches Chromium with `--force-device-scale-factor=0.5`: it keeps the lay
 
 ### Supersample: capture at 2×, scale down once
 
-**Chosen:** every full `reel render` launches Chromium with `--force-device-scale-factor=2`, so the page keeps the video's `width`×`height` CSS viewport and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bilinear` ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. The default, not an opt-in flag: 1× was the default first, and a user found slow text motion at 1× too jumpy and 2× good (a slow push-in on a title card). `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling barely changes, and `reel diff` compares its own 1× captures of both trees, never MP4s. A viewport that differs at device scale 2 fails the render with both sizes; only a draft falls back to scaling the capture (see Encoder defaults).
+**Chosen:** every full `reel render` launches Chromium with `--force-device-scale-factor=2`, so the page keeps the video's `width`×`height` CSS viewport and rasters at 2W×2H. Each worker's FFmpeg scales the capture to W×H with `scale=W:H:flags=bilinear` (plus the exact-rounding flags of the JPEG conversion; see Capture JPEG through CDP below) ahead of the existing pad and crop; it is the only resampling of the capture. An odd side behaves as at 1×: the capture is 2W×2H, scaled to W×H, then the odd row or column is cropped. Images and `<video>` footage are drawn by Chromium at the doubled density from the same source pixels (extracted footage frames keep the source's size), then take part in the one downscale. The default, not an opt-in flag: 1× was the default first, and a user found slow text motion at 1× too jumpy and 2× good (a slow push-in on a title card). `frames`, `inspect`, `check`, `preview` and `diff` stay at 1×: they look at layout and content, which supersampling barely changes, and `reel diff` compares its own 1× captures of both trees, never MP4s. A viewport that differs at device scale 2 fails the render with both sizes; only a draft falls back to scaling the capture (see Encoder defaults).
 
 The raster scale is not visible to the page: `devicePixelRatio` stays 1 and the viewport is the same, so text, transforms and fractional positions lay out as at 1×. Two things differ. Chromium snaps border widths to device pixels, so a sub-pixel border lays out differently: a box with `1.5px` borders measured 12 CSS px wide at 1× and 13 at 2×, moving its sibling by 1 px (found in review). And a `<canvas>` sized by `devicePixelRatio` keeps its 1× backing store, so it is upscaled and gains no detail.
 
@@ -563,7 +563,7 @@ Largest jump per downscale filter, lower is better:
 **Why:** the user wants to compare 30 and 60 fps smoothness without rewriting the video. Measured on a 16-core machine at the default 8 workers, best of 3 at load 6 to 13:
 - `test/fixtures/moving-text`, clip `sweep` (a heading eased 600 px across in a second): the heading's left edge moves at most 56 px between MP4 frames at 30 fps and 29 px at 60.
 - The scaffold, 162 frames at 30 fps: 2.4 s (66 frames/s) at its own rate; with `--fps 60`, 324 frames in 3.9 s (82 frames/s); with `--fps 60` and the 2× capture, then opt-in, 8.5 s (38 frames/s). Boot and concat are paid once, so twice the frames cost 1.6 times the wall time.
-- Lossless renders (`--crf 0`) of the scaffold at 30 and 60 fps: every even frame of the 60 fps render is byte-identical to the 30 fps render's frame (`test/render.test.ts`). The audio-mix fixture at 20 and 40 fps: identical AAC packets and duration (`test/media.test.ts`).
+- Renders of the scaffold with a lossless encode (`--crf 0`) at 30 and 60 fps: every even frame of the 60 fps render is byte-identical to the 30 fps render's frame (`test/render.test.ts`). The audio-mix fixture at 20 and 40 fps: identical AAC packets and duration (`test/media.test.ts`).
 
 ### Seek by rendering, fix the clock, pause animations
 
@@ -587,30 +587,62 @@ Two Chromium settings removed the seek-path differences found in slice 1, where 
 
 **Revisit when:** frames mismatch their seek in practice, or render speed matters more than simplicity.
 
-### Capture PNG through CDP and pipe it to FFmpeg
+### Capture JPEG through CDP for video and sheets, PNG for checks
 
-**Chosen:** each frame is `Page.captureScreenshot({ format: "png", optimizeForSpeed: true })` over a CDP session, written to the stdin of a per-worker `ffmpeg -f image2pipe -c:v png`, which encodes the chunk's segment.
+**Chosen:** each frame is `Page.captureScreenshot` over a CDP session, in one of two formats (`ImageFormat` in `src/browser/session.ts`):
+- JPEG, quality 90, where the frame is only re-encoded or looked at: `reel render` (full and draft) and the tiles of `reel frames` sheets. Each render worker writes its frames to the stdin of its own `ffmpeg -f image2pipe -c:v mjpeg`, which encodes the chunk's segment.
+- PNG with `optimizeForSpeed`, where pixels are compared or measured: `reel check` (determinism hashes, contrast), `reel diff`, and a single frame `reel frames --at` writes as `frame-<n>.png`. The contact sheet itself stays a PNG screenshot of the sheet page.
 
-Measured in slice 1 on a 16-core Intel Core Ultra 7 356H, 300 frames of the scaffold at 1920×1080, wall time including browser launch and concat:
+FFmpeg converts the JPEG's full-range BT.601 YCbCr to RGB in the one scale step (the downscale of Supersample when the capture is larger than the output, or a conversion at the capture size otherwise, as in a draft or `--scale 2`) with `accurate_rnd+full_chroma_int`, then to BT.709 limited range as before. Its default conversion read greys about a level dark (the green of `#0d1117` came out 15 instead of 17), and YCbCr to YCbCr keeps the BT.601 matrix under the BT.709 tag; together, luma averaged 1.6 levels dark on gradients. With the flags, an output frame differs from the PNG path's by 0.0 levels on average and 0.5 RMS before x264. `test/render.test.ts` renders flat patches at CRF 0 and requires each within a level of its BT.709 value and luma without a lean.
 
-| Workers | PNG | PNG, `optimizeForSpeed` | JPEG q90 | JPEG q100 |
+**Why:** the 2× capture made PNG the bottleneck. A 3840×2160 PNG of gradients or footage is 7–8 MB that Chromium compresses, sends base64 over CDP, and FFmpeg inflates again (165–200 ms of CPU per frame for FFmpeg's decode alone; JPEG 9–14 ms). Flat text compresses well, so there the formats cost about the same.
+
+Measured on a 16-core machine with no other work (1-minute load under 2 before each batch), on a 1920×1080, 30 fps project of three 90-frame clips: text (a heading and twelve paragraphs on a dark ground, slow push-in), gradients (an animated linear gradient, four blurred radial highlights, a heading with a shadow), footage (a 1080p `<video>` of a fractal with temporal grain, a caption). Per capture, one worker, median of 15 interleaved captures per scene (the CDP call only, after the seek), and the median image size:
+
+| Scene, capture | PNG | JPEG q80 | JPEG q90 | JPEG q95 |
 |---|---|---|---|---|
-| 1 | 17 fps | 20 fps | 20 fps | 21 fps |
-| 2 | 35 fps | 46 fps | 42 fps | 44 fps |
-| 4 | 60 fps | 76 fps | 76 fps | 80 fps |
-| 8 | 85 fps | 86 fps | 90 fps | 89 fps |
-| 16 | 87 fps | 88 fps | 88 fps | 88 fps |
+| text, 2× | 97 ms, 0.41 MB | 105 ms, 0.26 MB | 113 ms, 0.32 MB | 111 ms, 0.38 MB |
+| gradients, 2× | 285 ms, 7.71 MB | 97 ms, 0.11 MB | 115 ms, 0.20 MB | 109 ms, 0.41 MB |
+| footage, 2× | 251 ms, 7.23 MB | 109 ms, 0.48 MB | 115 ms, 0.74 MB | 114 ms, 1.15 MB |
+| text, 1× | 41 ms | 40 ms | 43 ms | 43 ms |
+| gradients, 1× | 96 ms | 38 ms | 36 ms | 44 ms |
+| footage, 1× | 102 ms | 40 ms | 43 ms | 46 ms |
+| text, 0.5× (draft) | 33 ms | 30 ms | 30 ms | 29 ms |
+| gradients, 0.5× | 45 ms | 18 ms | 30 ms | 32 ms |
+| footage, 0.5× | 34 ms | 14 ms | 18 ms | 18 ms |
 
-With the determinism settings and network isolation above, the chosen method measures 20, 47, 75, 86, 91 and 85 fps at 1, 2, 4, 8, 12 and 16 workers; `--draft` measures 94 fps at 4 workers and 150 fps at 8. Browser launch and concat take about 0.5 s of each run.
+End to end, the default 8 workers, 5 interleaved runs, median and range of wall time, and median CPU time of the CLI and its children:
+
+| Command | PNG wall | JPEG wall | PNG CPU | JPEG CPU |
+|---|---|---|---|---|
+| `reel render` (2× capture) | 17.7 s (17.6–18.3) | 11.4 s (11.1–12.4) | 120 s | 60 s |
+| `reel render --draft` | 2.88 s (2.81–2.90) | 2.34 s (2.33–2.41) | 13.4 s | 8.4 s |
+| `reel frames` (overview: 9 frames, 3 sheets) | 1.68 s (1.65–1.71) | 1.34 s (1.33–1.38) | 3.7 s | 3.3 s |
+| `reel frames --cuts` (19 frames, 4 sheets) | 1.78 s (1.72–1.88) | 1.47 s (1.45–1.50) | 4.0 s | 3.6 s |
+
+The ranges do not overlap on any path. A JPEG quality of 95 cost 5% more CPU than 90 on the full render (63.8 s against 60.9 s, one idle pair; 7% under load) for 0.24 dB on gradients.
+
+Quality after the final H.264 encode at the default CRF, PSNR and SSIM of the whole frame against the same render from PNG at CRF 0 (lossless); for drafts, against a lossless PNG draft:
+
+| Render | Format | text | gradients | footage |
+|---|---|---|---|---|
+| full | PNG | 49.67 dB, 0.99946 | 54.38 dB, 0.99704 | 45.89 dB, 0.98935 |
+| full | JPEG q80 | 49.68 dB, 0.99944 | 52.03 dB, 0.99588 | 45.63 dB, 0.98889 |
+| full | JPEG q90 | 49.71 dB, 0.99946 | 52.76 dB, 0.99610 | 45.76 dB, 0.98905 |
+| full | JPEG q95 | 49.71 dB, 0.99947 | 53.00 dB, 0.99627 | 45.80 dB, 0.98908 |
+| draft | PNG | 46.02 dB, 0.99837 | 48.86 dB, 0.99237 | 40.33 dB, 0.97591 |
+| draft | JPEG q90 | 44.54 dB, 0.99692 | 48.09 dB, 0.99187 | 38.69 dB, 0.97268 |
+
+On text the full render is unchanged; the largest loss, 1.6 dB on gradients, leaves them at 52.8 dB, about half a level RMS. The 2× capture's downscale averages JPEG's blocks away, which is why the full render loses less than the draft. The MP4 grows by 6% (6.54 MB against 6.14 MB) since x264 spends bits on what JPEG added.
 
 **Rejected:**
-- JPEG: no faster end to end once the CPU is busy, and lossy before the encoder.
-- WebP: about 500 ms per frame.
+- PNG for renders (slice 1 to here): in slice 1, at 1× on the scaffold, JPEG was no faster once 8 workers filled the CPU, so the lossless format won. The 2× capture and content that compresses badly changed that.
+- JPEG for checks: contrast and `reel diff` decode pixels and compare them against thresholds, and determinism compares hashes (layout reads boxes from the probe, not pixels); JPEG's ringing would move all of them and no measurement shows it would not. PNG stays.
+- PNG sheet tiles: JPEG tiles made `reel frames` 17–20% faster end to end, with every run faster than every PNG run.
+- A JPEG sheet file (`sheet-<i>.jpg`): it would change the file names agents and the skill use, for a sheet that is captured once per run.
+- WebP: about 500 ms per frame (slice 1).
 - Playwright's `page.screenshot`: about 15% slower per frame than CDP directly.
-- Raw pixels: CDP offers no raw capture short of `HeadlessExperimental.beginFrame` (see above).
-
-**Why:**
-- Lossless input, and fastest at low worker counts; from 8 workers the machine's CPU is the limit (browser raster and x264 together), and every format converges near 90 fps. Limiting x264 threads or using preset `ultrafast` changed the result by under 10%.
+- Raw pixels: CDP's capture APIs (`Page.captureScreenshot`, `Page.startScreencast`, `HeadlessExperimental.beginFrame`) return encoded images only.
 
 ### Only the project and the runtime are reachable
 
@@ -1073,7 +1105,7 @@ If the user wants to watch, the agent starts `reel preview` in the background an
 
 **Which frames** (`src/frames/pick.ts`). The overview takes three frames of each named clip in the scope (the video, or the `--scene` clip and the named clips inside it) and of the scope itself: early (0.5 s in, at most a quarter of its length, so an entrance has mostly played), the middle, and as far before its end as early is after its start. A frame on which a named clip inside the one it was taken for shows is left to that inner clip, so frames are not repeated; a video with no named clip gets its own three. A cut is any frame strictly inside the scope where a clip that shows on some frame, named or not, starts or ends, so a transition usually yields two (its first frame and the outgoing clip's end); a boundary on the scope's first or last frame is not a cut. Its strip is five frames: 0.2 s before, the frame before, the cut (outlined), the frame after, 0.2 s after, kept to the scope; its heading names the named clips ending and starting there (`cut at f45 · 1.50s · starts bars`).
 
-**Sheets** (`src/frames/sheets.ts`). Vision models shrink large images, so a sheet stays within 1.8 megapixels for any frame shape, and more frames get more sheets, never smaller tiles. Overview, `--at` and `--range` tiles are captured at an area of 800×450 (never above full size) in the squarest grid of up to 8×8 that fits; cut strips at 320×180, one row of five per cut. A label or heading gets two lines, or as many as it needs, breaking at any character, and the budget counts them; a portrait frame's narrow tiles take long clip names that way. A frame on both kinds is captured once, at the larger size. A frame shape so extreme that one strip of five exceeds the budget (4000×10) still gets one strip per sheet. Files are `frame-<n>.png` (`frame-<scene>-<n>.png` with `--scene`), `sheet-<i>.png` and `cuts-<i>.png`; each run removes the `sheet-*` and `cuts-*` files of the run before, so the directory never mixes two looks, and publishes its files only once all were written: a failed move takes back the files moved before it and restores the earlier sheets. The phone-sized sheet of the first version is dropped with the review step it served.
+**Sheets** (`src/frames/sheets.ts`). Vision models shrink large images, so a sheet stays within 1.8 megapixels for any frame shape, and more frames get more sheets, never smaller tiles. Tiles are captured as JPEG (see Rendering: Capture JPEG through CDP); a single frame written at full size is a PNG, and a cut strip that shows that frame reuses it. Overview, `--at` and `--range` tiles are captured at an area of 800×450 (never above full size) in the squarest grid of up to 8×8 that fits; cut strips at 320×180, one row of five per cut. A label or heading gets two lines, or as many as it needs, breaking at any character, and the budget counts them; a portrait frame's narrow tiles take long clip names that way. A frame on both kinds is captured once, at the larger size. A frame shape so extreme that one strip of five exceeds the budget (4000×10) still gets one strip per sheet. Files are `frame-<n>.png` (`frame-<scene>-<n>.png` with `--scene`), `sheet-<i>.png` and `cuts-<i>.png`; each run removes the `sheet-*` and `cuts-*` files of the run before, so the directory never mixes two looks, and publishes its files only once all were written: a failed move takes back the files moved before it and restores the earlier sheets. The phone-sized sheet of the first version is dropped with the review step it served.
 
 **Workers.** `--at` and `--range` start one browser per frame asked for, up to `--workers`, an estimate made before duplicates and negative frames are resolved; a range with one end counted from the end counts as one frame, and once the video is planned the pool grows to the captures. When the work is known only from the booted video (the overview, `--cuts`), three browsers boot (every overview has at least three frames), plan the frames and start capturing while the pool grows to one browser per capture, up to `--workers`: a short video does not start eight browsers for three frames. Measured against starting all of them at once: equal on six clips (1.15 s), 0.92 s against 1.05 s for the overview of one clip.
 
@@ -1531,7 +1563,7 @@ src/checks/lint/markup.ts        REMOVED
 src/checks/assertions.ts         REMOVED
 src/checks/findings.ts           MODIFIED  frames instead of time, clip, the catalog below; writes .reel/findings.json
 src/checks/sample.ts, check.ts, layout.ts, contrast.ts, timing.ts, determinism.ts, text.ts   MODIFIED  frames; clips and JSX lines for modules and selectors
-src/browser/session.ts           MODIFIED  Session.open: fresh views for the check's sweep (R4)
+src/browser/session.ts           MODIFIED  Session.open: fresh views for the check's sweep (R4); capture as PNG or JPEG (`ImageFormat`)
 src/snapshot/snapshot.ts → src/frames/frames.ts   MODIFIED  `reel frames`: overview, --at, --range, --cuts, --scene
 src/snapshot/sheets.ts, inspect.ts → src/frames/   MODIFIED  labels in frames; no phone sheet; source lines (sheets.ts moved in R1, for `frames --at`)
 src/snapshot/review.ts → src/frames/pick.ts   MODIFIED  which frames the overview and cut strips show, and tile labels; named for what it does now that no review step uses it

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
-import type { Session, VideoInfo } from "../browser/session.ts";
+import type { ImageFormat, Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { audioTracks } from "../media/clips.ts";
 import {
@@ -92,7 +92,14 @@ export type RenderResult = {
   findings: Finding[];
 };
 
+/**
+ * How each render mode captures; the format decides FFmpeg's decoder and
+ * colour conversion too (see plan: Rendering: Capture JPEG through CDP).
+ */
+const CAPTURE_FORMAT: Record<Quality, ImageFormat> = { full: "jpeg", draft: "jpeg" };
+
 type Encoding = {
+  format: ImageFormat;
   /** Frames per second of the MP4. */
   fps: number;
   /** The video frame, possibly fractional, that MP4 frame `index` shows. */
@@ -221,6 +228,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       );
       mix.catch(() => {});
       const encoding: Encoding = {
+        format: CAPTURE_FORMAT[options.quality],
         fps: rate,
         frameAt: (index) => sampleAt(span, index),
         crf: options.crf ?? (draft ? 28 : 18),
@@ -268,19 +276,13 @@ async function encodeChunk(
     "-framerate",
     String(encoding.fps),
     "-c:v",
-    "png",
+    encoding.format === "png" ? "png" : "mjpeg",
     "-i",
     "pipe:0",
-    // A capture larger than the output is scaled to the output's size first,
-    // the only resampling: bilinear kept words nearest their intended
-    // positions among area, bilinear, bicubic and lanczos, at 2×, 3× and 4×
-    // (see plan: Rendering). yuv420p then
-    // needs even dimensions of at least 2: pad a 1-pixel side, then crop an
-    // odd row or column away; the last scale only converts colour.
+    // yuv420p needs even dimensions of at least 2: pad a 1-pixel side, then
+    // crop an odd row or column away; the last scale converts colour.
     "-vf",
-    (encoding.downscale === undefined
-      ? ""
-      : `scale=${encoding.downscale.width}:${encoding.downscale.height}:flags=bilinear,`) +
+    toRgb(encoding) +
       "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
     "-c:v",
     "libx264",
@@ -308,7 +310,9 @@ async function encodeChunk(
   try {
     for (let index = segment.chunk.first; index < segment.chunk.end; index++) {
       signal.throwIfAborted();
-      const image = await session.capture(encoding.frameAt(index), signal);
+      const image = await session.capture(encoding.frameAt(index), signal, {
+        format: encoding.format,
+      });
       await ffmpeg.write(image, signal);
     }
     await ffmpeg.finish();
@@ -316,6 +320,22 @@ async function encodeChunk(
     await ffmpeg.kill();
     throw error;
   }
+}
+
+/**
+ * The filter that brings a capture to the output's size in RGB. A capture
+ * larger than the output is scaled to the output's size first, the only
+ * resampling: bilinear kept words nearest their intended positions among
+ * area, bilinear, bicubic and lanczos, at 2×, 3× and 4× (see plan:
+ * Rendering). A JPEG's full-range BT.601 YCbCr goes to RGB in that step,
+ * with exact rounding: FFmpeg's default conversion read greys about a level
+ * dark, and YCbCr to YCbCr keeps the BT.601 matrix under a BT.709 tag.
+ */
+function toRgb({ format, downscale }: Encoding): string {
+  const size = downscale === undefined ? "" : `${downscale.width}:${downscale.height}:`;
+  if (format === "jpeg")
+    return `scale=${size}flags=bilinear+accurate_rnd+full_chroma_int,format=rgb24,`;
+  return downscale === undefined ? "" : `scale=${size}flags=bilinear,`;
 }
 
 /**
