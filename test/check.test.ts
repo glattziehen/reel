@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
-import { check, checkFiles, expectedLines, located, moving } from "./check.ts";
+import { check, checkFiles, expectedLines, located, moving, type Checked } from "./check.ts";
 import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 
 // Each fixture is one project whose clips are the defect (`bad`), its clean
@@ -136,6 +136,54 @@ export default function Video() {
       },
     ]);
     expect(shown.findings).toEqual([]);
+  });
+
+  test("voice_buried: a voice line over music at full volume, and over music 12 dB down", async () => {
+    const [buried, clear] = await Promise.all([
+      check("checks/voice_buried"),
+      check("checks/voice_buried_clean"),
+    ]);
+    const mixed = (one: Checked) => one.findings.filter((f) => f.code === "voice_buried");
+
+    const [only, ...rest] = mixed(buried);
+    expect(rest).toEqual([]);
+    expect(located(only!)).toEqual({
+      code: "voice_buried",
+      file: "src/video.tsx",
+      line: 11,
+      clip: undefined,
+      frames: [15, expect.any(Number)],
+    });
+    expect(only!.frames![1]).toBeGreaterThan(120);
+    expect(only!.message).toMatch(
+      /^the voice in public\/voice\.mp3 is \d\.\d dB quieter than the other sound \(public\/music\.mp3\) while it speaks/,
+    );
+    expect(only!.fix).toMatch(
+      /^set public\/music\.mp3's data-volume to 0\.2\d \(now 1\), so the voice's median lead over the rest is 10 dB/,
+    );
+    expect(mixed(clear)).toEqual([]);
+  });
+
+  test("mix_overload: two tones that sum 5 dB over the limiter, and the same at a third of the volume", async () => {
+    const [loud, fine] = await Promise.all([
+      check("checks/mix_overload"),
+      check("checks/mix_overload_clean"),
+    ]);
+    const mixed = (one: Checked) => one.findings.filter((f) => f.code === "mix_overload");
+
+    expect(mixed(loud)).toEqual([
+      {
+        code: "mix_overload",
+        severity: "warning",
+        file: "src/video.tsx",
+        line: 9,
+        frames: [0, 29],
+        message:
+          "the tracks playing here (public/tone.wav (line 9), public/tone.wav (line 10)) sum to a peak of +4.9 dBFS; the limiter must cut 5.1 dB, which flattens the sound",
+        fix: "multiply each data-volume by 0.55: public/tone.wav (line 9) to 1.375 (now 2.5), public/tone.wav (line 10) to 1.375 (now 2.5)",
+      },
+    ]);
+    expect(mixed(fine)).toEqual([]);
   });
 
   test("silent_film: a 16 s video without sound, and one with an <audio>", async () => {

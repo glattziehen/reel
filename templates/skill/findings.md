@@ -69,6 +69,15 @@ Measured on the sampled frames by `reel check`.
 
 Text below half opacity is not judged. A layout or contrast problem whose text moves on every sampled frame is reported only when the motion lasts 1.5 s; once the text rests, the usual minimum span applies. While an `enter` transition shows, text of the two clips is not compared for `text_overlap` or `text_occluded`, and neither side is judged for `low_contrast`.
 
+## Sound
+
+`reel check` (not with `--at`) and `npx reel audio` without a file measure the mix as the render hears it, in 100 ms blocks. A track is a voice when it sounds like speech: its pitch glides and it pauses between words; nothing marks it.
+
+| Code | Severity | Reported when | Fix |
+|---|---|---|---|
+| `voice_buried` | warning | a voice leads the other sound playing with it by under 6 dB of loudness, over at least 0.5 s of its speech | Set the other tracks' `data-volume` to the values the fix names, which bring the voice's median lead over them to 10 dB, or raise the voice |
+| `mix_overload` | warning | the tracks playing together peak over 3 dB above what the limiter lets through, so it flattens them | Lower the named tracks' `data-volume` to the values the fix names |
+
 ## Other commands
 
 | Code | Severity | Reported when | Fix |

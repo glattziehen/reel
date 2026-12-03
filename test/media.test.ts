@@ -1055,6 +1055,24 @@ describe("footage timing, sound", () => {
     expect(await peak("out.mp4", 4.1, 4.9)).toBeGreaterThan(0.1);
     expect(await peak("out.mp4", 5.1, 6.9)).toBeLessThan(0.01);
   });
+
+  test("reel audio hears the mix as the render does: a hold is silent", async () => {
+    const run = await reelIn(root, "audio", "--json");
+    const mix = JSON.parse(run.stdout) as {
+      tracks: { src: string; frames: number[] }[];
+      silences: { frames: number[] }[];
+    };
+
+    // The slowed tone over 0–4 s; long.mov's sound for its picture's 1 s, then silence.
+    expect(mix.tracks.map((one) => one.frames)).toEqual([
+      [0, 39],
+      [40, 49],
+    ]);
+    // Silence is judged in 100 ms blocks, a frame here; the filter's ring may take one.
+    expect(mix.silences).toEqual([{ frames: [expect.any(Number), 69] }]);
+    expect(mix.silences[0]!.frames[0]).toBeGreaterThanOrEqual(50);
+    expect(mix.silences[0]!.frames[0]).toBeLessThanOrEqual(51);
+  });
 });
 
 describe("zoom", () => {

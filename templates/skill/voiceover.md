@@ -2,7 +2,7 @@ Read this before adding narration: the three ways to synthesise it, how to level
 
 # Voiceover
 
-Three routes: Kokoro, a local model (free, offline, no account); Google's Gemini API; OpenAI's API. Use no other. A recording the user provides needs only steps 4 to 6.
+Three routes: Kokoro, a local model (free, offline, no account); Google's Gemini API; OpenAI's API. Use no other. A recording the user provides needs only steps 4 to 7.
 
 ## 1. Choose the route
 
@@ -136,7 +136,22 @@ Put each line in a clip as long as the line (its `frames` from `reel audio`), wi
 
 `Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions timed by the words, read [captions.md](captions.md).
 
-## 7. Credit
+## 7. Hear the mix
+
+With music or effects under the voice, run `npx reel audio` without a file. It reports, without rendering, each track's frames and loudness (a track that sounds like speech is marked `(voice)`), each scene's loudness with the voice's lead over everything else, where the limiter cuts and where the mix falls silent:
+
+```
+mix: 450 frames at 30 fps, -15.8 LUFS, peak -2.1 dBFS before the limiter at f212
+tracks:
+  f0–f449 public/music.mp3: -27.4 LUFS, peak -14.0 dBFS · src/video.tsx:12
+  f15–f86 public/voice/01.wav (voice): -16.3 LUFS, peak -3.2 dBFS · src/video.tsx:15
+segments:
+  f0–f149 intro: -17.1 LUFS, voice +11.2 dB over the rest
+```
+
+Keep the voice at least 10 dB over the rest in every scene. Under 6 dB, `reel check` reports `voice_buried` with the `data-volume` of each other track playing there that brings the voice's median lead over them to 10 dB. A line under 1.5 s is too short to tell from an effect and is not judged.
+
+## 8. Credit
 
 Append one row per file to `public/CREDITS.md`; if the file does not exist, create it with the header `| File | Title | Creator | Licence | Source |` and `|---|---|---|---|---|`. Name the provider, model and voice:
 
