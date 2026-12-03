@@ -9,6 +9,7 @@
 // does in reaction to the forced styles reaches the sweep. The rules are in
 // the plan (Checks: What the measured checks measure).
 
+import { MIN_TEXT } from "../runtime/fit.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import type { Frame, FrameCheck } from "./check.ts";
 import {
@@ -18,7 +19,6 @@ import {
   inTransition,
   LARGE_TEXT,
   lineOf,
-  MIN_TEXT,
   settle,
   transitionWindows,
   type Candidate,

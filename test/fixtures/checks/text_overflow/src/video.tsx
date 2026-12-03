@@ -15,6 +15,12 @@ export default function Video() {
         <Clip name="clean" frames={10} style={page}>
           <div style={{ ...box, width: 200 }}>Overflowing words</div>
         </Clip>
+        <Clip name="fit" frames={10} style={page}>
+          {/* The defect's twin: the text shrinks until it fits. */}
+          <div style={{ ...box, width: 60 }} data-fit>
+            Overflowing words
+          </div>
+        </Clip>
         <Clip name="allowed" frames={10} style={page}>
           <div style={{ ...box, width: 60 }} data-allow-overflow>
             Overflowing words

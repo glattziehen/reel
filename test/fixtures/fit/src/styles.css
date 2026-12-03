@@ -1,0 +1,18 @@
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+}
+
+/* A font-size animation the fit must still win over. */
+.grow {
+  animation: grow 1s both;
+}
+@keyframes grow {
+  from {
+    font-size: 48px;
+  }
+  to {
+    font-size: 60px;
+  }
+}
