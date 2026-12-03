@@ -53,7 +53,7 @@ Measured on the sampled frames by `reel check`.
 | Code | Severity | Reported when | Minimum span | Fix |
 |---|---|---|---|---|
 | `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)) |
-| `text_overflow` | error | a text block's ink reaches outside its own padding box (more than 5% of the size sideways, 0.3 em above or below) | 0.2 s | Widen the box, shorten the text or make it smaller |
+| `text_overflow` | error | a text block's ink reaches outside its own padding box (more than 5% of the size sideways, 0.3 em above or below) | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
 | `text_overlap` | error | ink of two text blocks, or of two lines of one block, overlaps by 15% of the smaller height | 0.5 s | Move one block, or raise `line-height` |
 | `text_occluded` | error | an element painted later hides a quarter or more of a word | 0.5 s | Move the cover or the text, or change their order |
 | `clipped_by_ancestor` | warning | an ancestor's `overflow` or `clip-path` cuts off more than a tenth of text | 0.5 s | Enlarge the ancestor, or move the text inside it |

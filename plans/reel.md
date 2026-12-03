@@ -183,6 +183,26 @@ A clip that ends before a sequence or clip inside it does, cutting it short, is 
 **Why:**
 - Each is a mistake an agent makes readily; the first is made to work, the others are caught at once.
 
+### Text that fits its box: `data-fit`
+
+**Chosen:** `data-fit` on an element gives its text the largest font size at which the element's content stays inside its padding box, from its own size (the `font-size` its styles give) down to `text_too_small`'s floor, 0.026 *S*; it never grows text. On every seek, after the render and the positioning of CSS animations, the runtime (`src/runtime/fit.ts`) takes each `[data-fit]` element that shows, puts back the `font-size` its style gives, forces a layout (which is what requests a font face), waits for `document.fonts.ready`, and searches the size with the element's `scrollWidth` and `scrollHeight` against its `clientWidth` and `clientHeight`: an estimate first (a line's width grows in proportion to its size, wrapped text's height about with its square), one try 5% beyond it, then bisection to 0.5 px. The size is written to the element's inline `font-size`; a `font-size` React writes later is the new authored size. Text too long even at the floor keeps the floor, and `text_overflow` reports it; that finding's fix names `data-fit` first. Descendants sized in `em` scale with it. It fits the element's own box, so the box needs a size that does not follow its content: a fixed width and height, or a flex or grid item with `min-height: 0`.
+
+The fit is a function of the DOM the frame shows, not of the frames before: each seek starts again from the authored size, so two workers that reach a frame along different paths agree, and `nondeterministic_frame` compares exactly that. The live viewer fits on its seeks too, so it shows what the render shows.
+
+Measured 2026-12-03 (`window.__reel.seek` then a forced layout, mean over 300 frames, 1920×1080, Chromium 159, a loaded machine): 8 fitted cards whose text changes on every frame, 2.3 ms per seek against 0.3 ms without `data-fit`; the same cards with still text, 1.7–2.0 ms against 0.1–0.2 ms; one fitted card, 0.3 ms against 0.2 ms. About 0.25 ms per fitted element per frame, which a frame's capture dwarfs. Plain bisection took twice as long (4.1–4.8 ms for the 8 changing cards).
+
+**Rejected:**
+- CSS `text-fit` (Chromium 159 parses `text-fit: shrink consistent`): it scales each line to the box's width only, so wrapped text still spills from a fixed height, and the computed `font-size` stays the authored one, which the probe reads for ink and size on screen.
+- Container query units (`font-size: 8cqi`): they follow the box, not the text, so a longer string still spills.
+- A wrapper component (`<Fit>`): an extra element changes grid and flex layout and source lines in findings, as for `appear`.
+- A hook or ref callback (`useFit()`, `ref={fit}`): a hook cannot be called in `map`, and a ref measures at React's commit, before a web font has loaded, so the size would be the fallback font's: measured, a 400 px line in Inter fitted before the font loaded came out 427 px wide, and `reel check` reported `nondeterministic_frame`.
+- Growing short text to fill the box: the size the author wrote is the design; a short label would turn huge.
+- Bounds as attribute values (`data-fit="40 120"`): the authored size and the readable floor are the bounds the checks already use, so an agent has no number to choose.
+- Remembering the last fit and skipping unchanged elements: a key that missed a change (a descendant's class, an ancestor's letter spacing) would make a frame depend on the frames before; the fit is cheap enough to redo.
+
+**Why:**
+- `text_overflow` is found only by a `reel check` round trip; text whose length the agent does not control (data, a typewriter, a translated line) should fit on the first try.
+
 ## Project lifecycle
 
 A `reel` project is an ordinary npm project. `reel init` creates it and is also how an existing project is refreshed after upgrading `reel`; it never overwrites the user's own work.
@@ -1226,6 +1246,7 @@ function zoom(region: Region, p?: number): string;                              
 | `data-speed="2"`, `data-speed="fit"` | Rate of a `<video>` or `<audio>`, picture and sound; `fit` plays `#t=a,b` over its clip. See Media: Footage timing. |
 | `data-hold` on a `<video>` | Keep the picture of its end until the clip ends, its sound silent; see Media: Footage timing. Ignored on an `<audio>`. |
 | `<img src>`, CSS `background-image` | Stills; see Media: Images. |
+| `data-fit` | Shrink the element's text to the largest size that fits its box, down to the minimum text size; see Authoring model: Text that fits its box. |
 | `data-allow-overflow`, `data-allow-overlap`, `data-hold` | Opt out of findings, on an element or a `Clip`; see Checks: Finding catalog. |
 
 `src` is a bundler import (`import clip from "./clip.mp4"`) or the path of a file in `public/` (`/clip.mp4`; a relative `clip.mp4` resolves from the root too, as the page has `<base href="/">`).
@@ -1255,7 +1276,7 @@ Set by the runtime once the video is mounted and ready (types in `src/runtime/in
 window.__reel = {
   width: number; height: number; fps: number;
   frames: number;                          // the video's length
-  seek(frame: number): Promise<void>;      // frame may be fractional (a render at another rate); renders the frame synchronously, positions CSS animations, resolves when nothing is suspended
+  seek(frame: number): Promise<void>;      // frame may be fractional (a render at another rate); renders the frame synchronously, positions CSS animations, fits data-fit text once fonts are ready, resolves when nothing is suspended
   settle(): Promise<Finding[]>;            // fonts and visible images ready; new media findings
   clips: ClipInfo[];                       // every Clip, parents before children
   findings: Finding[];                     // warnings found at boot: timeline_cut
@@ -1332,7 +1353,8 @@ src/lib/client.ts                NEW       `reel/client`: global declarations of
 tsconfig.lib.json                NEW       emits the package's declarations into dist/types/
 src/lib/timeline.ts              NEW       TimelineError (timeline_invalid), count checks, the marker that gives Reel and Clip their JSX line
 src/runtime/index.ts             MODIFIED  loads src/video.tsx, mounts it, exposes window.__reel (see Interfaces: Page contract)
-src/runtime/seek.ts              MODIFIED  seek(frame): set the frame, render synchronously, position CSS animations, wait for Suspense
+src/runtime/seek.ts              MODIFIED  seek(frame): set the frame, render synchronously, position CSS animations, wait for Suspense, fit data-fit text
+src/runtime/fit.ts               NEW       data-fit: the largest font size at which an element's text fits its box, after fonts load; MIN_TEXT, the floor it shares with text_too_small
 src/runtime/probe.ts             MODIFIED  walks one document; reads data-reel-src and the enclosing clip (removed in R1, back in R3)
 src/runtime/media.ts, images.ts  MODIFIED  discovery over the whole tree at boot; clip instead of mount; #t=, muted; media_added_late
 src/runtime/frames.ts            MODIFIED  frame arithmetic the page and CLI share: clip windows, capture samples, source time and frame of a medium at a frame, #t= parsing

@@ -5,6 +5,7 @@
 // measured checks measure).
 
 import type { ClipInfo } from "../runtime/index.ts";
+import { MIN_TEXT } from "../runtime/fit.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import type { FrameCheck } from "./check.ts";
 import { finding, type Code, type Observation } from "./findings.ts";
@@ -63,8 +64,6 @@ export type LayoutData = {
  */
 const MOVING_PERSIST = 1.5;
 
-/** Minimum text size, as a fraction of the frame's short side. */
-export const MIN_TEXT = 0.026;
 /** Text at least this large (fraction of the short side) needs contrast 3 instead of 4.5. */
 export const LARGE_TEXT = 0.04;
 
@@ -179,7 +178,7 @@ function overflow(block: TextBlock, elements: ProbedElement[], add: Add): boolea
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
     message: `the ink of "${quote(block.text)}" is ${px(text.w)}×${px(text.h)} px but its box is ${px(box.w)}×${px(box.h)} px; it spills out by ${px(Math.max(...out.map((word) => beyond(word.ink, box))))} px`,
-    fix: "give the box room for its text (remove a fixed width or height, or enlarge it), shorten the text, or make the font smaller; add data-allow-overflow if the spill is meant",
+    fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; or give the box room for its text (remove a fixed width or height, or enlarge it), or shorten the text; add data-allow-overflow if the spill is meant",
   });
   return true;
 }

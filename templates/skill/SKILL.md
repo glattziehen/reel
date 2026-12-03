@@ -49,7 +49,7 @@ export function Title({ heading, lines }: { heading: string; lines: string[] }) 
 }
 ```
 
-Write plain HTML elements, styled inline or with imported CSS files. Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
+Write plain HTML elements, styled inline or with imported CSS files. Text whose length you do not control fits a fixed box with `data-fit` ([fonts.md](fonts.md)). Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
 
 ## Direction
 
@@ -90,7 +90,7 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 - [animation.md](animation.md): before animating anything beyond `appear` and a transition.
 - [timeline.md](timeline.md): placing clips, layers, transitions, and lengths.
 - [media.md](media.md): images, footage or audio files, timing to music beats.
-- [fonts.md](fonts.md): any typeface other than the system default.
+- [fonts.md](fonts.md): any typeface other than the system default, or text that must fit a box whatever its length (`data-fit`).
 - [canvas-3d.md](canvas-3d.md): drawing on a `<canvas>`, WebGL or three.js.
 - [findings.md](findings.md): a finding whose message and fix do not tell you what to change.
 - [review.md](review.md): only when the user asks for a review, or pastes comments from `reel preview`.
