@@ -30,6 +30,8 @@ export class Stage {
   private loads = 0;
 
   constructor(
+    /** The name of the project's video the page mounts. */
+    video: string,
     /** Called once each document has booted or failed: the first, and every reload the bundler asks for. */
     private readonly booted: (result: Booted) => void,
     /** Called after every seek that completed, with the frame it showed. */
@@ -47,7 +49,7 @@ export class Stage {
     this.layer.append(this.frame, this.marks);
     this.element.append(this.layer);
     this.frame.addEventListener("load", () => void this.boot());
-    this.frame.src = PAGE_PATH;
+    this.frame.src = `${PAGE_PATH}?video=${encodeURIComponent(video)}`;
     this.resize(this.width, this.height);
     new ResizeObserver(() => this.fit()).observe(this.element);
   }

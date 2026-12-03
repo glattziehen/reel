@@ -15,7 +15,7 @@ export const VIEWER_SCRIPT = `${VIEWER_PATH}viewer.js`;
 /** The WebSocket the server pushes messages on. Vite's own, for hot updates, is at `/`. */
 export const SOCKET_PATH = "/__reel/socket";
 
-/** Draft renders: `POST`, with an `fps` query parameter for another rate than the video's. */
+/** Draft renders: `POST`, with a `video` query parameter naming the video, and `fps` for another rate than its own. */
 export const RENDER_PATH = "/__reel/render";
 
 /** Review comments: `POST` a `CommentRequest`, answered with a `CommentReply`. */
@@ -24,7 +24,7 @@ export const COMMENTS_PATH = "/__reel/comments";
 /** The latest draft, published by `RENDER_PATH`. */
 export const DRAFT_PATH = "/__reel/draft.mp4";
 
-/** `.reel/findings.json` as `reel check` writes it; `null` before the first check. */
+/** A video's findings file as `reel check` writes it; `null` before the first check. */
 export type FindingsReport = {
   findings: Finding[];
   /** The clip a `--scene` check covered: its findings' frames count from that clip's first frame. */
@@ -33,7 +33,8 @@ export type FindingsReport = {
 
 /** What the server pushes to every open viewer. */
 export type ViewerMessage =
-  | { type: "findings"; report: FindingsReport | null }
+  /** Sent for each video on connect, then for a video whenever its report changes. */
+  | { type: "findings"; video: string; report: FindingsReport | null }
   /** Modules that do not compile now, as `runtime_error`s at their file and line. */
   | { type: "build"; findings: Finding[] }
   /** The review comments, after any change: a tab's, another's, or `reel comments --done`. */

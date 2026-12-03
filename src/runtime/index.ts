@@ -104,13 +104,15 @@ addEventListener("unhandledrejection", () => (window.__reelPageError = true));
 
 /**
  * Loads the video module and mounts its default export. `root` is the
- * project directory with a trailing `/`, cut from source positions. `hot`,
+ * project directory with a trailing `/`, cut from source positions; `file`
+ * the module, relative to it, which findings about the export name. `hot`,
  * the bundler's hot context, boots the page live for the viewer; see
  * `src/runtime/live.ts`.
  */
 export async function boot(
   load: () => Promise<{ default?: ComponentType }>,
   root: string,
+  file: string,
   hot?: HotContext,
 ): Promise<void> {
   setSourceRoot(root);
@@ -120,9 +122,9 @@ export async function boot(
     // A function, or an object such as memo() or lazy() returns.
     if (Video === undefined || Video === null) {
       throw new TimelineError(
-        "src/video.tsx has no default export",
+        `${file} has no default export`,
         "export the video component: export default function Video() { return <Reel …> }",
-        "src/video.tsx",
+        file,
       );
     }
     const container = document.getElementById("reel-root")!;
@@ -142,7 +144,7 @@ export async function boot(
     );
     await stage.ready();
     if (failed !== undefined) throw failedWith(failed);
-    let tree = readTree(container);
+    let tree = readTree(container, file);
     // Capture keeps the rate it encodes at; the viewer follows a hot update's.
     const bootFps = stage.info!.fps;
     const fps = () => (hot === undefined ? bootFps : stage.info!.fps);
@@ -228,7 +230,7 @@ export async function boot(
         if (update !== updates) return;
         try {
           if (failed !== undefined) throw failedWith(failed);
-          tree = readTree(container);
+          tree = readTree(container, file);
           const found = media.read(tree.ids, stage.info!.frames, stage.info!.fps);
           Object.assign(page, stage.info, {
             clips: tree.clips,
@@ -248,12 +250,12 @@ export async function boot(
 }
 
 /** The mounted video's clips; throws when it rendered no `<Reel>` or placed its clips wrongly. */
-function readTree(container: HTMLElement): ReturnType<typeof readClips> {
+function readTree(container: HTMLElement, file: string): ReturnType<typeof readClips> {
   if (stage.info === undefined || container.querySelector("[data-reel-stage]") === null) {
     throw new TimelineError(
       "the video's default export did not render a <Reel>",
-      "return <Reel width={…} height={…} fps={…}> from the default export of src/video.tsx",
-      "src/video.tsx",
+      `return <Reel width={…} height={…} fps={…}> from the default export of ${file}`,
+      file,
     );
   }
   const read = readClips(container, stage.info.frames);

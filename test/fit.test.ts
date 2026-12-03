@@ -86,7 +86,7 @@ test("data-fit: one page seeking forward and another seeking backward agree on e
   const root = await fixtureProject("fit");
   const server = await startServer(root);
   try {
-    const session = await openSession(server, { scale: 1 });
+    const session = await openSession(server, { scale: 1, video: "video" });
     try {
       const [forward, backward] = await Promise.all([session.open(), session.open()]);
       const frames = Array.from({ length: session.info.frames }, (_, i) => i);

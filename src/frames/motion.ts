@@ -72,7 +72,7 @@ type Line = { frames: string; state: State } | { frames: string; what: string };
  */
 export async function inspectRange(
   root: string,
-  options: { from: number; to: number; scene?: string } & Narrow,
+  options: { video: string; from: number; to: number; scene?: string } & Narrow,
 ): Promise<{ dump: MotionDump; text: string }> {
   let offset = 0;
   // Resolved from the booted video: a negative end counts from the scope's end.
@@ -89,32 +89,38 @@ export async function inspectRange(
     // One browser: a node's identity holds within its page, and a frame
     // costs a few milliseconds there when a run of frames is one call,
     // less than a second browser's boot would save.
-    return await withPool(root, { workers: 1, scale: 1, captures: capture }, async (pool) => {
-      const { info } = pool;
-      const count = to - from + 1;
-      const first = offset + from;
-      const chunks = Array.from({ length: Math.ceil(count / MAX_CHUNK) }, (_, i) =>
-        Array.from(
-          { length: Math.min(MAX_CHUNK, count - i * MAX_CHUNK) },
-          (_, j) => first + i * MAX_CHUNK + j,
-        ),
-      );
-      const keep = rowFilter(options, info.clips);
-      const probed = (
-        await pool.map(chunks, async (session, chunk, signal) =>
-          (await session.probeRun(chunk, signal)).map((elements) => rowsOf(elements).filter(keep)),
-        )
-      ).flat();
-      const elements = follow(probed, from);
-      const dump: MotionDump = {
-        from,
-        to,
-        fps: info.fps,
-        elements: elements.map(({ element }) => element),
-        findings: shift(pool.findings(), offset),
-      };
-      return { dump, text: formatMotion(dump, elements, info.fps) };
-    });
+    return await withPool(
+      root,
+      { workers: 1, scale: 1, video: options.video, captures: capture },
+      async (pool) => {
+        const { info } = pool;
+        const count = to - from + 1;
+        const first = offset + from;
+        const chunks = Array.from({ length: Math.ceil(count / MAX_CHUNK) }, (_, i) =>
+          Array.from(
+            { length: Math.min(MAX_CHUNK, count - i * MAX_CHUNK) },
+            (_, j) => first + i * MAX_CHUNK + j,
+          ),
+        );
+        const keep = rowFilter(options, info.clips);
+        const probed = (
+          await pool.map(chunks, async (session, chunk, signal) =>
+            (await session.probeRun(chunk, signal)).map((elements) =>
+              rowsOf(elements).filter(keep),
+            ),
+          )
+        ).flat();
+        const elements = follow(probed, from);
+        const dump: MotionDump = {
+          from,
+          to,
+          fps: info.fps,
+          elements: elements.map(({ element }) => element),
+          findings: shift(pool.findings(), offset),
+        };
+        return { dump, text: formatMotion(dump, elements, info.fps) };
+      },
+    );
   } catch (error) {
     // With --scene, frame numbers are the clip's own.
     if (error instanceof FindingsError) throw new FindingsError(shift(error.findings, offset));

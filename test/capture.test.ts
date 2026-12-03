@@ -5,10 +5,12 @@ import { chunks } from "../src/render/encode.ts";
 import { fixtureProject, pixel } from "./reel.ts";
 
 const everyFrame = (info: VideoInfo) => [{ first: 0, end: info.frames }];
+/** One worker's options, capturing every frame of the project's one video. */
+const each = { scale: 1, video: "video", captures: everyFrame };
 
 /** Every frame of the project's video as PNG, each worker capturing one contiguous chunk. */
 async function captureAll(root: string, workers: number): Promise<Buffer[]> {
-  return withPool(root, { workers, scale: 1, captures: everyFrame }, async (pool) => {
+  return withPool(root, { workers, ...each }, async (pool) => {
     const parts = await pool.map(
       chunks({ first: 0, end: pool.info.frames }, pool.size),
       async (session, chunk, signal) => {
@@ -37,10 +39,8 @@ describe("capture", () => {
   test("a seek leaves effects run, canvases drawn and CSS animations at the clip's time", async () => {
     const root = await fixtureProject("two-clips");
 
-    const [mover, canvas] = await withPool(
-      root,
-      { workers: 1, scale: 1, captures: everyFrame },
-      (pool) => pool.map([15, 35], (session, frame, signal) => session.capture(frame, signal)),
+    const [mover, canvas] = await withPool(root, { workers: 1, ...each }, (pool) =>
+      pool.map([15, 35], (session, frame, signal) => session.capture(frame, signal)),
     );
 
     // The mover runs 10 px per frame from x = 0: at frame 15 it covers 150–169.
@@ -55,7 +55,7 @@ describe("capture", () => {
   test("a later clip paints over an earlier one's positioned, z-indexed content", async () => {
     const root = await fixtureProject("two-clips");
 
-    const [overlap] = await withPool(root, { workers: 1, scale: 1, captures: everyFrame }, (pool) =>
+    const [overlap] = await withPool(root, { workers: 1, ...each }, (pool) =>
       pool.map([29], (session, frame, signal) => session.capture(frame, signal)),
     );
 
@@ -68,7 +68,7 @@ describe("capture", () => {
   test("the first render sees the video's viewport", async () => {
     const root = await fixtureProject("viewport");
 
-    const [first] = await withPool(root, { workers: 1, scale: 1, captures: everyFrame }, (pool) =>
+    const [first] = await withPool(root, { workers: 1, ...each }, (pool) =>
       pool.map([0], (session, frame, signal) => session.capture(frame, signal)),
     );
 
@@ -78,14 +78,10 @@ describe("capture", () => {
   test("a seek waits for suspended content, at boot and when a frame first needs it", async () => {
     const root = await fixtureProject("suspense");
 
-    const [clips, first, later] = await withPool(
-      root,
-      { workers: 1, scale: 1, captures: everyFrame },
-      async (pool) => [
-        pool.info.clips.map((clip) => clip.name),
-        ...(await pool.map([0, 10], (session, frame, signal) => session.capture(frame, signal))),
-      ],
-    );
+    const [clips, first, later] = await withPool(root, { workers: 1, ...each }, async (pool) => [
+      pool.info.clips.map((clip) => clip.name),
+      ...(await pool.map([0, 10], (session, frame, signal) => session.capture(frame, signal))),
+    ]);
 
     // The clip is known only once the inner boundary has shown it.
     expect(clips).toEqual(["card"]);

@@ -9,7 +9,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, posix, relative } from "node:path";
 import { parseScript, lintScript, type ParsedScript } from "../checks/lint/script.ts";
 import { parseSheet, sheetRefs } from "../checks/lint/style.ts";
-import { VIDEO_FILE } from "../project/config.ts";
+import { isVideoFile } from "../project/config.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import { clipRefs } from "./content.ts";
 
@@ -47,6 +47,7 @@ type Tree = { scripts: Map<string, ParsedScript> };
 export async function editsOf(
   roots: { work: string; base?: string },
   changed: string[],
+  video: string,
 ): Promise<Edits> {
   const trees: Partial<Record<Side, Tree>> = {};
   const edges = new Map<string, Set<string>>();
@@ -90,8 +91,14 @@ export async function editsOf(
   };
   // CSS is global in the page: a rule in any stylesheet can match any clip.
   const styled = reach(sheets);
-  const named = new Set([VIDEO_FILE, ...[...edges.values()].flatMap((out) => [...out])]);
-  const everywhere = changed.filter(
+  // Another video's file, unless this one imports it, never shows here,
+  // whichever tree has it: a sibling deleted since the base edits nothing.
+  const fromVideo = reach([video]);
+  const relevant = changed.filter(
+    (file) => !isVideoFile(file) || file === video || fromVideo.has(file),
+  );
+  const named = new Set([video, ...[...edges.values()].flatMap((out) => [...out])]);
+  const everywhere = relevant.filter(
     (file) =>
       MANIFEST.test(file) ||
       STYLE.test(file) ||
@@ -103,14 +110,15 @@ export async function editsOf(
   );
 
   return {
-    changed,
+    changed: relevant,
     everywhere,
     byClip(side, clips) {
       const tree = trees[side];
       const edited = new Map<string, string[]>();
       for (const clip of clips) {
         const inherited = clip.parentId === null ? [] : (edited.get(clip.parentId) ?? []);
-        const own = tree === undefined ? changed : shows(tree, clip, exists, reach, changed);
+        const own =
+          tree === undefined ? relevant : shows(tree, clip, video, exists, reach, relevant);
         const files = [...new Set([...inherited, ...everywhere, ...own])].sort();
         if (files.length > 0) edited.set(clip.id, files);
       }
@@ -123,6 +131,7 @@ export async function editsOf(
 function shows(
   tree: Tree,
   clip: ClipInfo,
+  video: string,
   exists: (path: string) => boolean,
   reach: (start: Iterable<string>) => Set<string>,
   changed: string[],
@@ -131,8 +140,8 @@ function shows(
   const parsed = match === null ? undefined : tree.scripts.get(match[1]!);
   const refs = parsed === undefined ? undefined : clipRefs(parsed, Number(match![2]));
   // A top-level clip rendered by a component may be wrapped by its caller
-  // (a context provider in src/video.tsx), which no clip's source shows.
-  if (refs === undefined || (clip.parentId === null && !(match![1] === VIDEO_FILE && refs.root))) {
+  // (a context provider in the video's file), which no clip's source shows.
+  if (refs === undefined || (clip.parentId === null && !(match![1] === video && refs.root))) {
     return changed;
   }
   const file = match![1]!;

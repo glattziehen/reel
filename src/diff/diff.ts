@@ -3,6 +3,7 @@
 // and sorts every changed pixel into expected (inside an edited clip) or
 // unexpected. See plan: Checks, `reel diff`.
 import { withPool } from "../browser/pool.ts";
+import type { Video } from "../project/config.ts";
 import {
   finding,
   mergeSamples,
@@ -34,6 +35,8 @@ import { writeImages, type DiffImage } from "./images.ts";
 import { baseFrameOf, pairFrames, type PageInfo } from "./pair.ts";
 
 export type DiffOptions = {
+  /** The project's video to compare. */
+  video: Video;
   /** Revision to compare with, as git names it. */
   base: string;
   /** Frames of the video to compare instead of the sampling grid; negative ones count from the end. */
@@ -100,7 +103,8 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
 
   // With --at the sample count is known: no more browsers than frames.
   const workers = Math.min(options.workers, new Set(options.at ?? []).size || Infinity);
-  return withPool(root, { workers, scale: 1, captures }, async (pool) => {
+  const { video } = options;
+  return withPool(root, { workers, scale: 1, video: video.name, captures }, async (pool) => {
     const { info } = pool;
     const frames = sample(info);
     // Another canvas size has no pixel to compare with; every frame is new.
@@ -108,10 +112,11 @@ export async function diffProject(root: string, options: DiffOptions): Promise<D
       "fps" in one && one.width === info.width && one.height === info.height ? one : undefined;
     let edits: Edits | undefined;
     let workEdited = new Map<string, string[]>();
-    const base = await prepareBase(root, repo, commit, workers, async (tree) => {
+    const base = await prepareBase(root, repo, commit, workers, video, async (tree) => {
       edits = await editsOf(
         tree === undefined ? { work: root } : { work: root, base: tree },
         changed,
+        video.file,
       );
       workEdited = edits.byClip("work", info.clips);
       return (one) =>

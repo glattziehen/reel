@@ -2,7 +2,8 @@
 node_modules/
 # Caches, sheets and findings reel writes at run time.
 .reel/
-# The default output of `reel render`.
+# The default outputs of `reel render`: one video, or each of several.
 /render.mp4
+/render-*.mp4
 # Temporary files of an interrupted `reel init`.
 *.reel-*.tmp

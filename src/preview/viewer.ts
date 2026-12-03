@@ -20,16 +20,15 @@ import {
   type RenderReply,
   type ViewerMessage,
 } from "../viewer/protocol.ts";
-import { realDirectory } from "../project/config.ts";
-import { MAX_FPS } from "../render/encode.ts";
 import {
-  changeComments,
-  commentsDir,
-  COMMENTS_JSON,
-  isChange,
-  isVideo,
-  readComments,
-} from "./comments.ts";
+  isVideoName,
+  listVideos,
+  realDirectory,
+  videoNamed,
+  type Video,
+} from "../project/config.ts";
+import { MAX_FPS } from "../render/encode.ts";
+import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
 import { accept, type Client } from "./socket.ts";
 
 /** The draft render in progress: its child once spawned, and its end, cleanup included. */
@@ -51,55 +50,81 @@ const DRAFTS = ".reel/cache/drafts";
 
 /**
  * The viewer's side of `reel preview`: its page and bundle, a WebSocket
- * that pushes `.reel/findings.json` whenever a `reel check` rewrites it, the
- * review comments in `.reel/comments.json`, and draft renders. `root` is the
- * project, symlinks resolved.
+ * that pushes each video's findings file whenever a `reel check` rewrites
+ * it, each video's review comments (`.reel/comments.json`, or
+ * `comments-<name>.json`), and draft renders. `root` is the project,
+ * symlinks resolved.
  */
 export async function createHub(root: string): Promise<Hub> {
-  const clients = new Set<Client>();
+  /** Each open viewer, and the video it shows. */
+  const clients = new Map<Client, string>();
   let server: Server | undefined;
   let rendering: Rendering | undefined;
   /** Set by `close`: a render still setting up must not start its child. */
   let closed = false;
-  let report: FindingsReport | null = null;
+  /** Each video's last findings, by name. */
+  let reports = new Map<string, FindingsReport | null>();
   let build: Finding[] = [];
-  let comments: CommentState = { project: root, rev: 0, comments: [] };
-  const message = (): ViewerMessage => ({ type: "findings", report });
-  const html = viewerHtml(root);
+  /** Each video's comments, by name. */
+  const comments = new Map<string, CommentState>();
+  const messages = (): ViewerMessage[] =>
+    [...reports].map(([video, report]) => ({ type: "findings", video, report }));
+  // A module another video imports, which does not compile, is not this video's problem.
+  const buildOf = (video: string) => {
+    const modules = server?.modules(video);
+    return build.filter(
+      (finding) => modules === undefined || finding.file === undefined || modules.has(finding.file),
+    );
+  };
   const broadcast = (message: ViewerMessage) => {
-    for (const client of clients) client.send(message);
+    for (const client of clients.keys()) client.send(message);
   };
 
   // `reel check` replaces the file by rename, so the directory is watched,
   // not the file; it exists from the start so there is one to watch.
   const dir = await commentsDir(root);
   let reading = Promise.resolve();
+  // Every video's report is read again: a video added since is found too.
   const reload = () => {
     reading = reading.then(async () => {
-      const next = await readReport(join(dir, "findings.json"));
-      if (JSON.stringify(next) === JSON.stringify(report)) return;
-      report = next;
-      broadcast(message());
+      const videos = await listVideos(root).catch(() => []);
+      const next = new Map<string, FindingsReport | null>();
+      for (const video of videos) {
+        next.set(video.name, await readReport(join(root, video.findings)));
+      }
+      for (const [video, report] of next) {
+        if (JSON.stringify(report) === JSON.stringify(reports.get(video))) continue;
+        broadcast({ type: "findings", video, report });
+      }
+      reports = next;
     });
   };
   // Comments change from the viewer, here, and from `reel comments --done`
   // and other previews, which write the file. One at a time here, so the
   // revisions this server pushes follow the order of its writes.
   let commenting: Promise<unknown> = Promise.resolve();
-  const publish = (next: CommentState["comments"]) => {
-    if (JSON.stringify(next) === JSON.stringify(comments.comments)) return;
-    comments = { project: root, rev: comments.rev + 1, comments: next };
-    broadcast({ type: "comments", state: comments });
+  const publish = (video: string, next: CommentState["comments"]) => {
+    const last = comments.get(video) ?? { project: root, video, rev: 0, comments: [] };
+    if (last.rev > 0 && JSON.stringify(next) === JSON.stringify(last.comments)) return last;
+    const state = { ...last, rev: last.rev + 1, comments: next };
+    comments.set(video, state);
+    broadcast({ type: "comments", state });
+    return state;
   };
+  // Every video's comments are read again: a video added since is found too.
   const rereadComments = () => {
-    // A file that is not comments keeps what the viewers show; a change reports it.
-    commenting = commenting.then(async () =>
-      publish((await readComments(dir).catch(() => ({ comments: comments.comments }))).comments),
-    );
+    commenting = commenting.then(async () => {
+      for (const video of await listVideos(root).catch(() => [])) {
+        // A file that is not comments keeps what the viewers show; a change reports it.
+        const stored = await readComments(dir, video.comments).catch(() => undefined);
+        publish(video.name, stored?.comments ?? comments.get(video.name)?.comments ?? []);
+      }
+    });
   };
   const watcher: FSWatcher = watch(dir, (_, name) => {
-    if (name === "findings.json") reload();
-    else if (name === COMMENTS_JSON) rereadComments();
+    if (name === null) return;
+    if (/^findings(-.+)?\.json$/.test(name)) reload();
+    else if (/^comments(-.+)?\.json$/.test(name)) rereadComments();
   });
   watcher.on("error", () => {});
   reload();
@@ -125,8 +150,8 @@ export async function createHub(root: string): Promise<Hub> {
       reply(400, { error: "not a comment change" });
       return;
     }
-    const { change, video, project } = body ?? {};
-    if (!isChange(change) || !isVideo(video)) {
+    const { change, name, video, project } = body ?? {};
+    if (!isChange(change) || !isVideo(video) || typeof name !== "string" || !isVideoName(name)) {
       reply(400, { error: "not a comment change" });
       return;
     }
@@ -136,13 +161,12 @@ export async function createHub(root: string): Promise<Hub> {
       return;
     }
     const done = commenting.then(async () => {
-      const applied = await changeComments(dir, change, video);
-      publish(applied.file.comments);
-      return applied;
+      const applied = await changeComments(dir, videoNamed(name).comments, change, video);
+      return { ...applied, state: publish(name, applied.file.comments) };
     });
     commenting = done.catch(() => {});
-    const { removed } = await done;
-    reply(200, { state: comments, ...(removed === undefined ? {} : { removed }) });
+    const { removed, state } = await done;
+    reply(200, { state, ...(removed === undefined ? {} : { removed }) });
   };
 
   const render = async (request: IncomingMessage, response: ServerResponse) => {
@@ -173,6 +197,11 @@ export async function createHub(root: string): Promise<Hub> {
         reply(400, { error: `fps must be a whole number from 1 to ${MAX_FPS}` });
         return;
       }
+      const video = new URL(request.url ?? "/", "http://reel").searchParams.get("video");
+      if (video === null || !isVideoName(video)) {
+        reply(400, { error: "name the video to render" });
+        return;
+      }
       const drafts = await realDirectory(root, DRAFTS);
       // A directory only this render knows, so no file it writes can be a
       // link placed in advance; the draft then replaces the old one by rename.
@@ -189,6 +218,8 @@ export async function createHub(root: string): Promise<Hub> {
             cliPath,
             "render",
             "--draft",
+            "--video",
+            video,
             ...(fps === undefined ? [] : ["--fps", String(fps)]),
             "-o",
             output,
@@ -233,14 +264,19 @@ export async function createHub(root: string): Promise<Hub> {
         return true;
       }
       if (path === VIEWER_PATH) {
-        response
-          .writeHead(200, {
-            "content-type": "text/html; charset=utf-8",
-            "cache-control": "no-store",
-            // A page on another site could frame it and steer a click to Draft render.
-            "content-security-policy": "frame-ancestors 'none'",
-          })
-          .end(html);
+        // Listed on every load, so a video added while the preview runs shows up.
+        void listVideos(root)
+          .catch(() => [])
+          .then((videos) =>
+            response
+              .writeHead(200, {
+                "content-type": "text/html; charset=utf-8",
+                "cache-control": "no-store",
+                // A page on another site could frame it and steer a click to Draft render.
+                "content-security-policy": "frame-ancestors 'none'",
+              })
+              .end(viewerHtml(root, videos)),
+          );
         return true;
       }
       if (path === VIEWER_SCRIPT) {
@@ -286,10 +322,11 @@ export async function createHub(root: string): Promise<Hub> {
       if (path !== SOCKET_PATH) return false;
       const client = accept(request, socket, () => clients.delete(client!));
       if (client === undefined) return true;
-      clients.add(client);
-      client.send(message());
-      client.send({ type: "build", findings: build });
-      client.send({ type: "comments", state: comments });
+      const video = new URL(request.url ?? "/", "http://reel").searchParams.get("video") ?? "";
+      clients.set(client, video);
+      for (const one of messages()) client.send(one);
+      client.send({ type: "build", findings: buildOf(video) });
+      for (const state of comments.values()) client.send({ type: "comments", state });
       return true;
     },
     attach(attached) {
@@ -297,7 +334,8 @@ export async function createHub(root: string): Promise<Hub> {
     },
     errors(findings) {
       build = findings;
-      broadcast({ type: "build", findings });
+      for (const [client, video] of clients)
+        client.send({ type: "build", findings: buildOf(video) });
     },
     changed() {
       broadcast({ type: "changed" });
@@ -305,7 +343,7 @@ export async function createHub(root: string): Promise<Hub> {
     async close() {
       closed = true;
       watcher.close();
-      for (const client of clients) client.close();
+      for (const client of clients.keys()) client.close();
       const slot = rendering;
       if (slot === undefined) return;
       // The slot's child may still be spawning; one spawned before `closed` is stopped here.
@@ -316,7 +354,7 @@ export async function createHub(root: string): Promise<Hub> {
 }
 
 /**
- * `.reel/findings.json`; `null` when there is none, or it is not a check's
+ * A video's findings file; `null` when there is none, or it is not a check's
  * report. `reel check` writes a plain file; a link in its place, which
  * could lead out of the project, is not followed.
  */
@@ -396,14 +434,19 @@ async function sendDraft(
   await send({ start, end });
 }
 
-/** The viewer's page; it names the project, so a tab can tell another project's preview on its port. */
-const viewerHtml = (root: string) => `<!doctype html>
+/**
+ * The viewer's page; it names the project, so a tab can tell another
+ * project's preview on its port, and the project's videos, which it
+ * switches between.
+ */
+const viewerHtml = (root: string, videos: Video[]) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="reel-project" content="${root.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">
+<meta name="reel-videos" content="${videos.map((video) => video.name).join(" ")}">
 <title>reel preview</title>
 <script type="module" src="${VIEWER_SCRIPT}"></script>
 </head>

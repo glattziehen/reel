@@ -3,19 +3,21 @@ import { locateVideo } from "../../project/config.ts";
 import { defineCommand, parseFrames, parseWorkers } from "../command.ts";
 
 export const diff = defineCommand({
-  usage: "reel diff [--base <rev>] [--at <f,…>] [--workers <n>] [--json]",
+  usage: "reel diff [--video <name>] [--base <rev>] [--at <f,…>] [--workers <n>] [--json]",
   summary:
     "Compare the video's frames with a git revision (default HEAD) and report changes outside the clips whose source changed.",
   options: {
+    video: { type: "string" },
     base: { type: "string", default: "HEAD" },
     at: { type: "string" },
     workers: { type: "string" },
   },
   maxPositionals: 0,
   async run({ values }) {
-    const root = await locateVideo(".");
+    const { root, video } = await locateVideo(".", values.video);
     const started = performance.now();
     const result = await diffProject(root, {
+      video,
       base: values.base,
       workers: parseWorkers(values.workers),
       ...(values.at === undefined ? {} : { at: parseFrames(values.at) }),

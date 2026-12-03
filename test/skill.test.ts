@@ -89,8 +89,8 @@ const OUTPUTS: Record<string, unknown> = {
 
 /**
  * A project of the scaffold's tsconfig and stylesheet, `files`, and any asset
- * they name. Without a `src/video.tsx` among them, each scene's exported
- * component plays in a clip of its own.
+ * they name. Without a video among them (`src/video.tsx`, `src/videos/*`),
+ * each scene's exported component plays in a clip of its own.
  */
 async function exampleProject(files: { path: string; code: string }[]): Promise<string> {
   const root = await project({});
@@ -102,7 +102,7 @@ async function exampleProject(files: { path: string; code: string }[]): Promise<
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), code);
   }
-  if (!files.some((file) => file.path === "src/video.tsx")) {
+  if (!files.some((file) => /^src\/videos?[./]/.test(file.path))) {
     const scenes = files.flatMap(({ path, code }) =>
       [...code.matchAll(/^export function (\w+)\(\)/gm)].map((match) => ({
         name: match[1]!,
@@ -173,7 +173,12 @@ describe("the skill", () => {
         projects.map(async (project) => {
           const root = await exampleProject(project);
           const result = await reelIn(root, "check", ...withWorkers(["--json"]));
-          const findings = (JSON.parse(result.stdout) as { findings: Finding[] }).findings;
+          // Several videos report one result each.
+          const output = JSON.parse(result.stdout) as
+            | { findings: Finding[] }
+            | { videos: { findings: Finding[] }[] };
+          const findings =
+            "videos" in output ? output.videos.flatMap((one) => one.findings) : output.findings;
           const video = project.find((file) => file.path === "src/video.tsx");
           const label = video?.code.split("\n").slice(0, 8).join("\n") ?? name;
           expect(
