@@ -2,7 +2,7 @@
 // `audioTracks` over the page's clips and media. The page's own <audio>
 // never plays and its <video> plays at volume 0; each track plays here, from
 // an element of the viewer's own, kept in step with the transport.
-import { audioTracks, type AudioTrack } from "../media/clips.ts";
+import { audioTracks, gainAt, sourceAt, type AudioTrack } from "../media/clips.ts";
 import type { ReelPage } from "../runtime/index.ts";
 import { nativeRate } from "../runtime/frames.ts";
 
@@ -40,7 +40,9 @@ export class Soundtrack {
           if (playing !== undefined) this.failed(playing.track);
         });
       }
-      element.volume = Math.min(1, track.volume);
+      // Only a whole file may wrap itself: the element would wrap a fragment to the file's start.
+      // A fragment that runs to the file's end stops there, and sync restarts it at its start.
+      element.loop = track.loop?.start === 0 && track.loop.end === undefined;
       element.playbackRate = nativeRate(track.speed);
       return { track, element };
     });
@@ -60,14 +62,19 @@ export class Soundtrack {
         if (!element.paused) element.pause();
         continue;
       }
-      const want = track.from + local * track.speed;
-      if (want >= element.duration) {
+      element.volume = Math.min(1, gainAt(track, local));
+      const want = sourceAt(track, local, element.duration);
+      if (want === undefined || want >= element.duration) {
         if (!element.paused) element.pause();
       } else if (element.paused) {
         element.currentTime = want;
         // Rejected until the user has interacted with the page; the next sync retries.
         element.play().catch(() => {});
-      } else if (Math.abs(element.currentTime - want) > DRIFT * track.speed) {
+      } else if (
+        Math.abs(element.currentTime - want) > DRIFT * track.speed ||
+        // Past a fragment's end, which the element does not know: wrap now, not at the drift.
+        element.currentTime >= (track.loop?.end ?? Infinity)
+      ) {
         element.currentTime = want;
       }
     }

@@ -17,6 +17,9 @@ const PREROLL = 1;
  */
 const TEMPO_TAIL = 0.5;
 
+/** Samples `aloop` may hold: its maximum; it keeps only what its input gives. */
+const LOOP_SIZE = 2 ** 31 - 1;
+
 /** FFmpeg inputs and a filter graph whose `[mix]` output is the soundtrack. */
 export type MixPlan = { inputs: string[]; filter: string };
 
@@ -64,22 +67,41 @@ export async function planMix(
     // its source first, so nothing past a cut reaches `atempo`, then padded
     // with silence, since `atempo` emits nothing for a stretch shorter than
     // its window (one frame of a range at 0.5×); the output is cut after it.
-    const seek = Math.max(0, track.from - PREROLL);
-    const skip = Math.round((track.from - seek) * MIX_RATE);
+    // A loop reads its stretch from its start instead, repeats it in memory
+    // and is cut from `from` on, so the mix and the viewer wrap alike.
+    const { loop } = track;
+    const begin = loop?.start ?? track.from;
+    const seek = Math.max(0, begin - PREROLL);
+    const skip = Math.round((begin - seek) * MIX_RATE);
     const source = Math.round(track.duration * track.speed * MIX_RATE);
+    // Seconds of input to read: to the loop's end, else all of a loop, else what plays.
+    const read =
+      loop === undefined ? track.from + track.duration * track.speed : (loop.end ?? Infinity);
     inputs.push(
       ...(seek > 0 ? ["-ss", seek.toFixed(6)] : []),
-      "-t",
-      (track.from - seek + track.duration * track.speed).toFixed(6),
+      ...(read === Infinity ? [] : ["-t", (read - seek).toFixed(6)]),
       "-i",
       result,
     );
+    let cut: string;
+    if (loop === undefined) {
+      cut = `atrim=start_sample=${skip}:end_sample=${skip + source}`;
+    } else {
+      const phase = Math.round((track.from - loop.start) * MIX_RATE);
+      const body =
+        loop.end === undefined
+          ? ""
+          : `:end_sample=${skip + Math.round((loop.end - loop.start) * MIX_RATE)}`;
+      // aloop keeps what it read when its input ends before `size`, so the
+      // whole stretch repeats without reel knowing the file's length.
+      cut = `atrim=start_sample=${skip}${body},aloop=loop=-1:size=${LOOP_SIZE},atrim=start_sample=${phase}:end_sample=${phase + source}`;
+    }
     chains.push(
       // aresample turns the input's timestamps into samples: a stream that starts
       // after the container's start, or has gaps, gets silence there, counted
       // from the same origin as the video's frames. Its default fills only gaps
       // over 100 ms; 1 ms keeps a shorter one from pulling the rest early.
-      `[${firstInput + chains.length}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,atrim=start_sample=${skip}:end_sample=${skip + source},asetpts=N/SR/TB,${tempo(track.speed)}volume=${track.volume},atrim=end_sample=${Math.round(track.duration * MIX_RATE)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[${label}]`,
+      `[${firstInput + chains.length}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,${cut},asetpts=N/SR/TB,${tempo(track.speed)}${gain(track.volume)},atrim=end_sample=${Math.round(track.duration * MIX_RATE)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[${label}]`,
     );
   });
   if (chains.length === 0) return { plan: undefined, findings };
@@ -115,6 +137,33 @@ export function tempo(speed: number): string {
   factors.push(rest);
   // Sample-counted timestamps again, for the trim that follows.
   return `apad=pad_dur=${TEMPO_TAIL},${factors.map((factor) => `atempo=${factor},`).join("")}asetpts=N/SR/TB,`;
+}
+
+/**
+ * The filter that applies a track's gain, `t` seconds from its start: a
+ * constant `volume`, or an `aeval` of the line through its points, exact per
+ * sample, where `volume` would step once per audio frame. Its stretches are
+ * picked by a balanced tree of comparisons: evaluated per sample, a chain of
+ * eight points cost 40% more than the tree.
+ */
+function gain(points: AudioTrack["volume"]): string {
+  if (points.length === 1) return `volume=${points[0]!.gain}`;
+  const num = (x: number) => `(${x})`;
+  // Stretch i runs from point i to point i + 1; -1 is before the first, the last after the last.
+  const line = (i: number): string => {
+    if (i < 0) return num(points[0]!.gain);
+    if (i === points.length - 1) return num(points[i]!.gain);
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const slope = (b.gain - a.gain) / (b.at - a.at);
+    return `${num(a.gain - slope * a.at)}+${num(slope)}*t`;
+  };
+  const pick = (first: number, last: number): string => {
+    if (first === last) return line(first);
+    const middle = Math.floor((first + last) / 2);
+    return `if(lt(t,${num(points[middle + 1]!.at)}),${pick(first, middle)},${pick(middle + 1, last)})`;
+  };
+  return `aeval='val(ch)*${pick(-1, points.length - 1)}':c=same`;
 }
 
 /** The file's real path, or the finding that says why it cannot be mixed. */

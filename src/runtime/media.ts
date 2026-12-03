@@ -39,13 +39,18 @@ export type MediaInfo = {
   speed: number;
   /** `data-hold` on a `<video>`: the picture stays on its end until the clip ends. Always false for `<audio>`. */
   hold: boolean;
-  /** `data-volume`: linear gain, default 1. */
-  volume: number;
+  /** `data-volume`: linear gain over the frames of its clip; one point for a constant gain, default 1. */
+  volume: VolumePoint[];
+  /** `loop` on an `<audio>`: its fragment, or the file from the fragment's start, repeats until its clip ends. */
+  loop: boolean;
   /** In the mix: every `<audio>`, and a `<video>` without `muted`. */
   audio: boolean;
   /** The JSX line that drew it, `src/scenes/intro.tsx:9`, for findings. */
   source?: string;
 };
+
+/** A point of a `data-volume` envelope: the gain at a frame counted from the clip's first frame. */
+export type VolumePoint = { frame: number; gain: number };
 
 /** Frames the CLI extracted from one source file; see `src/media/video.ts`. */
 export type FrameSource = {
@@ -234,7 +239,7 @@ export class PageMedia {
         this.changed.add(element);
         this.late(
           element,
-          `changed its src, muted, data-volume, data-speed or (on a <video>) data-hold after the video mounted, but plays on as at boot, with ${placement}`,
+          `changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold after the video mounted, but plays on as at boot, with ${placement}`,
         );
       }
     }
@@ -248,7 +253,7 @@ export class PageMedia {
       severity: "error",
       ...elementOrigin(element),
       message: `<${tag}${src === null ? "" : ` src="${src}"`}> ${what}: reel reads media once, at boot`,
-      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-speed${tag === "video" ? " and data-hold" : ""}, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
+      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-speed${tag === "video" ? " and data-hold" : " and loop"}, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
     });
   }
 }
@@ -295,6 +300,14 @@ function describe(
   const origin = elementOrigin(element);
   const at = origin.file === undefined ? undefined : `${origin.file}:${origin.line}`;
   const raw = element.getAttribute("src");
+  // The viewer plays <video> natively and capture shows it once; looping footage would differ.
+  if (tag === "video" && element.loop) {
+    throw new TimelineError(
+      `<video loop>: reel loops sound, not footage`,
+      "remove loop; to repeat footage, place it in several clips of a <Sequence>",
+      at,
+    );
+  }
   if (raw === null || raw === "") {
     if (element.querySelector("source") === null) return undefined;
     throw new TimelineError(
@@ -335,11 +348,11 @@ function describe(
     );
   }
   const volumeText = element.getAttribute("data-volume");
-  const volume = volumeText === null || volumeText.trim() === "" ? 1 : Number(volumeText);
-  if (!Number.isFinite(volume) || volume < 0) {
+  const volume = parseVolume(volumeText);
+  if (volume === undefined) {
     throw new TimelineError(
-      `<${tag} data-volume="${volumeText}">: the volume must be a number ≥ 0`,
-      'give data-volume as a linear gain, e.g. data-volume="0.8"; 1 is the file\'s own level',
+      `<${tag} data-volume="${volumeText}">: the volume must be a gain from 0 to ${MAX_GAIN}, or frame:gain points with rising whole frames`,
+      'give a linear gain, data-volume="0.8" (1 is the file\'s own level), or points from the clip\'s first frame, linear between them: data-volume="0:0 15:1" fades in over 15 frames',
       at,
     );
   }
@@ -355,10 +368,43 @@ function describe(
     // On an <audio> it means nothing: a sound may always end before its clip.
     hold: tag === "video" && element.hasAttribute("data-hold"),
     volume,
+    loop: tag === "audio" && element.loop,
     // React sets `muted` as a property, never as an attribute.
     audio: tag === "audio" || !element.muted,
     ...(at === undefined ? {} : { source: at }),
   };
+}
+
+/** The largest gain, +60 dB: far above any real level, low enough that a line between points stays finite. */
+const MAX_GAIN = 1000;
+
+/**
+ * `data-volume`: a linear gain (`0.8`), or `frame:gain` points separated by
+ * spaces or commas (`0:0 15:1`), whole frames ≥ 0 rising; default 1.
+ * `undefined` for a value reel cannot use.
+ */
+function parseVolume(text: string | null): VolumePoint[] | undefined {
+  const trimmed = text?.trim() ?? "";
+  if (trimmed === "") return [{ frame: 0, gain: 1 }];
+  const gainOf = (value: string) => {
+    const gain = Number(value);
+    return gain >= 0 && gain <= MAX_GAIN ? gain : undefined;
+  };
+  if (!trimmed.includes(":")) {
+    const gain = gainOf(trimmed);
+    return gain === undefined ? undefined : [{ frame: 0, gain }];
+  }
+  const points: VolumePoint[] = [];
+  for (const item of trimmed.split(/[\s,]+/)) {
+    const match = /^(\d+):(.+)$/.exec(item);
+    const gain = match === null ? undefined : gainOf(match[2]!);
+    if (gain === undefined) return undefined;
+    const frame = Number(match![1]);
+    if (!Number.isSafeInteger(frame)) return undefined;
+    if (points.length > 0 && frame <= points.at(-1)!.frame) return undefined;
+    points.push({ frame, gain });
+  }
+  return points;
 }
 
 /** Rates reel plays: a thousandth to a thousand times the file's own. */
@@ -414,7 +460,7 @@ type Placement = { start: number; window: Window; trim: Trim };
 /** What reel reads from a medium at boot; a change after it is not followed. */
 function placementOf(element: HTMLMediaElement): string {
   const speed = element.getAttribute("data-speed");
-  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${speed === null ? "" : ` data-speed="${speed}"`}${element instanceof HTMLVideoElement && element.hasAttribute("data-hold") ? " data-hold" : ""}`;
+  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${speed === null ? "" : ` data-speed="${speed}"`}${element.loop ? " loop" : ""}${element instanceof HTMLVideoElement && element.hasAttribute("data-hold") ? " data-hold" : ""}`;
 }
 
 /** One decoded placeholder per size, shared by every video of that size. */

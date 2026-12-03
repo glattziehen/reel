@@ -160,11 +160,24 @@ describe("the skill", () => {
     test.each(["SKILL.md", ...topics])("%s", async (name) => {
       const files = examples(await read(name));
       if (files.length === 0) return;
-      const root = await exampleProject(files);
-      const result = await reelIn(root, "check", ...withWorkers(["--json"]));
-      const findings = (JSON.parse(result.stdout) as { findings: Finding[] }).findings;
-      expect(findings.map((f) => `${f.code}: ${f.message}`)).toEqual([]);
-      expect(result.code).toBe(0);
+      // Each `src/video.tsx` is a project of its own, with the topic's other files.
+      const videos = files.filter((file) => file.path === "src/video.tsx");
+      const others = files.filter((file) => file.path !== "src/video.tsx");
+      const projects = videos.length === 0 ? [others] : videos.map((video) => [...others, video]);
+      await Promise.all(
+        projects.map(async (project) => {
+          const root = await exampleProject(project);
+          const result = await reelIn(root, "check", ...withWorkers(["--json"]));
+          const findings = (JSON.parse(result.stdout) as { findings: Finding[] }).findings;
+          const video = project.find((file) => file.path === "src/video.tsx");
+          const label = video?.code.split("\n").slice(0, 8).join("\n") ?? name;
+          expect(
+            findings.map((f) => `${f.code}: ${f.message}`),
+            label,
+          ).toEqual([]);
+          expect(result.code, label).toBe(0);
+        }),
+      );
     });
   });
 });
