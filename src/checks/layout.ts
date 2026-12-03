@@ -178,7 +178,7 @@ function overflow(block: TextBlock, elements: ProbedElement[], add: Add): boolea
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
     message: `the ink of "${quote(block.text)}" is ${px(text.w)}×${px(text.h)} px but its box is ${px(box.w)}×${px(box.h)} px; it spills out by ${px(Math.max(...out.map((word) => beyond(word.ink, box))))} px`,
-    fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; if it has data-fit, the text is too long even there: give the box room (remove a fixed width or height, or enlarge it) or shorten the text; add data-allow-overflow if the spill is meant",
+    fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; if it has data-fit and still spills, the text is too long even there or an important font-size of yours overrides the fit: give the box room (remove a fixed width or height, or enlarge it) or shorten the text; add data-allow-overflow if the spill is meant",
   });
   return true;
 }

@@ -163,6 +163,7 @@ export async function boot(
       window.__reel = {
         ...stage.info!,
         async seek(frame) {
+          fit.clear();
           await seek(frame);
           if (failed !== undefined) throw failedWith(failed);
           await media.seek(frame);
@@ -189,6 +190,7 @@ export async function boot(
     const page: ReelPage = {
       ...stage.info!,
       async seek(frame) {
+        fit.clear();
         await seek(frame);
         if (failed !== undefined) throw failedWith(failed);
         media.seek(frame);

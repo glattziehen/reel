@@ -105,7 +105,7 @@ test("data-fit: one page seeking forward and another seeking backward agree on e
 
       for (const frame of frames)
         expect(back.get(frame), `frame ${frame}`).toEqual(ahead.get(frame));
-      // tiny: authored below the floor, kept. animated: the fit wins over the animation.
+      // image: the label fits; the picture beside it spills. tiny: authored below the floor, kept. animated: the fit wins over the animation.
       // toggled: its own size again once data-fit is gone.
       expect(ahead.get(65)).toEqual(["8px"]);
       expect(parseFloat(ahead.get(85)![0]!)).toBeLessThan(48);
@@ -113,6 +113,9 @@ test("data-fit: one page seeking forward and another seeking backward agree on e
       expect(parseFloat(ahead.get(92)![0]!)).toBeLessThan(48);
       expect(ahead.get(97)).toEqual(["48px"]);
       expect(ahead.get(75)).toEqual(["48px"]);
+      // typed: its own size while the text is short, smaller once it has grown.
+      expect(ahead.get(40)).toEqual(["48px"]);
+      expect(parseFloat(ahead.get(49)![0]!)).toBeLessThan(48);
     } finally {
       await session.close();
     }
