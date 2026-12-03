@@ -61,7 +61,7 @@ const MAX_COLUMN = 40;
  */
 export async function inspectFrame(
   root: string,
-  options: { at: number; scene?: string } & Narrow,
+  options: { video: string; at: number; scene?: string } & Narrow,
 ): Promise<{ dump: FrameDump; text: string }> {
   let offset = 0;
   try {
@@ -69,7 +69,8 @@ export async function inspectFrame(
     const frameOf = (info: VideoInfo) =>
       videoFrames(scopeOf(info, options.scene), [options.at], "--at")[0]!;
     const captures = (info: VideoInfo) => [{ first: frameOf(info), end: frameOf(info) + 1 }];
-    return await withPool(root, { workers: 1, scale: 1, captures }, async (pool) => {
+    const pooled = { workers: 1, scale: 1, video: options.video, captures };
+    return await withPool(root, pooled, async (pool) => {
       const { info } = pool;
       const scope = scopeOf(info, options.scene);
       offset = scope.first;

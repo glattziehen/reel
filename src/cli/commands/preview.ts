@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { startServer } from "../../browser/server.ts";
 import { createHub } from "../../preview/viewer.ts";
-import { locateVideo } from "../../project/config.ts";
+import { locateVideos } from "../../project/config.ts";
 import { VIEWER_PATH } from "../../viewer/protocol.ts";
 import { defineCommand, parseNumber, UsageError } from "../command.ts";
 
@@ -17,9 +17,11 @@ export function projectPort(root: string): number {
 }
 
 export const preview = defineCommand({
-  usage: "reel preview [--port <n>] [--json]",
-  summary: "Serve the live viewer of the video until interrupted.",
+  usage: "reel preview [--video <name>] [--port <n>] [--json]",
+  summary:
+    "Serve the live viewer until interrupted; it switches between the project's videos and opens on --video.",
   options: {
+    video: { type: "string" },
     port: { type: "string" },
   },
   maxPositionals: 0,
@@ -32,7 +34,8 @@ export const preview = defineCommand({
     if (port !== undefined && port > 65535) {
       throw new UsageError(`--port must be at most 65535, got ${port}`);
     }
-    const root = await realpath(await locateVideo("."));
+    const { root: found, videos } = await locateVideos(".", values.video);
+    const root = await realpath(found);
     // Every signal closes the server before the process ends: Ctrl-C, the
     // terminal closing (SIGHUP), a kill. The one line of output is written at
     // start, so a reader that goes away later is not noticed.
@@ -53,7 +56,7 @@ export const preview = defineCommand({
         throw error;
       });
       hub.attach(server);
-      const viewer = `${server.origin}${VIEWER_PATH}`;
+      const viewer = `${server.origin}${VIEWER_PATH}${values.video === undefined ? "" : `?video=${videos[0]!.name}`}`;
       console.log(json ? JSON.stringify({ viewer }) : `viewer: ${viewer}`);
       const usual = projectPort(root);
       if (port === undefined && new URL(server.origin).port !== String(usual)) {

@@ -73,6 +73,10 @@ body {
   flex: 1;
 }
 
+.video-picker {
+  font: inherit;
+}
+
 .status {
   font-size: 12px;
   color: var(--muted);

@@ -5,7 +5,7 @@ description: Write, check, look at and render this project's video with reel. Us
 
 # reel
 
-A video is a React component, the default export of `src/video.tsx`. reel renders each frame on its own, in any order and in several browsers at once, so compute everything shown from the frame number, which `useFrame()` returns. Lengths and positions in time are whole frames at `<Reel fps>`, in code and on the command line.
+A video is a React component, the default export of `src/video.tsx` (or of each `src/videos/<name>.tsx` in a project of several; see [videos.md](videos.md)). reel renders each frame on its own, in any order and in several browsers at once, so compute everything shown from the frame number, which `useFrame()` returns. Lengths and positions in time are whole frames at `<Reel fps>`, in code and on the command line.
 
 ```tsx
 // src/video.tsx
@@ -81,8 +81,8 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 
 1. Write or edit the components.
 2. Run `npx reel check` until it reports no error. Fix each warning too, or keep it on purpose and tell the user why.
-3. Run `npx reel frames` and look at the sheets whose paths it prints.
-4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`. For smoother motion, `--fps 60` renders a 30 fps video at 60 with the same timing and twice the frames. For a higher resolution, `--scale 2` renders a 1920×1080 video at 3840×2160 with the same layout; it takes about 1.3 times as long. Renders capture at 2× and scale down; `--capture 4` captures at 4× for the smoothest slow motion, at about 2.5 times the time.
+3. Run `npx reel frames` and look at the sheets whose paths it prints. In a project of several videos, add `--video <name>` (see [videos.md](videos.md)).
+4. Run `npx reel render` only when the user asks for the video file; it writes `render.mp4`, and prints the path of each file it writes. For smoother motion, `--fps 60` renders a 30 fps video at 60 with the same timing and twice the frames. For a higher resolution, `--scale 2` renders a 1920×1080 video at 3840×2160 with the same layout; it takes about 1.3 times as long. Renders capture at 2× and scale down; `--capture 4` captures at 4× for the smoothest slow motion, at about 2.5 times the time.
 
 Every command takes `--json`; it exits 1 when it reports an error finding (`reel doctor`: when FFmpeg or Chromium is missing), 2 when it could not run. `npx reel inspect --at <frame>` prints a frame as text (each element's clip, source line, box and text) for exact positions; the text view groups repeated elements, which `--json` lists one by one; both cut text at 80 characters. `npx reel inspect --range 30-60` prints how each element moves over those frames, to check an entrance, a stagger or a collision without a sheet; see [animation.md](animation.md). Frame numbers in `--at` and `--range` count from the end when negative: `--at -1` is the last frame, `--range -30--1` the last 30 (of the clip, with `--scene`); output names them counted from the start. `npx reel audio` without a file reports how the mix sounds, since you cannot hear it: each track's loudness and which is a voice, each scene's level, limiter cuts and silences. If the user wants to watch, start `npx reel preview` in the background and give them its URL.
 
@@ -92,6 +92,7 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 - [timeline.md](timeline.md): placing clips, layers, transitions, and lengths.
 - [media.md](media.md): images, footage or audio files, timing to music beats.
 - [fonts.md](fonts.md): any typeface other than the system default, or text that must fit a box whatever its length (`data-fit`).
+- [videos.md](videos.md): more than one video from this project, such as a 16:9 and a 9:16 cut.
 - [canvas-3d.md](canvas-3d.md): drawing on a `<canvas>`, WebGL or three.js.
 - [findings.md](findings.md): a finding whose message and fix do not tell you what to change.
 - [review.md](review.md): only when the user asks for a review, or has comments from `reel preview` (`.reel/comments.md`).

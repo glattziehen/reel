@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import type { Finding } from "../checks/findings.ts";
+import { formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
 import { rangeLength } from "../runtime/frames.ts";
 
 export type CommandResult = {
@@ -163,4 +163,26 @@ export function parseFrames(value: string, seconds = false): number[] {
 /** Parses one `--at <f>`: a whole frame number, negative counted from the end. */
 export function parseFrame(value: string): number {
   return parseNumber("at", value, { integer: true });
+}
+
+/**
+ * One result for several videos: `--json` gives `{ videos: [{ video, …json }] }`,
+ * text a heading per video above its own lines and findings, and the exit
+ * code is 1 when any video has an error.
+ */
+export function perVideo(results: (CommandResult & { video: string })[]): CommandResult {
+  return {
+    json: {
+      videos: results.map((result) => ({ video: result.video, ...(result.json as object) })),
+    },
+    text: results
+      .map((result) =>
+        [`video ${result.video}:`, result.text, ...result.findings.map(formatFinding)]
+          .filter((line) => line !== "")
+          .join("\n"),
+      )
+      .join("\n\n"),
+    findings: [],
+    failed: results.some(({ findings }) => hasErrors(findings)),
+  };
 }

@@ -12,29 +12,38 @@ import { probeFile, SourceError } from "../../media/video.ts";
 import type { Window } from "../../runtime/frames.ts";
 import type { FrameSources } from "../../runtime/media.ts";
 import { shift } from "../../render/encode.ts";
-import { locateVideo } from "../../project/config.ts";
+import {
+  chooseVideos,
+  listVideos,
+  locateProject,
+  locateVideo,
+  onlyVideo,
+} from "../../project/config.ts";
 import { firstLine } from "../../tools.ts";
 import { defineCommand, UsageError } from "../command.ts";
 
 export const audio = defineCommand({
-  usage: "reel audio <file> [--model <path>] [--json] | reel audio [--scene <name>] [--json]",
-  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame. The whisper model comes from --model or ${MODEL_ENV}. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
-  options: { model: { type: "string" }, scene: { type: "string" } },
+  usage:
+    "reel audio <file> [--video <name>] [--model <path>] [--json] | reel audio [--video <name>] [--scene <name>] [--json]",
+  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame of the video (--video names one of several). The whisper model comes from --model or ${MODEL_ENV}. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
+  options: { model: { type: "string" }, scene: { type: "string" }, video: { type: "string" } },
   maxPositionals: 1,
   async run({ positionals, values }) {
     const file = positionals[0];
     if (file === undefined) {
       if (values.model !== undefined) throw new UsageError("--model needs an audio file");
-      return mixCommand(values.scene);
+      return mixCommand(values.video, values.scene);
     }
     if (values.scene !== undefined)
       throw new UsageError("--scene works on the video's mix, without a file");
     const model = values.model ?? process.env[MODEL_ENV];
+    // Settled before any analysis starts, so a wrong --video fails at once.
+    const video = await videoOf(values.video);
     const [level, beats, words, project] = await Promise.all([
       analyseLevel(file),
       analyseBeats(file),
       wordsOf(file, model),
-      projectFps(),
+      video === undefined ? NO_PROJECT : projectFps(video.root, video.name),
     ]);
     const findings = [...project.findings, ...(Array.isArray(words) ? [] : [words])];
     const { fps } = project;
@@ -94,17 +103,36 @@ function optional<K extends string>(key: K, value: number | undefined): Partial<
   return (value === undefined ? {} : { [key]: value }) as Partial<Record<K, number>>;
 }
 
+const NO_PROJECT: { fps?: number; findings: Finding[] } = { findings: [] };
+
 /**
- * The project's frame rate when the command runs in one: it is a prop of the
- * video's `<Reel>`, so the video is mounted to read it, while the file is
- * analysed. A video that does not mount gives its findings instead.
+ * The video whose frames the times are also given in. None outside a
+ * project, or in one with no video yet: the file's times are all there is;
+ * `--video` there is a usage error.
  */
-async function projectFps(): Promise<{ fps?: number; findings: Finding[] }> {
-  const root = await locateVideo(".").catch(() => undefined);
-  if (root === undefined) return { findings: [] };
+async function videoOf(name?: string): Promise<{ root: string; name: string } | undefined> {
+  const root = await locateProject(".").catch(() => undefined);
+  const videos = root === undefined ? [] : await listVideos(root);
+  if (root === undefined || (name === undefined && videos.length === 0)) {
+    if (name !== undefined)
+      throw new UsageError("--video names a video of a project; this is none");
+    return undefined;
+  }
+  return { root, name: onlyVideo(chooseVideos(root, videos, name)).name };
+}
+
+/**
+ * The video's frame rate: it is a prop of its `<Reel>`, so the video is
+ * mounted to read it, while the file is analysed. A video that does not
+ * mount gives its findings instead.
+ */
+async function projectFps(
+  root: string,
+  name: string,
+): Promise<{ fps?: number; findings: Finding[] }> {
   try {
     // Nothing is captured, so no footage is extracted.
-    const options = { workers: 1, scale: 1, captures: () => [] };
+    const options = { workers: 1, scale: 1, video: name, captures: () => [] };
     const fps = await withPool(root, options, async (pool) => pool.info.fps);
     return { fps, findings: [] };
   } catch (error) {
@@ -134,13 +162,14 @@ async function wordsOf(file: string, model: string | undefined): Promise<Word[] 
 }
 
 /** `reel audio` without a file: the video's mix, measured without encoding it. */
-async function mixCommand(scene: string | undefined) {
-  const root = await locateVideo(".").catch(() => undefined);
-  if (root === undefined) {
+async function mixCommand(name: string | undefined, scene: string | undefined) {
+  const project = await locateProject(".").catch(() => undefined);
+  if (project === undefined) {
     throw new UsageError("reel audio needs an audio file, or a project to report its mix");
   }
+  const { root, video } = await locateVideo(project, name);
   // Mounted once for the clips and media; nothing is captured, so no footage is extracted.
-  const options = { workers: 1, scale: 1, captures: () => [] };
+  const options = { workers: 1, scale: 1, video: video.name, captures: () => [] };
   const { info, scope, pageFindings } = await withPool(root, options, async (pool) => {
     const scope = scopeOf(pool.info, scene);
     return { info: pool.info, scope, pageFindings: shift(pool.findings(), scope.first) };

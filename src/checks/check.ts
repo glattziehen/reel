@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { withPool, type Pool } from "../browser/pool.ts";
+import type { Video } from "../project/config.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
 import { scopeOf, shownWindows } from "../frames/pick.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
@@ -87,6 +88,9 @@ type CheckOptions = SampleOptions & {
 /** `sampled` counts from the scope's first frame, as the findings' spans do. */
 type CheckResult = { findings: Finding[]; sampled: number[] };
 
+/** One video's result; see `checkProject`. */
+export type VideoCheck = CheckResult & { video: Video };
+
 /**
  * Samples per chunk. Each chunk opens two fresh views, so a larger chunk
  * spends less on page loads and seeks cold less often; see the plan's
@@ -102,27 +106,41 @@ const FIRST_WORKERS = 3;
  * the sampled frames whose captures every measured check consumes, then the
  * findings the pages reported. Sampled findings merge into frame spans. The
  * output is the same for every worker count.
+ *
+ * Types and lint cover the project, so they run once and every video's
+ * result holds them. The videos are swept one after another, each with all
+ * the workers.
  */
-export async function checkProject(root: string, options: CheckOptions): Promise<CheckResult> {
-  const types = typeCheck(root);
-  const lint = lintProject(root);
-  const swept = sweepProject(root, options).then(
-    (result) => ({ result }),
-    (error: unknown) => ({ error }),
-  );
-  const statics = [...(await types), ...(await lint)];
-  const outcome = await swept;
-  if ("result" in outcome) {
-    return {
-      findings: [...statics, ...withoutStatic(outcome.result.findings, statics)],
-      sampled: outcome.result.sampled,
-    };
+export async function checkProject(
+  root: string,
+  videos: Video[],
+  options: CheckOptions,
+): Promise<VideoCheck[]> {
+  // Started beside the first sweep's browser boot.
+  const checked = Promise.all([typeCheck(root), lintProject(root)]);
+  const results: VideoCheck[] = [];
+  for (const video of videos) {
+    const outcome = await sweepProject(root, video.name, options).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    const statics = (await checked).flat();
+    if ("result" in outcome) {
+      results.push({
+        video,
+        findings: [...statics, ...withoutStatic(outcome.result.findings, statics)],
+        sampled: outcome.result.sampled,
+      });
+      continue;
+    }
+    if (!(outcome.error instanceof FindingsError)) throw outcome.error;
+    results.push({
+      video,
+      findings: [...statics, ...sortFindings(bootFindings(outcome.error.findings, statics))],
+      sampled: [],
+    });
   }
-  if (!(outcome.error instanceof FindingsError)) throw outcome.error;
-  return {
-    findings: [...statics, ...sortFindings(bootFindings(outcome.error.findings, statics))],
-    sampled: [],
-  };
+  return results;
 }
 
 /**
@@ -184,7 +202,11 @@ function bootFindings(findings: Finding[], statics: Finding[]): Finding[] {
 }
 
 /** The browser part of `reel check`: the sweep and the pages' own findings. */
-async function sweepProject(root: string, options: CheckOptions): Promise<CheckResult> {
+async function sweepProject(
+  root: string,
+  video: string,
+  options: CheckOptions,
+): Promise<CheckResult> {
   let offset = 0;
   // Planned once from the booted video: footage is extracted for these frames only.
   let planned: ReturnType<typeof plan> | undefined;
@@ -195,6 +217,7 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
       {
         workers: Math.min(options.workers, FIRST_WORKERS),
         scale: 1,
+        video,
         captures: (info) => planOf(info).captures,
       },
       async (pool) => {

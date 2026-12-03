@@ -8,6 +8,7 @@ import type { Finding } from "../src/checks/findings.ts";
 import { parseScript } from "../src/checks/lint/script.ts";
 import { clipRefs } from "../src/diff/content.ts";
 import { editsOf } from "../src/diff/edits.ts";
+import { VIDEO_FILE } from "../src/project/config.ts";
 import type { ClipInfo } from "../src/runtime/index.ts";
 import { fixture, linkModules, reelIn, solidPng, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
@@ -343,9 +344,12 @@ describe("editsOf", () => {
   ];
   const edited = async (...changed: string[]) =>
     Object.fromEntries(
-      [...(await editsOf({ work: fixture("diff-edits") }, changed)).byClip("work", clips)].map(
-        ([id, files]) => [clips.find((one) => one.id === id)!.name, files],
-      ),
+      [
+        ...(await editsOf({ work: fixture("diff-edits") }, changed, VIDEO_FILE)).byClip(
+          "work",
+          clips,
+        ),
+      ].map(([id, files]) => [clips.find((one) => one.id === id)!.name, files]),
     );
 
   test("a clip shows its own file and what the names and strings in its element reach", async () => {
@@ -388,10 +392,21 @@ describe("editsOf", () => {
 
   test("stylesheets, the manifest and files no source names touch every clip", async () => {
     for (const file of ["src/styles.css", "src/x.woff2", "package.json", "public/orphan.png"]) {
-      const edits = await editsOf({ work: fixture("diff-edits") }, [file]);
+      const edits = await editsOf({ work: fixture("diff-edits") }, [file], VIDEO_FILE);
       expect(edits.everywhere).toEqual([file]);
     }
-    expect((await editsOf({ work: fixture("diff-edits") }, ["README.md"])).everywhere).toEqual([]);
+    // Another video's file, even one deleted since the base, never shows in this video,
+    // not even in a clip whose source cannot tell what it shows.
+    const sibling = await editsOf(
+      { work: fixture("diff-edits") },
+      ["src/videos/tall.tsx"],
+      VIDEO_FILE,
+    );
+    expect(sibling.everywhere).toEqual([]);
+    expect([...sibling.byClip("work", clips)]).toEqual([]);
+    expect(
+      (await editsOf({ work: fixture("diff-edits") }, ["README.md"], VIDEO_FILE)).everywhere,
+    ).toEqual([]);
   });
 
   test("a clip that uses a parameter of a function around it cannot be told apart", async () => {
