@@ -21,9 +21,9 @@ export type ProbedElement = {
   source: string;
   /**
    * Its position among the stage's elements from the same `source`,
-   * rendered or not, in document order, 0 first. Clips stay mounted, so
-   * across frames it keeps naming the same element of a list one JSX line
-   * draws, even while earlier ones are hidden.
+   * rendered or not, in document order, 0 first: a label, not an identity.
+   * Clips stay mounted, so hiding earlier elements does not change it, but
+   * adding or removing one does; `id` follows the node.
    */
   nth: number;
   /**

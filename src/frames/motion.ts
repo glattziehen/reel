@@ -24,7 +24,7 @@ export type MotionElement = {
   /**
    * `source`, with `#n` when the line drew more than one element in the
    * range: the element's place among that line's elements, from 1, on the
-   * first frame it shows; `#2b` for a later element first seen in that place.
+   * first frame it shows; `#2b`, `#2c`, … for later elements first seen in that place.
    */
   key: string;
   clip?: string;
@@ -48,11 +48,14 @@ type Property = (typeof PROPERTIES)[number];
 type State = { shown: Values; exact: Values; text: string | undefined };
 type Values = Record<Property, number>;
 
+/** An element on frame `from + i`; an element's are in frame order, frames it does not show on left out. */
+type Seen = { i: number; state: State };
+
 type Followed = {
   element: MotionElement;
   /** What follows `#` in the key, if anything. */
   place: string | undefined;
-  states: (State | undefined)[];
+  seen: Seen[];
 };
 
 /** A line of an element's block: every value where it shows (`state`), or a move or `gone` (`what`). */
@@ -116,41 +119,42 @@ export async function inspectRange(
   }
 }
 
-/** Each element's states over the frames, `frames[i]` being frame `from + i`. */
+/** Each element's frames, `frames[i]` being frame `from + i`. */
 function follow(frames: Row[][], from: number): Followed[] {
   // Frames come in order and rows back to front, so insertion order is the output's.
-  const tracks = new Map<number, { row: Row; states: (State | undefined)[] }>();
+  const tracks = new Map<number, { row: Row; seen: Seen[] }>();
   frames.forEach((rows, i) => {
     for (const row of rows) {
       let track = tracks.get(row.id);
       if (track === undefined) {
-        track = { row, states: Array.from({ length: frames.length }, () => undefined) };
+        track = { row, seen: [] };
         tracks.set(row.id, track);
       }
       const { element, exact } = row;
-      track.states[i] = {
-        shown: { ...element.rect, opacity: element.opacity },
-        exact: { ...exact.rect, opacity: exact.opacity },
-        text: element.text,
-      };
+      track.seen.push({
+        i,
+        state: {
+          shown: { ...element.rect, opacity: element.opacity },
+          exact: { ...exact.rect, opacity: exact.opacity },
+          text: element.text,
+        },
+      });
     }
   });
   const perSource = new Map<string, number>();
   for (const { row } of tracks.values()) {
     perSource.set(row.element.source, (perSource.get(row.element.source) ?? 0) + 1);
   }
-  const taken = new Set<string>();
-  return [...tracks.values()].map(({ row, states }) => {
+  // Elements first seen so far in each place of each line.
+  const occupants = new Map<string, number>();
+  return [...tracks.values()].map(({ row, seen }) => {
     const { source, clip, tag } = row.element;
     let place: string | undefined;
     if (perSource.get(source)! > 1) {
-      const base = String(row.nth + 1);
-      place = base;
-      // A removed element's place taken by a later one: `#2b`, `#2c`.
-      for (let n = 1; taken.has(`${source}#${place}`); n++) {
-        place = `${base}${String.fromCharCode(97 + n)}`;
-      }
-      taken.add(`${source}#${place}`);
+      const base = `${source}#${row.nth + 1}`;
+      const before = occupants.get(base) ?? 0;
+      occupants.set(base, before + 1);
+      place = `${row.nth + 1}${before === 0 ? "" : letters(before)}`;
     }
     return {
       element: {
@@ -158,20 +162,32 @@ function follow(frames: Row[][], from: number): Followed[] {
         ...(clip === undefined ? {} : { clip }),
         source,
         tag,
-        runs: runsOf(states, from),
+        runs: runsOf(seen, from),
       },
       place,
-      states,
+      seen,
     };
   });
 }
 
-function runsOf(states: (State | undefined)[], from: number): MotionRun[] {
+/** `b` for 1, … `z` for 25, `aa` for 26: letters counted from `a` as 0, any length. */
+function letters(n: number): string {
+  let rest = n + 1;
+  let out = "";
+  while (rest > 0) {
+    rest--;
+    out = String.fromCharCode(97 + (rest % 26)) + out;
+    rest = Math.floor(rest / 26);
+  }
+  return out;
+}
+
+function runsOf(seen: Seen[], from: number): MotionRun[] {
   const runs: MotionRun[] = [];
-  states.forEach((state, i) => {
-    if (state === undefined) return;
+  seen.forEach(({ i, state }, k) => {
     const last = runs.at(-1);
-    if (last !== undefined && last.to === from + i - 1 && sameShown(states[i - 1]!, state)) {
+    const before = seen[k - 1];
+    if (last !== undefined && before?.i === i - 1 && sameShown(before.state, state)) {
       last.to = from + i;
       return;
     }
@@ -205,6 +221,7 @@ function sameExact(a: State, b: State): boolean {
  */
 function formatMotion(dump: MotionDump, elements: Followed[], fps: number): string {
   const { from, to } = dump;
+  const count = to - from + 1;
   const span = from === to ? `f${from}` : `f${from}-${to}`;
   const moving = elements.filter(({ element }) => {
     const [run] = element.runs;
@@ -214,16 +231,15 @@ function formatMotion(dump: MotionDump, elements: Followed[], fps: number): stri
     elements.length === 1 ? "element" : "elements"
   }, ${moving} ${moving === 1 ? "changes" : "change"}`;
   const blocks: {
-    members: Followed[];
-    /** Each member's lines; they differ only in the states of lines that have one. */
-    lines: Line[][];
+    /** Each member with its lines; they differ only in the states of lines that have one. */
+    members: { followed: Followed; lines: Line[] }[];
     text: string | undefined;
     alike: string;
   }[] = [];
   for (const followed of elements) {
-    const { element, states } = followed;
+    const { element, seen } = followed;
     const text = element.runs.find((run) => run.text !== undefined)?.text;
-    const lines = linesOf(states, from);
+    const lines = linesOf(seen, from, count);
     const alike = JSON.stringify([
       element.source,
       element.tag,
@@ -232,35 +248,31 @@ function formatMotion(dump: MotionDump, elements: Followed[], fps: number): stri
       lines.map((line) => ("state" in line ? [line.frames, placeless(line.state)] : line)),
     ]);
     const last = blocks.at(-1);
-    if (last?.alike === alike) {
-      last.members.push(followed);
-      last.lines.push(lines);
-    } else {
-      blocks.push({ members: [followed], lines: [lines], text, alike });
-    }
+    if (last?.alike === alike) last.members.push({ followed, lines });
+    else blocks.push({ members: [{ followed, lines }], text, alike });
   }
   const width = Math.max(
     0,
-    ...blocks.flatMap(({ lines }) => lines[0]!.map(({ frames }) => frames.length)),
+    ...blocks.flatMap(({ members }) => members[0]!.lines.map(({ frames }) => frames.length)),
   );
   return [
     heading,
-    ...blocks.flatMap(({ members, text, lines }) => {
-      const { element } = members[0]!;
+    ...blocks.flatMap(({ members, text }) => {
+      const { element } = members[0]!.followed;
       const head = [
         members.length === 1
           ? `${element.key} ${element.tag}`
-          : `${element.source}#${places(members)} ${element.tag} ×${members.length}`,
+          : `${element.source}#${places(members.map(({ followed }) => followed.place!))} ${element.tag} ×${members.length}`,
         ...(element.clip === undefined ? [] : [element.clip]),
         ...(text === undefined ? [] : [JSON.stringify(text)]),
       ].join(" · ");
       return [
         head,
-        ...lines[0]!.map((line, i) => {
+        ...members[0]!.lines.map((line, i) => {
           const what =
             "state" in line
               ? every(
-                  lines.map((own) => (own[i] as { state: State }).state),
+                  members.map(({ lines }) => (lines[i] as { state: State }).state),
                   text,
                 )
               : line.what;
@@ -271,47 +283,45 @@ function formatMotion(dump: MotionDump, elements: Followed[], fps: number): stri
   ].join("\n");
 }
 
-function linesOf(states: (State | undefined)[], from: number): Line[] {
+/** The lines of an element seen on `seen` of `count` frames. */
+function linesOf(seen: Seen[], from: number, count: number): Line[] {
   const lines: Line[] = [];
   const label = (a: number, b: number) => (a === b ? `f${from + a}` : `f${from + a}-${from + b}`);
-  const n = states.length;
-  let i = 0;
-  while (i < n) {
-    const state = states[i];
-    if (state === undefined) {
-      if (i > 0) lines.push({ frames: label(i, i), what: "gone" });
-      while (i < n && states[i] === undefined) i++;
-      continue;
-    }
-    let j = i;
-    while (j + 1 < n && states[j + 1] !== undefined && sameExact(states[j + 1]!, state)) j++;
-    lines.push({ frames: label(i, j), state });
-    i = j;
-    while (i + 1 < n && states[i + 1] !== undefined) {
-      if (sameExact(states[i + 1]!, states[i]!)) {
-        i++;
+  // Whether `seen[k + 1]` is the frame after `seen[k]`.
+  const next = (k: number) => k + 1 < seen.length && seen[k + 1]!.i === seen[k]!.i + 1;
+  let k = 0;
+  while (k < seen.length) {
+    const { state } = seen[k]!;
+    let j = k;
+    while (next(j) && sameExact(seen[j + 1]!.state, state)) j++;
+    lines.push({ frames: label(seen[k]!.i, seen[j]!.i), state });
+    k = j;
+    while (next(k)) {
+      if (sameExact(seen[k + 1]!.state, seen[k]!.state)) {
+        k++;
         continue;
       }
-      const end = moveEnd(states, i);
-      const what = move(states, i, end, from);
+      const end = moveEnd(seen, k);
+      const what = move(seen, k, end, from);
       // Motion under half a pixel or a hundredth of opacity prints nothing.
-      if (what !== "") lines.push({ frames: label(i, end), what });
-      i = end;
+      if (what !== "") lines.push({ frames: label(seen[k]!.i, seen[end]!.i), what });
+      k = end;
     }
-    i++;
+    const after = seen[k]!.i + 1;
+    if (after < count) lines.push({ frames: label(after, after), what: "gone" });
+    k++;
   }
   return lines;
 }
 
 /** Every value but where it shows: what elements sharing a block agree on. */
-function placeless(state: State): string {
+function placeless(state: State): unknown[] {
   const { w, h, opacity } = state.shown;
-  return JSON.stringify([w, h, opacity, state.text]);
+  return [w, h, opacity, state.text];
 }
 
-/** `1-6` when the members' places run on, else `1,3,5`. */
-function places(members: Followed[]): string {
-  const all = members.map(({ place }) => place!);
+/** `1-6` when the places run on, else `1,3,5`. */
+function places(all: string[]): string {
   const numbers = all.map(Number);
   const consecutive = numbers.every(
     (n, i) => Number.isInteger(n) && (i === 0 || n === numbers[i - 1]! + 1),
@@ -319,45 +329,53 @@ function places(members: Followed[]): string {
   return consecutive ? `${all[0]}-${all.at(-1)}` : all.join(",");
 }
 
-/** The last frame of the move that starts at `i`: every frame differs from the one before, and no value turns back. */
-function moveEnd(states: (State | undefined)[], i: number): number {
+/**
+ * The last of `seen` in the move that starts at `seen[k]`: every frame
+ * follows the one before and differs from it, and no value turns back.
+ */
+function moveEnd(seen: Seen[], k: number): number {
   const direction: Partial<Record<Property, number>> = {};
-  let end = i;
-  for (let k = i + 1; k < states.length; k++) {
-    const a = states[k - 1]!;
-    const b = states[k];
-    if (b === undefined || sameExact(a, b)) break;
+  let end = k;
+  for (let m = k + 1; m < seen.length; m++) {
+    if (seen[m]!.i !== seen[m - 1]!.i + 1) break;
+    const a = seen[m - 1]!.state;
+    const b = seen[m]!.state;
+    if (sameExact(a, b)) break;
     const signs = PROPERTIES.map((p) => [p, Math.sign(b.exact[p] - a.exact[p])] as const);
     if (signs.some(([p, sign]) => sign !== 0 && (direction[p] ?? sign) !== sign)) break;
     for (const [p, sign] of signs) if (sign !== 0) direction[p] = sign;
-    end = k;
+    end = m;
   }
   return end;
 }
 
-function move(states: (State | undefined)[], a: number, b: number, from: number): string {
-  const start = states[a]!;
-  const end = states[b]!;
-  const middle = states[Math.round((a + b) / 2)]!;
+/** The move from `seen[a]` to `seen[b]`, consecutive frames. */
+function move(seen: Seen[], a: number, b: number, from: number): string {
+  const samples = (b - a >= 2 ? [a, Math.round((a + b) / 2), b] : [a, b]).map(
+    (k) => seen[k]!.state,
+  );
   const parts: string[] = [];
   for (const p of PROPERTIES) {
-    if (start.shown[p] === end.shown[p]) continue;
-    const values = b - a >= 2 ? [start, middle, end] : [start, end];
-    parts.push(`${p} ${values.map((state) => state.shown[p]).join("→")}`);
+    const values = samples.map((state) => state.shown[p]);
+    // Rounding can return a value to where it started: `w 10→11→10`.
+    if (values.every((value) => value === values[0])) continue;
+    parts.push(`${p} ${values.join("→")}`);
   }
   // Every text the move shows, from the frame it starts on: a word that
   // shows for one frame, or one that comes back, is not lost.
   const texts: [number, string][] = [];
-  for (let i = a; i <= b; i++) {
-    const text = JSON.stringify(states[i]!.text ?? "");
+  for (let k = a; k <= b; k++) {
+    const { i, state } = seen[k]!;
+    const text = state.text ?? "";
     if (texts.at(-1)?.[1] !== text) texts.push([from + i, text]);
   }
   if (texts.length > 1) {
-    const at = ([frame, text]: [number, string]) => `f${frame} ${text}`;
+    const quoted = (text: string) => JSON.stringify(text);
+    const at = ([frame, text]: [number, string]) => `f${frame} ${quoted(text)}`;
     parts.push(
       texts.length <= MAX_TEXTS
-        ? `text ${texts[0]![1]}, ${texts.slice(1).map(at).join(", ")}`
-        : `text ${texts[0]![1]} … ${at(texts.at(-1)!)} (${texts.length - 1} changes)`,
+        ? `text ${quoted(texts[0]![1])}, ${texts.slice(1).map(at).join(", ")}`
+        : `text ${quoted(texts[0]![1])} … ${at(texts.at(-1)!)} (${texts.length - 1} changes)`,
     );
   }
   return parts.join("  ");

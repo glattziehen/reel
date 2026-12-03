@@ -50,11 +50,11 @@ f0-30 · 0.00-1.00s · 5 elements, 5 change
 …
 src/scenes/stats.tsx:18#2 div · stats · "Teams: 0"
   f7      x 743 y 572 w 434 h 102 opacity 0.08
-  f7-30   x 743→742→719  y 572→552→547  w 434→436→482  opacity 0.08→0.79→1  text "Teams: 0"→"Teams: 212"
+  f7-30   x 743→742→719  y 572→552→547  w 434→436→482  opacity 0.08→0.79→1  text "Teams: 0" … f30 "Teams: 212" (18 changes)
 ```
 
 - A block per element: its JSX line (`#2`: the second element that line draws), tag, clip and text. Elements from one line that change alike share a block (`#1-6 … ×6`), with the values they differ in as a span (`x 62…512`).
-- The first line gives every value where the element shows; its frames are those it holds them. Each later line is a move: only the values that change, at its first, middle and last frame. The middle shows how much of the change falls in each half: most in the first reads as an ease-out. An overshoot is two moves that meet at the turn. A text that changes during a move is listed with the frame each starts on. `gone` is where it stops showing; an element removed from a list is `gone`, and the others keep their names. Frames between lines hold still.
+- The first line gives every value where the element shows; its frames are those it holds them. Each later line is a move: only the values that change, at its first, middle and last frame. The middle shows how much of the change falls in each half: most in the first reads as an ease-out. An overshoot is two moves that meet at the turn. A text that changes during a move is listed with the frame each starts on (`text "A", f35 "B"`), or, past four, as its first and last and the count. `gone` is where it stops showing; an element removed from a list is `gone`, and the others keep their names. Frames between lines hold still.
 - `--json` gives every element's runs of equal values, frame by frame, for exact comparisons.
 
 ## CSS animations

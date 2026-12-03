@@ -152,7 +152,7 @@ describe("reel inspect --range", () => {
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     const blocks = blocksOf(run.stdout);
-    expect(run.stdout.split("\n")[0]).toBe("f0-59 · 0.00-1.97s · 11 elements, 9 change");
+    expect(run.stdout.split("\n")[0]).toBe("f0-59 · 0.00-1.97s · 72 elements, 70 change");
     // Still: one line over the whole range.
     expect(blocks.get("src/video.tsx:14 div · intro")).toEqual([
       "f0-59   x 0 y 0 w 640 h 360 opacity 1",
@@ -243,6 +243,41 @@ describe("reel inspect --range", () => {
     expect(blocksOf(run.stdout).get('src/video.tsx:96 u · intro · "A"')).toEqual([
       "f25-30  x 400 y 330 w 30 h 20 opacity 1",
       'f30-40  x 400→410→420  text "A", f35 "B", f36 "A"',
+    ]);
+  });
+
+  test("prints a value that rounding returns to where it started", async () => {
+    const root = await fixtureProject("motion");
+
+    const run = await reelIn(root, "inspect", "--range", "0-8", "--source", "src/video.tsx:110");
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(blocksOf(run.stdout).get("src/video.tsx:110 s · intro")).toEqual([
+      "f0    x 200 y 20 w 10 h 10 opacity 1",
+      "f0-5  x 200→200→201  w 10→11→10",
+    ]);
+  });
+
+  test("names later nodes in one place b to z, then aa", async () => {
+    const root = await fixtureProject("motion");
+
+    const run = await reelIn(
+      root,
+      "inspect",
+      "--range",
+      "0-27",
+      "--source",
+      "src/video.tsx:121",
+      "--json",
+    );
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const keys = JSON.parse(run.stdout).elements.map((element: { key: string }) => element.key);
+    expect(keys.slice(0, 2)).toEqual(["src/video.tsx:121#1", "src/video.tsx:121#1b"]);
+    expect(keys.slice(-3)).toEqual([
+      "src/video.tsx:121#1z",
+      "src/video.tsx:121#1aa",
+      "src/video.tsx:121#1ab",
     ]);
   });
 

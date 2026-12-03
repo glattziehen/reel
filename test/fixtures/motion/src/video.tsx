@@ -106,6 +106,29 @@ function Scene() {
       >
         {frame === 35 ? "B" : "A"}
       </u>
+      {/* 10.3 px wide, a tenth of a pixel a frame until frame 5: rounded, 10, 11, 10 wide. */}
+      <s
+        style={{
+          position: "absolute",
+          left: 200 + Math.min(frame, 5) * 0.1,
+          top: 20,
+          width: 10.3,
+          height: 10,
+          background: "#a78bfa",
+        }}
+      />
+      {/* A new node every frame, in the same place. */}
+      <em
+        key={frame}
+        style={{
+          position: "absolute",
+          left: 560,
+          top: 300,
+          width: 10,
+          height: 10,
+          background: "#fff",
+        }}
+      />
     </div>
   );
 }

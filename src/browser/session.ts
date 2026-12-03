@@ -156,7 +156,7 @@ type Loaded = {
   /** Loads the page and waits for the mount; throws `FindingsError` when it fails. */
   load(): Promise<Booted>;
   seek(frame: number): Promise<void>;
-  seekAndProbe(frames: number[]): Promise<ProbedElement[][]>;
+  seekAndProbe(frames: number[], run: boolean): Promise<ProbedElement[][]>;
   screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
   probe(): Promise<ProbedElement[]>;
   useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
@@ -198,9 +198,10 @@ async function openPage(
     /**
      * Seeks to each of `frames` in turn and, with `probe`, walks the tree
      * after each, all in one call: a run of frames costs one round trip, not
-     * two a frame. Returns the walks, one JSON string a frame.
+     * two a frame. Returns the walks, one JSON string a frame. `run`: the
+     * frames are a run, whose browser events cannot be told apart by frame.
      */
-    const seek = async (frames: number[], probe: boolean): Promise<string[]> => {
+    const seek = async (frames: number[], probe: boolean, run: boolean): Promise<string[]> => {
       const before = findings.length;
       // The page rejects with an error carrying its finding;
       // page.evaluate would keep only the message.
@@ -226,19 +227,21 @@ async function openPage(
       );
       report(...result.settled);
       if ("probed" in result) return result.probed;
-      // As at boot: a module Vite could not transform, or a blocked request,
-      // says more than the page's "Failed to fetch" does.
-      // Findings from before this seek keep no frame; those it caused get it.
       const transform = server.errors();
       // A render above the video's fps seeks between frames; findings name the frame it falls in.
       const whole = Math.floor(frames[result.failed]!);
       const at = (finding: Finding): Finding => ({ ...finding, frames: [whole, whole] });
-      // Browser events of a run of frames arrive with no frame of their own:
-      // only a single seek can name the frame that caused them.
-      const caused = frames.length === 1 ? before : findings.length;
+      if (run) {
+        // Browser events and Vite's errors of a run name no frame of their
+        // own: only the failed seek's finding is known to be at its frame.
+        throw new FindingsError([...findings, ...transform, at(result.finding)]);
+      }
+      // As at boot: a module Vite could not transform, or a blocked request,
+      // says more than the page's "Failed to fetch" does.
+      // Findings from before this seek keep no frame; those it caused get it.
       throw new FindingsError([
-        ...findings.slice(0, caused),
-        ...findings.slice(caused).map(at),
+        ...findings.slice(0, before),
+        ...findings.slice(before).map(at),
         ...(transform.length > 0 ? transform : [result.finding]).map(at),
       ]);
     };
@@ -282,8 +285,9 @@ async function openPage(
         booting = false;
         return booted;
       },
-      seek: async (frame) => void (await seek([frame], false)),
-      seekAndProbe: async (frames) => (await seek(frames, true)).map((one) => JSON.parse(one)),
+      seek: async (frame) => void (await seek([frame], false, false)),
+      seekAndProbe: async (frames, run) =>
+        (await seek(frames, true, run)).map((one) => JSON.parse(one)),
       async screenshot(info, scale, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
@@ -367,7 +371,7 @@ async function start(
       guarded(
         `seek(${frame})`,
         frame,
-        main.seekAndProbe([frame]).then(([one]) => one!),
+        main.seekAndProbe([frame], false).then(([one]) => one!),
         close,
         signal,
       ),
@@ -375,7 +379,7 @@ async function start(
       guarded(
         `seeking frames ${frames[0]} to ${frames.at(-1)}`,
         undefined,
-        main.seekAndProbe(frames),
+        main.seekAndProbe(frames, true),
         close,
         signal,
       ),
