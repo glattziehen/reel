@@ -134,7 +134,7 @@ Put each line in a clip as long as the line (its `frames` from `reel audio`), wi
 </Reel>
 ```
 
-`Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions, keep the whole sentence on screen and highlight the word whose `f0`–`f1` span holds the frame (a time inside the line's file, so frame 0 of its clip). `npx reel audio public/voice/01.wav --json` returns `words`, each with `f0` and `f1` frames, when `whisper-cli` is installed and a model is named with `--model <path>` or `REEL_WHISPER_MODEL` (`npx reel doctor` says how); without them, caption per line.
+`Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions timed by the words, read [captions.md](captions.md).
 
 ## 7. Credit
 

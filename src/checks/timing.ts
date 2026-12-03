@@ -9,7 +9,8 @@ import { finding, type Finding, type Observation } from "./findings.ts";
 import type { CheckContext } from "./layout.ts";
 import { clipWindows } from "../runtime/frames.ts";
 import { decodePng } from "./png.ts";
-import { countWords, intersect, px, quote, rounded, textBlocks, type Located } from "./text.ts";
+import { countWords, readSeconds } from "../lib/read.ts";
+import { intersect, px, quote, rounded, textBlocks, type Located } from "./text.ts";
 
 type ReadData = {
   /** Readable text per text block (by place), with where it shows. */
@@ -44,15 +45,8 @@ const MOSTLY_STILL = 0.4;
 /** A video longer than this, in seconds, with no sound is `silent_film`. */
 const SILENT_FILM = 15;
 
-/** A line must show for this share of its read time: `READ_START` s plus `READ_PER_WORD` s per word. */
+/** A line must show for this share of its read time. */
 const READ_SHARE = 0.75;
-const READ_START = 0.5;
-const READ_PER_WORD = 0.3;
-
-/** Seconds a line needs on screen. */
-function readTime(words: number): number {
-  return READ_SHARE * (READ_START + READ_PER_WORD * words);
-}
 
 /** `line_too_brief`, from geometry alone. */
 export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
@@ -394,7 +388,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     if (line.start > 0 && frames[line.start - 1]!.data === undefined) return;
     if (line.end < frames.length - 1 && frames[line.end + 1]!.data === undefined) return;
     const words = countWords(line.longest);
-    const needed = readTime(words);
+    const needed = READ_SHARE * readSeconds(words);
     // Frames strictly between `before` and `after` can show it.
     const longest = (after - before - 1) / fps;
     if (!(longest < needed - 1e-9)) return;
@@ -402,7 +396,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
       ...line.at,
       rect: line.rect,
       message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} word${words === 1 ? "" : "s"} need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
-      fix: `keep it on screen for at least ${Math.ceil((needed / READ_SHARE) * fps)} frames (${READ_START} s + ${READ_PER_WORD} s per word), or shorten it`,
+      fix: `keep it on screen for at least ${Math.ceil((needed / READ_SHARE) * fps)} frames (0.5 s + 0.3 s per word), or shorten it`,
     });
     // One observation per sample it shows on, so its span is the frames it was seen.
     for (let index = line.start; index <= line.end; index++) {

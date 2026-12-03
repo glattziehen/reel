@@ -1,6 +1,6 @@
 # reel: an agent video harness
 
-A minimal framework for coding agents to make videos with React. A video is a React component whose output is a pure function of the current frame; `reel` captures it frame by frame in headless Chromium and encodes an MP4. The aim is that an agent writes little, predictable code and gets it right on the first try: the authoring surface is plain React, plain HTML elements and fourteen names from `reel`, and everything else is the web platform. Around that sit fast deterministic rendering, machine-readable checks, and cheap ways for the agent to look at frames. The first version of `reel` used its own module format (`scene.html` and `scene.js` in shadow roots, mounted by `<reel-scene>`, animated by GSAP); agents had to learn it and its pitfalls, so it is replaced (see Delivery). Out of scope: visual editors, style guidance beyond the motion defaults (see Authoring model: Motion defaults), asset catalogs, hosted rendering, and any command that searches, downloads or synthesises assets. `reel` is to be a standalone open-source project: it depends on no other video framework and copies nothing from one (see Scope: Borrow ideas, copy nothing).
+A minimal framework for coding agents to make videos with React. A video is a React component whose output is a pure function of the current frame; `reel` captures it frame by frame in headless Chromium and encodes an MP4. The aim is that an agent writes little, predictable code and gets it right on the first try: the authoring surface is plain React, plain HTML elements and fifteen names from `reel`, and everything else is the web platform. Around that sit fast deterministic rendering, machine-readable checks, and cheap ways for the agent to look at frames. The first version of `reel` used its own module format (`scene.html` and `scene.js` in shadow roots, mounted by `<reel-scene>`, animated by GSAP); agents had to learn it and its pitfalls, so it is replaced (see Delivery). Out of scope: visual editors, style guidance beyond the motion defaults (see Authoring model: Motion defaults), asset catalogs, hosted rendering, and any command that searches, downloads or synthesises assets. `reel` is to be a standalone open-source project: it depends on no other video framework and copies nothing from one (see Scope: Borrow ideas, copy nothing).
 
 ## Scope
 
@@ -77,9 +77,9 @@ export function Intro() {
 }
 ```
 
-### Plain React and HTML, fourteen names from `reel`
+### Plain React and HTML, fifteen names from `reel`
 
-**Chosen:** the agent writes TSX with ordinary HTML elements, inline styles or plain CSS files, and imports only what the Interfaces section lists: `Reel`, `Clip`, `Sequence`, `fade`/`slide`/`wipe`, `appear`, `useFrame`, `useReel`, `progress`, `lerp`, `ease`, `random`, and `zoom` for footage (see Media: Footage timing). Anything the web platform already does is done its way: media are native tags, assets are bundler imports, async work is Suspense (see below).
+**Chosen:** the agent writes TSX with ordinary HTML elements, inline styles or plain CSS files, and imports only what the Interfaces section lists: `Reel`, `Clip`, `Sequence`, `fade`/`slide`/`wipe`, `appear`, `useFrame`, `useReel`, `progress`, `lerp`, `ease`, `random`, `zoom` for footage (see Media: Footage timing), and `caption` for captions from word timestamps (see Audio: Captions from word timestamps). Anything the web platform already does is done its way: media are native tags, assets are bundler imports, async work is Suspense (see below).
 
 **Rejected:**
 - The module format of the first version (`scene.html` + `scene.js`, `<reel-scene>`, shadow roots, `build(ctx)` adding tweens to a GSAP timeline): every part was something to learn, and each came with pitfalls that needed a rule and a lint code (self-closed `<reel-scene />`, `:host` animations, URLs built at run time, overlapping tweens).
@@ -259,7 +259,7 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 
 **Chosen:** `reel init` writes two things.
 - An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, render when asked), and where the skill is.
-- A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the fourteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
+- A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the fifteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `captions`, `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
 All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a `video.tsx` get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
 
@@ -307,6 +307,28 @@ Music, voice and effects are `<audio>` elements, and footage brings its own soun
 - Reading the fps from `src/video.tsx` without mounting it: it is often a constant or an expression.
 
 **Cost:** rougher beat detection than dedicated libraries.
+
+### Captions from word timestamps
+
+**Chosen:** one pure function, `caption(line, frame, chars = 32)` (`src/lib/caption.ts`). `line` is one audio file's `reel audio --json` output, imported as it is: its `words` (frames counted from the file's start) and the `fps` they were timed at, which the grouping's seconds are converted with. It groups the words into captions and returns the one showing at `frame`, or `null`: `{ words: string[], active, start, end }`, `active` being the index of the word whose `f0` has passed most recently (so it stays lit through a pause), `start` and `end` the frames the caption shows from and until (exclusive). The author styles it with plain JSX. The words reach the code as a file: `npx reel audio public/voice/01.wav --json`, redirected to a `mktemp` file beside the destination (so the move is a rename) and moved to `src/voice/01.json` only when its `words` are not empty, then imported; the agent never pastes them into its source or reads the JSON. Not redirected into the imported file itself: the shell truncates it first, and `reel audio` mounts the video to read its fps, which then fails; and a run without whisper.cpp exits 0 without `words`, and silence or music with `words: []`, either of which would replace a working transcript and, with no last word to size the clip by, stop the video mounting (found in review).
+
+Grouping, at the line's fps:
+- A caption starts on its first word's `f0`. It shows until the next caption's first word, or until the later of half a second past its last word and its read time, when that comes first: a silence hides it.
+- Read time is `line_too_brief`'s 0.5 s + 0.3 s per word, without the check's 0.75 allowance, with words counted as the check counts them (`src/lib/read.ts`, which both import: `one-two-three` from one timestamp is three words), so a caption ends only once it has been readable that long.
+- Once readable, a caption ends after a word ending a clause (`.,!?;:…`, closing quotes allowed) or before a silence of 0.3 s or more; at any point it ends when the next word would take it past `chars` characters (words joined by spaces). A word longer than `chars` is a caption of its own, and words starting on the same frame are never split (two words 10 ms apart round to one frame; a cut between them shows the second before it starts, or ends a caption on its own first frame, so it never shows). So only `chars` or a clip that ends first can make a caption brief, and the check reports it: the fix is a larger `chars` or a longer clip. The last caption outlasts its audio by up to its read time, so the skill ends the clip with it: `Math.max(line.frames, caption(line, lastWord.f0).end)`, at module scope, with the same `chars` as the captions (the skill keeps it in one constant).
+- The grouping is computed once per words array, fps and `chars` (a `WeakMap` on the array, which an imported JSON module keeps), so each frame costs one scan of the captions.
+
+Measured on whisper.cpp's `jfk.wav` transcript at 30 fps (`test/lib.test.ts`): four captions of 6, 7, 8 and 1 words; `test/fixtures/captions` (a 1080×1920 short of those words, highlighted word by word) passes `reel check`, and with `chars` 10 yields five `line_too_brief`.
+
+**Rejected:**
+- A caption component with styling props: a vocabulary to learn, and styling is what plain JSX already does.
+- Grouping in `reel audio` (a `captions` key): `chars` would be fixed when transcribing, and the JSON would carry the words twice.
+- Reading the fps from `<Reel>`, as `appear` does, with the words alone as the argument: a call before `<Reel>` renders has no fps, so the clip that holds the captions could not be sized to the last one's end, and fixed padding (a second past the audio) still cut a fast last caption short (found in review).
+- Two functions, one that groups and one that looks up a frame: one call per frame is all a component needs; the cache makes it as cheap.
+- Pages of a fixed word count (one to three words, common in short-form video): at speaking rates those show for under a second and fail `line_too_brief`.
+
+**Why:**
+- Captions are a top use of word timestamps in short-form video, and getting both read time and the word highlight right from raw words is arithmetic an agent gets wrong on the first try.
 
 ### The mix: placed by clip, summed, AAC in the MP4
 
@@ -1240,9 +1262,13 @@ function random(seed: number | string): number;                                 
 // Footage
 type Region = [x: number, y: number, w: number, h: number];                      // in the source's own pixels
 function zoom(region: Region, p?: number): string;                                // object-view-box value: whole frame at 0, region at 1 (default)
+
+// Captions: see Audio: Captions from word timestamps
+type Caption = { words: string[]; active: number; start: number; end: number };
+function caption(line: { fps: number; words: { text: string; f0: number; f1: number }[] }, frame: number, chars?: number): Caption | null;  // line: reel audio --json, imported
 ```
 
-`ease.back` and `ease.spring` overshoot 1 before settling on it. All fourteen names are also declared for `tsc` by the package's own types.
+`ease.back` and `ease.spring` overshoot 1 before settling on it. All fifteen names are also declared for `tsc` by the package's own types.
 
 ### Markup
 
@@ -1381,8 +1407,10 @@ Memory grows with the rows seen, not with elements times frames: a range of fres
 Relative to the first version's tree. A file not listed keeps its role; `REMOVED` files go in the slice that replaces them. Slice R1 removed, with the old runtime, every file only its removed commands used (checks, media, diff, snapshot, watch, viewer, project tree, templates); a later slice that modifies one restores it from `main` before the R1 merge and ports it.
 
 ```
-src/lib/index.ts                 NEW       the "reel" package entry: the fourteen names
+src/lib/index.ts                 NEW       the "reel" package entry: the fifteen names
 src/lib/zoom.ts                  NEW       zoom: an object-view-box value from the whole frame to a region of the source
+src/lib/caption.ts               NEW       caption: words grouped into captions, the one showing at a frame and its spoken word
+src/lib/read.ts                  NEW       read time and the count of words in it, shared by caption and line_too_brief
 src/lib/reel.tsx                 NEW       <Reel>: stage, root frame store, Suspense boundary, length derivation
 src/lib/clip.tsx                 NEW       <Clip>, <Sequence>: placement, hiding, local frame, clip registry, timeline_invalid / timeline_cut
 src/lib/transitions.ts           NEW       fade, slide, wipe
