@@ -36,8 +36,12 @@ export type MotionElement = {
 
 export type MotionRun = { from: number; to: number; rect: Rect; opacity: number; text?: string };
 
-/** Frames in one call to the page, which must finish within the capture timeout. */
-const MAX_CHUNK = 300;
+/**
+ * Frames in one call to the page. The call must finish within the capture
+ * timeout, so a slow frame (100 ms on a thousand elements) leaves ample
+ * room; a round trip per 60 frames costs next to nothing.
+ */
+const MAX_CHUNK = 60;
 /** A move lists a text's every value up to this many; beyond, its first and last and the count. */
 const MAX_TEXTS = 4;
 
@@ -72,46 +76,41 @@ export async function inspectRange(
   const count = options.to - options.from + 1;
   let offset = 0;
   try {
-    const framesOf = (info: VideoInfo) => {
+    // Resolves the scope once, from the booted video, before anything is captured.
+    const capture = (info: VideoInfo) => {
       const scope = scopeOf(info, options.scene);
-      const [first] = videoFrames(scope, [options.from, options.to], "--range");
-      return { first: first!, end: first! + count };
+      videoFrames(scope, [options.from, options.to], "--range");
+      offset = scope.first;
+      return [{ first: offset + options.from, end: offset + options.from + count }];
     };
     // One browser: a node's identity holds within its page, and a frame
     // costs a few milliseconds there when a run of frames is one call,
     // less than a second browser's boot would save.
-    return await withPool(
-      root,
-      { workers: 1, scale: 1, captures: (info) => [framesOf(info)] },
-      async (pool) => {
-        const { info } = pool;
-        offset = scopeOf(info, options.scene).first;
-        const { first } = framesOf(info);
-        const chunks = Array.from({ length: Math.ceil(count / MAX_CHUNK) }, (_, i) =>
-          Array.from(
-            { length: Math.min(MAX_CHUNK, count - i * MAX_CHUNK) },
-            (_, j) => first + i * MAX_CHUNK + j,
-          ),
-        );
-        const keep = rowFilter(options, info.clips);
-        const probed = (
-          await pool.map(chunks, async (session, chunk, signal) =>
-            (await session.probeRun(chunk, signal)).map((elements) =>
-              rowsOf(elements).filter(keep),
-            ),
-          )
-        ).flat();
-        const elements = follow(probed, options.from);
-        const dump: MotionDump = {
-          from: options.from,
-          to: options.to,
-          fps: info.fps,
-          elements: elements.map(({ element }) => element),
-          findings: shift(pool.findings(), offset),
-        };
-        return { dump, text: formatMotion(dump, elements, info.fps) };
-      },
-    );
+    return await withPool(root, { workers: 1, scale: 1, captures: capture }, async (pool) => {
+      const { info } = pool;
+      const first = offset + options.from;
+      const chunks = Array.from({ length: Math.ceil(count / MAX_CHUNK) }, (_, i) =>
+        Array.from(
+          { length: Math.min(MAX_CHUNK, count - i * MAX_CHUNK) },
+          (_, j) => first + i * MAX_CHUNK + j,
+        ),
+      );
+      const keep = rowFilter(options, info.clips);
+      const probed = (
+        await pool.map(chunks, async (session, chunk, signal) =>
+          (await session.probeRun(chunk, signal)).map((elements) => rowsOf(elements).filter(keep)),
+        )
+      ).flat();
+      const elements = follow(probed, options.from);
+      const dump: MotionDump = {
+        from: options.from,
+        to: options.to,
+        fps: info.fps,
+        elements: elements.map(({ element }) => element),
+        findings: shift(pool.findings(), offset),
+      };
+      return { dump, text: formatMotion(dump, elements, info.fps) };
+    });
   } catch (error) {
     // With --scene, frame numbers are the clip's own.
     if (error instanceof FindingsError) throw new FindingsError(shift(error.findings, offset));
@@ -245,16 +244,22 @@ function formatMotion(dump: MotionDump, elements: Followed[], fps: number): stri
       element.tag,
       element.clip,
       text,
-      lines.map((line) => ("state" in line ? [line.frames, placeless(line.state)] : line)),
+      // Only where it first shows may members differ in place; a return is compared whole.
+      lines.map((line, i) =>
+        "state" in line
+          ? [line.frames, i === 0 ? placeless(line.state) : line.state.shown, line.state.text]
+          : line,
+      ),
     ]);
     const last = blocks.at(-1);
     if (last?.alike === alike) last.members.push({ followed, lines });
     else blocks.push({ members: [{ followed, lines }], text, alike });
   }
-  const width = Math.max(
-    0,
-    ...blocks.flatMap(({ members }) => members[0]!.lines.map(({ frames }) => frames.length)),
-  );
+  // Loops, not `Math.max(...)`: a large dump has more lines than a call takes arguments.
+  let width = 0;
+  for (const { members } of blocks) {
+    for (const { frames } of members[0]!.lines) width = Math.max(width, frames.length);
+  }
   return [
     heading,
     ...blocks.flatMap(({ members, text }) => {
@@ -314,10 +319,10 @@ function linesOf(seen: Seen[], from: number, count: number): Line[] {
   return lines;
 }
 
-/** Every value but where it shows: what elements sharing a block agree on. */
+/** Every value but where it shows: what elements sharing a block agree on where they first show. */
 function placeless(state: State): unknown[] {
   const { w, h, opacity } = state.shown;
-  return [w, h, opacity, state.text];
+  return [w, h, opacity];
 }
 
 /** `1-6` when the places run on, else `1,3,5`. */
@@ -387,9 +392,12 @@ function move(seen: Seen[], a: number, b: number, from: number): string {
  */
 function every(states: State[], text: string | undefined): string {
   const values = PROPERTIES.map((p) => {
-    const all = states.map((state) => state.shown[p]);
-    const low = Math.min(...all);
-    const high = Math.max(...all);
+    let low = Infinity;
+    let high = -Infinity;
+    for (const state of states) {
+      low = Math.min(low, state.shown[p]);
+      high = Math.max(high, state.shown[p]);
+    }
     return `${p} ${low === high ? low : `${low}…${high}`}`;
   }).join(" ");
   const own = states[0]!.text;

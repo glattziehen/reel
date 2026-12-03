@@ -108,7 +108,6 @@ const REPLACED = new Set(["img", "svg", "canvas", "video", "iframe", "object", "
 
 type Context = {
   parent: number | null;
-  source: string;
   clip: string | undefined;
   clipId: string | undefined;
   opacity: number;
@@ -145,7 +144,7 @@ export function probe(
   const canvas = { x: 0, y: 0, w: width, h: height };
   const list: ProbedElement[] = [];
   const keys: number[][] = [];
-  const nths = ordinals(stage);
+  const labels = sourcesOf(stage);
 
   /** Records `element` and its subtree; returns its index, or `undefined` when it is not rendered. */
   const visit = (element: Element, context: Context): number | undefined => {
@@ -213,14 +212,15 @@ export function probe(
 
     const tag = element.localName;
     const paints = paintsOf(tag, style);
-    const source = element.getAttribute("data-reel-src") ?? context.source;
+    // Every element `visit` reaches, the walk of the whole subtree reached too.
+    const { source, nth } = labels.get(element)!;
     const clip = element.hasAttribute("data-reel-clip")
       ? (element.getAttribute("data-reel-name") ?? context.clip)
       : context.clip;
     const clipId = clips.get(element)?.id ?? context.clipId;
     const entry: ProbedElement = {
       source,
-      nth: nths.get(element) ?? 0,
+      nth,
       id: idOf(element),
       ...(clip === undefined ? {} : { clip }),
       ...(clipId === undefined ? {} : { clipId }),
@@ -286,7 +286,6 @@ export function probe(
     const contains = containsFixed(style);
     const next: Context = {
       parent: index,
-      source,
       clip,
       clipId,
       opacity,
@@ -317,7 +316,6 @@ export function probe(
 
   const top: Context = {
     parent: null,
-    source: stage.getAttribute("data-reel-src") ?? "",
     clip: undefined,
     clipId: undefined,
     opacity: 1,
@@ -350,25 +348,25 @@ function idOf(element: Element): number {
 }
 
 /**
- * Each element's `nth`: a walk of the whole subtree, hidden parts included,
- * that resolves sources as `visit` does; it reads no style, so it costs
- * little beside the walk that does.
+ * Each element's `source` and `nth`: a walk of the whole subtree, hidden
+ * parts included, that reads no style, so it costs little beside `visit`.
+ * An element without a `data-reel-src` takes its nearest ancestor's.
  */
-function ordinals(stage: Element): Map<Element, number> {
+function sourcesOf(stage: Element): Map<Element, { source: string; nth: number }> {
   const counts = new Map<string, number>();
-  const nths = new Map<Element, number>();
+  const labels = new Map<Element, { source: string; nth: number }>();
   const walk = (element: Element, inherited: string) => {
     const source = element.getAttribute("data-reel-src") ?? inherited;
     const nth = counts.get(source) ?? 0;
     counts.set(source, nth + 1);
-    nths.set(element, nth);
+    labels.set(element, { source, nth });
     // `visit` stops at an <svg> too: its parts paint as the svg.
     if (element.localName === "svg") return;
     for (const child of element.children) walk(child, source);
   };
   const top = stage.getAttribute("data-reel-src") ?? "";
   for (const child of stage.children) walk(child, top);
-  return nths;
+  return labels;
 }
 
 /** No clipping ancestor: a finite stand-in for the infinite plane, so rect arithmetic stays finite. */

@@ -152,7 +152,7 @@ describe("reel inspect --range", () => {
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     const blocks = blocksOf(run.stdout);
-    expect(run.stdout.split("\n")[0]).toBe("f0-59 · 0.00-1.97s · 72 elements, 70 change");
+    expect(run.stdout.split("\n")[0]).toBe("f0-59 · 0.00-1.97s · 74 elements, 72 change");
     // Still: one line over the whole range.
     expect(blocks.get("src/video.tsx:14 div · intro")).toEqual([
       "f0-59   x 0 y 0 w 640 h 360 opacity 1",
@@ -258,6 +258,32 @@ describe("reel inspect --range", () => {
     ]);
   });
 
+  test("alike elements that come back in different places do not share a block", async () => {
+    const root = await fixtureProject("motion");
+
+    const run = await reelIn(root, "inspect", "--range", "35-50", "--source", "src/video.tsx:122");
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect([...blocksOf(run.stdout)]).toEqual([
+      [
+        "src/video.tsx:122#1 q · intro",
+        [
+          "f35-39  x 300 y 330 w 10 h 10 opacity 1",
+          "f40     gone",
+          "f45-50  x 300 y 330 w 10 h 10 opacity 1",
+        ],
+      ],
+      [
+        "src/video.tsx:122#2 q · intro",
+        [
+          "f35-39  x 320 y 330 w 10 h 10 opacity 1",
+          "f40     gone",
+          "f45-50  x 420 y 330 w 10 h 10 opacity 1",
+        ],
+      ],
+    ]);
+  });
+
   test("names later nodes in one place b to z, then aa", async () => {
     const root = await fixtureProject("motion");
 
@@ -267,17 +293,17 @@ describe("reel inspect --range", () => {
       "--range",
       "0-27",
       "--source",
-      "src/video.tsx:121",
+      "src/video.tsx:136",
       "--json",
     );
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     const keys = JSON.parse(run.stdout).elements.map((element: { key: string }) => element.key);
-    expect(keys.slice(0, 2)).toEqual(["src/video.tsx:121#1", "src/video.tsx:121#1b"]);
+    expect(keys.slice(0, 2)).toEqual(["src/video.tsx:136#1", "src/video.tsx:136#1b"]);
     expect(keys.slice(-3)).toEqual([
-      "src/video.tsx:121#1z",
-      "src/video.tsx:121#1aa",
-      "src/video.tsx:121#1ab",
+      "src/video.tsx:136#1z",
+      "src/video.tsx:136#1aa",
+      "src/video.tsx:136#1ab",
     ]);
   });
 
@@ -285,7 +311,7 @@ describe("reel inspect --range", () => {
     const run = await reel("inspect", "--range", `${"9".repeat(400)}-${"9".repeat(400)}`, "--json");
 
     expect(run.code).toBe(2);
-    expect(JSON.parse(run.stdout).error).toMatch(/^--range ends must be finite numbers/);
+    expect(JSON.parse(run.stdout).error).toMatch(/^--range ends must be safe integers/);
   });
 
   test("--scene counts from the clip's first frame; like elements share a block", async () => {

@@ -1339,11 +1339,11 @@ The text view is headed `f30-60 · 1.00-2.00s · 9 elements, 4 change`, then a b
 - `f50  gone`: it is no longer a row (hidden, out of the canvas, or below 1% opacity).
 - A text that changes within a move lists each text with the frame it starts on, `text "A", f35 "B", f36 "A"`, so one that shows for a single frame is not lost; beyond four, the first and the last with the count of changes: `text "C" … f30 "Costs" (12 changes)`.
 
-Consecutive blocks of one line that differ only in where they first show share one: `src/scenes/bars.tsx:25#1-6 span ×6`, its first line giving the bounds of the values that differ (`x 62…512`).
+Consecutive blocks of one line that differ only in where they first show share one (where they come back is compared whole): `src/scenes/bars.tsx:25#1-6 span ×6`, its first line giving the bounds of the values that differ (`x 62…512`).
 
 Memory grows with the rows seen, not with elements times frames: a range of freshly keyed particles stores each once per frame it shows on. A seek that fails inside a run reports its own finding at its frame; browser errors and Vite's from the run keep no frame, since a run cannot tell which frame caused them.
 
-**One browser.** A node's identity holds only within its page, and a run of frames costs little in one: the browser seeks, settles and probes up to 300 frames per call to the page, since a round trip costs more than a walk. Measured on a 16-core machine at load 75–110 from other jobs (median of 7, wall time of the CLI): the probing of 60 frames of a 1920×1080 scene took 650–1300 ms at a call per frame and 140–210 ms in one call; `reel inspect --range 0-59` took 2.17 s against 1.77 s for `--at 30` on that scene, and 1.80 s against 1.77 s on a 640×360 one. Splitting 60 frames across a second browser lost at that load.
+**One browser.** A node's identity holds only within its page, and a run of frames costs little in one: the browser seeks, settles and probes up to 60 frames per call to the page, since a round trip costs more than a walk; 60 keeps a call of slow frames (100 ms on a thousand elements) well inside the capture timeout. Measured on a 16-core machine at load 5 (median of 7, wall time of the CLI): `reel inspect --range 0-59` 0.75 s against 0.70 s for `--at 30` on a 1920×1080 scene, 0.76 s against 0.75 s on a 640×360 one with 15 elements; 900 elements moving over 160 frames 5.5 s. At load 75–110 the probing of 60 frames took 650–1300 ms at a call per frame and 140–210 ms in one call, and a second browser lost.
 
 ## Files
 

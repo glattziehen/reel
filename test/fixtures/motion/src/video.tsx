@@ -117,6 +117,21 @@ function Scene() {
           background: "#a78bfa",
         }}
       />
+      {/* Two alike, hidden for frames 40 to 44, back in different places. */}
+      {[0, 1].map((i) => (
+        <q
+          key={i}
+          style={{
+            position: "absolute",
+            left: 300 + i * 20 + (frame >= 45 ? i * 100 : 0),
+            top: 330,
+            width: 10,
+            height: 10,
+            background: "#34d399",
+            display: frame >= 40 && frame < 45 ? "none" : "block",
+          }}
+        />
+      ))}
       {/* A new node every frame, in the same place. */}
       <em
         key={frame}

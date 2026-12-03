@@ -156,7 +156,8 @@ type Loaded = {
   /** Loads the page and waits for the mount; throws `FindingsError` when it fails. */
   load(): Promise<Booted>;
   seek(frame: number): Promise<void>;
-  seekAndProbe(frames: number[], run: boolean): Promise<ProbedElement[][]>;
+  /** A frame, or a run of frames whose browser errors keep no frame; one walk a frame. */
+  seekAndProbe(target: number | number[]): Promise<ProbedElement[][]>;
   screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
   probe(): Promise<ProbedElement[]>;
   useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
@@ -198,10 +199,12 @@ async function openPage(
     /**
      * Seeks to each of `frames` in turn and, with `probe`, walks the tree
      * after each, all in one call: a run of frames costs one round trip, not
-     * two a frame. Returns the walks, one JSON string a frame. `run`: the
-     * frames are a run, whose browser events cannot be told apart by frame.
+     * two a frame. Returns the walks, one JSON string a frame. An array is a
+     * run, whose browser events cannot be told apart by frame, even of one.
      */
-    const seek = async (frames: number[], probe: boolean, run: boolean): Promise<string[]> => {
+    const seek = async (target: number | number[], probe: boolean): Promise<string[]> => {
+      const run = Array.isArray(target);
+      const frames = run ? target : [target];
       const before = findings.length;
       // The page rejects with an error carrying its finding;
       // page.evaluate would keep only the message.
@@ -285,9 +288,8 @@ async function openPage(
         booting = false;
         return booted;
       },
-      seek: async (frame) => void (await seek([frame], false, false)),
-      seekAndProbe: async (frames, run) =>
-        (await seek(frames, true, run)).map((one) => JSON.parse(one)),
+      seek: async (frame) => void (await seek(frame, false)),
+      seekAndProbe: async (target) => (await seek(target, true)).map((one) => JSON.parse(one)),
       async screenshot(info, scale, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
@@ -371,7 +373,7 @@ async function start(
       guarded(
         `seek(${frame})`,
         frame,
-        main.seekAndProbe([frame], false).then(([one]) => one!),
+        main.seekAndProbe(frame).then(([one]) => one!),
         close,
         signal,
       ),
@@ -379,7 +381,7 @@ async function start(
       guarded(
         `seeking frames ${frames[0]} to ${frames.at(-1)}`,
         undefined,
-        main.seekAndProbe(frames, true),
+        main.seekAndProbe(frames),
         close,
         signal,
       ),
