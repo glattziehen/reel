@@ -53,7 +53,9 @@ export default function Video() {
         <Adopted />
         <Later />
         <Mounted />
+        {/* Stepped frame by frame in an <img>; a CSS image of it cannot be. */}
         <img src="/spin.gif" alt="" />
+        <div style={{ backgroundImage: "url(/spin.gif)", width: 8, height: 8 }} />
         <img src="/still.gif" alt="" />
         <img src="/logo.svg" alt="" />
         <img src={badge} alt="" />

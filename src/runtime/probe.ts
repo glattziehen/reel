@@ -181,13 +181,14 @@ export function probe(
     const allows = {
       overflow: context.allows.overflow || element.hasAttribute("data-allow-overflow"),
       overlap: context.allows.overlap || element.hasAttribute("data-allow-overlap"),
-      // On a <video>, only while the swap shows its held picture
-      // (data-reel-held); on an <audio> it means nothing.
+      // On a <video> or a stepped animated <img>, only while the swap shows
+      // its held picture (data-reel-held); on an <audio> it means nothing.
       hold:
         context.allows.hold ||
         (element.hasAttribute("data-hold") &&
           element.localName !== "audio" &&
-          (element.localName !== "video" || element.hasAttribute("data-reel-held"))),
+          ((element.localName !== "video" && !element.hasAttribute("data-reel-image")) ||
+            element.hasAttribute("data-reel-held"))),
     };
 
     // Paint order after CSS 2.1 Appendix E: a positioned element or stacking

@@ -37,8 +37,13 @@ function preload(url: string): Promise<boolean> {
   return loading.loaded;
 }
 
-/** What reading an image file's bytes tells: whether it animates, and what an SVG references. */
-type Inspection = { animated: boolean; external: string[] };
+/**
+ * What reading an image file's bytes tells: whether it animates, what an
+ * SVG references, and for a GIF, PNG, WebP or AVIF of several frames the
+ * browser's decoder over them, which `src/runtime/animated.ts` shows frame
+ * by frame in an `<img>`.
+ */
+export type ImageFile = { animated: boolean; external: string[]; decoder?: ImageDecoder };
 
 /** Stylesheets reel adopts itself; they hold no author images. */
 export const reelSheets = new WeakSet<CSSStyleSheet>();
@@ -150,7 +155,7 @@ export class PageImages {
       (image as HTMLImageElement).decode().then(
         () => {
           this.decoded.set(image, key());
-          return this.inspect(absolute(key()), "image", origin);
+          return this.inspect(absolute(key()), "image", origin, html);
         },
         () => {
           this.decoded.set(image, key());
@@ -237,23 +242,34 @@ export class PageImages {
     return { file: id.startsWith(this.root) ? id.slice(this.root.length) : id };
   }
 
-  /** Findings for an image that animates, or an SVG image whose external files will not load. */
-  private async inspect(url: string, what: string, origin: Origin): Promise<PageFinding[]> {
+  /**
+   * Findings for an image that animates where reel cannot show it frame by
+   * frame, or an SVG image whose external files will not load. `inImg`: an
+   * `<img>`, whose GIF, PNG, WebP or AVIF frames `src/runtime/animated.ts` shows.
+   */
+  private async inspect(
+    url: string,
+    what: string,
+    origin: Origin,
+    inImg = false,
+  ): Promise<PageFinding[]> {
     // Vite inlines a small imported file as a data: URL; its bytes are checked all the same.
     const path = url.startsWith("data:") ? "inlined into the page" : pathOf(url);
-    if (path === undefined || this.reported.has(`inspect:${url}`)) return [];
-    this.reported.add(`inspect:${url}`);
-    const { animated, external } = await inspectFile(url);
+    const key = `inspect:${inImg ? "img:" : ""}${url}`;
+    if (path === undefined || this.reported.has(key)) return [];
+    this.reported.add(key);
+    const { animated, external, decoder } = await readImage(url);
     const findings: PageFinding[] = [];
-    if (animated) {
+    if (animated && !(inImg && decoder !== undefined)) {
       findings.push({
         code: "animated_image",
         severity: "error",
         ...origin,
         message: `${what} ${path} is animated; the browser plays it on its own clock, so a frame would differ between captures of the same frame`,
-        fix: url.startsWith("data:")
-          ? "convert the image to a video shown with <video src>, which reel shows frame by frame, or to a still image"
-          : `convert it to a video shown with <video src> (e.g. \`ffmpeg -i ${path} ${path.replace(/\.[^./]*$/, "")}.mp4\`), which reel shows frame by frame, or to a still image`,
+        fix:
+          decoder === undefined
+            ? "animate the SVG's markup from the frame in the component (JSX), or convert it to a video shown with <video src>, which reel shows frame by frame"
+            : "show it with <img src>, which reel steps frame by frame, or convert it to a video shown with <video src>",
       });
     }
     if (external.length > 0) {
@@ -328,13 +344,26 @@ export function elementOrigin(element: Element): Origin {
   };
 }
 
+/** Image files by absolute URL, each read once. */
+const files = new Map<string, Promise<ImageFile>>();
+
 /**
- * Reads the file once: its first bytes tell the format whatever its name;
- * the browser's own decoder counts the frames of a GIF, PNG, WebP or AVIF;
- * an SVG's text shows SMIL or CSS animation and references to other files.
+ * Reads the file at `url`, a same-origin or `data:` URL, once: its first
+ * bytes tell the format whatever its name; the browser's own decoder counts
+ * the frames of a GIF, PNG, WebP or AVIF; an SVG's text shows SMIL or CSS
+ * animation and references to other files.
  */
-async function inspectFile(url: string): Promise<Inspection> {
-  const none: Inspection = { animated: false, external: [] };
+export function readImage(url: string): Promise<ImageFile> {
+  let file = files.get(url);
+  if (file === undefined) {
+    file = readFile(url);
+    files.set(url, file);
+  }
+  return file;
+}
+
+async function readFile(url: string): Promise<ImageFile> {
+  const none: ImageFile = { animated: false, external: [] };
   const response = await fetch(url).catch(() => undefined);
   if (response === undefined || !response.ok) return none;
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -356,9 +385,11 @@ async function inspectFile(url: string): Promise<Inspection> {
     // The track list fills only once the header is parsed; the frame count once all data is.
     await decoder.tracks.ready;
     await decoder.completed;
-    const animated = (decoder.tracks.selectedTrack?.frameCount ?? 1) > 1;
+    if ((decoder.tracks.selectedTrack?.frameCount ?? 1) > 1) {
+      return { animated: true, external: [], decoder };
+    }
     decoder.close();
-    return { animated, external: [] };
+    return none;
   } catch {
     return none;
   }
@@ -377,7 +408,13 @@ function sniff(bytes: Uint8Array): string | undefined {
   if (ascii(0, 4) === "GIF8") return "image/gif";
   if (bytes[0] === 0x89 && ascii(1, 4) === "PNG") return "image/png";
   if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
-  if (ascii(4, 8) === "ftyp" && /^avi[fs]$/.test(ascii(8, 12))) return "image/avif";
+  if (ascii(4, 8) === "ftyp") {
+    // The major brand, then the compatible ones after the minor version, as browsers read them.
+    const size = Math.min(bytes.length, new DataView(bytes.buffer, bytes.byteOffset).getUint32(0));
+    for (let at = 8; at + 4 <= size; at += at === 8 ? 8 : 4) {
+      if (/^avi[fs]$/.test(ascii(at, at + 4))) return "image/avif";
+    }
+  }
   const head = new TextDecoder(textEncoding(bytes)).decode(bytes.subarray(0, 1024)).trimStart();
   if (head.startsWith("<?xml") || head.includes("<svg")) {
     return "image/svg+xml";

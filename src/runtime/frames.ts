@@ -92,6 +92,18 @@ export function sourceFrameAt(
 }
 
 /**
+ * Index of the frame an animated image shows `s` seconds after its clip's
+ * first frame: it loops, or with `hold` plays once and keeps its last
+ * frame. `pts` and `end` are as for `sourceFrameAt`, from 0; before 0 it
+ * shows its first frame.
+ */
+export function loopFrameAt(pts: readonly number[], end: number, s: number, hold: boolean): number {
+  const from = Math.max(0, s);
+  const t = hold ? from : from - end * Math.floor((from + TIME_EPSILON) / end);
+  return Math.max(0, sourceFrameAt(pts, end, t, true));
+}
+
+/**
  * A medium's placement in its file: seconds from the `#t=` fragment, the
  * rate (`data-speed`, source seconds per second of video) and whether it
  * holds its end (`data-hold`).
