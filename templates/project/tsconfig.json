@@ -9,7 +9,8 @@
     "types": ["reel/client"],
     "strict": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "preserveSymlinks": true
   },
   "include": ["src"]
 }
