@@ -1,6 +1,7 @@
-// Review comments: what one records, how they are kept per project, and the
-// Markdown the user pastes into the agent. No DOM beyond Storage, so the
-// Markdown can be tested on its own.
+// Review comments: what one records, the viewer's copy of them, and the
+// Markdown the agent reads in `.reel/comments.md`. The DOM is touched only
+// when the viewer's store is made, so the server and `reel comments` share it.
+import { COMMENTS_PATH } from "./protocol.ts";
 
 /** Box in video pixels, origin top left. */
 export type CommentBox = { x: number; y: number; w: number; h: number };
@@ -28,119 +29,154 @@ export type Comment = {
   targets: Target[];
   quote?: string;
   note: string;
+  /** The agent marked it fixed (`reel comments --done`), or the user did. */
+  done?: boolean;
 };
 
 /** What the Markdown's intro states. */
 export type VideoSize = { width: number; height: number; fps: number };
 
-type Stored = { next: number; comments: Comment[] };
+/**
+ * The comments as the viewer shows them. `rev` grows with every change, so a
+ * tab drops an older copy; `project` is the project's path, since another
+ * project's preview may later serve the same port.
+ */
+export type CommentState = { project: string; rev: number; comments: Comment[] };
+
+/** One change the viewer asks the server for. */
+export type CommentChange =
+  | { op: "add"; comment: Omit<Comment, "id" | "done"> }
+  | { op: "note"; id: number; note: string }
+  | { op: "done"; ids: number[]; done: boolean }
+  | { op: "remove"; ids: number[] }
+  /** Puts back comments a delete or Clear all removed, numbers kept. */
+  | { op: "restore"; comments: Comment[] };
+
+/** What the viewer posts: a change, the video's size for the Markdown's intro, and the project it shows. */
+export type CommentRequest = { change: CommentChange; video: VideoSize; project: string };
+
+export type CommentReply = { state: CommentState; removed?: Comment[] } | { error: string };
 
 /**
- * The project's comments in `localStorage`, under its path. Two tabs of one
- * project share them: every change starts from what is stored now, so one
- * tab never writes over another's comments or reuses its numbers.
+ * The viewer's copy of the project's comments. The server owns them, in
+ * `.reel/comments.json`: every change is posted to it, in order, and every
+ * tab gets the result over the socket, so two tabs never reuse a number.
  */
 export class CommentStore {
   comments: Comment[] = [];
-  private next = 1;
-  readonly key: string;
-  /** A write failed (storage full or denied): this page's copy is newer than the stored one. */
-  private unsaved = false;
+  private rev = -1;
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Notes typed but not yet posted, by comment. */
+  private readonly notes = new Map<number, string>();
+
+  /** The project the page was served for, from its `reel-project` meta tag. */
+  private readonly project =
+    document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "";
 
   constructor(
-    project: string,
-    /** Default `localStorage`, read when used: a browser may deny it. */
-    private readonly storage?: Pick<Storage, "getItem" | "setItem">,
-  ) {
-    this.key = `reel-comments:${project}`;
-    this.sync();
-    // A list emptied and reopened starts again at 1.
-    if (this.comments.length === 0) this.next = 1;
+    private readonly host: {
+      video(): VideoSize;
+      /** The comments changed, here or in another tab or by `reel comments --done`. */
+      changed(): void;
+      failed(message: string): void;
+    },
+  ) {}
+
+  /** A new connection to the server, which may have restarted and counts revisions afresh. */
+  connected(): void {
+    this.rev = -1;
   }
 
-  /** Reads what is stored, as another tab may have changed it; keeps this page's copy if storage fails. */
-  sync(): void {
-    if (this.unsaved) return;
-    try {
-      const parsed = JSON.parse(
-        (this.storage ?? localStorage).getItem(this.key) ?? "null",
-      ) as unknown;
-      if (parsed === null || typeof parsed !== "object") return;
-      const { next, comments } = parsed as Partial<Stored>;
-      if (!Array.isArray(comments)) return;
-      this.comments = sortComments(comments.filter(isComment));
-      const highest = Math.max(0, ...this.comments.map((comment) => comment.id));
-      this.next = Math.max(typeof next === "number" ? next : 1, highest + 1, this.next);
-    } catch {
-      // Denied or unreadable: the comments live on in this page.
-    }
+  /** The latest comments, from the socket or a reply; an older copy is dropped. */
+  receive(state: CommentState): void {
+    // Another project's preview took the port: this page shows a project it no longer serves.
+    if (state.project !== this.project) return location.reload();
+    if (state.rev <= this.rev) return;
+    this.rev = state.rev;
+    this.comments = state.comments;
+    this.host.changed();
   }
 
-  private write(): void {
-    try {
-      (this.storage ?? localStorage).setItem(
-        this.key,
-        JSON.stringify({ next: this.next, comments: this.comments }),
-      );
-      this.unsaved = false;
-    } catch {
-      this.unsaved = true;
-      // Storage full or denied: the comments live on in this page.
-    }
+  get open(): Comment[] {
+    return openComments(this.comments);
   }
 
-  add(comment: Omit<Comment, "id">): Comment {
-    this.sync();
-    const added = { id: this.next++, ...comment };
-    this.comments = sortComments([...this.comments, added]);
-    this.write();
-    return added;
+  /** Whether the server stored it. */
+  async add(comment: Omit<Comment, "id" | "done">): Promise<boolean> {
+    return (await this.send({ op: "add", comment })) !== undefined;
   }
 
+  /**
+   * Saves the note. Keys typed while a save waits replace its text, so a
+   * slow disk gets one write per wait, not one per key.
+   */
   setNote(id: number, note: string): void {
-    this.sync();
-    const comment = this.comments.find((one) => one.id === id);
-    if (comment === undefined) return;
-    comment.note = note;
-    this.write();
+    const waiting = this.notes.has(id);
+    this.notes.set(id, note);
+    if (waiting) return;
+    void this.send(() => {
+      const latest = this.notes.get(id)!;
+      this.notes.delete(id);
+      return { op: "note", id, note: latest };
+    });
   }
 
-  /** Removes comment `id`; returns it as stored, for Undo. */
-  remove(id: number): Comment | undefined {
-    this.sync();
-    const removed = this.comments.find((other) => other.id === id);
-    this.comments = this.comments.filter((other) => other.id !== id);
-    this.write();
-    return removed;
+  setDone(id: number, done: boolean): void {
+    void this.send({ op: "done", ids: [id], done });
   }
 
-  /** Puts back comments a delete or Clear all removed, beside any written since. */
+  /** Whether keys typed in comment `id`'s note wait to be posted. */
+  typing(id: number): boolean {
+    return this.notes.has(id);
+  }
+
+  /** Removes the comments; resolves to them as stored, for Undo. */
+  async remove(ids: number[]): Promise<Comment[]> {
+    return (await this.send({ op: "remove", ids }))?.removed ?? [];
+  }
+
   restore(comments: Comment[]): void {
-    this.sync();
-    const kept = new Set(this.comments.map((comment) => comment.id));
-    this.comments = sortComments([
-      ...comments.filter((comment) => !kept.has(comment.id)),
-      ...this.comments,
-    ]);
-    this.write();
+    void this.send({ op: "restore", comments });
   }
 
-  clear(): Comment[] {
-    this.sync();
-    const cleared = this.comments;
-    this.comments = [];
-    this.write();
-    return cleared;
+  /** Posts after the previous change ends, so changes land in order; a function is read when its turn comes. */
+  private send(
+    change: CommentChange | (() => CommentChange),
+  ): Promise<Extract<CommentReply, { state: CommentState }> | undefined> {
+    const sent = this.queue.then(async () => {
+      try {
+        const response = await fetch(COMMENTS_PATH, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            change: typeof change === "function" ? change() : change,
+            video: this.host.video(),
+            project: this.project,
+          } satisfies CommentRequest),
+        });
+        const reply = (await response.json()) as CommentReply;
+        if ("error" in reply) throw new Error(reply.error);
+        this.receive(reply.state);
+        return reply;
+      } catch (error) {
+        this.host.failed(error instanceof Error ? error.message : String(error));
+        return undefined;
+      }
+    });
+    this.queue = sent;
+    return sent;
   }
 }
 
 /** Whether a stored entry has what the list and the Markdown read. */
-function isComment(value: unknown): value is Comment {
+export function isComment(value: unknown): value is Comment {
   const comment = value as Partial<Comment> | null;
   return (
-    Number.isInteger(comment?.id) &&
+    Number.isSafeInteger(comment?.id) &&
+    comment!.id! >= 1 &&
     Number.isInteger(comment?.frame) &&
     typeof comment?.note === "string" &&
+    (comment.done === undefined || typeof comment.done === "boolean") &&
     (comment.quote === undefined || typeof comment.quote === "string") &&
     (comment.clip === undefined ||
       (typeof comment.clip?.name === "string" && Number.isInteger(comment.clip.frame))) &&
@@ -162,7 +198,7 @@ function isTarget(value: unknown): value is Target {
 }
 
 /** Frame order, then number. */
-function sortComments(comments: Comment[]): Comment[] {
+export function sortComments(comments: Comment[]): Comment[] {
   return comments.sort((a, b) => a.frame - b.frame || a.id - b.id);
 }
 
@@ -184,7 +220,12 @@ export const WHOLE_FRAME = "the whole frame";
 
 const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
 
+export const openComments = (comments: Comment[]): Comment[] =>
+  comments.filter((comment) => comment.done !== true);
+
+/** `.reel/comments.md`: the open comments, for the agent. */
 export function toMarkdown(comments: Comment[], video: VideoSize): string {
+  if (comments.length === 0) return "No open review comments from reel preview.\n";
   const frame = comments[0]?.frame ?? 0;
   const example = comments.find((comment) => comment.clip !== undefined)?.clip;
   const clip =
@@ -192,9 +233,10 @@ export function toMarkdown(comments: Comment[], video: VideoSize): string {
       ? ""
       : `; "${example.name} f${example.frame}" is frame ${example.frame} counted from the start of the named clip ${example.name}`;
   const intro =
-    `Review from reel preview: ${countLabel(comments.length)}. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
+    `Review from reel preview: ${countLabel(comments.length)} open. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
     ` Boxes are x,y width×height in video pixels (${video.width}×${video.height}, origin top left).` +
-    " Each target is the JSX line that drew it.";
+    " Each target is the JSX line that drew it." +
+    " Once one is fixed, mark it done: `npx reel comments --done <number>`.";
   const entries = comments.map((comment) => {
     const targets = comment.targets.map((target) => {
       const { x, y, w, h } = target.box;

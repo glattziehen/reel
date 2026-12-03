@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 /** The video every command renders, relative to the project root. */
@@ -44,4 +44,23 @@ export async function dependsOnReel(path: string): Promise<boolean> {
   return [dependencies, devDependencies].some(
     (deps) => typeof deps === "object" && deps !== null && Object.hasOwn(deps, "reel"),
   );
+}
+
+/**
+ * The directory `path` (project-relative) inside the project, created as
+ * needed, with every component a real directory: a symlink there could send
+ * a render's output out of the project.
+ */
+export async function realDirectory(root: string, path: string): Promise<string> {
+  let dir = root;
+  for (const part of path.split("/")) {
+    dir = join(dir, part);
+    const info = await lstat(dir).catch(() => undefined);
+    if (info === undefined) await mkdir(dir).catch(() => {});
+    const made = await lstat(dir);
+    if (made.isSymbolicLink() || !made.isDirectory()) {
+      throw new Error(`${path} must be a directory in the project, not a link`);
+    }
+  }
+  return dir;
 }

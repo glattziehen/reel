@@ -710,9 +710,19 @@ body {
 
 .comments-head {
   display: flex;
+  align-items: center;
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
+}
+
+.comments-file {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.comments-file code {
+  font: 11px var(--mono);
 }
 
 .comment-list {
@@ -730,6 +740,18 @@ body {
 .comment-card {
   padding: 9px 12px 11px;
   border-bottom: 1px solid var(--line);
+}
+
+/* Fixed by the agent or the user: kept for the record, out of the way. */
+.comment-card.done {
+  opacity: 0.55;
+}
+
+.comment-done {
+  color: var(--info);
+  font:
+    600 11px/16px system-ui,
+    sans-serif;
 }
 
 .comment-head {

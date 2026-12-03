@@ -26,8 +26,6 @@ export type AnnotateHost = {
   frame(): number;
   /** Keys pressed in the video's document, handled as the viewer's own. */
   key(event: KeyboardEvent): void;
-  /** A comment was added. */
-  added(comment: Comment): void;
   /** A mark on the stage was clicked. */
   reveal(comment: Comment): void;
 };
@@ -40,6 +38,7 @@ export class Annotator {
   private readonly crumbs = el("div", "comment-crumbs");
   private readonly quoteView = el("blockquote", "comment-quote");
   private readonly input = el("textarea", "comment-input");
+  private readonly add = el("button", "button primary comment-add", "Comment");
   private readonly hoverLayer: HTMLElement;
   private readonly picksLayer: HTMLElement;
   private readonly marksLayer: HTMLElement;
@@ -75,15 +74,14 @@ export class Annotator {
     const hints = el("span", "comment-hints");
     hints.append(el("kbd", "", "⌘↵"), " save ", el("kbd", "", "Esc"), " close");
     const cancel = el("button", "button", "Cancel");
-    const add = el("button", "button primary comment-add", "Comment");
-    footer.append(hints, cancel, add);
+    footer.append(hints, cancel, this.add);
     this.pop.append(this.crumbs, this.quoteView, this.input, footer);
     this.pop.hidden = true;
     document.body.append(this.pop);
     this.input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) this.submit();
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void this.submit();
     });
-    add.addEventListener("click", () => this.submit());
+    this.add.addEventListener("click", () => void this.submit());
     // Cancel drops the draft; Esc and a click elsewhere keep it.
     cancel.addEventListener("click", () => {
       this.input.value = "";
@@ -264,7 +262,7 @@ export class Annotator {
     );
   }
 
-  /** A numbered mark at each target of the comments made at the frame shown, where it was. */
+  /** A numbered mark at each target of the open comments made at the frame shown, where it was. */
   private drawMarks(): void {
     const frame = this.host.frame();
     const zoom = this.host.stage.zoom;
@@ -272,7 +270,7 @@ export class Annotator {
     if (this.host.playing()) return this.marksLayer.replaceChildren();
     /** Marks already at a corner: the next one there sits beside them. */
     const taken = new Map<string, number>();
-    for (const comment of this.store.comments) {
+    for (const comment of this.store.open) {
       if (comment.frame !== frame) continue;
       for (const target of comment.targets) {
         const corner = `${target.box.x},${target.box.y}`;
@@ -376,7 +374,9 @@ export class Annotator {
     this.pop.style.top = `${Math.min(top, innerHeight - height - 8)}px`;
   }
 
-  private submit(): void {
+  /** Saves the comment; the box, or its draft, keeps the text until the server has stored it. */
+  private async submit(): Promise<void> {
+    if (this.add.disabled) return;
     const note = this.input.value.trim();
     if (note === "") return this.input.focus();
     const page = this.host.page();
@@ -384,17 +384,24 @@ export class Annotator {
     if (page === undefined || root === null || this.primary === null) return this.close();
     const frame = this.host.frame();
     const clip = clipAt(page.clips, page.frames, frame);
-    const comment = this.store.add({
+    const key = this.openKey;
+    // Text typed while it saves would be cleared with what was saved.
+    this.add.disabled = this.input.readOnly = true;
+    const saved = await this.store.add({
       frame,
       ...(clip?.name === undefined ? {} : { clip: { name: clip.name, frame: frame - clip.start } }),
       targets: this.selected().map((target) => this.describe(target, root)),
       ...(this.quote === undefined ? {} : { quote: this.quote }),
       note,
     });
+    this.add.disabled = this.input.readOnly = false;
+    if (!saved) return;
+    // Closed meanwhile by a seek or play, the box left its text as a draft.
+    this.drafts.delete(key);
+    if (this.pop.hidden || this.openKey !== key) return;
     this.doc?.getSelection()?.removeAllRanges();
     this.input.value = "";
     this.close();
-    this.host.added(comment);
   }
 
   private describe(element: Element, root: Element): Target {
