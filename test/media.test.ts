@@ -11,7 +11,7 @@ import { decodeMono } from "../src/audio/decode.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { parseTrim, sourceFrameAt, sourceTime, type Trim } from "../src/runtime/frames.ts";
 import { tempo } from "../src/render/audio.ts";
-import { clickTrack, writeWav } from "./audio.ts";
+import { clickTrack, RATE, writeWav } from "./audio.ts";
 import {
   captureAll,
   captureSequence,
@@ -404,10 +404,16 @@ describe("media findings", () => {
         late(5, "appeared after the video mounted"),
         late(
           10,
-          'changed its src, muted, data-volume, data-speed or (on a <video>) data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
+          'changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
         ),
-        late(15, "changed its src, muted, data-volume, data-speed or (on a <video>) data-hold"),
-        late(20, "changed its src, muted, data-volume, data-speed or (on a <video>) data-hold"),
+        late(
+          15,
+          "changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold",
+        ),
+        late(
+          20,
+          "changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold",
+        ),
         late(25, "left the tree after the video mounted"),
       ]),
     );
@@ -436,6 +442,32 @@ describe("media findings", () => {
         file: "src/video.tsx",
         line: 7,
         message: expect.stringContaining("#t=soon"),
+      }),
+    ]);
+  });
+
+  test("a data-volume whose frames do not rise, and loop on a <video>, are timeline_invalid at their line", async () => {
+    const [volume, loop] = await Promise.all([
+      renderJson(await fixtureProject("media-volume")),
+      renderJson(await fixtureProject("media-loop")),
+    ]);
+
+    expect(volume.code).toBe(1);
+    expect(volume.json.findings).toEqual([
+      expect.objectContaining({
+        code: "timeline_invalid",
+        file: "src/video.tsx",
+        line: 8,
+        message: expect.stringContaining('data-volume="0:1 15:1 10:0"'),
+      }),
+    ]);
+    expect(loop.code).toBe(1);
+    expect(loop.json.findings).toEqual([
+      expect.objectContaining({
+        code: "timeline_invalid",
+        file: "src/video.tsx",
+        line: 8,
+        message: expect.stringContaining("reel loops sound, not footage"),
       }),
     ]);
   });
@@ -603,6 +635,63 @@ describe("audio mix", () => {
     await reelIn(root, "render", "-o", "b1.mp4", "--scene", "b1", ...withWorkers([]));
 
     expect(await clicksIn(join(root, "b1.mp4"))).toEqual([expect.closeTo(0.5, 2)]);
+  });
+});
+
+describe("volume over time and loops", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await fixtureProject("audio-volume");
+    const tone = new Float32Array(Math.round(RATE * 2)).map(
+      (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    await writeWav(join(root, "src/tone.wav"), tone);
+    await writeWav(join(root, "src/click.wav"), clickTrack({ bpm: 60, seconds: 0.5, offset: 0.1 }));
+    await writeWav(join(root, "src/clicks.wav"), clickTrack({ bpm: 75, seconds: 1.2 }));
+    const render = async (...args: string[]) => {
+      const result = await reelIn(root, "render", ...args, ...withWorkers(["--json"]));
+      expect(JSON.parse(result.stdout).findings).toEqual([]);
+      expect(result.code, result.stderr).toBe(0);
+    };
+    await Promise.all([
+      render("-o", "out.mp4"),
+      render("-o", "range.mp4", "--range", "10-39"),
+      render("-o", "loops.mp4", "--range", "45-119"),
+    ]);
+  });
+
+  /** The level of a render around each of `times`, over 0.1 s, as a share of its level from `t0` to `t1`. */
+  const levels = async (name: string, times: number[], [t0, t1]: [number, number]) => {
+    const samples = await decodeMono(join(root, name), 48_000);
+    const rms = (a: number, b: number) => {
+      let sum = 0;
+      const [from, to] = [Math.round(a * 48_000), Math.round(b * 48_000)];
+      for (let i = from; i < to; i++) sum += samples[i]! ** 2;
+      return Math.sqrt(sum / (to - from));
+    };
+    const full = rms(t0, t1);
+    return times.map((t) => rms(t - 0.05, t + 0.05) / full);
+  };
+
+  test("the gain follows its points through the clip, also from a later frame", async () => {
+    // Gains 0 to 1 over the first second, 1 until 1.5 s, down to 0 at 2 s.
+    const heard = await levels("out.mp4", [0.25, 0.5, 0.75, 1.75, 1.9], [1.1, 1.4]);
+    [0.25, 0.5, 0.75, 0.5, 0.2].forEach((want, i) => expect(heard[i]).toBeCloseTo(want, 1));
+    // From frame 10 (0.5 s): the same points, 0.5 s earlier.
+    const shifted = await levels("range.mp4", [0.25, 1.25], [0.6, 0.9]);
+    [0.75, 0.5].forEach((want, i) => expect(shifted[i]).toBeCloseTo(want, 1));
+  });
+
+  test("a loop repeats the file or its fragment until its clip ends, from the matching point in a range", async () => {
+    const after = (times: number[], t: number) => times.filter((time) => time >= t);
+    expect(after(await clicksIn(join(root, "out.mp4")), 2)).toEqual(
+      [2.1, 2.6, 3.1, 3.6, 4.2, 4.7, 5.2, 5.7].map((t) => expect.closeTo(t, 2)),
+    );
+    // From 2.25 s: the first loop 0.25 s into its file.
+    expect(await clicksIn(join(root, "loops.mp4"))).toEqual(
+      [0.35, 0.85, 1.35, 1.95, 2.45, 2.95, 3.45].map((t) => expect.closeTo(t, 2)),
+    );
   });
 });
 
