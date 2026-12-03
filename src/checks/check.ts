@@ -2,9 +2,8 @@ import { createHash } from "node:crypto";
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
 import { scopeOf, shownWindows } from "../frames/pick.ts";
-import { audioTracks } from "../media/clips.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
-import { planMix } from "../render/audio.ts";
+import { videoMix } from "../audio/mix.ts";
 import { shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
@@ -221,28 +220,29 @@ async function sweepProject(root: string, options: CheckOptions): Promise<CheckR
           stillnessCheck(context),
         ] as FrameCheck[];
         pool.grow(Math.min(options.workers, Math.ceil(sampled.length / CHUNK)));
-        // The sound files are checked as render checks them, while frames are captured.
-        const mix = planMix(
-          root,
-          audioTracks(info, scope, pool.sources),
-          (scope.end - scope.first) / info.fps,
-          0,
-        );
+        // The sound files are checked as render checks them, and the mix is
+        // measured, while frames are captured. `--at` checks frames, not sound.
+        const mix = videoMix(root, info, scope, pool.sources, options.at === undefined);
         mix.catch(() => {});
         const { observations, failures } = await sweep(pool, sampled, checks, windows, scope);
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
+        const { findings: files, report } = await mix;
         const pages = [
           ...pool.findings(),
-          ...(await mix).findings,
+          ...files,
           ...mediaEndsEarly(info, pool.sources, scope),
         ].filter((one) => !spanned.has(`${one.code} ${one.message}`));
         return {
-          findings: shift(
-            [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
-            offset,
-          ),
+          findings: [
+            ...shift(
+              [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
+              offset,
+            ),
+            // Already in frames of the scope.
+            ...(report?.findings ?? []),
+          ],
           sampled: sampled.map((frame) => frame - offset),
         };
       },

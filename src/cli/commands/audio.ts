@@ -1,20 +1,34 @@
 import { analyseBeats } from "../../audio/beats.ts";
 import { analyseLevel } from "../../audio/level.ts";
+import { videoMix, type MixReport } from "../../audio/mix.ts";
 import { MODEL_ENV, transcribeWords, type Word } from "../../audio/words.ts";
 import { withPool } from "../../browser/pool.ts";
 import { FindingsError, type Finding } from "../../checks/findings.ts";
+import { scopeOf } from "../../frames/pick.ts";
+import type { VideoInfo } from "../../browser/session.ts";
+import { locateMedia } from "../../media/files.ts";
+import { audioTracks, mediaOrigin } from "../../media/clips.ts";
+import { probeFile, SourceError } from "../../media/video.ts";
+import type { Window } from "../../runtime/frames.ts";
+import type { FrameSources } from "../../runtime/media.ts";
+import { shift } from "../../render/encode.ts";
 import { locateVideo } from "../../project/config.ts";
 import { firstLine } from "../../tools.ts";
 import { defineCommand, UsageError } from "../command.ts";
 
 export const audio = defineCommand({
-  usage: "reel audio <file> [--model <path>] [--json]",
-  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame. The whisper model comes from --model or $${MODEL_ENV}.`,
-  options: { model: { type: "string" } },
+  usage: "reel audio <file> [--model <path>] [--json] | reel audio [--scene <name>] [--json]",
+  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame. The whisper model comes from --model or ${MODEL_ENV}. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
+  options: { model: { type: "string" }, scene: { type: "string" } },
   maxPositionals: 1,
   async run({ positionals, values }) {
     const file = positionals[0];
-    if (file === undefined) throw new UsageError("reel audio needs an audio file");
+    if (file === undefined) {
+      if (values.model !== undefined) throw new UsageError("--model needs an audio file");
+      return mixCommand(values.scene);
+    }
+    if (values.scene !== undefined)
+      throw new UsageError("--scene works on the video's mix, without a file");
     const model = values.model ?? process.env[MODEL_ENV];
     const [level, beats, words, project] = await Promise.all([
       analyseLevel(file),
@@ -117,4 +131,95 @@ async function wordsOf(file: string, model: string | undefined): Promise<Word[] 
     );
   }
   return transcribeWords(file, model);
+}
+
+/** `reel audio` without a file: the video's mix, measured without encoding it. */
+async function mixCommand(scene: string | undefined) {
+  const root = await locateVideo(".").catch(() => undefined);
+  if (root === undefined) {
+    throw new UsageError("reel audio needs an audio file, or a project to report its mix");
+  }
+  // Mounted once for the clips and media; nothing is captured, so no footage is extracted.
+  const options = { workers: 1, scale: 1, captures: () => [] };
+  const { info, scope, pageFindings } = await withPool(root, options, async (pool) => {
+    const scope = scopeOf(pool.info, scene);
+    return { info: pool.info, scope, pageFindings: shift(pool.findings(), scope.first) };
+  });
+  const held = await heldPictures(root, info, scope);
+  const mix = await videoMix(root, info, scope, held.pictures, true);
+  const report = mix.report!;
+  const frames = scope.end - scope.first;
+  const findings = [...pageFindings, ...held.findings, ...mix.findings, ...report.findings];
+  const json = { fps: info.fps, frames, ...report, findings };
+  return { json, text: mixText(json), findings };
+}
+
+/**
+ * The picture end of each held `<video>` heard in `scope`: its sound stops
+ * there. Probed, not extracted. A picture that cannot be read is
+ * `media_unreadable`, as capture reports it, and `null`, which leaves its
+ * sound out as capture leaves its picture out; a missing file is left to
+ * the mix's own file check.
+ */
+async function heldPictures(
+  root: string,
+  info: VideoInfo,
+  scope: Window,
+): Promise<{ pictures: FrameSources; findings: Finding[] }> {
+  const held = audioTracks(info, scope)
+    .map((track) => info.media[track.media]!)
+    .filter((one) => one.kind === "video" && one.hold);
+  const pictures: FrameSources = {};
+  const findings: Finding[] = [];
+  await Promise.all(
+    [...new Map(held.map((one) => [one.src, one])).values()].map(async (media) => {
+      const located = await locateMedia(root, media.src);
+      if ("problem" in located) return;
+      try {
+        pictures[media.src] = { dir: "", ...(await probeFile(located.real)) };
+      } catch (error) {
+        if (!(error instanceof SourceError)) throw error;
+        pictures[media.src] = null;
+        findings.push({
+          code: "media_unreadable",
+          severity: "error",
+          ...mediaOrigin(media),
+          message: `video ${located.path} cannot be decoded: ${error.message}`,
+          fix: "re-encode it to a format FFmpeg reads, e.g. `ffmpeg -i in -c:v libx264 out.mp4`",
+        });
+      }
+    }),
+  );
+  return { pictures, findings };
+}
+
+/** One line per track, scene, limiter cut and silence; levels in LUFS and dB. */
+function mixText(mix: MixReport & { fps: number; frames: number }): string {
+  const span = ([first, last]: [number, number]) => `f${first}–f${last}`;
+  const signed = (db: number) => `${db >= 0 ? "+" : ""}${db}`;
+  const level = (lufs: number | undefined) => (lufs === undefined ? "silent" : `${lufs} LUFS`);
+  const lines = [
+    `mix: ${mix.frames} frames at ${mix.fps} fps, ${level(mix.loudness)}${mix.peak === undefined ? "" : `, peak ${signed(mix.peak.db)} dBFS before the limiter at f${mix.peak.frame}`}`,
+  ];
+  if (mix.tracks.length === 0) return [...lines, "no sound"].join("\n");
+  lines.push("tracks:");
+  for (const track of mix.tracks) {
+    const where = track.file === undefined ? "" : ` · ${track.file}:${track.line}`;
+    lines.push(
+      `  ${track.frames === undefined ? "never heard" : span(track.frames)} ${track.src}${track.voice ? " (voice)" : ""}: ${level(track.loudness)}${track.peak === undefined ? "" : `, peak ${signed(track.peak)} dBFS`}${track.ranOut ? ", ends before its clip" : ""}${where}`,
+    );
+  }
+  lines.push("segments:");
+  for (const segment of mix.segments) {
+    lines.push(
+      `  ${span(segment.frames)}${segment.clip === undefined ? "" : ` ${segment.clip}`}: ${level(segment.loudness)}${segment.voice === undefined ? "" : `, voice ${signed(segment.voice)} dB over the rest`}`,
+    );
+  }
+  for (const cut of mix.limiter) lines.push(`limiter: ${span(cut.frames)} must cut ${cut.db} dB`);
+  for (const silence of mix.silences) {
+    lines.push(
+      `silence: ${span(silence.frames)}${silence.after === undefined ? "" : `, after ${silence.after} ran out`}`,
+    );
+  }
+  return lines.join("\n");
 }

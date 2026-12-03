@@ -166,6 +166,8 @@ npx reel audio public/music.mp3 --json
 
 The JSON holds `frames` (the frames that hold the whole sound), `peak.frame`, and `beatFrames`, the frames of the beats it detected, which may be empty; `tempo` is there when it can fit a rate to them. To cut on the beat, make each scene's clip span from one chosen beat to the next: with beats at frames 0, 15, 30, 45, …, scenes of 30 frames cut on every second beat. A transition `enter={fade(n)}` starts the incoming clip `n` frames before the previous one ends: to start the transition on a beat, add `n` to the previous clip's `frames`; to finish it on the beat, add `n` to the incoming clip's `frames`. With `whisper-cli` and a model installed, the JSON also has `words`, each with its first and last frame, for captions; `npx reel doctor` reports whether it is installed.
 
+`npx reel audio` without a file measures the video's own mix instead: each track's loudness, each scene's level, a voice's lead over music, limiter cuts and silences ([voiceover.md](voiceover.md#7-hear-the-mix)).
+
 ## Images
 
 - `<img>`, SVG files and CSS `background-image` work as in a web page; reel waits until each image a frame shows is decoded.
