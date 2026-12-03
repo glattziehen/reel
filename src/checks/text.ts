@@ -195,22 +195,6 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
   return blocks;
 }
 
-/**
- * Words a reader counts, for read time: word-like segments (a number with
- * its separators is one; Chinese and Japanese are split into words by the
- * ICU dictionary) plus each emoji. At least 1 for any text.
- */
-export function countWords(text: string): number {
-  let words = 0;
-  for (const segment of wordSegmenter.segment(text)) {
-    if (segment.isWordLike) words++;
-    else if (/\p{Extended_Pictographic}/u.test(segment.segment)) words++;
-  }
-  return Math.max(1, words);
-}
-
-const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-
 export function intersect(a: Rect, b: Rect): Rect {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
