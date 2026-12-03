@@ -66,6 +66,8 @@ export const catalog = {
   expected_change: { severity: "info" },
   diff_needs_git: { severity: "error" },
   word_timestamps_unavailable: { severity: "info" },
+  voice_buried: { severity: "warning" },
+  mix_overload: { severity: "warning" },
 } satisfies Record<string, Entry>;
 
 export type Code = keyof typeof catalog;

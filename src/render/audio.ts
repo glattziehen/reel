@@ -6,7 +6,10 @@ import { locateMedia, missingMedia } from "../media/files.ts";
 import { run } from "../tools.ts";
 
 /** Mix sample rate: AAC's usual rate, and the one video players expect. */
-const MIX_RATE = 48_000;
+export const MIX_RATE = 48_000;
+
+/** The limiter's ceiling: the mix's peaks are held under it. */
+export const LIMIT = 0.98;
 
 /** Seconds a track's input seeks before the point it plays from. */
 const PREROLL = 1;
@@ -23,20 +26,18 @@ const LOOP_SIZE = 2 ** 31 - 1;
 /** FFmpeg inputs and a filter graph whose `[mix]` output is the soundtrack. */
 export type MixPlan = { inputs: string[]; filter: string };
 
+/** A track whose file can be mixed, at its real path. */
+export type ReadyTrack = { track: AudioTrack; file: string };
+
 /**
- * Checks every track's file and builds the mix for an output of `seconds`.
- * Tracks are summed at their own volume, not scaled down by their number,
- * so a voice keeps its level when music joins it; a limiter catches only the
- * peaks where the sum would clip. A missing file, an undecodable one, or a
+ * Checks every track's file once. A missing file, an undecodable one, or a
  * `<video>` without `muted` that has no sound is a finding, and its track
  * is left out.
  */
-export async function planMix(
+export async function readyTracks(
   root: string,
   tracks: AudioTrack[],
-  seconds: number,
-  firstInput: number,
-): Promise<{ plan: MixPlan | undefined; findings: Finding[] }> {
+): Promise<{ ready: ReadyTrack[]; findings: Finding[] }> {
   const checked = new Map<string, Promise<string | Finding>>();
   const check = (track: AudioTrack) => {
     const key = `${track.kind}:${track.src}`;
@@ -50,68 +51,106 @@ export async function planMix(
   const results = await Promise.all(tracks.map(check));
   const findings: Finding[] = [];
   const seen = new Set<string>();
-  const inputs: string[] = [];
-  const chains: string[] = [];
+  const ready: ReadyTrack[] = [];
   results.forEach((result, i) => {
-    const track = tracks[i]!;
-    if (typeof result !== "string") {
-      const key = JSON.stringify(result);
-      if (!seen.has(key)) findings.push(result);
-      seen.add(key);
+    if (typeof result === "string") {
+      ready.push({ track: tracks[i]!, file: result });
       return;
     }
-    const label = `a${chains.length}`;
-    // A decoder is not exact right after a seek (MP3 lost a click 27 ms past
-    // one), so the input seeks up to PREROLL early and the decoded samples
-    // are trimmed at `from` exactly. A sped-up track is cut at both ends of
-    // its source first, so nothing past a cut reaches `atempo`, then padded
-    // with silence, since `atempo` emits nothing for a stretch shorter than
-    // its window (one frame of a range at 0.5×); the output is cut after it.
-    // A loop reads its stretch from its start instead, repeats it in memory
-    // and is cut from `from` on, so the mix and the viewer wrap alike.
-    const { loop } = track;
-    const begin = loop?.start ?? track.from;
-    const seek = Math.max(0, begin - PREROLL);
-    const skip = Math.round((begin - seek) * MIX_RATE);
-    const source = Math.round(track.duration * track.speed * MIX_RATE);
-    // Seconds of input to read: to the loop's end, else all of a loop, else what plays.
-    const read =
-      loop === undefined ? track.from + track.duration * track.speed : (loop.end ?? Infinity);
-    inputs.push(
-      ...(seek > 0 ? ["-ss", seek.toFixed(6)] : []),
-      ...(read === Infinity ? [] : ["-t", (read - seek).toFixed(6)]),
-      "-i",
-      result,
-    );
-    let cut: string;
-    if (loop === undefined) {
-      cut = `atrim=start_sample=${skip}:end_sample=${skip + source}`;
-    } else {
-      const phase = Math.round((track.from - loop.start) * MIX_RATE);
-      const body =
-        loop.end === undefined
-          ? ""
-          : `:end_sample=${skip + Math.round((loop.end - loop.start) * MIX_RATE)}`;
-      // aloop keeps what it read when its input ends before `size`, so the
-      // whole stretch repeats without reel knowing the file's length.
-      cut = `atrim=start_sample=${skip}${body},aloop=loop=-1:size=${LOOP_SIZE},atrim=start_sample=${phase}:end_sample=${phase + source}`;
-    }
-    chains.push(
-      // aresample turns the input's timestamps into samples: a stream that starts
-      // after the container's start, or has gaps, gets silence there, counted
-      // from the same origin as the video's frames. Its default fills only gaps
-      // over 100 ms; 1 ms keeps a shorter one from pulling the rest early.
-      `[${firstInput + chains.length}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,${cut},asetpts=N/SR/TB,${tempo(track.speed)}${gain(track.volume)},atrim=end_sample=${Math.round(track.duration * MIX_RATE)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[${label}]`,
-    );
+    const key = JSON.stringify(result);
+    if (!seen.has(key)) findings.push(result);
+    seen.add(key);
   });
-  if (chains.length === 0) return { plan: undefined, findings };
+  return { ready, findings };
+}
+
+/**
+ * Checks every track's file and builds the mix for an output of `seconds`.
+ * Tracks are summed at their own volume, not scaled down by their number,
+ * so a voice keeps its level when music joins it; a limiter catches only the
+ * peaks where the sum would clip.
+ */
+export async function planMix(
+  root: string,
+  tracks: AudioTrack[],
+  seconds: number,
+  firstInput: number,
+): Promise<{ plan: MixPlan | undefined; findings: Finding[] }> {
+  const { ready, findings } = await readyTracks(root, tracks);
+  if (ready.length === 0) return { plan: undefined, findings };
+  const inputs = ready.flatMap(trackInput);
+  const chains = ready.map(
+    ({ track }, i) =>
+      `${trackChain(track, firstInput + i)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[a${i}]`,
+  );
   const samples = Math.round(seconds * MIX_RATE);
   const labels = chains.map((_, i) => `[a${i}]`).join("");
   const filter = [
     ...chains,
-    `${labels}amix=inputs=${chains.length}:normalize=0:dropout_transition=0,alimiter=limit=0.98:level=false:latency=true,apad=whole_len=${samples},atrim=end_sample=${samples}[mix]`,
+    `${labels}amix=inputs=${chains.length}:normalize=0:dropout_transition=0,alimiter=limit=${LIMIT}:level=false:latency=true,apad=whole_len=${samples},atrim=end_sample=${samples}[mix]`,
   ].join(";");
   return { plan: { inputs, filter }, findings };
+}
+
+/**
+ * FFmpeg's input arguments for a track. A decoder is not exact right after
+ * a seek (MP3 lost a click 27 ms past one), so the input seeks up to
+ * PREROLL early and `trackChain` trims the decoded samples at `from` exactly.
+ * A loop reads its stretch from its start instead.
+ */
+export function trackInput({ track, file }: ReadyTrack): string[] {
+  const { loop } = track;
+  const seek = Math.max(0, (loop?.start ?? track.from) - PREROLL);
+  // Seconds of input to read: to the loop's end, else all of a loop, else what plays.
+  const read =
+    loop === undefined ? track.from + track.duration * track.speed : (loop.end ?? Infinity);
+  return [
+    ...(seek > 0 ? ["-ss", seek.toFixed(6)] : []),
+    ...(read === Infinity ? [] : ["-t", (read - seek).toFixed(6)]),
+    "-i",
+    file,
+  ];
+}
+
+/**
+ * The filter chain that turns input `input` into the track as the mix
+ * hears it: 48 kHz stereo from the track's first sample, at its gain, not
+ * yet placed at its start. Every user of a track's sound (the render's mix,
+ * the analysis of it in `src/audio/mix.ts`) builds it here, so they hear
+ * the same thing.
+ */
+export function trackChain(track: AudioTrack, input: number): string {
+  const { loop } = track;
+  const begin = loop?.start ?? track.from;
+  const seek = Math.max(0, begin - PREROLL);
+  const skip = Math.round((begin - seek) * MIX_RATE);
+  // A sped-up track is cut at both ends of its source first, so nothing past
+  // a cut reaches `atempo`, then padded with silence, since `atempo` emits
+  // nothing for a stretch shorter than its window (one frame of a range at
+  // 0.5×); the output is cut after it.
+  const source = Math.round(track.duration * track.speed * MIX_RATE);
+  let cut: string;
+  if (loop === undefined) {
+    cut = `atrim=start_sample=${skip}:end_sample=${skip + source}`;
+  } else {
+    // A loop repeats its stretch in memory and is cut from `from` on, so the
+    // mix and the viewer wrap alike. aloop keeps what it read when its input
+    // ends before `size`, so the whole stretch repeats without reel knowing
+    // the file's length.
+    const phase = Math.round((track.from - loop.start) * MIX_RATE);
+    const body =
+      loop.end === undefined
+        ? ""
+        : `:end_sample=${skip + Math.round((loop.end - loop.start) * MIX_RATE)}`;
+    cut = `atrim=start_sample=${skip}${body},aloop=loop=-1:size=${LOOP_SIZE},atrim=start_sample=${phase}:end_sample=${phase + source}`;
+  }
+  // aresample turns the input's timestamps into samples: a stream that starts
+  // after the container's start, or has gaps, gets silence there, counted
+  // from the same origin as the video's frames. Its default fills only gaps
+  // over 100 ms; 1 ms keeps a shorter one from pulling the rest early.
+  // Its end is rounded on the output's clock, as its start is, so it stops
+  // at its clip's last sample, not one into the next frame.
+  return `[${input}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,${cut},asetpts=N/SR/TB,${tempo(track.speed)}${gain(track.volume)},atrim=end_sample=${Math.round((track.start + track.duration) * MIX_RATE) - Math.round(track.start * MIX_RATE)}`;
 }
 
 /**

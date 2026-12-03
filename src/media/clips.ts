@@ -19,6 +19,8 @@ export type VideoClip = {
 
 /** A sound placed in the rendered output. */
 export type AudioTrack = {
+  /** Index of its element in the page's media: one element, however the scope cuts it. */
+  media: number;
   src: string;
   kind: "video" | "audio";
   /** Where a finding about it points. */
@@ -117,7 +119,7 @@ export function audioTracks(
 ): AudioTrack[] {
   const place = placements(info);
   const { fps } = info;
-  return info.media.flatMap((media): AudioTrack[] => {
+  return info.media.flatMap((media, index): AudioTrack[] => {
     if (!media.audio) return [];
     const { start, window } = place(media);
     const first = Math.max(window.first, span.first, start);
@@ -126,13 +128,17 @@ export function audioTracks(
     const from = media.offset + ((first - start) * media.speed) / fps;
     // A hold is silent: the sound stops where the picture does, at the
     // fragment's end or, for a video whose sound outlasts its frames, its last frame.
-    const picture = media.kind === "video" && media.hold ? pictures[media.src]?.end : undefined;
+    // A picture that could not be read (`null`) shows nothing, so nothing is heard.
+    const held = media.kind === "video" && media.hold;
+    if (held && pictures[media.src] === null) return [];
+    const picture = held ? pictures[media.src]?.end : undefined;
     // A loop plays until its clip stops showing.
     const stop = media.loop ? Infinity : Math.min(media.end ?? Infinity, picture ?? Infinity);
     const duration = Math.min((end - first) / fps, (stop - from) / media.speed);
     if (duration <= 0) return [];
     return [
       {
+        media: index,
         src: media.src,
         kind: media.kind,
         at: mediaOrigin(media),
