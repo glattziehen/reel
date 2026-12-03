@@ -7,9 +7,8 @@ import { VIEWER_PATH } from "../../viewer/protocol.ts";
 import { defineCommand, parseNumber, UsageError } from "../command.ts";
 
 /**
- * A port in 24000–31999 from the project's path. The viewer keeps review
- * comments in localStorage, which is per origin: a restarted preview on the
- * same port opens the same comments. Below the ports the system hands out
+ * A port in 24000–31999 from the project's path, so a restarted preview has
+ * the same address and an open tab reconnects. Below the ports the system hands out
  * for outgoing connections and port 0 (Linux 32768–60999; macOS and Windows
  * 49152–65535), so one of those rarely holds it.
  */
@@ -59,9 +58,7 @@ export const preview = defineCommand({
       const usual = projectPort(root);
       if (port === undefined && new URL(server.origin).port !== String(usual)) {
         // On stderr, so `--json` stays one line of JSON.
-        console.error(
-          `port ${usual} is taken, so the viewer is on another port; review comments saved at http://127.0.0.1:${usual} do not show here`,
-        );
+        console.error(`port ${usual} is taken, so the viewer is on another port`);
       }
       if (!stop.signal.aborted) {
         await new Promise((done) => stop.signal.addEventListener("abort", done, { once: true }));

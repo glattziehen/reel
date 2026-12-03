@@ -92,9 +92,12 @@ const player = new Player(
 stageArea.append(stage.element, errorCard, draft);
 
 const panel = new FindingsPanel(select, () => player.fps);
-const store = new CommentStore(
-  document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "",
-);
+const video = () => ({ width: page?.width ?? 0, height: page?.height ?? 0, fps: player.fps });
+const store = new CommentStore({
+  video,
+  changed: () => commentsChanged(),
+  failed: (message) => comments.notify(`Comments not saved: ${message}`),
+});
 const annotator = new Annotator(
   {
     stage,
@@ -103,7 +106,6 @@ const annotator = new Annotator(
     pause: () => player.pause(),
     frame: () => shownFrame,
     key: onKey,
-    added: () => commentsChanged(),
     reveal: (comment) => {
       showTab("comments");
       comments.focus(comment);
@@ -114,12 +116,10 @@ const annotator = new Annotator(
 const comments = new CommentList(
   store,
   {
-    video: () => ({ width: page?.width ?? 0, height: page?.height ?? 0, fps: player.fps }),
     jump: (comment: Comment) => {
       player.pause();
       player.seek(comment.frame);
     },
-    changed: () => commentsChanged(),
   },
   stageArea,
 );
@@ -206,16 +206,10 @@ function onKey(event: KeyboardEvent): void {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) player.pause();
 });
-// Another tab of this project changed the comments.
-addEventListener("storage", (event) => {
-  if (event.key !== store.key) return;
-  store.sync();
-  commentsChanged();
-});
 connect();
 renderFindings();
 
-/** Pushes from the server: the findings of each `reel check`. */
+/** Pushes from the server: the findings of each `reel check`, compile errors, comments, saves. */
 function connect(): void {
   const socket = new WebSocket(new URL(SOCKET_PATH, location.href.replace(/^http/, "ws")));
   socket.addEventListener("open", () => setStatus(true));
@@ -224,6 +218,8 @@ function connect(): void {
     if (message.type === "findings") {
       report = message.report;
       renderFindings();
+    } else if (message.type === "comments") {
+      store.receive(message.state);
     } else if (message.type === "build") {
       build = message.findings;
       refresh();
@@ -408,7 +404,7 @@ function renderFindings(): void {
         ? []
         : [{ first: item.at[0], last: item.at[1], severity: item.finding.severity }],
     ),
-    ...store.comments.map((comment) => ({
+    ...store.open.map((comment) => ({
       first: comment.frame,
       last: comment.frame,
       severity: "comment",
@@ -416,7 +412,7 @@ function renderFindings(): void {
   ]);
 }
 
-/** After a comment was added, edited away or restored: the tab, the marks, the timeline. */
+/** After any change to the comments, here or elsewhere: the tab, the marks, the timeline. */
 function commentsChanged(): void {
   comments.render();
   commentsTab.textContent = comments.title;

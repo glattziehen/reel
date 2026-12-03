@@ -1,33 +1,22 @@
 // The Comments tab: every review comment with its number, frame and clip,
-// targets, quote and note, which edits in place; jump, Copy and Delete per
-// comment, Copy all and Clear all for the list. Deleting takes a second click
-// and offers Undo.
-import {
-  place,
-  targetName,
-  toMarkdown,
-  type Comment,
-  type CommentStore,
-  type VideoSize,
-} from "./comments.ts";
+// targets, quote and note, which edits in place; jump, Done or Reopen, and
+// Delete per comment, Clear all for the list. Deleting takes a second click
+// and offers Undo. The agent reads the open ones in `.reel/comments.md`.
+import { place, targetName, type Comment, type CommentStore } from "./comments.ts";
 import { el } from "./stage.ts";
 
 const ARMED_MS = 3000;
 const TOAST_MS = 5000;
 
 export type ListHost = {
-  video(): VideoSize;
   /** Seeks to the comment's frame, paused. */
   jump(comment: Comment): void;
-  /** The comments changed: marks on the stage and the timeline follow. */
-  changed(): void;
 };
 
 export class CommentList {
   readonly element: HTMLElement;
   private readonly list = el("ol", "comment-list");
   private readonly clear = el("button", "button");
-  private readonly copyAll = el("button", "button primary comment-copy-all", "Copy all");
   private readonly toast = el("div", "comment-toast");
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private disarmClear: () => void;
@@ -40,39 +29,33 @@ export class CommentList {
   ) {
     this.element = el("section", "comments");
     const head = el("div", "comments-head");
-    head.append(el("span", "spacer"), this.clear, this.copyAll);
+    const where = el("span", "comments-file", "The agent reads the open ones in ");
+    where.append(el("code", "", ".reel/comments.md"));
+    head.append(where, el("span", "spacer"), this.clear);
     this.element.append(head, this.list);
     this.toast.hidden = true;
     toastParent.append(this.toast);
-    this.copyAll.addEventListener(
-      "click",
-      () => void this.copy(this.copyAll, "Copy all", this.store.comments),
-    );
     this.disarmClear = guard(
       this.clear,
       "Clear all",
       () => `Clear ${this.store.comments.length}?`,
-      () => {
-        const cleared = this.store.clear();
-        this.changed();
-        this.notify(`Cleared ${countLabel(cleared.length)}`, () => {
-          this.store.restore(cleared);
-          this.changed();
-        });
+      async () => {
+        const cleared = await this.store.remove(this.store.comments.map((comment) => comment.id));
+        if (cleared.length === 0) return;
+        this.notify(`Cleared ${countLabel(cleared.length)}`, () => this.store.restore(cleared));
       },
     );
     this.render();
   }
 
-  /** The tab's label. */
+  /** The tab's label: the comments still open. */
   get title(): string {
-    return `Comments ${this.store.comments.length}`;
+    return `Comments ${this.store.open.length}`;
   }
 
   render(): void {
     const empty = this.store.comments.length === 0;
     this.clear.disabled = empty;
-    this.copyAll.disabled = empty;
     this.disarmClear();
     if (empty) {
       this.list.replaceChildren(
@@ -84,12 +67,14 @@ export class CommentList {
       );
       return;
     }
-    // A note being edited keeps its focus and caret when another comment changes.
+    // A note being edited keeps its text, focus and caret when comments
+    // change: the server's copy may lag the keys typed since.
     const active = document.activeElement;
     const editing =
       active instanceof HTMLTextAreaElement && this.list.contains(active)
         ? {
             id: active.closest<HTMLElement>("[data-comment]")?.dataset["comment"],
+            value: active.value,
             start: active.selectionStart,
             end: active.selectionEnd,
           }
@@ -99,8 +84,10 @@ export class CommentList {
     const note = this.list.querySelector<HTMLTextAreaElement>(
       `[data-comment="${editing.id}"] textarea`,
     );
-    note?.focus();
-    note?.setSelectionRange(editing.start, editing.end);
+    if (note === null) return;
+    note.value = editing.value;
+    note.focus();
+    note.setSelectionRange(editing.start, editing.end);
   }
 
   /** Scrolls to the comment's note and focuses it. */
@@ -112,43 +99,32 @@ export class CommentList {
     note?.focus();
   }
 
-  private changed(): void {
-    this.render();
-    this.host.changed();
-  }
-
   private card(comment: Comment): HTMLElement {
-    const item = el("li", "comment-card");
+    const done = comment.done === true;
+    const item = el("li", done ? "comment-card done" : "comment-card");
     item.dataset["comment"] = String(comment.id);
     const top = el("div", "comment-head");
     const jump = el("button", "comment-jump");
     jump.title = "Show this frame";
     jump.append(el("span", "comment-id", String(comment.id)), el("span", "", place(comment)));
+    if (done) jump.append(el("span", "comment-done", "done"));
     jump.addEventListener("click", () => this.host.jump(comment));
-    const copy = el("button", "button small", "Copy");
-    copy.ariaLabel = `Copy comment ${comment.id}`;
-    // By number: an edit or another tab may have replaced the record.
-    copy.addEventListener("click", () => {
-      const current = this.store.comments.find((one) => one.id === comment.id);
-      void this.copy(copy, "Copy", current === undefined ? [] : [current]);
-    });
+    const toggle = el("button", "button small comment-toggle", done ? "Reopen" : "Done");
+    toggle.ariaLabel = `${done ? "Reopen" : "Mark done"} comment ${comment.id}`;
+    toggle.addEventListener("click", () => this.store.setDone(comment.id, !done));
     const remove = el("button", "button small comment-delete");
     remove.ariaLabel = `Delete comment ${comment.id}`;
     guard(
       remove,
       "Delete",
       () => "Delete?",
-      () => {
-        const removed = this.store.remove(comment.id);
-        this.changed();
-        if (removed === undefined) return;
-        this.notify(`Deleted comment ${comment.id}`, () => {
-          this.store.restore([removed]);
-          this.changed();
-        });
+      async () => {
+        const removed = await this.store.remove([comment.id]);
+        if (removed.length === 0) return;
+        this.notify(`Deleted comment ${comment.id}`, () => this.store.restore(removed));
       },
     );
-    top.append(jump, el("span", "spacer"), copy, remove);
+    top.append(jump, el("span", "spacer"), toggle, remove);
     const targets = el("ul", "comment-targets");
     for (const target of comment.targets) {
       targets.append(el("li", "", targetName(target).replaceAll("`", "")));
@@ -166,20 +142,8 @@ export class CommentList {
     return item;
   }
 
-  /** Puts `comments` on the clipboard as Markdown; the button confirms. */
-  private async copy(button: HTMLButtonElement, label: string, comments: Comment[]): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(toMarkdown(comments, this.host.video()));
-    } catch (error) {
-      this.notify(`Copy failed: ${error instanceof Error ? error.message : String(error)}`);
-      return;
-    }
-    button.textContent = "Copied";
-    setTimeout(() => (button.textContent = label), 1500);
-  }
-
   /** A short notice under the stage, with Undo when `undo` is given. */
-  private notify(text: string, undo?: () => void): void {
+  notify(text: string, undo?: () => void): void {
     clearTimeout(this.toastTimer);
     this.toast.replaceChildren(el("span", "", text));
     if (undo !== undefined) {
@@ -205,7 +169,7 @@ function guard(
   button: HTMLButtonElement,
   label: string,
   armed: () => string,
-  act: () => void,
+  act: () => unknown,
 ): () => void {
   const text = el("span", "", label);
   button.classList.add("arm");

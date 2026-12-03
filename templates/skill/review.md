@@ -1,12 +1,13 @@
-Read this when the user asks for a review of the video (how to get one, and the brief for the reviewer), or pastes review comments copied from `reel preview`.
+Read this when the user asks for a review of the video (how to get one, and the brief for the reviewer), or has review comments from `reel preview`.
 
-# A pasted review
+# The user's comments
 
-The user's review from `reel preview` opens with a line stating its units, then has one section per comment: `## 3 · f45 · label f5` (comment 3, video frame 45, frame 5 of the named clip `label`), a line per target, an optional `> quote` of text the user selected, and the note. A target reads `` `src/scenes/problem.tsx:9` h2 "Rents doubled…" at 200,40 344×32 ``: the JSX line that drew the element, its tag, the start of its text, and its box in video pixels at that frame.
+The user's open comments from `reel preview` are in `.reel/comments.md`; read it again each round, as the user may add more. It opens with a line stating its units, then has one section per comment: `## 3 · f45 · label f5` (comment 3, video frame 45, frame 5 of the named clip `label`), a line per target, an optional `> quote` of text the user selected, and the note. A target reads `` `src/scenes/problem.tsx:9` h2 "Rents doubled…" at 200,40 344×32 ``: the JSX line that drew the element, its tag, the start of its text, and its box in video pixels at that frame.
 
 - Edit the element at the target's line. When one line draws several elements (a list), the text and box tell which. A `› svg > path` after the line names an element inside what that line drew; `the whole frame` is a note about the frame as a whole.
 - Read a comment with several targets as one note about them together, such as aligning them.
-- Fix every comment. Then run `npx reel check`, then `npx reel frames --at` with the commented frames (`--at 45,150`), and look at each. Tell the user what you changed per comment number, and which you left and why.
+- Fix every comment. Then run `npx reel check`, then `npx reel frames --at` with the commented frames (`--at 45,150`), and look at each.
+- Mark each fixed comment done: `npx reel comments --done 3,4`. It leaves the file, and the user's viewer shows it done. Leave a comment open when you did not fix it, and tell the user which you left and why.
 
 
 # Review

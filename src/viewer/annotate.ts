@@ -26,8 +26,6 @@ export type AnnotateHost = {
   frame(): number;
   /** Keys pressed in the video's document, handled as the viewer's own. */
   key(event: KeyboardEvent): void;
-  /** A comment was added. */
-  added(comment: Comment): void;
   /** A mark on the stage was clicked. */
   reveal(comment: Comment): void;
 };
@@ -264,7 +262,7 @@ export class Annotator {
     );
   }
 
-  /** A numbered mark at each target of the comments made at the frame shown, where it was. */
+  /** A numbered mark at each target of the open comments made at the frame shown, where it was. */
   private drawMarks(): void {
     const frame = this.host.frame();
     const zoom = this.host.stage.zoom;
@@ -272,7 +270,7 @@ export class Annotator {
     if (this.host.playing()) return this.marksLayer.replaceChildren();
     /** Marks already at a corner: the next one there sits beside them. */
     const taken = new Map<string, number>();
-    for (const comment of this.store.comments) {
+    for (const comment of this.store.open) {
       if (comment.frame !== frame) continue;
       for (const target of comment.targets) {
         const corner = `${target.box.x},${target.box.y}`;
@@ -384,7 +382,7 @@ export class Annotator {
     if (page === undefined || root === null || this.primary === null) return this.close();
     const frame = this.host.frame();
     const clip = clipAt(page.clips, page.frames, frame);
-    const comment = this.store.add({
+    void this.store.add({
       frame,
       ...(clip?.name === undefined ? {} : { clip: { name: clip.name, frame: frame - clip.start } }),
       targets: this.selected().map((target) => this.describe(target, root)),
@@ -394,7 +392,6 @@ export class Annotator {
     this.doc?.getSelection()?.removeAllRanges();
     this.input.value = "";
     this.close();
-    this.host.added(comment);
   }
 
   private describe(element: Element, root: Element): Target {

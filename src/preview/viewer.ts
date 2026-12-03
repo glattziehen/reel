@@ -8,7 +8,9 @@ import { pipeline } from "node:stream/promises";
 import { cliPath, viewerDir } from "../assets.ts";
 import type { Server } from "../browser/server.ts";
 import type { Finding } from "../checks/findings.ts";
+import type { CommentReply, CommentRequest, CommentState } from "../viewer/comments.ts";
 import {
+  COMMENTS_PATH,
   DRAFT_PATH,
   RENDER_PATH,
   SOCKET_PATH,
@@ -19,6 +21,14 @@ import {
   type ViewerMessage,
 } from "../viewer/protocol.ts";
 import { MAX_FPS } from "../render/encode.ts";
+import {
+  applyChange,
+  COMMENTS_JSON,
+  isChange,
+  isVideo,
+  readComments,
+  writeComments,
+} from "./comments.ts";
 import { accept, type Client } from "./socket.ts";
 
 /** The draft render in progress: its child once spawned, and its end, cleanup included. */
@@ -40,8 +50,9 @@ const DRAFTS = ".reel/cache/drafts";
 
 /**
  * The viewer's side of `reel preview`: its page and bundle, a WebSocket
- * that pushes `.reel/findings.json` whenever a `reel check` rewrites it, and
- * draft renders. `root` is the project, symlinks resolved.
+ * that pushes `.reel/findings.json` whenever a `reel check` rewrites it, the
+ * review comments in `.reel/comments.json`, and draft renders. `root` is the
+ * project, symlinks resolved.
  */
 export async function createHub(root: string): Promise<Hub> {
   const clients = new Set<Client>();
@@ -51,8 +62,8 @@ export async function createHub(root: string): Promise<Hub> {
   let closed = false;
   let report: FindingsReport | null = null;
   let build: Finding[] = [];
+  let comments: CommentState = { rev: 0, comments: [] };
   const message = (): ViewerMessage => ({ type: "findings", report });
-  const html = viewerHtml(root);
   const broadcast = (message: ViewerMessage) => {
     for (const client of clients) client.send(message);
   };
@@ -69,12 +80,64 @@ export async function createHub(root: string): Promise<Hub> {
       broadcast(message());
     });
   };
+  // Comments change from the viewer, here, and from `reel comments --done`,
+  // which writes the file: one change at a time, each from what is stored.
+  let commenting: Promise<unknown> = Promise.resolve();
+  const publish = (next: CommentState["comments"]) => {
+    if (JSON.stringify(next) === JSON.stringify(comments.comments)) return;
+    comments = { rev: comments.rev + 1, comments: next };
+    broadcast({ type: "comments", state: comments });
+  };
+  const rereadComments = () => {
+    commenting = commenting.then(async () => publish((await readComments(dir)).comments));
+  };
   const watcher: FSWatcher = watch(dir, (_, name) => {
     if (name === "findings.json") reload();
+    else if (name === COMMENTS_JSON) rereadComments();
   });
   watcher.on("error", () => {});
   reload();
-  await reading;
+  rereadComments();
+  await Promise.all([reading, commenting]);
+
+  const comment = async (request: IncomingMessage, response: ServerResponse) => {
+    const reply = (status: number, body: CommentReply) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    // As for draft renders: only the viewer's own page may change them.
+    if (
+      request.method !== "POST" ||
+      !server!.isOwnOrigin(request.headers.origin) ||
+      request.headers["content-type"] !== "application/json"
+    ) {
+      reply(403, { error: "comments are changed from the viewer" });
+      return;
+    }
+    let body: Partial<CommentRequest>;
+    try {
+      body = JSON.parse(await readBody(request)) as Partial<CommentRequest>;
+    } catch {
+      reply(400, { error: "not a comment change" });
+      return;
+    }
+    const { change, video } = body;
+    if (!isChange(change) || !isVideo(video)) {
+      reply(400, { error: "not a comment change" });
+      return;
+    }
+    const done = commenting.then(async () => {
+      const applied = applyChange({ ...(await readComments(dir)), video }, change);
+      await writeComments(dir, applied.file);
+      publish(applied.file.comments);
+      return applied;
+    });
+    commenting = done.catch(() => {});
+    const { added, removed } = await done;
+    reply(200, {
+      state: comments,
+      ...(added === undefined ? {} : { added }),
+      ...(removed === undefined ? {} : { removed }),
+    });
+  };
 
   const render = async (request: IncomingMessage, response: ServerResponse) => {
     const reply = (status: number, body: RenderReply) =>
@@ -171,7 +234,7 @@ export async function createHub(root: string): Promise<Hub> {
             // A page on another site could frame it and steer a click to Draft render.
             "content-security-policy": "frame-ancestors 'none'",
           })
-          .end(html);
+          .end(VIEWER_HTML);
         return true;
       }
       if (path === VIEWER_SCRIPT) {
@@ -197,6 +260,16 @@ export async function createHub(root: string): Promise<Hub> {
         });
         return true;
       }
+      if (path === COMMENTS_PATH) {
+        comment(request, response).catch((error: unknown) => {
+          if (response.headersSent) return;
+          const message = error instanceof Error ? error.message : String(error);
+          response
+            .writeHead(500, { "content-type": "application/json" })
+            .end(JSON.stringify({ error: message } satisfies CommentReply));
+        });
+        return true;
+      }
       if (path === DRAFT_PATH) {
         void sendDraft(root, request, response);
         return true;
@@ -210,6 +283,7 @@ export async function createHub(root: string): Promise<Hub> {
       clients.add(client);
       client.send(message());
       client.send({ type: "build", findings: build });
+      client.send({ type: "comments", state: comments });
       return true;
     },
     attach(attached) {
@@ -335,20 +409,28 @@ async function realDirectory(root: string, path: string): Promise<string> {
   return dir;
 }
 
-/** The viewer's page; it names the project, under which the viewer keeps review comments. */
-const viewerHtml = (root: string) => `<!doctype html>
+const VIEWER_HTML = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="reel-project" content="${root.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">
 <title>reel preview</title>
 <script type="module" src="${VIEWER_SCRIPT}"></script>
 </head>
 <body></body>
 </html>
 `;
+
+/** A request's body, up to a megabyte: far more than a review's comments. */
+async function readBody(request: IncomingMessage): Promise<string> {
+  let body = "";
+  for await (const chunk of request) {
+    body += String(chunk);
+    if (body.length > 1 << 20) throw new Error("request too large");
+  }
+  return body;
+}
 
 /**
  * The frame rate a draft render request asks for in its `fps` query

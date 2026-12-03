@@ -11,4 +11,6 @@ Work in this loop:
 3. Look: `npx reel frames` writes contact sheets and prints their paths; open them and fix what you see.
 4. Run `npx reel render` only when the user asks for the video file.
 
+When the user mentions their comments or review from the preview, they are in `.reel/comments.md`; read the skill's `review.md` before acting on them.
+
 `npx reel init` refreshes this block and the skill after reel is upgraded; text outside the reel markers stays as you wrote it.

@@ -1,6 +1,7 @@
 // URLs and messages the server and the viewer agree on. No imports with side
 // effects, so both the CLI and the viewer bundle can use it.
 import type { Finding } from "../checks/findings.ts";
+import type { CommentState } from "./comments.ts";
 
 /** The page that boots the video; capture's and, booted live, the viewer's. */
 export const PAGE_PATH = "/__reel/page";
@@ -17,6 +18,9 @@ export const SOCKET_PATH = "/__reel/socket";
 /** Draft renders: `POST`, with an `fps` query parameter for another rate than the video's. */
 export const RENDER_PATH = "/__reel/render";
 
+/** Review comments: `POST` a `CommentRequest`, answered with a `CommentReply`. */
+export const COMMENTS_PATH = "/__reel/comments";
+
 /** The latest draft, published by `RENDER_PATH`. */
 export const DRAFT_PATH = "/__reel/draft.mp4";
 
@@ -32,6 +36,8 @@ export type ViewerMessage =
   | { type: "findings"; report: FindingsReport | null }
   /** Modules that do not compile now, as `runtime_error`s at their file and line. */
   | { type: "build"; findings: Finding[] }
+  /** The review comments, after any change: a tab's, another's, or `reel comments --done`. */
+  | { type: "comments"; state: CommentState }
   /** A file of the project was added, changed or removed. */
   | { type: "changed" };
 
