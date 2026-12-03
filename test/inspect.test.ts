@@ -222,11 +222,9 @@ describe("reel inspect --range", () => {
   test("splitting the range across browsers changes nothing", async () => {
     const root = await fixtureProject("eyes");
 
-    const [one, two] = await Promise.all(
-      ["1", "2"].map((workers) =>
-        reelIn(root, "inspect", "--range", "0-179", "--workers", workers, "--json"),
-      ),
-    );
+    const range = (workers: string) =>
+      reelIn(root, "inspect", "--range", "0-179", "--workers", workers, "--json");
+    const [one, two] = await Promise.all([range("1"), range("2")]);
 
     expect(two.code, two.stdout + two.stderr).toBe(0);
     expect(JSON.parse(two.stdout)).toEqual(JSON.parse(one.stdout));
