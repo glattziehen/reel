@@ -216,7 +216,7 @@ A `reel` project is an ordinary npm project. `reel init` creates it and is also 
 ```
 my-video/
   package.json           depends on reel, react, react-dom; devDependencies typescript, @types/react, @types/react-dom
-  tsconfig.json          user-owned; "jsxImportSource": "reel", "types": ["reel/client"]
+  tsconfig.json          user-owned; "jsxImportSource": "reel", "types": ["reel/client"], "preserveSymlinks": true
   src/video.tsx          the video
   src/videos/<name>.tsx  or several, one per file; see Several videos
   src/scenes/intro.tsx   one file per scene
@@ -1307,7 +1307,7 @@ How it is set up (slice R1):
 - Without hot module replacement, Vite's transformed modules still import its browser client (`/@vite/client`: every CSS import does), which opens a WebSocket to the server; the network rules block it and the page reported `network_request_blocked` and a `runtime_error`. The local server answers that URL with a stand-in that adds and removes `<style>` elements and ignores hot-update calls. `preview` (R6) serves the real client, whose WebSocket reaches Vite only through the server's `Host` and `Origin` checks, and its entry loads React Refresh's preamble before the runtime (see Agent surface: The viewer is snappy).
 - In middleware mode Vite answers a module it cannot transform with a 500 and only logs the error. `reel` gives Vite a logger that turns each logged module error into a `runtime_error` with its file and line (one per error of a failed parse); when the page then fails to boot, these replace the browser's "Failed to fetch dynamically imported module".
 - `NODE_ENV` is set to `development` before Vite starts: the React plugin compiles JSX without source positions when it is `production`.
-- The package ships declarations (`dist/types/`, emitted by `tsc -p tsconfig.lib.json` in `npm run build`), so a project type-checks against the built package; `reel/jsx-runtime` also exports React's `JSX` types for `jsxImportSource: "reel"`, and `reel/client` the declarations of non-code imports (see Project lifecycle).
+- The package ships declarations (`dist/types/`, emitted by `tsc -p tsconfig.lib.json` in `npm run build`), so a project type-checks against the built package; `reel/jsx-runtime` also exports React's `JSX` types for `jsxImportSource: "reel"`, and `reel/client` the declarations of non-code imports (see Project lifecycle). The scaffold's `tsconfig.json` sets `preserveSymlinks`, so those declarations find `@types/react` in the project, as Vite's `dedupe` finds `react`: without it TypeScript follows the `file:` link to the `reel` install, which has React's types only when it is a checkout with development dependencies, and a project linked to an installed `reel` reported every JSX element as `type_error` (TS7026).
 - React's development build, Vite's default. Measured in slice R1, a seek takes 0.26 ms on average with it and 0.07 ms with the production build (pre-bundled with `NODE_ENV=production`), 0.5% of a 45 ms capture; the development build's error messages are readable, where the production build's are numbered links.
 
 **Rejected:** a production build per command: one bundling pass before the first frame of every command, and no source positions.
