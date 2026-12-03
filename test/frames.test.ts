@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import type { VideoInfo } from "../src/browser/session.ts";
 import { scopeOf, spread, Timeline } from "../src/frames/pick.ts";
 import { paginate, sheetHtml } from "../src/frames/sheets.ts";
+import { decodePng, type Pixels } from "../src/checks/png.ts";
 import { fixtureProject, probe, reel, reelIn, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
@@ -138,27 +139,35 @@ describe("reel frames", () => {
     });
   });
 
-  test("--cuts adds a strip across every cut, and a single --at frame stays full size", async () => {
+  test("--cuts adds a strip across every cut, and a single --at frame stays a full-size PNG", async () => {
     const root = await fixtureProject("eyes");
 
-    const run = await reelIn(root, "frames", ...withWorkers(["--at", "100", "--cuts", "--json"]));
+    // 45 is also a cut, so its strip shows the full-size capture.
+    const run = await reelIn(root, "frames", ...withWorkers(["--at", "45", "--cuts", "--json"]));
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     const frames = join(root, ".reel/frames");
     expect(JSON.parse(run.stdout)).toEqual({
       sheets: [
-        join(frames, "frame-100.png"),
+        join(frames, "frame-45.png"),
         join(frames, "cuts-1.png"),
         join(frames, "cuts-2.png"),
       ],
-      // Strips around the cuts at 45, 60, 135 and 150, and frame 100.
+      // Strips around the cuts at 45, 60, 135 and 150.
       frames: [
-        39, 44, 45, 46, 51, 54, 59, 60, 61, 66, 100, 129, 134, 135, 136, 141, 144, 149, 150, 151,
-        156,
+        39, 44, 45, 46, 51, 54, 59, 60, 61, 66, 129, 134, 135, 136, 141, 144, 149, 150, 151, 156,
       ],
       findings: [],
     });
-    expect(await probe(join(frames, "frame-100.png"))).toMatchObject({ width: 640, height: 360 });
+    // Sheet tiles may be JPEG; the still is the capture itself, so it must
+    // be a PNG, which decodePng checks by its signature.
+    expect(decodePng(await readFile(join(frames, "frame-45.png")))).toMatchObject({
+      width: 640,
+      height: 360,
+    });
+    // Frames 39, 44 and 45 show the intro's cream ground: in the first strip
+    // they are three cream runs, the PNG still between two JPEG tiles.
+    expect(creamRuns(decodePng(await readFile(join(frames, "cuts-1.png"))))).toBe(3);
   });
 
   test("--scene counts --range in the clip's own frames", async () => {
@@ -523,3 +532,28 @@ describe("reel frames <file>", () => {
     expect(workers.code).toBe(2);
   });
 });
+
+/**
+ * Runs of at least 100 pixels within 4 levels of the eyes fixture's cream
+ * (#f4efe6), along the row 150 px below the first row that shows it: inside
+ * the first strip's tiles, below the title.
+ */
+function creamRuns({ width, height, channels, data }: Pixels): number {
+  const cream = [0xf4, 0xef, 0xe6];
+  const isCream = (x: number, y: number) =>
+    cream.every((value, c) => Math.abs(data[(y * width + x) * channels + c]! - value) <= 4);
+  let top = 0;
+  while (top < height && !Array.from({ length: width }, (_, x) => isCream(x, top)).some(Boolean))
+    top++;
+  let runs = 0;
+  let length = 0;
+  for (let x = 0; x <= width; x++) {
+    if (x < width && isCream(x, top + 150)) {
+      length++;
+      continue;
+    }
+    if (length >= 100) runs++;
+    length = 0;
+  }
+  return runs;
+}

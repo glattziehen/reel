@@ -4,6 +4,7 @@
 // sheets, never smaller tiles.
 
 type Tile = {
+  /** PNG or JPEG. */
   image: Buffer;
   label: string;
   mark?: boolean;
@@ -159,13 +160,17 @@ export function sheetWidth(sheet: Sheet): number {
   return sheetSize(sheet.kind, sheet.tile, sheet.columns, sheet.rows.length, sheet.text).width;
 }
 
+/** A JPEG starts with its SOI marker, FF D8; everything else here is PNG. */
+const imageType = (image: Buffer) =>
+  image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
+
 export function sheetHtml(sheet: Sheet): string {
   const { width, height } = sheet.tile;
   const rows = sheet.rows.map((row) => {
     const heading = row.heading === undefined ? "" : `<h2>${escapeHtml(row.heading)}</h2>`;
     const tiles = row.tiles.map(
       (tile) =>
-        `<figure${tile.mark === true ? ' class="mark"' : ""}><img src="data:image/png;base64,${tile.image.toString("base64")}">${tile.grid === undefined ? "" : gridSvg(tile.grid, sheet.tile)}<figcaption>${escapeHtml(tile.label)}</figcaption></figure>`,
+        `<figure${tile.mark === true ? ' class="mark"' : ""}><img src="data:${imageType(tile.image)};base64,${tile.image.toString("base64")}">${tile.grid === undefined ? "" : gridSvg(tile.grid, sheet.tile)}<figcaption>${escapeHtml(tile.label)}</figcaption></figure>`,
     );
     return `<section>${heading}<div class="grid">${tiles.join("")}</div></section>`;
   });

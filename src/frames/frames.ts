@@ -1,7 +1,7 @@
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
-import type { VideoInfo } from "../browser/session.ts";
+import type { ImageFormat, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import { rangeLength } from "../runtime/frames.ts";
@@ -44,6 +44,11 @@ export type FramesResult = {
 /** Browsers worth starting before planning: every overview has at least three frames (early, middle, late of the video). */
 const OVERVIEW_WORKERS = 3;
 
+/**
+ * A sheet's tiles are only looked at, so they may be lossy where that is
+ * faster (see plan: Rendering: Capture JPEG through CDP).
+ */
+const TILE_FORMAT: ImageFormat = "jpeg";
 /** Sheets of earlier runs, which this run replaces: one look at a time. */
 const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
 
@@ -91,18 +96,18 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         : timeline.overview(scope);
       const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
       const strips = options.cuts ? timeline.cuts(scope) : [];
-      const single = gridFrames.length === 1;
+      const still = gridFrames.length === 1 ? gridFrames[0] : undefined;
 
       // Each frame is captured once, at the largest size a sheet shows it;
       // a sheet's browser scales it down to the tile.
       const scales = new Map<number, number>();
       const need = (frame: number, scale: number) =>
         scales.set(frame, Math.max(scales.get(frame) ?? 0, scale));
-      const gridScale = single ? 1 : captureScale("frames", info.width, info.height);
+      const gridScale = still !== undefined ? 1 : captureScale("frames", info.width, info.height);
       for (const frame of gridFrames) need(frame, gridScale);
       const cutScale = captureScale("cuts", info.width, info.height);
       for (const strip of strips) for (const frame of strip.frames) need(frame, cutScale);
-      return { scope, timeline, gridFrames, strips, single, captures: [...scales.entries()] };
+      return { scope, timeline, gridFrames, strips, still, captures: [...scales.entries()] };
     };
     const planOf = (info: VideoInfo) => (planned ??= plan(info));
     const captures = (info: VideoInfo) =>
@@ -110,11 +115,16 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     const pooled = { workers, scale: 1, video: options.video, captures };
     const written = await withPool(root, pooled, async (pool) => {
       const { info } = pool;
-      const { scope, timeline, gridFrames, strips, single, captures } = planOf(info);
+      const { scope, timeline, gridFrames, strips, still, captures } = planOf(info);
       offset = scope.first;
       pool.grow(Math.min(options.workers, captures.length));
+      // A single frame is written as it was captured, a PNG; a cut strip
+      // that shows it reuses that capture.
       const captured = await pool.map(captures, (session, [frame, scale], signal) =>
-        session.capture(frame, signal, scale),
+        session.capture(frame, signal, {
+          scale,
+          format: frame === still ? "png" : TILE_FORMAT,
+        }),
       );
       const images = new Map(captures.map(([frame], i) => [frame, captured[i]!]));
 
@@ -128,9 +138,11 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         `${info.width}×${info.height} at ${info.fps} fps`,
       ].join(" · ");
       const files: ({ name: string; image: Buffer } | { name: string; sheet: Sheet })[] = [];
-      if (single) {
-        const local = gridFrames[0]! - scope.first;
-        files.push({ name: frameFile(local, options.scene), image: images.get(gridFrames[0]!)! });
+      if (still !== undefined) {
+        files.push({
+          name: frameFile(still - scope.first, options.scene),
+          image: images.get(still)!,
+        });
       } else if (gridFrames.length > 1) {
         const title = chosen
           ? `frames ${gridFrames.map((frame) => frame - scope.first).join(", ")}`
