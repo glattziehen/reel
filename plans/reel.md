@@ -1291,6 +1291,8 @@ Measured in slice R6 in headless Chromium through Playwright on `test/fixtures/p
 
 **Chosen:** a single npm package, which is also the library projects import (`src/lib`). The viewer is bundled with Vite; the project and the library are served to the page by Vite's development server (see below). FFmpeg must be on `PATH`; Chromium is installed by the Playwright CLI of `reel`'s own install, whose path `reel doctor` prints (`npx playwright` in a project can fetch another Playwright, whose Chromium revision `reel` does not launch). `reel doctor` reports both, plus optional whisper.cpp and the size of the project's `.reel/`. Runtime dependencies: Playwright, Vite, `@vitejs/plugin-react` and TypeScript; React and React DOM are peers the project installs. Lint (slice R4) adds `oxc-parser` (JavaScript AST, the Oxc parser the toolchain already uses) and `css-tree` (a fast, tolerant CSS parser with source positions). parse5, which read the first version's `scene.html`, went with it in slice R1.
 
+Until it is public, `reel` installs from its private Git repository: `npm i github:glattziehen/reel#<ref>`, with access through the user's SSH key. `dist/` is not committed, so the `prepare` script builds it; npm runs `prepare` for Git dependencies after installing their development dependencies. A project then runs `npx reel init`, which keeps its `github:` dependency because `package.json` is user-owned.
+
 **Rejected:** a monorepo of runtime, checks and CLI packages: pays off only if someone consumes the runtime without the CLI.
 
 ### Vite serves the project to the page
