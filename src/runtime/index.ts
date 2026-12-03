@@ -8,6 +8,7 @@ import { Pending, stage } from "../lib/reel.tsx";
 import { TimelineError } from "../lib/timeline.ts";
 import { probe, type ProbedElement } from "./probe.ts";
 import { followUpdates, goLive, LiveMedia, type HotContext } from "./live.ts";
+import { AnimatedImages } from "./animated.ts";
 import { MediaHold, PageMedia, type FrameSources, type MediaInfo } from "./media.ts";
 import { TextFit } from "./fit.ts";
 import { createSeek } from "./seek.ts";
@@ -144,7 +145,9 @@ export async function boot(
     let tree = readTree(container);
     // Capture keeps the rate it encodes at; the viewer follows a hot update's.
     const bootFps = stage.info!.fps;
-    const seek = createSeek(() => (hot === undefined ? bootFps : stage.info!.fps), container);
+    const fps = () => (hot === undefined ? bootFps : stage.info!.fps);
+    const seek = createSeek(fps, container);
+    const animated = new AnimatedImages(container, fps);
     const fit = new TextFit(container);
     const fitText = () => fit.run(Math.min(stage.info!.width, stage.info!.height));
     // Renders `frame` at the authored sizes, so a component that reads a size
@@ -164,19 +167,18 @@ export async function boot(
       );
     };
     if (hot === undefined) {
-      const { fps, frames } = stage.info!;
-      const media = new PageMedia(container, hold, tree.ids, frames, fps, root);
+      const media = new PageMedia(container, hold, tree.ids, stage.info!.frames, bootFps, root);
       await seek(0);
       window.__reel = {
         ...stage.info!,
         async seek(frame) {
           await render(frame);
-          await media.seek(frame);
+          await Promise.all([media.seek(frame), animated.show(frame)]);
         },
         async settle() {
           const [found] = await Promise.all([media.settle(), document.fonts.ready]);
           await fitText();
-          return found;
+          return [...animated.takeFindings(), ...found];
         },
         clips: tree.clips,
         findings: tree.findings,
@@ -197,6 +199,7 @@ export async function boot(
       async seek(frame) {
         await render(frame);
         media.seek(frame);
+        await animated.show(frame);
         // An image that decodes later can change the layout; the next seek fits to it.
         await fitText();
       },

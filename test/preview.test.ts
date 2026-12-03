@@ -9,8 +9,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startServer } from "../src/browser/server.ts";
 import { projectPort } from "../src/cli/commands/preview.ts";
 import { RATE, writeWav } from "./audio.ts";
-import { colourVideo } from "./media.ts";
-import { cli, fixtureProject, probe, reelIn, withWorkers } from "./reel.ts";
+import { colourVideo, nearest, solidGif } from "./media.ts";
+import { cli, fixtureProject, pixel, probe, reelIn, withWorkers } from "./reel.ts";
 
 /** A running `reel preview --json` in `root`. */
 type Preview = {
@@ -1067,6 +1067,12 @@ describe("reel preview: review comments", () => {
 });
 
 describe("reel preview: media", () => {
+  const SPIN: { rgb: [number, number, number]; delay: number }[] = [
+    { rgb: [255, 0, 0], delay: 10 },
+    { rgb: [0, 255, 0], delay: 20 },
+    { rgb: [0, 0, 255], delay: 30 },
+    { rgb: [255, 255, 0], delay: 40 },
+  ];
   let root: string;
   let preview: Preview;
   let browser: Browser;
@@ -1084,6 +1090,7 @@ describe("reel preview: media", () => {
       (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
     );
     await writeWav(join(root, "public", "tone.wav"), tone);
+    await writeFile(join(root, "public", "spin.gif"), solidGif(8, 8, SPIN));
     preview = await startPreview(root);
     browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
   });
@@ -1091,6 +1098,31 @@ describe("reel preview: media", () => {
   afterAll(async () => {
     await browser?.close();
     await preview?.stop();
+  });
+
+  test("an animated <img> shows the frame for each video frame, as the render does", async () => {
+    const page = await browser.newPage();
+    await page.goto(preview.url);
+    await page.waitForFunction(() =>
+      document.querySelector(".time")?.textContent?.includes("/ f89"),
+    );
+    const video = page.frames().find((frame) => frame !== page.mainFrame())!;
+    const colours = SPIN.map(({ rgb }) => rgb);
+    const shown: number[] = [];
+    // At 30 fps: red frames 0–2, lime 3–8, blue 9–17, yellow 18–29, then again.
+    for (let frame = 0; frame <= 33; frame++) {
+      if (frame > 0) await page.keyboard.press("ArrowRight");
+      await page.waitForFunction(
+        (at) => document.querySelector(".time")!.textContent!.startsWith(`f${at} `),
+        frame,
+      );
+      if (![0, 2, 3, 8, 9, 17, 18, 29, 30, 33].includes(frame)) continue;
+      const png = await video.locator("img").screenshot();
+      shown.push(nearest(await pixel(png, 20, 20), colours).index);
+    }
+
+    expect(shown).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 0, 1]);
+    await page.close();
   });
 
   test("<video> plays natively while the viewer plays; sound plays from the viewer's own track", async () => {

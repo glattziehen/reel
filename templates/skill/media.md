@@ -169,6 +169,24 @@ The JSON holds `frames` (the frames that hold the whole sound), `peak.frame`, an
 ## Images
 
 - `<img>`, SVG files and CSS `background-image` work as in a web page; reel waits until each image a frame shows is decoded.
-- An animated GIF, APNG, WebP or AVIF, or an animated SVG, plays on the browser's clock: `animated_image`. Convert it to a video and show it with `<video muted>`: `ffmpeg -i in.gif -pix_fmt yuv420p -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" src/in.mp4`.
+- An animated GIF, APNG, WebP or AVIF in an `<img>` plays in step with the video: it starts on its clip's first frame and loops, each of its frames shown for its own delay (a GIF delay of 10 ms or less shows for 100 ms, as in browsers), in the render and the preview alike. Add `data-hold` to play it once and keep its last frame. Place it with a `Clip` to choose when it starts (example below).
+- The same file as a CSS `background-image`, or an animated SVG, plays on the browser's clock: `animated_image`. Show a GIF, APNG, WebP or AVIF with `<img>` instead; animate an SVG's markup from the frame in JSX.
 - An SVG shown as an image cannot load other files: `image_external_resource`. Put the SVG's markup in the component as JSX instead.
 - A file that exists but does not decode is `media_unreadable`.
+
+```tsx
+// src/scenes/reaction.tsx
+import { Clip } from "reel";
+
+export function Reaction() {
+  return (
+    <div style={{ height: "100%", background: "#0f172a", color: "white", textAlign: "center" }}>
+      <h1 style={{ margin: 0, paddingTop: 120, fontSize: 72 }}>When the build passes</h1>
+      {/* The GIF starts half a second into the scene, then loops. */}
+      <Clip start={15} frames={75} style={{ display: "grid", placeItems: "end center" }}>
+        <img src="/wave.gif" alt="" style={{ width: 480, marginBottom: 160 }} />
+      </Clip>
+    </div>
+  );
+}
+```

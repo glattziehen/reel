@@ -42,7 +42,7 @@ That is: severity, code, then the JSX line that rendered the element, the frames
 | `media_added_late` | error | a `<video>` or `<audio>` that was not rendered when the video loaded, whose `src`, `muted`, `data-volume`, `data-speed`, `loop` or a `<video>`'s `data-hold` changed, or that left the tree | Render it on every frame and place it with a `Clip` ([media.md](media.md)) |
 | `media_ends_early` | warning | a `<video>`'s picture runs out by the start of its clip's last frame, without `data-hold` | Add `data-hold` to hold its last picture, `data-speed="fit"` to stretch `#t=a,b`, or shorten the clip ([media.md](media.md)) |
 | `media_unreadable` | error | an image, video or sound file does not decode, or a sound has no samples; a `<video>` or `<audio>` whose `src` is a `data:` or `blob:` URL; a `<video>` without `muted` has no sound | Replace the file, or add `muted` to silent footage |
-| `animated_image` | error | a GIF, APNG, animated WebP or AVIF, or animated SVG | Convert it to a video and use `<video muted>` ([media.md](media.md)) |
+| `animated_image` | error | an animated SVG, or an animated GIF, APNG, WebP or AVIF used in CSS or an SVG `<image>` | Show the GIF, APNG, WebP or AVIF with `<img>`; animate the SVG's markup in JSX ([media.md](media.md)) |
 | `image_external_resource` | error | an SVG shown as an image refers to another file, which browsers never load | Inline the SVG as JSX |
 | `network_request_blocked` | error | the page asked for something on another host | Download the file into the project |
 

@@ -30,6 +30,7 @@ const ASSETS: Record<string, string[]> = {
   "public/whoosh.mp3": ["-f", "lavfi", "-i", "anoisesrc=d=0.6:a=0.2", "-af", "afade=t=out:d=0.5"],
   "src/footage.mp4": ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-pix_fmt", "yuv420p"],
   "public/photo.jpg": ["-f", "lavfi", "-i", "testsrc2=s=1280x720:d=1", "-frames:v", "1"],
+  "public/wave.gif": ["-f", "lavfi", "-i", "testsrc2=s=240x240:r=10:d=1", "-loop", "0"],
   // The example zooms in by the pixels of a 1920×1080 recording.
   "public/signup.mp4": [
     "-f",
@@ -159,11 +160,15 @@ describe("the skill", () => {
   describe.concurrent("examples pass reel check", { timeout: 180_000 }, () => {
     test.each(["SKILL.md", ...topics])("%s", async (name) => {
       const files = examples(await read(name));
-      if (files.length === 0) return;
-      // Each `src/video.tsx` is a project of its own, with the topic's other files.
       const videos = files.filter((file) => file.path === "src/video.tsx");
-      const others = files.filter((file) => file.path !== "src/video.tsx");
-      const projects = videos.length === 0 ? [others] : videos.map((video) => [...others, video]);
+      const rest = files.filter((file) => file.path !== "src/video.tsx");
+      // Each video example in a project of its own; scenes no video imports in one more, so each plays.
+      const imported = (file: { path: string }) =>
+        videos.some((video) => video.code.includes(`"./${file.path.slice(4, -4)}"`));
+      const projects = [
+        ...videos.map((video) => [...rest, video]),
+        ...(rest.length > 0 && (videos.length === 0 || !rest.every(imported)) ? [rest] : []),
+      ];
       await Promise.all(
         projects.map(async (project) => {
           const root = await exampleProject(project);
