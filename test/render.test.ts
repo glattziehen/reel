@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import {
   duration,
   fixtureProject,
@@ -13,6 +15,8 @@ import {
   videoFrame,
   withWorkers,
 } from "./reel.ts";
+
+const execFileAsync = promisify(execFile);
 
 describe("reel render", () => {
   test("renders two clips with a transition at the derived length", async () => {
@@ -110,6 +114,35 @@ describe("reel render", () => {
     expect(a.equals(b)).toBe(false);
   });
 
+  // Frames reach FFmpeg as JPEG, whose BT.601 YCbCr FFmpeg converted about a
+  // level dark by default: every patch must land within a level of its BT.709
+  // value (JPEG rounds saturated chroma by one), and luma must not lean dark.
+  test.each([[[]], [["--draft"]]])(
+    "%j renders flat colours at their BT.709 values",
+    async (args) => {
+      const root = await fixtureProject("flat-colours");
+
+      const run = await reelIn(root, "render", ...withWorkers([...args, "--crf", "0", "--json"]));
+
+      expect(run.code, run.stdout + run.stderr).toBe(0);
+      const { width, height } = await probe(join(root, "render.mp4"));
+      const yuv = await rawFrame(join(root, "render.mp4"));
+      const errors = FLAT_COLOURS.map((want, i) => {
+        const x = Math.floor(((i + 0.5) * width) / FLAT_COLOURS.length);
+        const chroma = (height >> 2) * (width >> 1) + (x >> 1);
+        const got = [
+          yuv[(height >> 1) * width + x]!,
+          yuv[width * height + chroma]!,
+          yuv[width * height * 1.25 + chroma]!,
+        ];
+        return got.map((value, c) => value - want[c]!);
+      });
+      expect(Math.max(...errors.flat().map(Math.abs))).toBeLessThanOrEqual(1);
+      const lumaBias = errors.reduce((sum, [y]) => sum + y!, 0) / errors.length;
+      expect(Math.abs(lumaBias)).toBeLessThan(0.25);
+    },
+  );
+
   test.each([
     [["--draft", "--scale", "2"], "--draft cannot be combined with --scale or --capture"],
     [["--draft", "--capture", "4"], "--draft cannot be combined with --scale or --capture"],
@@ -125,7 +158,7 @@ describe("reel render", () => {
 
   test("--fps 60 renders a 30 fps video as long, with twice the frames, every other one the 30 fps frame", async () => {
     const root = await scaffoldProject();
-    // Lossless, so equal captures decode to equal frames.
+    // A lossless encode, so equal captures decode to equal frames.
     const render = (...args: string[]) =>
       reelIn(root, "render", ...withWorkers(["--range", "0-29", "--crf", "0", "--json", ...args]));
 
@@ -254,3 +287,28 @@ export default function Video() {
     expect(JSON.parse(run.stdout).error).toContain("no package.json that depends on reel");
   });
 });
+
+/**
+ * Limited-range BT.709 Y, Cb and Cr of the patches of
+ * `test/fixtures/flat-colours`, left to right, unrounded.
+ */
+const FLAT_COLOURS: [number, number, number][] = [
+  [30.24, 131.04, 126], // #0d1117
+  [43.48, 128, 128], // #202020
+  [125.93, 128, 128], // #808080
+  [218.64, 131.34, 124.68], // #e6edf3
+  [62.56, 102.34, 240], // #ff0000
+  [172.63, 41.66, 26.27], // #00ff00
+  [31.81, 240, 117.73], // #0000ff
+  [187.86, 33.27, 158.62], // #ffcc00
+];
+
+/** The first frame of an MP4 as its yuv420p planes, undecoded to RGB so no conversion blurs the check. */
+async function rawFrame(path: string): Promise<Buffer> {
+  const { stdout } = await execFileAsync(
+    "ffmpeg",
+    ["-v", "error", "-i", path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+    { encoding: "buffer" },
+  );
+  return stdout;
+}

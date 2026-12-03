@@ -19,13 +19,22 @@ export type VideoInfo = {
 };
 
 /**
- * Draws one frame and returns it as a PNG. The capture method lives behind
+ * How a frame is encoded. `png` is exact, for anything that compares or
+ * measures pixels. `jpeg` is lossy and much cheaper on gradients and footage,
+ * for frames that are only looked at or re-encoded (see plan: Rendering).
+ */
+export type ImageFormat = "png" | "jpeg";
+
+/** `scale` shrinks the image (rastered at that scale, not resampled); default 1. Default format `png`. */
+type Shot = { scale?: number; format?: ImageFormat };
+
+/**
+ * Draws one frame and returns it as an image. The capture method lives behind
  * this. When `signal` aborts, the capture stops at once: the session closes
- * and the call rejects with `signal.reason`. `scale` shrinks the image
- * (rastered at that scale, not resampled); default 1.
+ * and the call rejects with `signal.reason`.
  */
 export type Renderer = {
-  capture(frame: number, signal?: AbortSignal, scale?: number): Promise<Buffer>;
+  capture(frame: number, signal?: AbortSignal, shot?: Shot): Promise<Buffer>;
 };
 
 /**
@@ -37,7 +46,7 @@ export type Renderer = {
 export type View = {
   /** Seeks to `frame`; fails with a `FindingsError` carrying the page's finding, at `frame`. */
   seek(frame: number, signal?: AbortSignal): Promise<void>;
-  /** Screenshots what the page shows now, without seeking; only `clip` (canvas pixels) when given. */
+  /** Screenshots what the page shows now as a PNG, without seeking; only `clip` (canvas pixels) when given. */
   screenshot(signal?: AbortSignal, clip?: Rect): Promise<Buffer>;
   /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
   probe(signal?: AbortSignal): Promise<ProbedElement[]>;
@@ -87,6 +96,11 @@ export type SessionOptions = {
 const BOOT_TIMEOUT_MS = 30_000;
 const CAPTURE_TIMEOUT_MS = 30_000;
 const GUESS = { width: 1920, height: 1080 };
+/**
+ * After the H.264 encode, 80 lost 0.7 dB more than 90 on gradients, and 95
+ * gained 0.2 dB for 5% more CPU in a full render (see plan: Rendering).
+ */
+const JPEG_QUALITY = 90;
 
 type Booted = { info: VideoInfo; findings: PageFinding[] };
 
@@ -160,7 +174,7 @@ type Loaded = {
   seek(frame: number): Promise<void>;
   /** A frame, or a run of frames whose browser errors keep no frame; one walk a frame. */
   seekAndProbe(target: number | number[]): Promise<ProbedElement[][]>;
-  screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
+  screenshot(info: VideoInfo, scale: number, format: ImageFormat, clip?: Rect): Promise<Buffer>;
   probe(): Promise<ProbedElement[]>;
   useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
 };
@@ -293,12 +307,13 @@ async function openPage(
       },
       seek: async (frame) => void (await seek(frame, false)),
       seekAndProbe: async (target) => (await seek(target, true)).map((one) => JSON.parse(one)),
-      async screenshot(info, scale, clip) {
+      async screenshot(info, scale, format, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
         // faster zlib level; it measured fastest end to end (see plan: Rendering).
         const { data } = await cdp.send("Page.captureScreenshot", {
-          format: "png",
+          format,
+          ...(format === "jpeg" ? { quality: JPEG_QUALITY } : {}),
           optimizeForSpeed: true,
           ...(clip !== undefined
             ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
@@ -364,11 +379,11 @@ async function start(
     info,
     findings,
     bootFindings: booted.findings,
-    capture: (frame, signal, scale = 1) =>
+    capture: (frame, signal, { scale = 1, format = "png" } = {}) =>
       guarded(
         `seek(${frame})`,
         frame,
-        main.seek(frame).then(() => main.screenshot(info, scale * clipScale)),
+        main.seek(frame).then(() => main.screenshot(info, scale * clipScale, format)),
         close,
         signal,
       ),
@@ -426,7 +441,7 @@ async function start(
       return {
         seek: (frame, s) => step(`seek(${frame})`, frame, view.seek(frame), s),
         screenshot: (s, clip) =>
-          step("a screenshot", undefined, view.screenshot(info, clipScale, clip), s),
+          step("a screenshot", undefined, view.screenshot(info, clipScale, "png", clip), s),
         probe: (s) => step("probing the page", undefined, view.probe(), s),
         evaluate: (fn, arg, s) =>
           step(
