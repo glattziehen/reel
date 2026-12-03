@@ -4,7 +4,8 @@ const ITEMS = ["one", "two", "three"];
 
 // One 60-frame clip: a title that rises in, a list revealed last item
 // first, a square that overshoots its place, a slow drift, and a mark that
-// leaves at frame 50.
+// leaves at frame 50; a keyed item removed from a list; a text that
+// changes for one frame while its element moves.
 function Scene() {
   const frame = useFrame();
   const rise = progress(frame, 0, 15, ease.out);
@@ -72,6 +73,39 @@ function Scene() {
           }}
         />
       )}
+      {/* Keyed: "a" leaves at frame 40; "b" stays where it is. */}
+      {["a", "b"]
+        .filter((key) => key !== "a" || frame < 40)
+        .map((key) => (
+          <b
+            key={key}
+            style={{
+              position: "absolute",
+              left: key === "a" ? 40 : 100,
+              top: 250,
+              width: 30,
+              height: 20,
+              fontSize: 12,
+              color: "white",
+            }}
+          >
+            {key}
+          </b>
+        ))}
+      {/* Moves from frame 30 to 40, its text "B" for frame 35 alone. */}
+      <u
+        style={{
+          position: "absolute",
+          left: lerp(400, 420, progress(frame, 30, 40)),
+          top: 330,
+          width: 30,
+          height: 20,
+          fontSize: 12,
+          color: "white",
+        }}
+      >
+        {frame === 35 ? "B" : "A"}
+      </u>
     </div>
   );
 }

@@ -40,6 +40,7 @@ export type DumpElement = {
 export type Row = {
   element: DumpElement;
   nth: number;
+  id: number;
   clipId: string | undefined;
   exact: { rect: Rect; opacity: number };
 };
@@ -78,7 +79,9 @@ export async function inspectFrame(
       const dump: FrameDump = {
         frame: options.at,
         seconds: Number((options.at / info.fps).toFixed(3)),
-        elements: narrowed(rowsOf(probed!), options, info.clips).map((row) => row.element),
+        elements: rowsOf(probed!)
+          .filter(rowFilter(options, info.clips))
+          .map((row) => row.element),
         findings: shift(pool.findings(), offset),
       };
       return { dump, text: formatDump(new Timeline(info).label(frame, scope), dump.elements) };
@@ -133,37 +136,35 @@ export function rowsOf(elements: ProbedElement[]): Row[] {
       z,
     },
     nth: element.nth,
+    id: element.id,
     clipId: element.clipId,
     exact: { rect: element.rect, opacity: element.opacity },
   }));
 }
 
 /**
- * The rows `--clip` and `--source` keep: those inside the named clip, at any
- * depth, and those drawn by the file or line (`src/a.tsx`, `src/a.tsx:9`).
- * The rows keep their `z` among all rows, so paint order still compares.
+ * Whether `--clip` and `--source` keep a row: it is inside the named clip,
+ * at any depth, and drawn by the file or line (`src/a.tsx`, `src/a.tsx:9`).
+ * Kept rows keep their `z` among all rows, so paint order still compares.
  */
-export function narrowed(rows: Row[], narrow: Narrow, clips: ClipInfo[]): Row[] {
+export function rowFilter(narrow: Narrow, clips: ClipInfo[]): (row: Row) => boolean {
   const { clip, source } = narrow;
-  let inClip: (row: Row) => boolean = () => true;
+  let inside: Set<string> | undefined;
   if (clip !== undefined) {
-    const byId = new Map(clips.map((one) => [one.id, one]));
     clipNamed(clips, clip);
-    inClip = (row) => {
-      for (let id = row.clipId; id !== undefined;) {
-        const one = byId.get(id);
-        if (one === undefined) return false;
-        if (one.name === clip) return true;
-        id = one.parentId ?? undefined;
+    inside = new Set();
+    // Parents come before their children.
+    for (const one of clips) {
+      if (one.name === clip || (one.parentId !== null && inside.has(one.parentId))) {
+        inside.add(one.id);
       }
-      return false;
-    };
+    }
   }
-  const fromSource = (row: Row) =>
-    source === undefined ||
-    row.element.source === source ||
-    row.element.source.startsWith(`${source}:`);
-  return rows.filter((row) => inClip(row) && fromSource(row));
+  return (row) =>
+    (inside === undefined || (row.clipId !== undefined && inside.has(row.clipId))) &&
+    (source === undefined ||
+      row.element.source === source ||
+      row.element.source.startsWith(`${source}:`));
 }
 
 /** At most `MAX_TEXT` graphemes, the last `…` when cut, so no emoji or accent is split. */

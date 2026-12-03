@@ -152,42 +152,42 @@ describe("reel inspect --range", () => {
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     const blocks = blocksOf(run.stdout);
-    expect(run.stdout.split("\n")[0]).toBe("f0-59 · 0.00-1.97s · 8 elements, 7 change");
+    expect(run.stdout.split("\n")[0]).toBe("f0-59 · 0.00-1.97s · 11 elements, 9 change");
     // Still: one line over the whole range.
-    expect(blocks.get("src/video.tsx:13 div · intro")).toEqual([
+    expect(blocks.get("src/video.tsx:14 div · intro")).toEqual([
       "f0-59   x 0 y 0 w 640 h 360 opacity 1",
     ]);
     // An overshoot is two moves: out to its turn, back to rest.
-    expect(blocks.get("src/video.tsx:43 div · intro")).toEqual([
+    expect(blocks.get("src/video.tsx:44 div · intro")).toEqual([
       "f0-10   x 300 y 120 w 40 h 40 opacity 1",
       "f10-19  x 300→491→520",
       "f19-25  x 520→509→500",
     ]);
     // Six pixels over the clip move a fraction a frame: one move, not many.
-    expect(blocks.get("src/video.tsx:53 span · intro")).toEqual([
+    expect(blocks.get("src/video.tsx:54 span · intro")).toEqual([
       "f0      x 40 y 300 w 20 h 20 opacity 1",
       "f0-59   x 40→43→46",
     ]);
-    expect(blocks.get("src/video.tsx:64 i · intro")).toEqual([
+    expect(blocks.get("src/video.tsx:65 i · intro")).toEqual([
       "f0-49   x 600 y 20 w 10 h 10 opacity 1",
       "f50     gone",
     ]);
-    const title = blocks.get('src/video.tsx:14 h1 · intro · "Title"')!;
+    const title = blocks.get('src/video.tsx:15 h1 · intro · "Title"')!;
     expect(title[1]).toMatch(/^f1-15 +y 73→44→40 {2}opacity 0\.19→0\.9→1$/);
   });
 
   test("names each element of a list by its place, whatever order they show in", async () => {
     const root = await fixtureProject("motion");
 
-    const run = await reelIn(root, "inspect", "--range", "0-59", "--source", "src/video.tsx:28");
+    const run = await reelIn(root, "inspect", "--range", "0-59", "--source", "src/video.tsx:29");
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     const heads = [...blocksOf(run.stdout).keys()];
     // The last item shows first.
     expect(heads).toEqual([
-      'src/video.tsx:28#3 p · intro · "three"',
-      'src/video.tsx:28#2 p · intro · "two"',
-      'src/video.tsx:28#1 p · intro · "one"',
+      'src/video.tsx:29#3 p · intro · "three"',
+      'src/video.tsx:29#2 p · intro · "two"',
+      'src/video.tsx:29#1 p · intro · "one"',
     ]);
   });
 
@@ -202,32 +202,55 @@ describe("reel inspect --range", () => {
     const byKey = new Map(
       dump.elements.map((element: { key: string }) => [element.key, element] as const),
     );
-    expect(byKey.get("src/video.tsx:64")).toEqual({
-      key: "src/video.tsx:64",
+    expect(byKey.get("src/video.tsx:65")).toEqual({
+      key: "src/video.tsx:65",
       clip: "intro",
-      source: "src/video.tsx:64",
+      source: "src/video.tsx:65",
       tag: "i",
       runs: [{ from: 40, to: 49, rect: { x: 600, y: 20, w: 10, h: 10 }, opacity: 1 }],
     });
-    expect(byKey.get("src/video.tsx:28#1")).toMatchObject({
+    expect(byKey.get("src/video.tsx:29#1")).toMatchObject({
       runs: [{ from: 40, to: 59, opacity: 1, text: "one" }],
     });
     // The drift: whole pixels, each run as long as the rounding holds.
-    const drift = byKey.get("src/video.tsx:53") as { runs: { from: number; to: number }[] };
+    const drift = byKey.get("src/video.tsx:54") as { runs: { from: number; to: number }[] };
     expect(drift.runs.length).toBeGreaterThan(1);
     expect(drift.runs[0]!.from).toBe(40);
     expect(drift.runs.at(-1)!.to).toBe(59);
   });
 
-  test("splitting the range across browsers changes nothing", async () => {
-    const root = await fixtureProject("eyes");
+  test("follows each DOM node: a removed list item hands nothing to the next", async () => {
+    const root = await fixtureProject("motion");
 
-    const range = (workers: string) =>
-      reelIn(root, "inspect", "--range", "0-179", "--workers", workers, "--json");
-    const [one, two] = await Promise.all([range("1"), range("2")]);
+    const run = await reelIn(root, "inspect", "--range", "30-50", "--source", "src/video.tsx:80");
 
-    expect(two.code, two.stdout + two.stderr).toBe(0);
-    expect(JSON.parse(two.stdout)).toEqual(JSON.parse(one.stdout));
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect([...blocksOf(run.stdout)]).toEqual([
+      [
+        'src/video.tsx:80#1 b · intro · "a"',
+        ["f30-39  x 40 y 250 w 30 h 20 opacity 1", "f40     gone"],
+      ],
+      ['src/video.tsx:80#2 b · intro · "b"', ["f30-50  x 100 y 250 w 30 h 20 opacity 1"]],
+    ]);
+  });
+
+  test("a move keeps a text that shows for one frame", async () => {
+    const root = await fixtureProject("motion");
+
+    const run = await reelIn(root, "inspect", "--range", "25-45", "--source", "src/video.tsx:96");
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(blocksOf(run.stdout).get('src/video.tsx:96 u · intro · "A"')).toEqual([
+      "f25-30  x 400 y 330 w 30 h 20 opacity 1",
+      'f30-40  x 400→410→420  text "A", f35 "B", f36 "A"',
+    ]);
+  });
+
+  test("a range end too large to be a frame is a usage error", async () => {
+    const run = await reel("inspect", "--range", `${"9".repeat(400)}-${"9".repeat(400)}`, "--json");
+
+    expect(run.code).toBe(2);
+    expect(JSON.parse(run.stdout).error).toMatch(/^--range ends must be finite numbers/);
   });
 
   test("--scene counts from the clip's first frame; like elements share a block", async () => {

@@ -26,6 +26,11 @@ export type ProbedElement = {
    * draws, even while earlier ones are hidden.
    */
   nth: number;
+  /**
+   * The same number for the same DOM node on every probe of this page: a
+   * removed list item does not hand its number to the next. Unique per page only.
+   */
+  id: number;
   /** Name of the innermost named clip that holds it; a named clip's own element is in that clip. */
   clip?: string;
   /** `ClipInfo.id` of the innermost clip that holds it, named or not; absent outside every clip. */
@@ -216,6 +221,7 @@ export function probe(
     const entry: ProbedElement = {
       source,
       nth: nths.get(element) ?? 0,
+      id: idOf(element),
       ...(clip === undefined ? {} : { clip }),
       ...(clipId === undefined ? {} : { clipId }),
       tag,
@@ -331,6 +337,16 @@ export function probe(
     list[index]!.z = z;
   });
   return list;
+}
+
+const ids = new WeakMap<Element, number>();
+let nextId = 0;
+
+function idOf(element: Element): number {
+  const known = ids.get(element);
+  if (known !== undefined) return known;
+  ids.set(element, nextId);
+  return nextId++;
 }
 
 /**

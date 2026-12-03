@@ -54,7 +54,7 @@ src/scenes/stats.tsx:18#2 div · stats · "Teams: 0"
 ```
 
 - A block per element: its JSX line (`#2`: the second element that line draws), tag, clip and text. Elements from one line that change alike share a block (`#1-6 … ×6`), with the values they differ in as a span (`x 62…512`).
-- The first line gives every value where the element shows; its frames are those it holds them. Each later line is a move: only the values that change, at its first, middle and last frame. A middle past half-way is an ease-out, short of it an ease-in. An overshoot is two moves that meet at the turn. `gone` is where it stops showing. Frames between lines hold still.
+- The first line gives every value where the element shows; its frames are those it holds them. Each later line is a move: only the values that change, at its first, middle and last frame. The middle shows how much of the change falls in each half: most in the first reads as an ease-out. An overshoot is two moves that meet at the turn. A text that changes during a move is listed with the frame each starts on. `gone` is where it stops showing; an element removed from a list is `gone`, and the others keep their names. Frames between lines hold still.
 - `--json` gives every element's runs of equal values, frame by frame, for exact comparisons.
 
 ## CSS animations

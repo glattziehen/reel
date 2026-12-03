@@ -233,7 +233,9 @@ async function openPage(
       // A render above the video's fps seeks between frames; findings name the frame it falls in.
       const whole = Math.floor(frames[result.failed]!);
       const at = (finding: Finding): Finding => ({ ...finding, frames: [whole, whole] });
-      const caused = before + result.settled.length;
+      // Browser events of a run of frames arrive with no frame of their own:
+      // only a single seek can name the frame that caused them.
+      const caused = frames.length === 1 ? before : findings.length;
       throw new FindingsError([
         ...findings.slice(0, caused),
         ...findings.slice(caused).map(at),
