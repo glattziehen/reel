@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { startServer } from "../src/browser/server.ts";
+import { openSession, type View } from "../src/browser/session.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 
@@ -19,7 +21,7 @@ async function spanWidth(root: string, frame: number): Promise<number> {
 // Fixture `fit`: clips of 10 frames at 10 fps, boxes 400 px wide; every text
 // has data-fit and, but for "short", spills out of its box at 48 px.
 describe.concurrent("data-fit", () => {
-  test("reel check reports only text too long at the minimum size, and every frame is deterministic", async () => {
+  test("reel check reports only text too long at the minimum size, and finds no sampled frame that depends on the path to it", async () => {
     const root = await fixtureProject("fit");
 
     const run = await reelIn(root, "check", ...withWorkers(["--json"]));
@@ -29,8 +31,15 @@ describe.concurrent("data-fit", () => {
     const layout = findings.filter(
       (finding) => finding.code !== "line_too_brief" && finding.code !== "mostly_still",
     );
-    expect(layout.map(({ code, line, clip }) => ({ code, line, clip }))).toEqual([
-      { code: "text_overflow", line: 50, clip: "floor" },
+    const key = (f: { code: string; clip?: string | undefined }) => `${f.clip} ${f.code}`;
+    expect(
+      layout
+        .map(({ code, line, clip }) => ({ code, line, clip }))
+        .toSorted((a, b) => key(a).localeCompare(key(b))),
+    ).toEqual([
+      { code: "text_overflow", line: 61, clip: "floor" },
+      { code: "text_overflow", line: 66, clip: "tiny" },
+      { code: "text_too_small", line: 66, clip: "tiny" },
     ]);
   });
 
@@ -60,4 +69,54 @@ describe.concurrent("data-fit", () => {
     expect(late).toBeLessThanOrEqual(400);
     expect(late).toBeGreaterThan(390);
   });
+});
+
+/** The computed font size of each shown fitted element, and the one that drops data-fit. */
+function sizes(view: View): Promise<string[]> {
+  return view.evaluate(
+    () =>
+      [...document.querySelectorAll<HTMLElement>("[data-fit], [data-case]")]
+        .filter((element) => element.checkVisibility())
+        .map((element) => getComputedStyle(element).fontSize),
+    undefined,
+  );
+}
+
+test("data-fit: one page seeking forward and another seeking backward agree on every frame", async () => {
+  const root = await fixtureProject("fit");
+  const server = await startServer(root);
+  try {
+    const session = await openSession(server, { scale: 1 });
+    try {
+      const [forward, backward] = await Promise.all([session.open(), session.open()]);
+      const frames = Array.from({ length: session.info.frames }, (_, i) => i);
+      const read = async (view: View, order: number[]) => {
+        const found = new Map<number, string[]>();
+        for (const frame of order) {
+          await view.seek(frame);
+          found.set(frame, await sizes(view));
+        }
+        return found;
+      };
+      const [ahead, back] = await Promise.all([
+        read(forward, frames),
+        read(backward, frames.toReversed()),
+      ]);
+
+      for (const frame of frames)
+        expect(back.get(frame), `frame ${frame}`).toEqual(ahead.get(frame));
+      // tiny: authored below the floor, kept. animated: the fit wins over the animation.
+      // toggled: its own size again once data-fit is gone.
+      expect(ahead.get(65)).toEqual(["8px"]);
+      expect(parseFloat(ahead.get(85)![0]!)).toBeLessThan(48);
+      expect(ahead.get(92)).toHaveLength(1);
+      expect(parseFloat(ahead.get(92)![0]!)).toBeLessThan(48);
+      expect(ahead.get(97)).toEqual(["48px"]);
+      expect(ahead.get(75)).toEqual(["48px"]);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await server.close();
+  }
 });

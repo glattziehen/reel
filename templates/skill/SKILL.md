@@ -49,7 +49,7 @@ export function Title({ heading, lines }: { heading: string; lines: string[] }) 
 }
 ```
 
-Write plain HTML elements, styled inline or with imported CSS files. Text whose length you do not control fits a fixed box with `data-fit` ([fonts.md](fonts.md)). Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
+Write plain HTML elements, styled inline or with imported CSS files. Import the files you use (`import logo from "./logo.png"`) or put them in `public/` (`/logo.png`); the render has no network.
 
 ## Direction
 

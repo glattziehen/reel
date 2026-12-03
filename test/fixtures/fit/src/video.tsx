@@ -1,13 +1,24 @@
 import { Clip, Reel, Sequence, useFrame } from "reel";
 import "./styles.css";
 
-// Clips of 10 frames at 10 fps. Each text has data-fit and would spill out
-// of its box at its own size; only the element marked "expect" is too long
-// even at the minimum size (0.026 × 360 = 9.36 px).
+// Clips of 10 frames at 10 fps. Each text has data-fit and, but for "short"
+// and "image", would spill out of its box at its own size; only the
+// elements marked "expect" are too long even at the minimum size
+// (0.026 × 360 = 9.36 px) or, in "tiny", at their own smaller size.
 const page = { background: "#000", color: "#fff", font: "48px sans-serif" };
 const box = { position: "absolute", left: 120, top: 100, width: 400, height: 120 } as const;
 const line = { ...box, height: 70, whiteSpace: "nowrap" } as const;
 const measured = { display: "inline-block" } as const;
+
+function Toggled() {
+  // data-fit only on the clip's first half; then the text spills, as allowed.
+  const fit = useFrame() < 5 ? { "data-fit": "" } : {};
+  return (
+    <div style={line} {...fit} data-case="toggled" data-allow-overflow>
+      <span style={measured}>One line of words that is too wide</span>
+    </div>
+  );
+}
 
 function Typed() {
   const text = "Words typed one letter at a time";
@@ -50,6 +61,28 @@ export default function Video() {
           <div /* expect */ style={{ ...line, width: 60 }} data-fit>
             Far too many words for a box this narrow, at any readable size
           </div>
+        </Clip>
+        <Clip name="tiny" frames={10} style={page}>
+          <div /* expect */ style={{ ...line, width: 60, fontSize: 8 }} data-fit>
+            Words set smaller than the minimum
+          </div>
+        </Clip>
+        <Clip name="image" frames={10} style={page}>
+          {/* The picture spills, not the label: the label keeps its size. */}
+          <div style={line} data-fit>
+            <span style={measured}>Fits</span>
+            <svg width={440} height={40} style={{ display: "block" }}>
+              <rect width={440} height={40} fill="#38bdf8" />
+            </svg>
+          </div>
+        </Clip>
+        <Clip name="animated" frames={10} style={page}>
+          <div className="grow" style={line} data-fit>
+            <span style={measured}>One line of words that is too wide</span>
+          </div>
+        </Clip>
+        <Clip name="toggled" frames={10} style={page}>
+          <Toggled />
         </Clip>
       </Sequence>
     </Reel>

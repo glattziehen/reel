@@ -9,6 +9,7 @@ import { TimelineError } from "../lib/timeline.ts";
 import { probe, type ProbedElement } from "./probe.ts";
 import { followUpdates, goLive, LiveMedia, type HotContext } from "./live.ts";
 import { MediaHold, PageMedia, type FrameSources, type MediaInfo } from "./media.ts";
+import { TextFit } from "./fit.ts";
 import { createSeek } from "./seek.ts";
 import type { Samples } from "./frames.ts";
 
@@ -54,9 +55,17 @@ export type ReelPage = {
   height: number;
   fps: number;
   frames: number;
-  /** Renders `frame`, positions CSS animations, resolves when nothing is suspended; rejects with an error carrying `finding`. */
+  /**
+   * Renders `frame`, positions CSS animations, resolves when nothing is
+   * suspended; rejects with an error carrying `finding`. The live page also
+   * fits `data-fit` text here.
+   */
   seek(frame: number): Promise<void>;
-  /** Waits for fonts and the visible images; returns media findings not reported before. */
+  /**
+   * Waits for fonts and the visible images, then fits `data-fit` text to the
+   * layout they give; returns media findings not reported before. The live
+   * page fits on `seek` instead, which is all the viewer calls.
+   */
   settle(): Promise<PageFinding[]>;
   /** Every clip, parents before children. */
   clips: ClipInfo[];
@@ -136,6 +145,8 @@ export async function boot(
     // Capture keeps the rate it encodes at; the viewer follows a hot update's.
     const bootFps = stage.info!.fps;
     const seek = createSeek(() => (hot === undefined ? bootFps : stage.info!.fps), container);
+    const fit = new TextFit(container);
+    const fitText = () => fit.run(Math.min(stage.info!.width, stage.info!.height));
     const probeNow = () => {
       const { width, height } = stage.info!;
       return probe(
@@ -158,6 +169,7 @@ export async function boot(
         },
         async settle() {
           const [found] = await Promise.all([media.settle(), document.fonts.ready]);
+          await fitText();
           return found;
         },
         clips: tree.clips,
@@ -180,6 +192,8 @@ export async function boot(
         await seek(frame);
         if (failed !== undefined) throw failedWith(failed);
         media.seek(frame);
+        // An image that decodes later can change the layout; the next seek fits to it.
+        await fitText();
       },
       async settle() {
         await document.fonts.ready;
