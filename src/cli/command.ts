@@ -110,6 +110,12 @@ export function parseRange(value: string, seconds = false): [number, number] {
     );
   }
   const range: [number, number] = [Number(match[1]), Number(match[2])];
+  // Digits enough to round to Infinity, or past exact integers, name no frame.
+  if (!range.every((end) => (seconds ? Number.isFinite(end) : Number.isSafeInteger(end)))) {
+    throw new UsageError(
+      `--range ends must be ${seconds ? "finite numbers" : "safe integers"}, got "${value}"`,
+    );
+  }
   if (range[1] < range[0])
     throw new UsageError(`--range must not end before it starts, got "${value}"`);
   return range;
