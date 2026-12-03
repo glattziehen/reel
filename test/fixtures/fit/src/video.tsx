@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Clip, Reel, Sequence, useFrame } from "reel";
 import "./styles.css";
 
@@ -5,6 +6,13 @@ import "./styles.css";
 // and "image", would spill out of its box at its own size; only the
 // elements marked "expect" are too long even at the minimum size
 // (0.026 × 360 = 9.36 px) or, in "tiny", at their own smaller size.
+
+declare global {
+  interface Window {
+    /** The typed line's font size as React's commit sees it, for the test. */
+    typedSize?: string;
+  }
+}
 const page = { background: "#000", color: "#fff", font: "48px sans-serif" };
 const box = { position: "absolute", left: 120, top: 100, width: 400, height: 120 } as const;
 const line = { ...box, height: 70, whiteSpace: "nowrap" } as const;
@@ -23,8 +31,12 @@ function Toggled() {
 function Typed() {
   const text = "Words typed one letter at a time";
   const shown = text.slice(0, Math.min(text.length, 4 + useFrame() * 4));
+  const element = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    window.typedSize = getComputedStyle(element.current!).fontSize;
+  });
   return (
-    <div style={line} data-fit>
+    <div ref={element} style={line} data-fit>
       <span style={measured}>{shown}</span>
     </div>
   );
@@ -83,6 +95,12 @@ export default function Video() {
         </Clip>
         <Clip name="toggled" frames={10} style={page}>
           <Toggled />
+        </Clip>
+        <Clip name="tight" frames={10} style={page}>
+          {/* Tight leading: the font's ascent and descent reach past the line box, not the box. */}
+          <div style={{ ...box, width: 180, height: 80, lineHeight: 0.9 }} data-fit>
+            Short
+          </div>
         </Clip>
       </Sequence>
     </Reel>

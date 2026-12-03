@@ -37,9 +37,9 @@ describe.concurrent("data-fit", () => {
         .map(({ code, line, clip }) => ({ code, line, clip }))
         .toSorted((a, b) => key(a).localeCompare(key(b))),
     ).toEqual([
-      { code: "text_overflow", line: 61, clip: "floor" },
-      { code: "text_overflow", line: 66, clip: "tiny" },
-      { code: "text_too_small", line: 66, clip: "tiny" },
+      { code: "text_overflow", line: 73, clip: "floor" },
+      { code: "text_overflow", line: 78, clip: "tiny" },
+      { code: "text_too_small", line: 78, clip: "tiny" },
     ]);
   });
 
@@ -90,11 +90,17 @@ test("data-fit: one page seeking forward and another seeking backward agree on e
     try {
       const [forward, backward] = await Promise.all([session.open(), session.open()]);
       const frames = Array.from({ length: session.info.frames }, (_, i) => i);
+      // Also the size the typed line's layout effect saw as React committed.
+      const typed: string[] = [];
       const read = async (view: View, order: number[]) => {
         const found = new Map<number, string[]>();
         for (const frame of order) {
           await view.seek(frame);
           found.set(frame, await sizes(view));
+          if (frame >= 40 && frame < 50)
+            typed.push(
+              (await view.evaluate(() => (window as { typedSize?: string }).typedSize, undefined))!,
+            );
         }
         return found;
       };
@@ -113,6 +119,11 @@ test("data-fit: one page seeking forward and another seeking backward agree on e
       expect(parseFloat(ahead.get(92)![0]!)).toBeLessThan(48);
       expect(ahead.get(97)).toEqual(["48px"]);
       expect(ahead.get(75)).toEqual(["48px"]);
+      // floor: the minimum. tight: tight leading does not shrink a label that fits.
+      expect(ahead.get(55)).toEqual(["9.36px"]);
+      expect(ahead.get(105)).toEqual(["48px"]);
+      // typed: React commits at the authored size whatever the frame before.
+      expect(new Set(typed)).toEqual(new Set(["48px"]));
       // typed: its own size while the text is short, smaller once it has grown.
       expect(ahead.get(40)).toEqual(["48px"]);
       expect(parseFloat(ahead.get(49)![0]!)).toBeLessThan(48);

@@ -1,7 +1,6 @@
 // `data-fit`: text that takes the largest font size at which it fits its
 // box, from its own size down to the minimum text size. See plan: Authoring
 // model: Text that fits its box.
-import { reelSheets } from "./images.ts";
 
 /** Minimum text size, as a fraction of the frame's short side: `text_too_small`'s, and the floor a fit stops at. */
 export const MIN_TEXT = 0.026;
@@ -31,7 +30,6 @@ export class TextFit {
     sheet.replaceSync(
       `[data-fit][${SIZE}] { font-size: attr(${SIZE} type(<length>)) !important; }`,
     );
-    reelSheets.add(sheet);
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }
 
@@ -57,9 +55,9 @@ export class TextFit {
   async run(short: number): Promise<void> {
     for (;;) {
       this.clear();
-      const shown = [...this.container.querySelectorAll<HTMLElement>("[data-fit]")].filter(
-        (element) => element.checkVisibility(),
-      );
+      const shown = [...this.container.querySelectorAll("[data-fit]")].filter(
+        (element) => element instanceof HTMLElement && element.checkVisibility(),
+      ) as HTMLElement[];
       if (shown.length === 0) return;
       // Layout is what requests a font face; `ready` waits only for requested ones.
       void this.container.offsetWidth;
@@ -121,9 +119,12 @@ function fit(element: HTMLElement, floor: number): void {
 /**
  * Whether every line box of the element's text lies inside its padding box,
  * the box `text_overflow` measures against; and the ratio of box to text
- * that estimates the size that fits. Line boxes hold the ink but for an
- * italic's overhang, which `text_overflow` still judges. Only text counts: an image beside a label is not
- * the label's to fit.
+ * that estimates the size that fits. A range gives each line's content area,
+ * ascent to descent, which on a line height under 1 reaches past the line
+ * box: it is cut to the line height, as tight leading lays text out. Line
+ * boxes hold the ink but for an italic's overhang, which `text_overflow`
+ * still judges. Only HTML text counts: an image or an SVG beside a label is
+ * not the label's to fit.
  */
 function measure(element: HTMLElement): { fits: boolean; ratio: number } {
   const outer = element.getBoundingClientRect();
@@ -134,17 +135,20 @@ function measure(element: HTMLElement): { fits: boolean; ratio: number } {
   const top = outer.top + element.clientTop * sy;
   const right = left + element.clientWidth * sx;
   const bottom = top + element.clientHeight * sy;
+  const leading = parseFloat(getComputedStyle(element).lineHeight) * sy;
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const range = document.createRange();
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (!/\S/.test(node.nodeValue!)) continue;
+    if (!/\S/.test(node.nodeValue!) || node.parentElement instanceof SVGElement) continue;
     range.selectNodeContents(node);
     for (const line of range.getClientRects()) {
+      // NaN for `line-height: normal`, whose line box holds the content area.
+      const over = leading < line.height ? (line.height - leading) / 2 : 0;
       x0 = Math.min(x0, line.left);
-      y0 = Math.min(y0, line.top);
+      y0 = Math.min(y0, line.top + over);
       x1 = Math.max(x1, line.right);
-      y1 = Math.max(y1, line.bottom);
+      y1 = Math.max(y1, line.bottom - over);
     }
   }
   if (x0 > x1) return { fits: true, ratio: 1 };

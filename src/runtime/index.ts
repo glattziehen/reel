@@ -147,6 +147,13 @@ export async function boot(
     const seek = createSeek(() => (hot === undefined ? bootFps : stage.info!.fps), container);
     const fit = new TextFit(container);
     const fitText = () => fit.run(Math.min(stage.info!.width, stage.info!.height));
+    // Renders `frame` at the authored sizes, so a component that reads a size
+    // in an effect never reads the fit of the frame before.
+    const render = async (frame: number) => {
+      fit.clear();
+      await seek(frame);
+      if (failed !== undefined) throw failedWith(failed);
+    };
     const probeNow = () => {
       const { width, height } = stage.info!;
       return probe(
@@ -163,9 +170,7 @@ export async function boot(
       window.__reel = {
         ...stage.info!,
         async seek(frame) {
-          fit.clear();
-          await seek(frame);
-          if (failed !== undefined) throw failedWith(failed);
+          await render(frame);
           await media.seek(frame);
         },
         async settle() {
@@ -190,9 +195,7 @@ export async function boot(
     const page: ReelPage = {
       ...stage.info!,
       async seek(frame) {
-        fit.clear();
-        await seek(frame);
-        if (failed !== undefined) throw failedWith(failed);
+        await render(frame);
         media.seek(frame);
         // An image that decodes later can change the layout; the next seek fits to it.
         await fitText();
