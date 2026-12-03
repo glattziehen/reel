@@ -44,7 +44,8 @@ export const doctor = defineCommand({
       cache === undefined
         ? []
         : [
-            `${"cache".padEnd(width)}  ${megabytes(cache.bytes)} in ${cache.path}; delete it to free the space, reel recreates what it needs`,
+            // Not all of `.reel/`: it also holds the user's review comments.
+            `${"cache".padEnd(width)}  ${megabytes(cache.bytes)} in ${cache.path}; delete ${join(cache.path, "cache")} to free the space, reel recreates what it needs`,
           ];
     return {
       json: cache === undefined ? { tools } : { tools, cache },

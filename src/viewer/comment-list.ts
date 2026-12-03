@@ -19,7 +19,10 @@ export class CommentList {
   private readonly clear = el("button", "button");
   private readonly toast = el("div", "comment-toast");
   /** Each comment's card, kept while its comment is unchanged but for the note. */
-  private readonly cards = new Map<number, { key: string; item: HTMLElement }>();
+  private readonly cards = new Map<
+    number,
+    { key: string; item: HTMLElement; update(comment: Comment): void }
+  >();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private disarmClear: () => void;
 
@@ -78,13 +81,10 @@ export class CommentList {
       const key = JSON.stringify(fixed);
       let card = this.cards.get(comment.id);
       if (card?.key !== key) {
-        card = { key, item: this.card(comment) };
+        card = { key, ...this.card(comment) };
         this.cards.set(comment.id, card);
       }
-      const note = card.item.querySelector("textarea")!;
-      // The server's copy may lag the keys typed since.
-      if (note !== document.activeElement) note.value = comment.note;
-      showDone(card.item, comment);
+      card.update(comment);
       return card.item;
     });
     for (const id of this.cards.keys()) if (!shown.has(id)) this.cards.delete(id);
@@ -108,19 +108,20 @@ export class CommentList {
     note?.focus();
   }
 
-  private card(comment: Comment): HTMLElement {
+  /** A comment's card, and how to show a new note or done state on it in place. */
+  private card(comment: Comment): { item: HTMLElement; update(comment: Comment): void } {
     const item = el("li", "comment-card");
     item.dataset["comment"] = String(comment.id);
     const top = el("div", "comment-head");
     const jump = el("button", "comment-jump");
     jump.title = "Show this frame";
     jump.append(el("span", "comment-id", String(comment.id)), el("span", "", place(comment)));
-    jump.append(el("span", "comment-done", "done"));
+    const doneMark = el("span", "comment-done", "done");
+    jump.append(doneMark);
     jump.addEventListener("click", () => this.host.jump(comment));
     const toggle = el("button", "button small comment-toggle");
-    toggle.addEventListener("click", () =>
-      this.store.setDone(comment.id, !item.classList.contains("done")),
-    );
+    let done = false;
+    toggle.addEventListener("click", () => this.store.setDone(comment.id, !done));
     const remove = el("button", "button small comment-delete");
     remove.ariaLabel = `Delete comment ${comment.id}`;
     guard(
@@ -147,8 +148,23 @@ export class CommentList {
     note.addEventListener("input", () => {
       this.store.setNote(comment.id, note.value);
     });
+    let stored = comment.note;
+    // Edits from another tab are held back while focused; leaving shows them.
+    note.addEventListener("blur", () => {
+      if (!this.store.typing(comment.id)) note.value = stored;
+    });
     item.append(note);
-    return item;
+    const update = (latest: Comment) => {
+      stored = latest.note;
+      // The server's copy may lag the keys typed since.
+      if (note !== document.activeElement) note.value = latest.note;
+      done = latest.done === true;
+      item.classList.toggle("done", done);
+      doneMark.hidden = !done;
+      toggle.textContent = done ? "Reopen" : "Done";
+      toggle.ariaLabel = `${done ? "Reopen" : "Mark done"} comment ${latest.id}`;
+    };
+    return { item, update };
   }
 
   /** A short notice under the stage, with Undo when `undo` is given. */
@@ -166,16 +182,6 @@ export class CommentList {
     this.toast.hidden = false;
     this.toastTimer = setTimeout(() => (this.toast.hidden = true), TOAST_MS);
   }
-}
-
-/** A card's done state, set in place so a note being typed in keeps its focus. */
-function showDone(item: HTMLElement, comment: Comment): void {
-  const done = comment.done === true;
-  item.classList.toggle("done", done);
-  item.querySelector<HTMLElement>(".comment-done")!.hidden = !done;
-  const toggle = item.querySelector<HTMLButtonElement>(".comment-toggle")!;
-  toggle.textContent = done ? "Reopen" : "Done";
-  toggle.ariaLabel = `${done ? "Reopen" : "Mark done"} comment ${comment.id}`;
 }
 
 const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;

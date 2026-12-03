@@ -125,6 +125,11 @@ export class CommentStore {
     void this.send({ op: "done", ids: [id], done });
   }
 
+  /** Whether keys typed in comment `id`'s note wait to be posted. */
+  typing(id: number): boolean {
+    return this.notes.has(id);
+  }
+
   /** Removes the comments; resolves to them as stored, for Undo. */
   async remove(ids: number[]): Promise<Comment[]> {
     return (await this.send({ op: "remove", ids }))?.removed ?? [];
@@ -167,7 +172,8 @@ export class CommentStore {
 export function isComment(value: unknown): value is Comment {
   const comment = value as Partial<Comment> | null;
   return (
-    Number.isInteger(comment?.id) &&
+    Number.isSafeInteger(comment?.id) &&
+    comment!.id! >= 1 &&
     Number.isInteger(comment?.frame) &&
     typeof comment?.note === "string" &&
     (comment.done === undefined || typeof comment.done === "boolean") &&

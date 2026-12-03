@@ -285,6 +285,8 @@ describe("reel preview: the server", () => {
     for (const store of [
       "null",
       JSON.stringify({ next: 1, video: { width: 1, height: 1, fps: 1 }, comments: [comment] }),
+      JSON.stringify({ next: 0, video: { width: 1, height: 1, fps: 1 }, comments: [] }),
+      JSON.stringify({ next: 2, video: { width: 1, height: 1, fps: 1 }, comments: [null] }),
       JSON.stringify({
         next: 3,
         video: { width: 1, height: 1, fps: 1 },
@@ -932,6 +934,24 @@ describe("reel preview: review comments", () => {
     expect(await note.inputValue()).toBe("Say rose, not doubled now!");
     await page.locator('.comment-card[data-comment="4"] .comment-toggle').click();
     await page.locator('.comment-card:not(.done)[data-comment="4"]').waitFor();
+
+    // Another tab edits a note this one has focused, untouched: leaving it shows the edit.
+    const other = page.locator('.comment-card[data-comment="2"] textarea');
+    await other.click();
+    const reply = await fetch(`${preview.origin}/__reel/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: preview.origin },
+      body: JSON.stringify({
+        change: { op: "note", id: 2, note: "Edited in another tab" },
+        video: { width: 320, height: 180, fps: 30 },
+        project: await realpath(root),
+      }),
+    });
+    expect(reply.status).toBe(200);
+    await page.waitForTimeout(200);
+    expect(await other.inputValue()).toBe("Darker background");
+    await page.locator(".comments-file").click();
+    await expect.poll(() => other.inputValue()).toBe("Edited in another tab");
     // Its marks leave the stage: comment 3 had two targets.
     await page.waitForFunction(() => document.querySelectorAll(".comment-mark").length === 4);
     await expect.poll(agentFile).not.toContain("## 3 ");

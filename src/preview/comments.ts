@@ -58,19 +58,20 @@ export async function readComments(dir: string): Promise<CommentFile> {
   } finally {
     await handle.close();
   }
-  const ids = Array.isArray(parsed?.comments)
-    ? parsed.comments.map((comment: Partial<Comment>) => comment.id)
-    : [];
+  // Numbers are never given twice: none repeats, and `next` is past them all.
+  const numbered = (file: Partial<CommentFile>) => {
+    const ids = file.comments!.map((comment) => comment.id);
+    return new Set(ids).size === ids.length && ids.every((id) => id < file.next!);
+  };
   if (
     parsed === undefined ||
     parsed === null ||
     !Number.isSafeInteger(parsed.next) ||
+    parsed.next! < 1 ||
     !isVideo(parsed.video) ||
     !Array.isArray(parsed.comments) ||
     !parsed.comments.every(isComment) ||
-    // Numbers are never given twice: none repeats, and `next` is past them all.
-    new Set(ids).size !== ids.length ||
-    ids.some((id) => id! < 1 || id! >= parsed.next!)
+    !numbered(parsed)
   ) {
     throw new Error(`${path} is not reel's review comments; fix or delete it`);
   }
@@ -141,15 +142,16 @@ function applyChange(
       return { file: { ...file, comments: edited } };
     }
     case "done": {
-      const missing = change.ids.find((id) => !comments.some((comment) => comment.id === id));
-      if (missing !== undefined) throw new Error(`there is no comment ${missing}`);
-      const ids = new Set(change.ids);
+      // Each found is crossed off; one left over is not a comment, and nothing is marked.
+      const missing = new Set(change.ids);
       const edited = comments.map((comment) => {
-        if (!ids.has(comment.id)) return comment;
+        if (!missing.delete(comment.id)) return comment;
         // Absent rather than false, so a reopened comment reads as one never done.
         const { done: _, ...open } = comment;
         return change.done ? { ...open, done: true } : open;
       });
+      const [unknown] = missing;
+      if (unknown !== undefined) throw new Error(`there is no comment ${unknown}`);
       return { file: { ...file, comments: edited } };
     }
     case "remove": {
@@ -179,7 +181,7 @@ export function isChange(value: unknown): value is CommentChange {
   const ids = () => Array.isArray(change?.["ids"]) && change["ids"].every(Number.isInteger);
   switch (change?.["op"]) {
     case "add":
-      return isComment({ ...(change["comment"] as object), id: 0 });
+      return isComment({ ...(change["comment"] as object), id: 1 });
     case "note":
       return Number.isInteger(change["id"]) && typeof change["note"] === "string";
     case "done":
