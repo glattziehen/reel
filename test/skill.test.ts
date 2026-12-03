@@ -45,6 +45,47 @@ const ASSETS: Record<string, string[]> = {
   "public/voice/02.wav": ["-f", "lavfi", "-i", "sine=f=330:d=5.18"],
 };
 
+/** Words of a line, timed at 30 fps: in `seconds`, then as frames. */
+function timed(...words: [text: string, t0: number, t1: number][]) {
+  return words.map(([text, t0, t1]) => ({
+    text,
+    t0,
+    t1,
+    f0: Math.round(t0 * 30),
+    f1: Math.round(t1 * 30),
+  }));
+}
+
+/**
+ * Files the examples import that a command writes: `reel audio --json` of
+ * the voice lines above, as whisper.cpp would transcribe them. The first
+ * word is wider than the example's caption box, which must wrap it.
+ */
+const OUTPUTS: Record<string, unknown> = {
+  "src/voice/01.json": {
+    duration: 4.68,
+    frames: 141,
+    fps: 30,
+    beats: [],
+    beatFrames: [],
+    words: timed(
+      ["Supercalifragilisticexpialidocious,", 0.2, 0.9],
+      ["costs", 1.1, 1.5],
+      ["rise", 1.5, 1.8],
+      ["a", 1.8, 1.9],
+      ["little", 1.9, 2.2],
+      ["more.", 2.2, 2.7],
+      ["Here", 3.0, 3.2],
+      ["is", 3.2, 3.3],
+      ["how", 3.3, 3.5],
+      ["to", 3.5, 3.6],
+      ["stop", 3.6, 3.9],
+      ["that.", 3.9, 4.4],
+    ),
+    findings: [],
+  },
+};
+
 /**
  * A project of the scaffold's tsconfig and stylesheet, `files`, and any asset
  * they name. Without a `src/video.tsx` among them, each scene's exported
@@ -82,6 +123,11 @@ async function exampleProject(files: { path: string; code: string }[]): Promise<
     );
   }
   const text = files.map((file) => file.code).join("\n");
+  for (const [path, output] of Object.entries(OUTPUTS)) {
+    if (!text.includes(path.slice("src/".length))) continue;
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), JSON.stringify(output));
+  }
   for (const [path, args] of Object.entries(ASSETS)) {
     if (!text.includes(path.replace(/^public\//, "/")) && !text.includes(path.split("/").pop()!)) {
       continue;

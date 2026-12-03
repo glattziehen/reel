@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { caption } from "../src/lib/caption.ts";
 import { ease, lerp, progress, random } from "../src/lib/math.ts";
 import { appear, motionScale } from "../src/lib/motion.ts";
 import { fade, slide, transitionFrames, transitionStyle, wipe } from "../src/lib/transitions.ts";
 import { zoom } from "../src/lib/zoom.ts";
+import voice from "./fixtures/captions/src/voice.json";
 
 describe("progress", () => {
   test("is 0 at or before from, 1 at or after to, linear between", () => {
@@ -123,4 +125,105 @@ test("zoom is an object-view-box from the whole frame to the region, without the
   expect(zoom([600, 240, 1280, 720], 0.5)).toBe(
     "xywh(300px 120px calc(50% + 640px) calc(50% + 360px))",
   );
+});
+
+describe("caption", () => {
+  /** Every caption shown, in order, by walking the frames. */
+  function shown(words: { text: string; f0: number; f1: number }[], chars?: number) {
+    const line = { fps: 30, words };
+    const seen = new Map<number, NonNullable<ReturnType<typeof caption>>>();
+    for (let frame = -10; frame < 600; frame++) {
+      const one = caption(line, frame, chars);
+      if (one !== null) seen.set(one.start, one);
+    }
+    return [...seen.values()];
+  }
+
+  test("shows every word once, in captions within chars that last as long as line_too_brief asks", () => {
+    // Words of a real transcript (whisper.cpp's jfk.wav), timed at 30 fps by `reel audio`.
+    const captions = shown(voice.words);
+
+    expect(captions.flatMap((one) => one.words)).toEqual(voice.words.map((word) => word.text));
+    expect(captions.map((one) => one.words.join(" "))).toEqual([
+      "And so my fellow Americans ask",
+      "not what your country can do for",
+      "you ask what you can do for your",
+      "country.",
+    ]);
+    for (const one of captions) {
+      expect(one.words.join(" ").length).toBeLessThanOrEqual(32);
+      expect(one.end - one.start).toBeGreaterThanOrEqual((0.5 + 0.3 * one.words.length) * 30);
+    }
+  });
+
+  test("the active word is the one being spoken, or the last one spoken while the voice pauses", () => {
+    // "not" is spoken on frames 120–162.
+    expect(caption(voice, 125)).toMatchObject({
+      words: ["not", "what", "your", "country", "can", "do", "for"],
+      active: 0,
+    });
+    expect(caption(voice, 165)?.active).toBe(1);
+    expect(caption(voice, -1)).toBeNull();
+    const paused = [
+      { text: "Wait", f0: 0, f1: 20 },
+      { text: "for", f0: 28, f1: 38 },
+      { text: "it", f0: 38, f1: 50 },
+    ];
+    expect(caption({ fps: 30, words: paused }, 24)).toMatchObject({
+      words: ["Wait", "for", "it"],
+      active: 0,
+    });
+  });
+
+  test("ends a readable caption at a clause's end or a pause, and lingers half a second into silence", () => {
+    const words = [
+      { text: "First", f0: 0, f1: 15 },
+      { text: "things", f0: 15, f1: 30 },
+      { text: "first.", f0: 30, f1: 50 },
+      { text: "Then", f0: 60, f1: 70 },
+      { text: "the", f0: 70, f1: 75 },
+      { text: "rest", f0: 75, f1: 90 },
+      { text: "later", f0: 200, f1: 210 },
+    ];
+    expect(shown(words).map((one) => [one.words.join(" "), one.start, one.end])).toEqual([
+      ["First things first.", 0, 60],
+      ["Then the rest", 60, 105],
+      ["later", 200, 225],
+    ]);
+  });
+
+  test("words starting on the same frame share a caption past chars, so none shows before it starts", () => {
+    const first = [
+      { text: "Internationalisation", f0: 0, f1: 20 },
+      { text: "accessibility", f0: 0, f1: 40 },
+      { text: "matter.", f0: 40, f1: 60 },
+    ];
+    expect(shown(first, 20).map((one) => one.words)).toEqual([
+      ["Internationalisation", "accessibility"],
+      ["matter."],
+    ]);
+    const later = [
+      { text: "a", f0: 0, f1: 30 },
+      { text: "b", f0: 30, f1: 40 },
+      { text: "c", f0: 30, f1: 60 },
+    ];
+    expect(shown(later, 3).map((one) => one.words)).toEqual([["a", "b", "c"]]);
+  });
+
+  test("words are counted for read time as line_too_brief counts them", () => {
+    // One timestamped entry, five words to a reader: 0.5 s + 5 × 0.3 s.
+    const one = caption(
+      { fps: 30, words: [{ text: "one-two-three-four-five", f0: 0, f1: 10 }] },
+      0,
+    );
+    expect(one?.end).toBe(60);
+  });
+
+  test("a word longer than chars is a caption of its own", () => {
+    const words = [
+      { text: "Supercalifragilistic", f0: 0, f1: 60 },
+      { text: "yes", f0: 60, f1: 90 },
+    ];
+    expect(shown(words, 8).map((one) => one.words)).toEqual([["Supercalifragilistic"], ["yes"]]);
+  });
 });
