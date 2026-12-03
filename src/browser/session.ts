@@ -154,6 +154,7 @@ type Loaded = {
   /** Loads the page and waits for the mount; throws `FindingsError` when it fails. */
   load(): Promise<Booted>;
   seek(frame: number): Promise<void>;
+  seekAndProbe(frame: number): Promise<ProbedElement[]>;
   screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
   probe(): Promise<ProbedElement[]>;
   useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
@@ -192,6 +193,46 @@ async function openPage(
       else report(runtimeError(error.message));
     });
     const cdp = await context.newCDPSession(page);
+    /**
+     * Seeks to `frame` and, with `probe`, walks the tree in the same call:
+     * one round trip a frame, not two, for a command that probes a run of frames.
+     */
+    const seek = async (frame: number, probe: boolean): Promise<string | undefined> => {
+      const before = findings.length;
+      // The page rejects with an error carrying its finding;
+      // page.evaluate would keep only the message.
+      const result = await page.evaluate(
+        async ([at, walk]) => {
+          try {
+            await window.__reel!.seek(at);
+          } catch (error) {
+            const finding = (error as { finding?: PageFinding }).finding;
+            if (finding !== undefined) return finding;
+            throw error;
+          }
+          const settled = await window.__reel!.settle();
+          // One JSON string: see `probe` below.
+          return { settled, ...(walk ? { probed: JSON.stringify(window.__reel!.probe()) } : {}) };
+        },
+        [frame, probe] as const,
+      );
+      if ("settled" in result) {
+        report(...result.settled);
+        return result.probed;
+      }
+      // As at boot: a module Vite could not transform, or a blocked request,
+      // says more than the page's "Failed to fetch" does.
+      // Findings from before this seek keep no frame; those it caused get it.
+      const transform = server.errors();
+      // A render above the video's fps seeks between frames; findings name the frame it falls in.
+      const whole = Math.floor(frame);
+      const at = (finding: Finding): Finding => ({ ...finding, frames: [whole, whole] });
+      throw new FindingsError([
+        ...findings.slice(0, before),
+        ...findings.slice(before).map(at),
+        ...(transform.length > 0 ? transform : [result]).map(at),
+      ]);
+    };
     return {
       context,
       page,
@@ -232,37 +273,8 @@ async function openPage(
         booting = false;
         return booted;
       },
-      async seek(frame) {
-        const before = findings.length;
-        // The page rejects with an error carrying its finding;
-        // page.evaluate would keep only the message.
-        const result = await page.evaluate(async (at) => {
-          try {
-            await window.__reel!.seek(at);
-          } catch (error) {
-            const finding = (error as { finding?: PageFinding }).finding;
-            if (finding !== undefined) return finding;
-            throw error;
-          }
-          return { settled: await window.__reel!.settle() };
-        }, frame);
-        if ("settled" in result) {
-          report(...result.settled);
-          return;
-        }
-        // As at boot: a module Vite could not transform, or a blocked request,
-        // says more than the page's "Failed to fetch" does.
-        // Findings from before this seek keep no frame; those it caused get it.
-        const transform = server.errors();
-        // A render above the video's fps seeks between frames; findings name the frame it falls in.
-        const whole = Math.floor(frame);
-        const at = (finding: Finding): Finding => ({ ...finding, frames: [whole, whole] });
-        throw new FindingsError([
-          ...findings.slice(0, before),
-          ...findings.slice(before).map(at),
-          ...(transform.length > 0 ? transform : [result]).map(at),
-        ]);
-      },
+      seek: async (frame) => void (await seek(frame, false)),
+      seekAndProbe: async (frame) => JSON.parse((await seek(frame, true))!),
       async screenshot(info, scale, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
@@ -343,13 +355,7 @@ async function start(
         signal,
       ),
     probe: (frame, signal) =>
-      guarded(
-        `seek(${frame})`,
-        frame,
-        main.seek(frame).then(() => main.probe()),
-        close,
-        signal,
-      ),
+      guarded(`seek(${frame})`, frame, main.seekAndProbe(frame), close, signal),
     async useFrames(sources, captures) {
       frames = [sources, captures];
       await main.useFrames(sources, captures);

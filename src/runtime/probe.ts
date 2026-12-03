@@ -19,6 +19,13 @@ export type ProbedElement = {
    * against reel's JSX runtime) takes its nearest ancestor's.
    */
   source: string;
+  /**
+   * Its position among the stage's elements from the same `source`,
+   * rendered or not, in document order, 0 first. Clips stay mounted, so
+   * across frames it keeps naming the same element of a list one JSX line
+   * draws, even while earlier ones are hidden.
+   */
+  nth: number;
   /** Name of the innermost named clip that holds it; a named clip's own element is in that clip. */
   clip?: string;
   /** `ClipInfo.id` of the innermost clip that holds it, named or not; absent outside every clip. */
@@ -133,6 +140,7 @@ export function probe(
   const canvas = { x: 0, y: 0, w: width, h: height };
   const list: ProbedElement[] = [];
   const keys: number[][] = [];
+  const nths = ordinals(stage);
 
   /** Records `element` and its subtree; returns its index, or `undefined` when it is not rendered. */
   const visit = (element: Element, context: Context): number | undefined => {
@@ -207,6 +215,7 @@ export function probe(
     const clipId = clips.get(element)?.id ?? context.clipId;
     const entry: ProbedElement = {
       source,
+      nth: nths.get(element) ?? 0,
       ...(clip === undefined ? {} : { clip }),
       ...(clipId === undefined ? {} : { clipId }),
       tag,
@@ -322,6 +331,28 @@ export function probe(
     list[index]!.z = z;
   });
   return list;
+}
+
+/**
+ * Each element's `nth`: a walk of the whole subtree, hidden parts included,
+ * that resolves sources as `visit` does; it reads no style, so it costs
+ * little beside the walk that does.
+ */
+function ordinals(stage: Element): Map<Element, number> {
+  const counts = new Map<string, number>();
+  const nths = new Map<Element, number>();
+  const walk = (element: Element, inherited: string) => {
+    const source = element.getAttribute("data-reel-src") ?? inherited;
+    const nth = counts.get(source) ?? 0;
+    counts.set(source, nth + 1);
+    nths.set(element, nth);
+    // `visit` stops at an <svg> too: its parts paint as the svg.
+    if (element.localName === "svg") return;
+    for (const child of element.children) walk(child, source);
+  };
+  const top = stage.getAttribute("data-reel-src") ?? "";
+  for (const child of stage.children) walk(child, top);
+  return nths;
 }
 
 /** No clipping ancestor: a finite stand-in for the infinite plane, so rect arithmetic stays finite. */

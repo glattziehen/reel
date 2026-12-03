@@ -1,0 +1,87 @@
+import { Clip, Reel, ease, lerp, progress, useFrame } from "reel";
+
+const ITEMS = ["one", "two", "three"];
+
+// One 60-frame clip: a title that rises in, a list revealed last item
+// first, a square that overshoots its place, a slow drift, and a mark that
+// leaves at frame 50.
+function Scene() {
+  const frame = useFrame();
+  const rise = progress(frame, 0, 15, ease.out);
+  const pop = progress(frame, 10, 25, ease.back);
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "#0b1020" }}>
+      <h1
+        style={{
+          position: "absolute",
+          left: 40,
+          top: lerp(80, 40, rise),
+          margin: 0,
+          fontSize: 40,
+          color: "white",
+          opacity: rise,
+        }}
+      >
+        Title
+      </h1>
+      {ITEMS.map((item, i) => (
+        <p
+          key={item}
+          style={{
+            position: "absolute",
+            left: 40 + i * 150,
+            top: 200,
+            margin: 0,
+            fontSize: 24,
+            color: "white",
+            opacity: progress(frame, 20 + (2 - i) * 5, 30 + (2 - i) * 5),
+          }}
+        >
+          {item}
+        </p>
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          left: lerp(300, 500, pop),
+          top: 120,
+          width: 40,
+          height: 40,
+          background: "#38bdf8",
+        }}
+      />
+      <span
+        style={{
+          position: "absolute",
+          left: lerp(40, 46, progress(frame, 0, 59)),
+          top: 300,
+          width: 20,
+          height: 20,
+          background: "#fbbf24",
+        }}
+      />
+      {frame < 50 && (
+        <i
+          style={{
+            position: "absolute",
+            left: 600,
+            top: 20,
+            width: 10,
+            height: 10,
+            background: "#f87171",
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function Video() {
+  return (
+    <Reel width={640} height={360} fps={30}>
+      <Clip name="intro" frames={60}>
+        <Scene />
+      </Clip>
+    </Reel>
+  );
+}

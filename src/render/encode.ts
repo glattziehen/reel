@@ -6,6 +6,7 @@ import type { Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { audioTracks } from "../media/clips.ts";
 import { sampleAt, sampleIndices, type Samples, type Window } from "../runtime/frames.ts";
+import type { ClipInfo } from "../runtime/index.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, type MixPlan } from "./audio.ts";
@@ -96,6 +97,16 @@ type Encoding = {
 /** `chunk`: the MP4 frames `[first, end)` one worker encodes. */
 type Segment = { chunk: Window; path: string };
 
+/** The clip named `name`; throws, listing the names there are, when none is. */
+export function clipNamed(clips: ClipInfo[], name: string): ClipInfo {
+  const clip = clips.find((one) => one.name === name);
+  if (clip !== undefined) return clip;
+  const names = clips.flatMap((one) => (one.name === undefined ? [] : [one.name]));
+  throw new Error(
+    `no clip is named "${name}"; named clips: ${names.length > 0 ? names.join(", ") : "none"}`,
+  );
+}
+
 /**
  * The video's frames to render: all of them, those of the clip named
  * `scene` (its window cut by its ancestors' and the video's), and of those
@@ -109,13 +120,7 @@ export function frameSpan(
 ): Window {
   let span = { first: 0, end: info.frames };
   if (scene !== undefined) {
-    const clip = info.clips.find((one) => one.name === scene);
-    if (clip === undefined) {
-      const names = info.clips.flatMap((one) => (one.name === undefined ? [] : [one.name]));
-      throw new Error(
-        `no clip is named "${scene}"; named clips: ${names.length > 0 ? names.join(", ") : "none"}`,
-      );
-    }
+    const clip = clipNamed(info.clips, scene);
     span = { first: clip.start, end: clip.start + clip.frames };
     for (let id = clip.parentId; id !== null;) {
       const parent = info.clips.find((one) => one.id === id)!;

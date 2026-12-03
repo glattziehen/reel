@@ -2,7 +2,8 @@ import { withPool } from "../browser/pool.ts";
 import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { union } from "../checks/text.ts";
-import { shift } from "../render/encode.ts";
+import { clipNamed, shift } from "../render/encode.ts";
+import type { ClipInfo } from "../runtime/index.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { scopeOf, Timeline, videoFrames } from "./pick.ts";
 
@@ -32,6 +33,20 @@ export type DumpElement = {
   z: number;
 };
 
+/**
+ * A row, what identifies its element across frames, and its box and opacity
+ * unrounded: motion slower than a pixel a frame still moves every frame.
+ */
+export type Row = {
+  element: DumpElement;
+  nth: number;
+  clipId: string | undefined;
+  exact: { rect: Rect; opacity: number };
+};
+
+/** `--clip` and `--source`: which rows to keep. */
+export type Narrow = { clip?: string; source?: string };
+
 const MAX_TEXT = 80;
 /** The text view collapses runs of at least this many like rows. */
 const MIN_RUN = 3;
@@ -44,7 +59,7 @@ const MAX_COLUMN = 40;
  */
 export async function inspectFrame(
   root: string,
-  options: { at: number; scene?: string },
+  options: { at: number; scene?: string } & Narrow,
 ): Promise<{ dump: FrameDump; text: string }> {
   let offset = 0;
   try {
@@ -63,7 +78,7 @@ export async function inspectFrame(
       const dump: FrameDump = {
         frame: options.at,
         seconds: Number((options.at / info.fps).toFixed(3)),
-        elements: dumpElements(probed!),
+        elements: narrowed(rowsOf(probed!), options, info.clips).map((row) => row.element),
         findings: shift(pool.findings(), offset),
       };
       return { dump, text: formatDump(new Timeline(info).label(frame, scope), dump.elements) };
@@ -80,7 +95,7 @@ export async function inspectFrame(
  * are `visibility: visible`, have a box with some part inside the canvas and
  * their clipping ancestors, and paint text or a box; in paint order.
  */
-function dumpElements(elements: ProbedElement[]): DumpElement[] {
+export function rowsOf(elements: ProbedElement[]): Row[] {
   const folded = (index: number): boolean => {
     const element = elements[index]!;
     if (!element.inline || element.parent === null) return false;
@@ -108,14 +123,47 @@ function dumpElements(elements: ProbedElement[]): DumpElement[] {
   });
   rows.sort((a, b) => a.element.z - b.element.z);
   return rows.map(({ element, text }, z) => ({
-    ...(element.clip === undefined ? {} : { clip: element.clip }),
-    source: element.source,
-    tag: element.tag,
-    ...(text === "" ? {} : { text: truncate(text) }),
-    rect: rounded(element.rect),
-    opacity: Math.round(element.opacity * 100) / 100,
-    z,
+    element: {
+      ...(element.clip === undefined ? {} : { clip: element.clip }),
+      source: element.source,
+      tag: element.tag,
+      ...(text === "" ? {} : { text: truncate(text) }),
+      rect: rounded(element.rect),
+      opacity: Math.round(element.opacity * 100) / 100,
+      z,
+    },
+    nth: element.nth,
+    clipId: element.clipId,
+    exact: { rect: element.rect, opacity: element.opacity },
   }));
+}
+
+/**
+ * The rows `--clip` and `--source` keep: those inside the named clip, at any
+ * depth, and those drawn by the file or line (`src/a.tsx`, `src/a.tsx:9`).
+ * The rows keep their `z` among all rows, so paint order still compares.
+ */
+export function narrowed(rows: Row[], narrow: Narrow, clips: ClipInfo[]): Row[] {
+  const { clip, source } = narrow;
+  let inClip: (row: Row) => boolean = () => true;
+  if (clip !== undefined) {
+    const byId = new Map(clips.map((one) => [one.id, one]));
+    clipNamed(clips, clip);
+    inClip = (row) => {
+      for (let id = row.clipId; id !== undefined;) {
+        const one = byId.get(id);
+        if (one === undefined) return false;
+        if (one.name === clip) return true;
+        id = one.parentId ?? undefined;
+      }
+      return false;
+    };
+  }
+  const fromSource = (row: Row) =>
+    source === undefined ||
+    row.element.source === source ||
+    row.element.source.startsWith(`${source}:`);
+  return rows.filter((row) => inClip(row) && fromSource(row));
 }
 
 /** At most `MAX_TEXT` graphemes, the last `…` when cut, so no emoji or accent is split. */
