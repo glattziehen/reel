@@ -90,7 +90,7 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 - [animation.md](animation.md): before animating anything beyond `appear` and a transition.
 - [timeline.md](timeline.md): placing clips, layers, transitions, and lengths.
 - [media.md](media.md): images, footage or audio files, timing to music beats.
-- [fonts.md](fonts.md): any typeface other than the system default.
+- [fonts.md](fonts.md): any typeface other than the system default, or text that must fit a box whatever its length (`data-fit`).
 - [canvas-3d.md](canvas-3d.md): drawing on a `<canvas>`, WebGL or three.js.
 - [findings.md](findings.md): a finding whose message and fix do not tell you what to change.
 - [review.md](review.md): only when the user asks for a review, or has comments from `reel preview` (`.reel/comments.md`).
