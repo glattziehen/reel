@@ -210,6 +210,30 @@ export default function Video() {
     expect((await probe(join(root, "part.mp4"))).frames).toBe(10);
   });
 
+  test("renders a range counted from the end of the scene", async () => {
+    const root = await fixtureProject("two-clips");
+    const render = (range: string, output: string) =>
+      reelIn(
+        root,
+        "render",
+        ...withWorkers(["--scene", "chart", "--range", range, "--draft", "--crf", "0"]),
+        "-o",
+        output,
+        "--json",
+      );
+
+    // chart has 40 frames: -28 is its frame 12, while its bars still grow.
+    const run = await render("10--28", "end.mp4");
+    const same = await render("10-12", "same.mp4");
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(same.code, same.stdout + same.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ frames: 3 });
+    expect(await frameHashes(join(root, "end.mp4"))).toEqual(
+      await frameHashes(join(root, "same.mp4")),
+    );
+  });
+
   test("fails with exit 2 on an unknown scene, naming the clips there are", async () => {
     const root = await fixtureProject("two-clips");
 

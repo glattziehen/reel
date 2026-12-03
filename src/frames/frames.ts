@@ -4,14 +4,23 @@ import { withPool } from "../browser/pool.ts";
 import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
+import { rangeLength } from "../runtime/frames.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
-import { frameLabel, scopeOf, spread, Timeline, videoFrames, type Scope } from "./pick.ts";
+import {
+  frameLabel,
+  scopeOf,
+  scopeRange,
+  spread,
+  Timeline,
+  videoFrames,
+  type Scope,
+} from "./pick.ts";
 import { captureScale, paginate, sheetHtml, sheetWidth, type Row, type Sheet } from "./sheets.ts";
 
 export type FramesOptions = {
-  /** Frames to show, counted from the scope's first. */
+  /** Frames to show, counted from the scope's first; negative ones from its end (-1 the last). */
   at?: number[];
-  /** `count` frames spread over `[from, to]`, counted from the scope's first. */
+  /** `count` frames spread over `[from, to]`, counted as `at`. */
   range?: { from: number; to: number; count: number };
   /** Add a strip across every cut. */
   cuts: boolean;
@@ -48,10 +57,11 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   const output = resolve(options.output ?? join(root, ".reel", "frames"));
   const { range } = options;
   const chosen = options.at !== undefined || range !== undefined;
-  // Known before the browsers start, these bound how many are worth starting.
+  // Known before the browsers start, these bound how many are worth starting;
+  // a range counted from both ends has at least one frame, and the pool grows to the rest.
   const asked =
     new Set(options.at ?? []).size +
-    (range === undefined ? 0 : Math.min(range.count, range.to - range.from + 1));
+    (range === undefined ? 0 : Math.min(range.count, rangeLength([range.from, range.to]) ?? 1));
   // Otherwise the work is known only from the booted video: a few browsers
   // boot, plan, and start capturing while the pool grows to the work.
   const workers =
@@ -68,14 +78,14 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     const plan = (info: VideoInfo) => {
       const scope = scopeOf(info, options.scene);
       const timeline = new Timeline(info);
-      // The range's end is checked before its frames are listed: --count may be huge.
+      // The range is resolved and checked before its frames are listed: --count may be huge.
       let spreadFrames: number[] = [];
       if (range !== undefined) {
-        videoFrames(scope, [range.to], "--range ending at");
-        spreadFrames = spread(range.from, range.to, range.count);
+        const [from, to] = scopeRange(scope, [range.from, range.to]);
+        spreadFrames = spread(scope.first + from, scope.first + to, range.count);
       }
       const grid = chosen
-        ? videoFrames(scope, [...(options.at ?? []), ...spreadFrames], "--at")
+        ? [...videoFrames(scope, options.at ?? [], "--at"), ...spreadFrames]
         : timeline.overview(scope);
       const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
       const strips = options.cuts ? timeline.cuts(scope) : [];

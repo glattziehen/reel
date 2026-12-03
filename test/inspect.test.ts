@@ -49,6 +49,17 @@ describe("reel inspect", () => {
     );
   });
 
+  test("a negative frame counts from the end of the video or the clip; the dump names it resolved", async () => {
+    const root = await fixtureProject("eyes");
+
+    const video = await reelIn(root, "inspect", "--at", "-1", "--json");
+    const clip = await reelIn(root, "inspect", "--scene", "credits", "--at", "-1", "--json");
+
+    expect(video.code, video.stdout + video.stderr).toBe(0);
+    expect(JSON.parse(video.stdout)).toMatchObject({ frame: 179, seconds: 5.967 });
+    expect(JSON.parse(clip.stdout)).toMatchObject({ frame: 29, seconds: 0.967 });
+  });
+
   test("--scene counts the frame from the clip's first and names the clip's elements", async () => {
     const root = await fixtureProject("eyes");
 
@@ -219,6 +230,16 @@ describe("reel inspect --range", () => {
     expect(drift.runs.at(-1)!.to).toBe(59);
   });
 
+  test("a negative end counts from the end; the dump names the range resolved", async () => {
+    const root = await fixtureProject("motion");
+
+    const ends = await reelIn(root, "inspect", "--range", "-20--1", "--json");
+    const same = await reelIn(root, "inspect", "--range", "40-59", "--json");
+
+    expect(ends.code, ends.stdout + ends.stderr).toBe(0);
+    expect(JSON.parse(ends.stdout)).toEqual(JSON.parse(same.stdout));
+  });
+
   test("follows each DOM node: a removed list item hands nothing to the next", async () => {
     const root = await fixtureProject("motion");
 
@@ -349,7 +370,9 @@ describe("reel inspect --range", () => {
     const run = await reelIn(root, "inspect", "--scene", "bars", "--range", "80-95", "--json");
 
     expect(run.code).toBe(2);
-    expect(JSON.parse(run.stdout).error).toBe('--range 95 lies past the last frame of "bars", 89');
+    expect(JSON.parse(run.stdout).error).toBe(
+      '--range 80-95 ends after the last frame of "bars", 89',
+    );
   });
 });
 

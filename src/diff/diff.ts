@@ -36,7 +36,7 @@ import { baseFrameOf, pairFrames, type PageInfo } from "./pair.ts";
 export type DiffOptions = {
   /** Revision to compare with, as git names it. */
   base: string;
-  /** Frames of the video to compare instead of the sampling grid. */
+  /** Frames of the video to compare instead of the sampling grid; negative ones count from the end. */
   at?: number[];
   workers: number;
 };

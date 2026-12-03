@@ -5,7 +5,14 @@ import { withPool } from "../browser/pool.ts";
 import type { Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { audioTracks } from "../media/clips.ts";
-import { sampleAt, sampleIndices, type Samples, type Window } from "../runtime/frames.ts";
+import {
+  rangeFromEnd,
+  rangeLength,
+  sampleAt,
+  sampleIndices,
+  type Samples,
+  type Window,
+} from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
@@ -13,7 +20,7 @@ import { planMix, type MixPlan } from "./audio.ts";
 
 export type RenderOptions = {
   output: string;
-  /** Frames `[a, b]`, inclusive, of the video or of `scene`; all of them when absent. */
+  /** Frames `[a, b]`, inclusive, of the video or of `scene` (negative: from its end); all of them when absent. */
   range?: [number, number];
   /** Name of the clip to render alone, with `range` local to it. */
   scene?: string;
@@ -110,7 +117,7 @@ export function clipNamed(clips: ClipInfo[], name: string): ClipInfo {
 /**
  * The video's frames to render: all of them, those of the clip named
  * `scene` (its window cut by its ancestors' and the video's), and of those
- * the inclusive `range`, counted from the first. Throws when the scene does
+ * the inclusive `range`, counted from the first (negative: from the end). Throws when the scene does
  * not exist or the range lies outside it.
  */
 export function frameSpan(
@@ -134,13 +141,12 @@ export function frameSpan(
     if (span.end <= span.first) throw new Error(`clip "${scene}" never shows`);
   }
   if (range === undefined) return span;
-  const length = span.end - span.first;
-  if (range[1] >= length) {
-    throw new Error(
-      `--range ${range[0]}-${range[1]} ends after the last frame, ${length - 1}${scene === undefined ? "" : ` of "${scene}"`}`,
-    );
-  }
-  return { first: span.first + range[0], end: span.first + range[1] + 1 };
+  const [from, to] = rangeFromEnd(
+    range,
+    span.end - span.first,
+    scene === undefined ? "" : ` of "${scene}"`,
+  );
+  return { first: span.first + from, end: span.first + to + 1 };
 }
 
 /** `findings` with their frames counted from `offset`: a scene's first frame, for `--scene`. */
@@ -173,11 +179,13 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
   const draft = options.quality === "draft";
   const output = resolve(options.output);
   const work = await makeTempDir("reel-render-");
-  // A short range needs no more browsers than frames.
+  // A short range needs no more browsers than frames. A range counted from
+  // both ends has its length only once the video is known: one browser
+  // boots, and the pool grows to the range.
   const workers =
     options.range === undefined
       ? options.workers
-      : Math.min(options.workers, options.range[1] - options.range[0] + 1);
+      : Math.min(options.workers, rangeLength(options.range) ?? 1);
   let offset = 0;
   try {
     // Every MP4 frame shows the video at its own time: frame `index / rate`
@@ -216,10 +224,11 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         preset: options.preset ?? (draft ? "ultrafast" : "medium"),
         ...(draft || capture === options.scale ? {} : { downscale: { width, height } }),
       };
-      const segments = chunks({ first: 0, end: frames }, pool.size).map((chunk, index) => ({
-        chunk,
-        path: join(work, `segment-${index}.mp4`),
-      }));
+      const segments = chunks(
+        { first: 0, end: frames },
+        Math.min(options.workers, options.range === undefined ? frames : span.end - span.first),
+      ).map((chunk, index) => ({ chunk, path: join(work, `segment-${index}.mp4`) }));
+      pool.grow(segments.length);
       await pool.map(segments, (session, segment, signal) =>
         encodeChunk(session, segment, encoding, signal),
       );
