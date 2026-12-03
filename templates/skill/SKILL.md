@@ -21,7 +21,7 @@ export default function Video() {
           <Title heading="Hello" lines={["Made of frames", "Rendered by reel"]} />
         </Clip>
         <Clip name="end" frames={75} enter={fade()}>
-          <Title heading="Thanks for watching" lines={[]} />
+          <Title heading="Thank you" lines={[]} />
         </Clip>
       </Sequence>
     </Reel>

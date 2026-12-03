@@ -10,9 +10,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+
+  # The suite is CPU-bound on real Chromium and FFmpeg: one 4-vCPU runner took
+  # 14 minutes. Vitest splits the files across shards; each shard still runs
+  # the timed files last, one at a time (vitest.config.ts).
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: test (${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -37,4 +59,4 @@ jobs:
       - name: Install Chromium system dependencies
         if: steps.chromium.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
-      - run: npm run check
+      - run: npm test -- --shard ${{ matrix.shard }}/4
