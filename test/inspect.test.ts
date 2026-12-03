@@ -219,6 +219,19 @@ describe("reel inspect --range", () => {
     expect(drift.runs.at(-1)!.to).toBe(59);
   });
 
+  test("splitting the range across browsers changes nothing", async () => {
+    const root = await fixtureProject("eyes");
+
+    const [one, two] = await Promise.all(
+      ["1", "2"].map((workers) =>
+        reelIn(root, "inspect", "--range", "0-179", "--workers", workers, "--json"),
+      ),
+    );
+
+    expect(two.code, two.stdout + two.stderr).toBe(0);
+    expect(JSON.parse(two.stdout)).toEqual(JSON.parse(one.stdout));
+  });
+
   test("--scene counts from the clip's first frame; like elements share a block", async () => {
     const root = await fixtureProject("eyes");
 

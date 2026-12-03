@@ -55,6 +55,8 @@ export type Session = Renderer & {
   bootFindings: Finding[];
   /** Seeks to `frame` as `capture` does and walks the rendered tree; see `src/runtime/probe.ts`. */
   probe(frame: number, signal?: AbortSignal): Promise<ProbedElement[]>;
+  /** `probe` for each of `frames`, in one call to the page. */
+  probeRun(frames: number[], signal?: AbortSignal): Promise<ProbedElement[][]>;
   /**
    * Makes each `<video>` show extracted frames from the next capture on, in
    * this page and every view opened after; see `src/media/video.ts`.
@@ -154,7 +156,7 @@ type Loaded = {
   /** Loads the page and waits for the mount; throws `FindingsError` when it fails. */
   load(): Promise<Booted>;
   seek(frame: number): Promise<void>;
-  seekAndProbe(frame: number): Promise<ProbedElement[]>;
+  seekAndProbe(frames: number[]): Promise<ProbedElement[][]>;
   screenshot(info: VideoInfo, scale: number, clip?: Rect): Promise<Buffer>;
   probe(): Promise<ProbedElement[]>;
   useFrames(sources: FrameSources, captures: Samples[]): Promise<void>;
@@ -194,43 +196,48 @@ async function openPage(
     });
     const cdp = await context.newCDPSession(page);
     /**
-     * Seeks to `frame` and, with `probe`, walks the tree in the same call:
-     * one round trip a frame, not two, for a command that probes a run of frames.
+     * Seeks to each of `frames` in turn and, with `probe`, walks the tree
+     * after each, all in one call: a run of frames costs one round trip, not
+     * two a frame. Returns the walks, one JSON string a frame.
      */
-    const seek = async (frame: number, probe: boolean): Promise<string | undefined> => {
+    const seek = async (frames: number[], probe: boolean): Promise<string[]> => {
       const before = findings.length;
       // The page rejects with an error carrying its finding;
       // page.evaluate would keep only the message.
       const result = await page.evaluate(
-        async ([at, walk]) => {
-          try {
-            await window.__reel!.seek(at);
-          } catch (error) {
-            const finding = (error as { finding?: PageFinding }).finding;
-            if (finding !== undefined) return finding;
-            throw error;
+        async ([all, walk]) => {
+          const settled: PageFinding[] = [];
+          const probed: string[] = [];
+          for (const [index, at] of all.entries()) {
+            try {
+              await window.__reel!.seek(at);
+            } catch (error) {
+              const finding = (error as { finding?: PageFinding }).finding;
+              if (finding !== undefined) return { settled, failed: index, finding };
+              throw error;
+            }
+            settled.push(...(await window.__reel!.settle()));
+            // One JSON string: see `probe` below.
+            if (walk) probed.push(JSON.stringify(window.__reel!.probe()));
           }
-          const settled = await window.__reel!.settle();
-          // One JSON string: see `probe` below.
-          return { settled, ...(walk ? { probed: JSON.stringify(window.__reel!.probe()) } : {}) };
+          return { settled, probed };
         },
-        [frame, probe] as const,
+        [frames, probe] as const,
       );
-      if ("settled" in result) {
-        report(...result.settled);
-        return result.probed;
-      }
+      report(...result.settled);
+      if ("probed" in result) return result.probed;
       // As at boot: a module Vite could not transform, or a blocked request,
       // says more than the page's "Failed to fetch" does.
       // Findings from before this seek keep no frame; those it caused get it.
       const transform = server.errors();
       // A render above the video's fps seeks between frames; findings name the frame it falls in.
-      const whole = Math.floor(frame);
+      const whole = Math.floor(frames[result.failed]!);
       const at = (finding: Finding): Finding => ({ ...finding, frames: [whole, whole] });
+      const caused = before + result.settled.length;
       throw new FindingsError([
-        ...findings.slice(0, before),
-        ...findings.slice(before).map(at),
-        ...(transform.length > 0 ? transform : [result]).map(at),
+        ...findings.slice(0, caused),
+        ...findings.slice(caused).map(at),
+        ...(transform.length > 0 ? transform : [result.finding]).map(at),
       ]);
     };
     return {
@@ -273,8 +280,8 @@ async function openPage(
         booting = false;
         return booted;
       },
-      seek: async (frame) => void (await seek(frame, false)),
-      seekAndProbe: async (frame) => JSON.parse((await seek(frame, true))!),
+      seek: async (frame) => void (await seek([frame], false)),
+      seekAndProbe: async (frames) => (await seek(frames, true)).map((one) => JSON.parse(one)),
       async screenshot(info, scale, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
@@ -355,7 +362,21 @@ async function start(
         signal,
       ),
     probe: (frame, signal) =>
-      guarded(`seek(${frame})`, frame, main.seekAndProbe(frame), close, signal),
+      guarded(
+        `seek(${frame})`,
+        frame,
+        main.seekAndProbe([frame]).then(([one]) => one!),
+        close,
+        signal,
+      ),
+    probeRun: (frames, signal) =>
+      guarded(
+        `seeking frames ${frames[0]} to ${frames.at(-1)}`,
+        undefined,
+        main.seekAndProbe(frames),
+        close,
+        signal,
+      ),
     async useFrames(sources, captures) {
       frames = [sources, captures];
       await main.useFrames(sources, captures);

@@ -32,8 +32,13 @@ export type MotionElement = {
 
 export type MotionRun = { from: number; to: number; rect: Rect; opacity: number; text?: string };
 
-/** Frames one browser probes before a second one pays for its boot; see the plan's cost note. */
-const FRAMES_PER_WORKER = 1;
+/**
+ * Frames one browser probes before a second pays for its boot: a frame
+ * costs a few milliseconds in the page, a browser about half a second.
+ */
+const FRAMES_PER_WORKER = 120;
+/** At most this many frames in one call to a page, which must finish within the capture timeout. */
+const MAX_CHUNK = 300;
 
 const PROPERTIES = ["x", "y", "w", "h", "opacity"] as const;
 type Property = (typeof PROPERTIES)[number];
@@ -78,9 +83,18 @@ export async function inspectRange(
         offset = scopeOf(info, options.scene).first;
         const { first } = framesOf(info);
         const frames = Array.from({ length: count }, (_, i) => first + i);
-        const probed = await pool.map(frames, async (session, frame, signal) =>
-          narrowed(rowsOf(await session.probe(frame, signal)), options, info.clips),
+        // A call per worker: round trips to the page cost more than the walks.
+        const chunk = Math.min(MAX_CHUNK, Math.ceil(count / pool.size));
+        const chunks = Array.from({ length: Math.ceil(count / chunk) }, (_, i) =>
+          frames.slice(i * chunk, (i + 1) * chunk),
         );
+        const probed = (
+          await pool.map(chunks, async (session, chunk, signal) =>
+            (await session.probeRun(chunk, signal)).map((elements) =>
+              narrowed(rowsOf(elements), options, info.clips),
+            ),
+          )
+        ).flat();
         const elements = follow(probed, options.from);
         const dump: MotionDump = {
           from: options.from,

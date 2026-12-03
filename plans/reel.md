@@ -1341,7 +1341,7 @@ The text view is headed `f30-60 · 1.00-2.00s · 9 elements, 4 change`, then a b
 
 Consecutive blocks of one line that differ only in where they first show share one: `src/scenes/bars.tsx:25#1-6 span ×6`, its first line giving the bounds of the values that differ (`x 62…512`).
 
-**Workers.** The range is split across browsers by frame; each frame costs one round trip to the page (seek, settle and probe in one call).
+**Workers.** One browser per 120 frames, up to `--workers`; each worker seeks, settles and probes its share of the range, at most 300 frames, in one call to its page, since a round trip costs more than a walk. Measured on a 16-core machine at load 75–110 from other jobs (median of 7, wall time of the CLI): the probing of 60 frames of a 1920×1080 scene took 650–1300 ms at a call per frame and 140–210 ms in one call; `reel inspect --range 0-59` took 2.17 s against 1.77 s for `--at 30` on that scene, and 1.80 s against 1.77 s on a 640×360 one. A second browser lost at that load.
 
 ## Files
 
@@ -1391,6 +1391,7 @@ src/media/video.ts               MODIFIED  extraction for the frames a command c
 src/media/ends.ts                NEW       media_ends_early: each <video>'s picture end against its clip's, from probed frame times
 src/frames/footage.ts            NEW       `reel frames <file>`: a source file's sheet with a pixel grid in source pixels
 src/frames/motion.ts             NEW       `reel inspect --range`: rows followed across frames, runs of equal values, moves for reading
+src/browser/session.ts           MODIFIED  probeRun: seek, settle and probe a run of frames in one call to the page
 src/frames/changes.ts            NEW       where a source file's picture changes: one low-resolution grey decode, frame differences, boxes
 src/media/files.ts               NEW       the project file behind a medium's URL path, public/ first, as Vite serves it
 src/media/lock.ts                MOVED     from src/project/lock.ts
