@@ -1148,6 +1148,63 @@ describe("reel preview: media", () => {
   });
 });
 
+describe("reel preview: sound over time", () => {
+  test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
+    const root = await fixtureProject("preview-sound");
+    await mkdir(join(root, "public"));
+    const tone = new Float32Array(RATE).map(
+      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    await writeWav(join(root, "public", "tone.wav"), tone);
+    const preview = await startPreview(root);
+    const browser = await chromium.launch({
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(preview.url);
+      await page.waitForFunction(() =>
+        document.querySelector(".time")?.textContent?.includes("/ f89"),
+      );
+      await page.locator(".play").click();
+      await page.waitForFunction(() => !document.querySelector<HTMLAudioElement>("audio")!.paused);
+      // A fragment's element never wraps itself: at the file's end it would wrap to 0.
+      expect(
+        await page.locator("audio").evaluate((element: HTMLAudioElement) => element.loop),
+      ).toBe(false);
+      // The element's time and the transport's frame on every animation frame for 1.2 s, over a wrap.
+      const heard = await page.evaluate(
+        () =>
+          new Promise<{ frame: number; time: number; volume: number }[]>((resolve) => {
+            const element = document.querySelector<HTMLAudioElement>("audio")!;
+            const seen: { frame: number; time: number; volume: number }[] = [];
+            const started = performance.now();
+            const read = (now: number) => {
+              const text = document.querySelector(".time")!.textContent!;
+              const frame = Number(/f(\d+)/.exec(text)![1]);
+              seen.push({ frame, time: element.currentTime, volume: element.volume });
+              if (now - started < 1200) requestAnimationFrame(read);
+              else resolve(seen);
+            };
+            requestAnimationFrame(read);
+          }),
+      );
+      // Never before the fragment's start: at the file's end it starts again from 0.05 s, not
+      // from 0, which is closer than the drift the viewer tolerates.
+      expect(Math.min(...heard.map((one) => one.time))).toBeGreaterThanOrEqual(0.05);
+      const last = heard.at(-1)!;
+      const want = 0.05 + ((last.frame / 30) % 0.95);
+      const apart = Math.abs(last.time - want);
+      expect(Math.min(apart, 0.95 - apart)).toBeLessThan(0.15);
+      expect(last.volume).toBeCloseTo(1 - (0.9 * last.frame) / 90, 1);
+      await page.close();
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+});
+
 /** `.reel/comments.md` with the five comments the review tests write, for `test/fixtures/preview` at f45. */
 const MARKDOWN = `Review from reel preview: 5 comments open. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it. Once one is fixed, mark it done: \`npx reel comments --done <number>\`.
 

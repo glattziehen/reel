@@ -118,7 +118,7 @@ Synthesise and level every line before you write the scenes, then read each line
 
 ## 6. Place lines and captions
 
-Put each line in a clip as long as the line (its `frames` from `reel audio`), with its caption in the same clip: the caption then shows exactly while the line plays. Leave about 10 frames (0.3 s at 30 fps) between lines. Place the narration beside the scenes, not inside a scene's clip, unless the scene's clip holds the whole line: a sound stops where its clip stops showing.
+Put each line in a clip as long as the line (its `frames` from `reel audio`), with its caption in the same clip: the caption then shows exactly while the line plays. Leave about 10 frames (0.3 s at 30 fps) between lines. Place the narration beside the scenes, not inside a scene's clip, unless the scene's clip holds the whole line: a sound stops where its clip stops showing. Duck music under the lines with `data-volume` points ([media.md](media.md#music-fades-ducking-and-loops)).
 
 ```tsx
 <Reel width={1920} height={1080} fps={30}>

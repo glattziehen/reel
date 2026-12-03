@@ -31,8 +31,44 @@ export type AudioTrack = {
   duration: number;
   /** Source seconds per second of output, its pitch kept. */
   speed: number;
-  volume: number;
+  /** Gain by second from `start`: linear between points, held before the first and after the last. */
+  volume: { at: number; gain: number }[];
+  /**
+   * `<audio loop>`: the stretch of source from `start` to `end` (the file's
+   * end when absent) repeats; `from` counts on past `end`, unwrapped.
+   */
+  loop?: { start: number; end?: number };
 };
+
+/** The gain of `track` at `t` seconds from its start. */
+export function gainAt(track: AudioTrack, t: number): number {
+  const points = track.volume;
+  const next = points.findIndex((point) => point.at > t);
+  if (next === 0) return points[0]!.gain;
+  if (next === -1) return points.at(-1)!.gain;
+  const a = points[next - 1]!;
+  const b = points[next]!;
+  // The share first: a tiny gain times a time before dividing can round below 0.
+  return a.gain + (b.gain - a.gain) * ((t - a.at) / (b.at - a.at));
+}
+
+/**
+ * Second of the source `track` plays at `t` seconds from its start; a loop
+ * wraps back to its start at its end, or at `fileEnd` (the source's length)
+ * when it has none. `undefined` while a loop's length is unknown.
+ */
+export function sourceAt(track: AudioTrack, t: number, fileEnd: number): number | undefined {
+  const s = track.from + t * track.speed;
+  if (track.loop === undefined) return s;
+  const { start } = track.loop;
+  const end = Math.min(track.loop.end ?? Infinity, Number.isFinite(fileEnd) ? fileEnd : Infinity);
+  if (!Number.isFinite(end) || end <= start) return undefined;
+  const length = end - start;
+  // `from` is never before the loop's start, and `t` never negative. A
+  // remainder a rounding error short of the length is a wrap: 0, as the mix's samples.
+  const phase = (s - start) % length;
+  return start + (length - phase < 1e-6 ? 0 : phase);
+}
 
 /** The JSX line of a medium, as a finding's `file` and `line`. */
 export function mediaOrigin(media: MediaInfo): Pick<Finding, "file" | "line"> {
@@ -71,8 +107,8 @@ export function videoClips(info: VideoInfo, spans: Samples[]): VideoClip[] {
  * Every sound that plays in `span`, in seconds of the output, which starts
  * at the span's first frame. A sound starts on its clip's first frame from
  * its `#t=` offset into the file at its speed, is cut where the clip stops
- * showing or the span ends, and stops at the fragment's end; a held video's
- * sound also where `pictures`, its probed frames, end.
+ * showing or the span ends, and stops at the fragment's end, unless it
+ * loops; a held video's sound also where `pictures`, its probed frames, end.
  */
 export function audioTracks(
   info: VideoInfo,
@@ -91,7 +127,8 @@ export function audioTracks(
     // A hold is silent: the sound stops where the picture does, at the
     // fragment's end or, for a video whose sound outlasts its frames, its last frame.
     const picture = media.kind === "video" && media.hold ? pictures[media.src]?.end : undefined;
-    const stop = Math.min(media.end ?? Infinity, picture ?? Infinity);
+    // A loop plays until its clip stops showing.
+    const stop = media.loop ? Infinity : Math.min(media.end ?? Infinity, picture ?? Infinity);
     const duration = Math.min((end - first) / fps, (stop - from) / media.speed);
     if (duration <= 0) return [];
     return [
@@ -103,7 +140,16 @@ export function audioTracks(
         from,
         duration,
         speed: media.speed,
-        volume: media.volume,
+        // Points count from the clip's first frame; the track starts at `first`.
+        volume: media.volume.map(({ frame, gain }) => ({
+          at: (frame - (first - start)) / fps,
+          gain,
+        })),
+        ...(media.loop
+          ? {
+              loop: { start: media.offset, ...(media.end === undefined ? {} : { end: media.end }) },
+            }
+          : {}),
       },
     ];
   });
