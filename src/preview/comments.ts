@@ -2,9 +2,12 @@
 // viewer and `reel comments --done` change, and `.reel/comments.md`, the open
 // ones as the agent reads them. Both are replaced by rename, so a reader
 // never sees half a file.
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { open, rename, writeFile } from "node:fs/promises";
+import { open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { withLock } from "../media/lock.ts";
+import { realDirectory } from "../project/config.ts";
 import {
   isComment,
   sortComments,
@@ -15,7 +18,7 @@ import {
 } from "../viewer/comments.ts";
 
 export type CommentFile = {
-  /** The next comment's number: a delete does not free one. */
+  /** The next comment's number: none is given twice, so an old number never names a new note. */
   next: number;
   /** The size and rate the Markdown's intro states, as the viewer last saw them. */
   video: VideoSize;
@@ -23,80 +26,119 @@ export type CommentFile = {
 };
 
 export const COMMENTS_JSON = "comments.json";
-export const COMMENTS_MD = "comments.md";
+const COMMENTS_MD = "comments.md";
+
+/** The project's `.reel/`, created as needed; a link there is refused, as for every file the viewer reads. */
+export const commentsDir = (root: string): Promise<string> => realDirectory(root, ".reel");
 
 /**
- * `comments.json` in `dir` (the project's `.reel/`); none when it is missing
- * or not comments. A link in its place, which could lead out of the project,
- * is not followed.
+ * `comments.json` in `dir`; none when it is missing. A file that is not
+ * comments throws rather than reading as none, which the next change would
+ * write over. A link in its place is not followed.
  */
 export async function readComments(dir: string): Promise<CommentFile> {
-  const none: CommentFile = { next: 1, video: { width: 0, height: 0, fps: 0 }, comments: [] };
+  const path = join(dir, COMMENTS_JSON);
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    },
+  );
+  if (handle === undefined) {
+    return { next: 1, video: { width: 0, height: 0, fps: 0 }, comments: [] };
+  }
+  let parsed: Partial<CommentFile> | undefined;
   try {
-    const handle = await open(join(dir, COMMENTS_JSON), constants.O_RDONLY | constants.O_NOFOLLOW);
-    let text: string;
-    try {
-      if (!(await handle.stat()).isFile()) return none;
-      text = await handle.readFile("utf8");
-    } finally {
-      await handle.close();
+    if ((await handle.stat()).isFile()) {
+      parsed = JSON.parse(await handle.readFile("utf8")) as Partial<CommentFile>;
     }
-    const parsed = JSON.parse(text) as Partial<CommentFile>;
-    if (!Array.isArray(parsed.comments)) return none;
-    const comments = sortComments(parsed.comments.filter(isComment));
-    const highest = Math.max(0, ...comments.map((comment) => comment.id));
-    return {
-      next: Math.max(Number.isInteger(parsed.next) ? parsed.next! : 1, highest + 1),
-      video: isVideo(parsed.video) ? parsed.video : none.video,
-      comments,
-    };
   } catch {
-    return none;
+    // Not JSON: reported below.
+  } finally {
+    await handle.close();
+  }
+  if (
+    parsed === undefined ||
+    !Number.isInteger(parsed.next) ||
+    !isVideo(parsed.video) ||
+    !Array.isArray(parsed.comments) ||
+    !parsed.comments.every(isComment)
+  ) {
+    throw new Error(`${path} is not reel's review comments; fix or delete it`);
+  }
+  return { next: parsed.next!, video: parsed.video, comments: sortComments(parsed.comments) };
+}
+
+/**
+ * Applies `change` to what is stored now and writes the result, under a
+ * lock: the viewers of several previews and `reel comments --done` may
+ * change one project's comments at once. `removed` is for Undo.
+ */
+export function changeComments(
+  dir: string,
+  change: CommentChange,
+  video?: VideoSize,
+): Promise<{ file: CommentFile; removed?: Comment[] }> {
+  const lock = { timeoutMs: 5000, holder: "another reel changing the review comments" };
+  return withLock(join(dir, "comments.lock"), lock, async () => {
+    const stored = await readComments(dir);
+    const applied = applyChange(video === undefined ? stored : { ...stored, video }, change);
+    await writeComments(dir, applied.file);
+    return applied;
+  });
+}
+
+/**
+ * The JSON, then the Markdown made from it: if the second write fails, the
+ * Markdown is only behind the JSON, and the next change brings it up.
+ */
+async function writeComments(dir: string, file: CommentFile): Promise<void> {
+  const pending = file.comments.filter((comment) => comment.done !== true);
+  await replace(dir, COMMENTS_JSON, `${JSON.stringify(file, null, 2)}\n`);
+  await replace(dir, COMMENTS_MD, toMarkdown(pending, file.video));
+}
+
+/** Writes a new file (`wx`: never through a link placed there), then renames it over `name`. */
+async function replace(dir: string, name: string, text: string): Promise<void> {
+  const staged = join(dir, `.${name}-${randomUUID()}.tmp`);
+  try {
+    await writeFile(staged, text, { flag: "wx" });
+    await rename(staged, join(dir, name));
+  } catch (error) {
+    await rm(staged, { force: true });
+    throw error;
   }
 }
 
-/** Writes the Markdown, then the JSON: a watcher of the JSON sees both done. */
-export async function writeComments(dir: string, file: CommentFile): Promise<void> {
-  const pending = file.comments.filter((comment) => comment.done !== true);
-  await replace(dir, COMMENTS_MD, toMarkdown(pending, file.video));
-  await replace(dir, COMMENTS_JSON, `${JSON.stringify(file, null, 2)}\n`);
-}
-
-async function replace(dir: string, name: string, text: string): Promise<void> {
-  const staged = join(dir, `.${name}-${process.pid}.tmp`);
-  await writeFile(staged, text);
-  await rename(staged, join(dir, name));
-}
-
-/** `file` with `change` applied; `added` and `removed` as stored, for the viewer. */
-export function applyChange(
+/** `file` with `change` applied; throws for a number that is not a comment. */
+function applyChange(
   file: CommentFile,
   change: CommentChange,
-): { file: CommentFile; added?: Comment; removed?: Comment[] } {
+): { file: CommentFile; removed?: Comment[] } {
   const { comments } = file;
   switch (change.op) {
     case "add": {
-      // A list emptied and commented on again starts again at 1.
-      const id = comments.length === 0 ? 1 : file.next;
-      const added: Comment = { ...change.comment, id };
+      const added: Comment = { ...change.comment, id: file.next };
       return {
-        file: { ...file, next: id + 1, comments: sortComments([...comments, added]) },
-        added,
+        file: { ...file, next: file.next + 1, comments: sortComments([...comments, added]) },
       };
     }
-    case "note":
-    case "done": {
-      const edit = (comment: Comment): Comment => {
-        if (change.op === "note") return { ...comment, note: change.note };
-        const edited = { ...comment };
-        // Absent rather than false, so an open comment reads as one never done.
-        if (change.done) edited.done = true;
-        else delete edited.done;
-        return edited;
-      };
+    case "note": {
       const edited = comments.map((comment) =>
-        comment.id === change.id ? edit(comment) : comment,
+        comment.id === change.id ? { ...comment, note: change.note } : comment,
       );
+      return { file: { ...file, comments: edited } };
+    }
+    case "done": {
+      const missing = change.ids.find((id) => !comments.some((comment) => comment.id === id));
+      if (missing !== undefined) throw new Error(`there is no comment ${missing}`);
+      const ids = new Set(change.ids);
+      const edited = comments.map((comment) => {
+        if (!ids.has(comment.id)) return comment;
+        // Absent rather than false, so a reopened comment reads as one never done.
+        const { done: _, ...open } = comment;
+        return change.done ? { ...open, done: true } : open;
+      });
       return { file: { ...file, comments: edited } };
     }
     case "remove": {
@@ -107,17 +149,10 @@ export function applyChange(
       };
     }
     case "restore": {
-      // Beside any written since; a number taken meanwhile keeps its comment.
+      // Numbers are never given twice, so a removed comment's is still free.
       const taken = new Set(comments.map((comment) => comment.id));
       const back = change.comments.filter((comment) => !taken.has(comment.id));
-      const highest = Math.max(0, ...back.map((comment) => comment.id));
-      return {
-        file: {
-          ...file,
-          next: Math.max(file.next, highest + 1),
-          comments: sortComments([...comments, ...back]),
-        },
-      };
+      return { file: { ...file, comments: sortComments([...comments, ...back]) } };
     }
   }
 }
@@ -125,15 +160,17 @@ export function applyChange(
 /** Whether a posted change is well formed; the server takes nothing else. */
 export function isChange(value: unknown): value is CommentChange {
   const change = value as Record<string, unknown> | null;
+  const ids = (key: string) =>
+    Array.isArray(change?.[key]) && (change[key] as unknown[]).every(Number.isInteger);
   switch (change?.["op"]) {
     case "add":
       return isComment({ ...(change["comment"] as object), id: 0 });
     case "note":
       return Number.isInteger(change["id"]) && typeof change["note"] === "string";
     case "done":
-      return Number.isInteger(change["id"]) && typeof change["done"] === "boolean";
+      return ids("ids") && typeof change["done"] === "boolean";
     case "remove":
-      return Array.isArray(change["ids"]) && change["ids"].every(Number.isInteger);
+      return ids("ids");
     case "restore":
       return Array.isArray(change["comments"]) && change["comments"].every(isComment);
     default:

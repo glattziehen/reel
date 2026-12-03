@@ -18,6 +18,8 @@ export class CommentList {
   private readonly list = el("ol", "comment-list");
   private readonly clear = el("button", "button");
   private readonly toast = el("div", "comment-toast");
+  /** Each comment's card, kept while its comment is unchanged but for the note. */
+  private readonly cards = new Map<number, { key: string; item: HTMLElement }>();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private disarmClear: () => void;
 
@@ -58,6 +60,7 @@ export class CommentList {
     this.clear.disabled = empty;
     this.disarmClear();
     if (empty) {
+      this.cards.clear();
       this.list.replaceChildren(
         el(
           "li",
@@ -67,27 +70,31 @@ export class CommentList {
       );
       return;
     }
-    // A note being edited keeps its text, focus and caret when comments
-    // change: the server's copy may lag the keys typed since.
-    const active = document.activeElement;
-    const editing =
-      active instanceof HTMLTextAreaElement && this.list.contains(active)
-        ? {
-            id: active.closest<HTMLElement>("[data-comment]")?.dataset["comment"],
-            value: active.value,
-            start: active.selectionStart,
-            end: active.selectionEnd,
-          }
-        : undefined;
-    this.list.replaceChildren(...this.store.comments.map((comment) => this.card(comment)));
-    if (editing === undefined) return;
-    const note = this.list.querySelector<HTMLTextAreaElement>(
-      `[data-comment="${editing.id}"] textarea`,
-    );
-    if (note === null) return;
-    note.value = editing.value;
-    note.focus();
-    note.setSelectionRange(editing.start, editing.end);
+    const shown = new Set<number>();
+    const items = this.store.comments.map((comment) => {
+      shown.add(comment.id);
+      // Without the note, so typing in a card does not rebuild it.
+      const key = JSON.stringify({ ...comment, note: "" });
+      let card = this.cards.get(comment.id);
+      if (card?.key !== key) {
+        card = { key, item: this.card(comment) };
+        this.cards.set(comment.id, card);
+      }
+      const note = card.item.querySelector("textarea")!;
+      // The server's copy may lag the keys typed since.
+      if (note !== document.activeElement) note.value = comment.note;
+      return card.item;
+    });
+    for (const id of this.cards.keys()) if (!shown.has(id)) this.cards.delete(id);
+    // Only what moved is moved, so a note being typed in keeps its focus and caret.
+    // A static list: removing from the live `children` while iterating would skip one.
+    for (const child of this.list.querySelectorAll(":scope > *")) {
+      if (!items.includes(child as HTMLElement)) child.remove();
+    }
+    items.forEach((item, index) => {
+      const at = this.list.children[index];
+      if (at !== item) this.list.insertBefore(item, at ?? null);
+    });
   }
 
   /** Scrolls to the comment's note and focuses it. */

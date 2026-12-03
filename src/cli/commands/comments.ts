@@ -1,9 +1,7 @@
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { applyChange, readComments, writeComments } from "../../preview/comments.ts";
+import { changeComments, commentsDir, readComments } from "../../preview/comments.ts";
 import { locateProject } from "../../project/config.ts";
 import { toMarkdown } from "../../viewer/comments.ts";
-import { defineCommand, parseNumber, UsageError } from "../command.ts";
+import { defineCommand, parseNumber } from "../command.ts";
 
 export const comments = defineCommand({
   usage: "reel comments [--done <n,…>] [--json]",
@@ -14,29 +12,28 @@ export const comments = defineCommand({
   },
   maxPositionals: 0,
   async run({ values }) {
-    const done =
-      values.done === undefined
-        ? []
-        : values.done
-            .split(",")
-            .map((part) => parseNumber("done", part, { integer: true, min: 1 }));
-    const dir = join(await locateProject("."), ".reel");
-    let file = await readComments(dir);
-    for (const id of done) {
-      if (!file.comments.some((comment) => comment.id === id)) {
-        throw new UsageError(`there is no comment ${id}`);
-      }
-      file = applyChange(file, { op: "done", id, done: true }).file;
+    const dir = await commentsDir(await locateProject("."));
+    if (values.done === undefined) {
+      const file = await readComments(dir);
+      const open = file.comments.filter((comment) => comment.done !== true);
+      return {
+        json: { comments: open },
+        text: toMarkdown(open, file.video).trimEnd(),
+        findings: [],
+      };
     }
-    if (done.length > 0) {
-      await mkdir(dir, { recursive: true });
-      await writeComments(dir, file);
-    }
+    const ids = values.done
+      .split(",")
+      .map((part) => parseNumber("done", part, { integer: true, min: 1 }));
+    // Throws, exiting 2, when a number is not a comment: nothing is marked then.
+    const { file } = await changeComments(dir, { op: "done", ids, done: true });
     const open = file.comments.filter((comment) => comment.done !== true);
-    const text =
-      done.length === 0
-        ? toMarkdown(open, file.video).trimEnd()
-        : `Marked ${done.join(", ")} done. ${open.length === 0 ? "None open." : `Open: ${open.map((comment) => comment.id).join(", ")}.`}`;
-    return { json: { comments: open }, text, findings: [] };
+    const left =
+      open.length === 0 ? "None open." : `Open: ${open.map((one) => one.id).join(", ")}.`;
+    return {
+      json: { comments: open },
+      text: `Marked ${ids.join(", ")} done. ${left}`,
+      findings: [],
+    };
   },
 });

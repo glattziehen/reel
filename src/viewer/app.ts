@@ -212,7 +212,10 @@ renderFindings();
 /** Pushes from the server: the findings of each `reel check`, compile errors, comments, saves. */
 function connect(): void {
   const socket = new WebSocket(new URL(SOCKET_PATH, location.href.replace(/^http/, "ws")));
-  socket.addEventListener("open", () => setStatus(true));
+  socket.addEventListener("open", () => {
+    setStatus(true);
+    store.connected();
+  });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data)) as ViewerMessage;
     if (message.type === "findings") {
@@ -228,8 +231,12 @@ function connect(): void {
       stage.reload();
     }
   });
-  // The page's own connection to the bundler reloads it once the server is back.
-  socket.addEventListener("close", () => setStatus(false));
+  // The video's page reloads itself once the server is back, but this page
+  // would miss every push after a restart: it tries again each second.
+  socket.addEventListener("close", () => {
+    setStatus(false);
+    setTimeout(connect, 1000);
+  });
 }
 
 function setStatus(connected: boolean): void {

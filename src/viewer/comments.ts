@@ -43,7 +43,7 @@ export type CommentState = { rev: number; comments: Comment[] };
 export type CommentChange =
   | { op: "add"; comment: Omit<Comment, "id" | "done"> }
   | { op: "note"; id: number; note: string }
-  | { op: "done"; id: number; done: boolean }
+  | { op: "done"; ids: number[]; done: boolean }
   | { op: "remove"; ids: number[] }
   /** Puts back comments a delete or Clear all removed, numbers kept. */
   | { op: "restore"; comments: Comment[] };
@@ -51,9 +51,7 @@ export type CommentChange =
 /** What the viewer posts: a change, and the video's size for the Markdown's intro. */
 export type CommentRequest = { change: CommentChange; video: VideoSize };
 
-export type CommentReply =
-  | { state: CommentState; added?: Comment; removed?: Comment[] }
-  | { error: string };
+export type CommentReply = { state: CommentState; removed?: Comment[] } | { error: string };
 
 /**
  * The viewer's copy of the project's comments. The server owns them, in
@@ -64,6 +62,8 @@ export class CommentStore {
   comments: Comment[] = [];
   private rev = -1;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Notes typed but not yet posted, by comment. */
+  private readonly notes = new Map<number, string>();
 
   constructor(
     private readonly host: {
@@ -73,6 +73,11 @@ export class CommentStore {
       failed(message: string): void;
     },
   ) {}
+
+  /** A new connection to the server, which may have restarted and counts revisions afresh. */
+  connected(): void {
+    this.rev = -1;
+  }
 
   /** The latest comments, from the socket or a reply; an older copy is dropped. */
   receive(state: CommentState): void {
@@ -86,16 +91,28 @@ export class CommentStore {
     return this.comments.filter((comment) => comment.done !== true);
   }
 
-  async add(comment: Omit<Comment, "id" | "done">): Promise<Comment | undefined> {
-    return (await this.send({ op: "add", comment }))?.added;
+  /** Whether the server stored it. */
+  async add(comment: Omit<Comment, "id" | "done">): Promise<boolean> {
+    return (await this.send({ op: "add", comment })) !== undefined;
   }
 
+  /**
+   * Saves the note. Keys typed while a save waits replace its text, so a
+   * slow disk gets one write per wait, not one per key.
+   */
   setNote(id: number, note: string): void {
-    void this.send({ op: "note", id, note });
+    const waiting = this.notes.has(id);
+    this.notes.set(id, note);
+    if (waiting) return;
+    void this.send(() => {
+      const latest = this.notes.get(id)!;
+      this.notes.delete(id);
+      return { op: "note", id, note: latest };
+    });
   }
 
   setDone(id: number, done: boolean): void {
-    void this.send({ op: "done", id, done });
+    void this.send({ op: "done", ids: [id], done });
   }
 
   /** Removes the comments; resolves to them as stored, for Undo. */
@@ -107,16 +124,19 @@ export class CommentStore {
     void this.send({ op: "restore", comments });
   }
 
-  /** Posts after the previous change ends, so a note's keystrokes land in order. */
+  /** Posts after the previous change ends, so changes land in order; a function is read when its turn comes. */
   private send(
-    change: CommentChange,
+    change: CommentChange | (() => CommentChange),
   ): Promise<Extract<CommentReply, { state: CommentState }> | undefined> {
     const sent = this.queue.then(async () => {
       try {
         const response = await fetch(COMMENTS_PATH, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ change, video: this.host.video() } satisfies CommentRequest),
+          body: JSON.stringify({
+            change: typeof change === "function" ? change() : change,
+            video: this.host.video(),
+          } satisfies CommentRequest),
         });
         const reply = (await response.json()) as CommentReply;
         if ("error" in reply) throw new Error(reply.error);

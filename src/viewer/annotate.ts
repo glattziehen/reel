@@ -38,6 +38,7 @@ export class Annotator {
   private readonly crumbs = el("div", "comment-crumbs");
   private readonly quoteView = el("blockquote", "comment-quote");
   private readonly input = el("textarea", "comment-input");
+  private readonly add = el("button", "button primary comment-add", "Comment");
   private readonly hoverLayer: HTMLElement;
   private readonly picksLayer: HTMLElement;
   private readonly marksLayer: HTMLElement;
@@ -73,15 +74,14 @@ export class Annotator {
     const hints = el("span", "comment-hints");
     hints.append(el("kbd", "", "⌘↵"), " save ", el("kbd", "", "Esc"), " close");
     const cancel = el("button", "button", "Cancel");
-    const add = el("button", "button primary comment-add", "Comment");
-    footer.append(hints, cancel, add);
+    footer.append(hints, cancel, this.add);
     this.pop.append(this.crumbs, this.quoteView, this.input, footer);
     this.pop.hidden = true;
     document.body.append(this.pop);
     this.input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) this.submit();
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void this.submit();
     });
-    add.addEventListener("click", () => this.submit());
+    this.add.addEventListener("click", () => void this.submit());
     // Cancel drops the draft; Esc and a click elsewhere keep it.
     cancel.addEventListener("click", () => {
       this.input.value = "";
@@ -374,7 +374,9 @@ export class Annotator {
     this.pop.style.top = `${Math.min(top, innerHeight - height - 8)}px`;
   }
 
-  private submit(): void {
+  /** Saves the comment; the box, or its draft, keeps the text until the server has stored it. */
+  private async submit(): Promise<void> {
+    if (this.add.disabled) return;
     const note = this.input.value.trim();
     if (note === "") return this.input.focus();
     const page = this.host.page();
@@ -382,13 +384,20 @@ export class Annotator {
     if (page === undefined || root === null || this.primary === null) return this.close();
     const frame = this.host.frame();
     const clip = clipAt(page.clips, page.frames, frame);
-    void this.store.add({
+    const key = this.openKey;
+    this.add.disabled = true;
+    const saved = await this.store.add({
       frame,
       ...(clip?.name === undefined ? {} : { clip: { name: clip.name, frame: frame - clip.start } }),
       targets: this.selected().map((target) => this.describe(target, root)),
       ...(this.quote === undefined ? {} : { quote: this.quote }),
       note,
     });
+    this.add.disabled = false;
+    if (!saved) return;
+    // Closed meanwhile by a seek or play, the box left its text as a draft.
+    this.drafts.delete(key);
+    if (this.pop.hidden || this.openKey !== key) return;
     this.doc?.getSelection()?.removeAllRanges();
     this.input.value = "";
     this.close();
