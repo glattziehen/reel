@@ -221,6 +221,15 @@ describe("reel check: sampling and output", () => {
     expect(JSON.parse(both.stdout).error).toMatch(/--at gives exact frames/);
   });
 
+  test("negative frames count from the end; sampled names them resolved", async () => {
+    const root = await fixtureProject("two-clips");
+    const run = async (...args: string[]) =>
+      JSON.parse((await reelIn(root, "check", ...withWorkers(["--json", ...args]))).stdout);
+
+    expect((await run("--at", "-1,3")).sampled).toEqual([3, 59]);
+    expect((await run("--range", "-10--1", "--samples", "2")).sampled).toEqual([50, 55, 59]);
+  });
+
   test("writes .reel/findings.json on every run", async () => {
     const result = await check("checks/text_too_small");
 

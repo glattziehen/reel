@@ -4,7 +4,7 @@
 
 import type { VideoInfo } from "../browser/session.ts";
 import { frameSpan } from "../render/encode.ts";
-import { clipWindows, type Window } from "../runtime/frames.ts";
+import { clipWindows, fromEnd, rangeFromEnd, type Window } from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 
 type Info = Pick<VideoInfo, "fps" | "frames" | "clips">;
@@ -35,17 +35,23 @@ export function scopeOf(info: Info, scene?: string): Scope {
 }
 
 /**
- * The video's frame for each of `frames`, counted from the scope's first;
- * throws, naming `flag`, when one lies past the scope's last frame.
+ * The video's frame for each of `frames`, counted from the scope's first, or
+ * from its end when negative (-1 the last); throws, naming `flag`, when one
+ * lies outside the scope.
  */
 export function videoFrames(scope: Scope, frames: number[], flag: string): number[] {
-  const last = scope.end - scope.first - 1;
-  const beyond = frames.filter((frame) => frame > last);
-  if (beyond.length > 0) {
-    const of = scope.clip === undefined ? "" : ` of "${scope.clip.name}"`;
-    throw new Error(`${flag} ${beyond.join(",")} lies past the last frame${of}, ${last}`);
-  }
-  return frames.map((frame) => scope.first + frame);
+  return fromEnd(frames, scope.end - scope.first, flag, scopeName(scope)).map(
+    (frame) => scope.first + frame,
+  );
+}
+
+/** An inclusive range in the scope, resolved as `videoFrames` and counted from the scope's first. */
+export function scopeRange(scope: Scope, range: [number, number]): [number, number] {
+  return rangeFromEnd(range, scope.end - scope.first, scopeName(scope));
+}
+
+function scopeName(scope: Scope): string {
+  return scope.clip === undefined ? "" : ` of "${scope.clip.name}"`;
 }
 
 /** `count` frames spread evenly over `[from, to]`, both ends included; at most every frame of it. */

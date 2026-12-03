@@ -1,6 +1,7 @@
 import { availableParallelism } from "node:os";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import type { Finding } from "../checks/findings.ts";
+import { rangeLength } from "../runtime/frames.ts";
 
 export type CommandResult = {
   /** The `--json` shape from the plan's CLI table. */
@@ -51,7 +52,7 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
       let args: Parsed<O>;
       try {
         args = parseArgs({
-          args: argv,
+          args: negativeValues(argv),
           options: spec.options,
           allowPositionals: true,
           strict: true,
@@ -65,6 +66,30 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
       return spec.run(args, json);
     },
   };
+}
+
+/** Flags whose frame numbers may be negative, counting from the end. */
+const FRAME_FLAGS = new Set(["--at", "--range"]);
+
+/**
+ * `--at -1` as `--at=-1`: `parseArgs` takes a value starting with a dash
+ * for a mistyped flag, but no flag starts with a digit. Arguments after
+ * `--` are positionals and stay as they are.
+ */
+function negativeValues(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--") return [...out, ...argv.slice(i)];
+    const next = argv[i + 1];
+    if (FRAME_FLAGS.has(arg) && next !== undefined && /^-\d/.test(next)) {
+      out.push(`${arg}=${next}`);
+      i++;
+    } else {
+      out.push(arg);
+    }
+  }
+  return out;
 }
 
 /** Parses a numeric flag value or throws a `UsageError` naming the flag. */
@@ -81,7 +106,7 @@ export function parseNumber(
     number < min
   ) {
     throw new UsageError(
-      `--${flag} must be ${integer ? "an integer" : "a number"} >= ${min}, got "${value}"`,
+      `--${flag} must be ${integer ? "an integer" : "a number"}${min === -Infinity ? "" : ` >= ${min}`}, got "${value}"`,
     );
   }
   return number;
@@ -98,15 +123,17 @@ export function parseWorkers(value: string | undefined): number {
 }
 
 /**
- * Parses `--range <a-b>`: `a` to `b` inclusive, `b` not before `a`; whole
- * frames, or with `seconds` seconds of a file, decimals allowed.
+ * Parses `--range <a-b>`: `a` to `b` inclusive. Whole frames, where a
+ * negative one counts from the end of the scope (`-30--1`: the last 30),
+ * resolved once the video is known; or with `seconds`, seconds of a file,
+ * decimals allowed and never negative.
  */
 export function parseRange(value: string, seconds = false): [number, number] {
-  const number = seconds ? String.raw`(\d+(?:\.\d+)?)` : String.raw`(\d+)`;
+  const number = seconds ? String.raw`(\d+(?:\.\d+)?)` : String.raw`(-?\d+)`;
   const match = new RegExp(`^${number}-${number}$`).exec(value);
   if (match === null) {
     throw new UsageError(
-      `--range must be <a-b>, ${seconds ? "seconds of the file" : "two whole frame numbers"}, got "${value}"`,
+      `--range must be <a-b>, ${seconds ? "seconds of the file" : "two whole frame numbers, negative ones counted from the end"}, got "${value}"`,
     );
   }
   const range: [number, number] = [Number(match[1]), Number(match[2])];
@@ -116,12 +143,24 @@ export function parseRange(value: string, seconds = false): [number, number] {
       `--range ends must be ${seconds ? "finite numbers" : "safe integers"}, got "${value}"`,
     );
   }
-  if (range[1] < range[0])
+  // Ends counted from different ends are ordered only once the length is known.
+  if ((rangeLength(range) ?? 1) < 1) {
     throw new UsageError(`--range must not end before it starts, got "${value}"`);
+  }
   return range;
 }
 
-/** Parses `--at <f,…>`: whole frame numbers, or with `seconds` seconds of a file. */
+/**
+ * Parses `--at <f,…>`: whole frame numbers, negative ones counted from the
+ * end of the scope (-1 the last); or with `seconds`, seconds of a file.
+ */
 export function parseFrames(value: string, seconds = false): number[] {
-  return value.split(",").map((part) => parseNumber("at", part, { integer: !seconds, min: 0 }));
+  return value
+    .split(",")
+    .map((part) => (seconds ? parseNumber("at", part, { min: 0 }) : parseFrame(part)));
+}
+
+/** Parses one `--at <f>`: a whole frame number, negative counted from the end. */
+export function parseFrame(value: string): number {
+  return parseNumber("at", value, { integer: true });
 }

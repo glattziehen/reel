@@ -1,11 +1,11 @@
-import type { Window } from "../runtime/frames.ts";
+import { fromEnd, rangeFromEnd, type Window } from "../runtime/frames.ts";
 
 export type SampleOptions = {
   /** Uniform samples per second, more than 0 and at most the fps; default 4. */
   samples?: number;
-  /** Exactly these frames, counted from the scope's first; excludes `samples` and `range`. */
+  /** Exactly these frames, counted from the scope's first (negative: from its end); excludes `samples` and `range`. */
   at?: number[];
-  /** Only grid frames in `[a, b]`, counted from the scope's first, plus frame `a`. */
+  /** Only grid frames in `[a, b]`, counted from the scope's first (negative: from its end), plus frame `a`. */
   range?: [number, number];
 };
 
@@ -28,12 +28,7 @@ export function sampleFrames(
   const length = scope.end - scope.first;
   const frames = new Set<number>();
   if (options.at !== undefined) {
-    for (const frame of options.at) {
-      if (frame >= length) {
-        throw new Error(`--at ${frame} lies past the last frame, ${length - 1}`);
-      }
-      frames.add(scope.first + frame);
-    }
+    for (const frame of fromEnd(options.at, length, "--at")) frames.add(scope.first + frame);
     return [...frames].sort((a, b) => a - b);
   }
   // Below 4 fps the default is every frame; an explicit rate must fit the fps.
@@ -43,10 +38,8 @@ export function sampleFrames(
       `--samples must be more than 0 and at most the fps (${fps}: every frame), got ${rate}`,
     );
   }
-  const [from, to] = options.range ?? [0, length - 1];
-  if (to >= length) {
-    throw new Error(`--range ${from}-${to} ends after the last frame, ${length - 1}`);
-  }
+  const [from, to] =
+    options.range === undefined ? [0, length - 1] : rangeFromEnd(options.range, length);
   const first = scope.first + from;
   const end = scope.first + to + 1;
   // Grid frames k · fps / rate whose frames lie in [first, end); rate <= fps keeps the count within the frames.

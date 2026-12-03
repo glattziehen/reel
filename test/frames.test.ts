@@ -41,6 +41,64 @@ describe("reel frames --at", () => {
     });
   });
 
+  test("negative frames count from the end; the output names them resolved", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const last = await reelIn(root, "frames", ...withWorkers(["--at", "-1", "--json"]));
+    const mixed = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--at", "-1,0", "--range", "-10--1", "--count", "2", "--json"]),
+    );
+    const open = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--range", "50--1", "--count", "2", "--json"]),
+    );
+
+    expect(last.code, last.stdout + last.stderr).toBe(0);
+    expect(JSON.parse(last.stdout)).toMatchObject({
+      sheets: [join(root, ".reel/frames/frame-59.png")],
+      frames: [59],
+    });
+    expect(JSON.parse(mixed.stdout).frames).toEqual([0, 50, 59]);
+    expect(JSON.parse(open.stdout).frames).toEqual([50, 59]);
+  });
+
+  test("fails with exit 2 on a negative frame before the start or a range resolved backwards", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const before = await reelIn(root, "frames", ...withWorkers(["--at", "-61", "--json"]));
+    const backwards = await reelIn(root, "frames", ...withWorkers(["--range", "50--20", "--json"]));
+    const parsed = await reelIn(root, "frames", ...withWorkers(["--range", "-1--5", "--json"]));
+    const early = await reelIn(root, "frames", ...withWorkers(["--range", "20--100", "--json"]));
+
+    expect(before.code).toBe(2);
+    expect(JSON.parse(before.stdout)).toEqual({
+      error: "--at -61 lies before the first frame, -60 from the end",
+    });
+    expect(backwards.code).toBe(2);
+    expect(JSON.parse(backwards.stdout)).toEqual({
+      error: "--range 50--20 ends before it starts: 50-40",
+    });
+    expect(JSON.parse(early.stdout)).toEqual({
+      error: "--range 20--100 ends before the first frame, -60 from the end",
+    });
+    expect(parsed.code).toBe(2);
+    expect(JSON.parse(parsed.stdout)).toEqual({
+      error: '--range must not end before it starts, got "-1--5"',
+    });
+
+    const huge = `-${"9".repeat(310)}`;
+    const infinite = await reelIn(root, "frames", "--range", `${huge}-${huge}`, "--json");
+    expect(infinite.code).toBe(2);
+    expect(JSON.parse(infinite.stdout).error).toMatch(/^--range ends must be safe integers/);
+    // After `--` a negative number is a positional, not a frame.
+    const positional = await reelIn(root, "frames", "--json", "--", "--at", "-1");
+    expect(positional.code).toBe(2);
+    expect(JSON.parse(positional.stdout)).toEqual({ error: "too many arguments: --at -1" });
+  });
+
   test("fails with exit 2 on a frame past the end", async () => {
     const root = await fixtureProject("two-clips");
 
@@ -114,6 +172,19 @@ describe("reel frames", () => {
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     expect(JSON.parse(run.stdout)).toMatchObject({ frames: [0, 10, 20, 30] });
+  });
+
+  test("--scene counts a negative frame from the clip's end", async () => {
+    const root = await fixtureProject("eyes");
+
+    const run = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--scene", "credits", "--at", "-1", "--json"]),
+    );
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ frames: [29] });
   });
 
   test("--scene refuses a frame past the clip's last", async () => {
@@ -266,7 +337,7 @@ describe("reel frames, failures", () => {
 
     expect(run.code).toBe(2);
     expect(JSON.parse(run.stdout)).toEqual({
-      error: "--range ending at 4294967295 lies past the last frame, 59",
+      error: "--range 0-4294967295 ends after the last frame, 59",
     });
   });
 

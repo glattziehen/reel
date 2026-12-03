@@ -55,7 +55,8 @@ const MIN_RUN = 3;
 const MAX_COLUMN = 40;
 
 /**
- * Probes frame `at` (local to the clip named `scene`, if given) in one
+ * Probes frame `at` (local to the clip named `scene`, if given; negative
+ * counts from the end) in one
  * browser. Returns the dump and its text view, headed by the frame's label.
  */
 export async function inspectFrame(
@@ -77,8 +78,8 @@ export async function inspectFrame(
         session.probe(one, signal),
       );
       const dump: FrameDump = {
-        frame: options.at,
-        seconds: Number((options.at / info.fps).toFixed(3)),
+        frame: frame - scope.first,
+        seconds: Number(((frame - scope.first) / info.fps).toFixed(3)),
         elements: rowsOf(probed!)
           .filter(rowFilter(options, info.clips))
           .map((row) => row.element),

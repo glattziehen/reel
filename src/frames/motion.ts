@@ -8,7 +8,7 @@ import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import type { Rect } from "../runtime/probe.ts";
 import { rowFilter, rowsOf, type Narrow, type Row } from "./inspect.ts";
-import { scopeOf, videoFrames } from "./pick.ts";
+import { scopeOf, scopeRange } from "./pick.ts";
 
 /** The plan's `MotionDump`. Frames count from the scope's first. */
 export type MotionDump = {
@@ -66,29 +66,33 @@ type Followed = {
 type Line = { frames: string; state: State } | { frames: string; what: string };
 
 /**
- * Probes frames `from` to `to` (local to the clip named `scene`, if given)
+ * Probes frames `from` to `to` (local to the clip named `scene`, if given;
+ * negative ones count from its end)
  * in one browser and follows each element, by its DOM node, across them.
  */
 export async function inspectRange(
   root: string,
   options: { from: number; to: number; scene?: string } & Narrow,
 ): Promise<{ dump: MotionDump; text: string }> {
-  const count = options.to - options.from + 1;
   let offset = 0;
+  // Resolved from the booted video: a negative end counts from the scope's end.
+  let from = options.from;
+  let to = options.to;
   try {
     // Resolves the scope once, from the booted video, before anything is captured.
     const capture = (info: VideoInfo) => {
       const scope = scopeOf(info, options.scene);
-      videoFrames(scope, [options.from, options.to], "--range");
+      [from, to] = scopeRange(scope, [options.from, options.to]);
       offset = scope.first;
-      return [{ first: offset + options.from, end: offset + options.from + count }];
+      return [{ first: offset + from, end: offset + to + 1 }];
     };
     // One browser: a node's identity holds within its page, and a frame
     // costs a few milliseconds there when a run of frames is one call,
     // less than a second browser's boot would save.
     return await withPool(root, { workers: 1, scale: 1, captures: capture }, async (pool) => {
       const { info } = pool;
-      const first = offset + options.from;
+      const count = to - from + 1;
+      const first = offset + from;
       const chunks = Array.from({ length: Math.ceil(count / MAX_CHUNK) }, (_, i) =>
         Array.from(
           { length: Math.min(MAX_CHUNK, count - i * MAX_CHUNK) },
@@ -101,10 +105,10 @@ export async function inspectRange(
           (await session.probeRun(chunk, signal)).map((elements) => rowsOf(elements).filter(keep)),
         )
       ).flat();
-      const elements = follow(probed, options.from);
+      const elements = follow(probed, from);
       const dump: MotionDump = {
-        from: options.from,
-        to: options.to,
+        from,
+        to,
         fps: info.fps,
         elements: elements.map(({ element }) => element),
         findings: shift(pool.findings(), offset),
