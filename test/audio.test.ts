@@ -629,6 +629,24 @@ describe("reel audio words", () => {
     expect(passed.slice(0, 2)).toEqual(["-m", join(home, "model.bin")]);
   });
 
+  test("--model wins over the whisper home's model.bin: a missing one still exits 2", async () => {
+    const whisper = await fakeWhisper();
+    const cache = await tempDir("cache");
+    await mkdir(join(cache, "whisper.cpp"));
+    await writeFile(join(cache, "whisper.cpp/model.bin"), "fake model");
+
+    const result = await reelWith(
+      { env: { PATH: whisper.path, XDG_CACHE_HOME: cache } },
+      "audio",
+      speech,
+      "--json",
+      "--model",
+      join(dir, "missing.bin"),
+    );
+
+    expect(result.code).toBe(2);
+  });
+
   test.each([
     ["--model", (model: string) => [["--model", model], {}] as const],
     ["REEL_WHISPER_MODEL", (model: string) => [[], { REEL_WHISPER_MODEL: model }] as const],

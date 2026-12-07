@@ -31,7 +31,7 @@ import { defineCommand, UsageError } from "../command.ts";
 export const audio = defineCommand({
   usage:
     "reel audio <file> [--video <name>] [--model <path>] [--json] | reel audio [--video <name>] [--scene <name>] [--json]",
-  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame of the video (--video names one of several). The whisper model comes from --model or ${MODEL_ENV}. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
+  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame of the video (--video names one of several). The whisper model comes from --model, ${MODEL_ENV} or model.bin in ~/.cache/whisper.cpp, beside a whisper-cli that is not on PATH. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
   options: { model: { type: "string" }, scene: { type: "string" }, video: { type: "string" } },
   maxPositionals: 1,
   async run({ positionals, values }) {
@@ -155,14 +155,13 @@ async function wordsOf(file: string, flag: string | undefined): Promise<Word[] |
     fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows, in about a minute',
   });
   const [whisper, model] = await Promise.all([findWhisper(), findModel(flag)]);
+  const home = whisperHome() ?? "~/.cache/whisper.cpp";
   if (whisper === undefined) {
-    return unavailable(
-      `word timestamps need whisper.cpp's whisper-cli, on PATH or in ${whisperHome() ?? "~/.cache/whisper.cpp"}`,
-    );
+    return unavailable(`word timestamps need whisper.cpp's whisper-cli, on PATH or in ${home}`);
   }
   if (model === undefined) {
     return unavailable(
-      `word timestamps need a whisper.cpp model: ${whisperHome() ?? "~/.cache/whisper.cpp"}/model.bin, --model <path> or ${MODEL_ENV}`,
+      `word timestamps need a whisper.cpp model: ${home}/model.bin, --model <path> or ${MODEL_ENV}`,
     );
   }
   return transcribeWords(file, whisper.command, model);

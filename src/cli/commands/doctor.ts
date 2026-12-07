@@ -12,16 +12,15 @@ type Tool = { name: string; found: boolean; version?: string; required: boolean 
 /** The project's `.reel/`: Vite's cache, extracted video frames, contact sheets, findings. */
 type Cache = { path: string; bytes: number };
 
-const home = whisperHome() ?? "~/.cache/whisper.cpp";
-
-const INSTALL: Record<string, string> = {
+/** How to install each tool; read when run, as the whisper home comes from the environment. */
+const install = (home = whisperHome() ?? "~/.cache/whisper.cpp"): Record<string, string> => ({
   ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
   // reel's own Playwright: `npx playwright` in a project can fetch another
   // version, which installs a Chromium revision reel does not launch.
   chromium: `run \`node ${JSON.stringify(join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js"))} install chromium\``,
   "whisper-cli": `optional, for word timestamps in \`reel audio\`: "Word timings" in the reel skill's voiceover.md builds it into ${home} in about a minute; or brew install whisper-cpp`,
   "whisper-model": `optional, for word timestamps in \`reel audio\`: a ggml model from huggingface.co/ggerganov/whisper.cpp (ggml-base.bin for any language, ggml-base.en.bin for English only) at ${home}/model.bin, or named by ${MODEL_ENV}`,
-};
+});
 
 export const doctor = defineCommand({
   usage: "reel doctor [--json]",
@@ -34,11 +33,12 @@ export const doctor = defineCommand({
       Promise.all([ffmpeg(), browser(), whisper(), whisperModel()]),
       projectCache(),
     ]);
+    const hints = install();
     const width = Math.max(...tools.map((tool) => tool.name.length));
     const text = tools
       .map((tool) => {
         const status = tool.found ? `ok ${tool.version ?? ""}`.trimEnd() : "missing";
-        return `${tool.name.padEnd(width)}  ${tool.found ? status : `${status}: ${INSTALL[tool.name]}`}`;
+        return `${tool.name.padEnd(width)}  ${tool.found ? status : `${status}: ${hints[tool.name]}`}`;
       })
       .join("\n");
     const cacheLine =

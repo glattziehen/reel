@@ -82,7 +82,7 @@ Text below half opacity is not judged. A layout or contrast problem whose text m
 
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
-| `word_timestamps_unavailable` | info | `reel audio` cannot give word times: no `whisper-cli` on `PATH`, or no model | Install both as "Word timings" in [voiceover.md](voiceover.md#word-timings) shows |
+| `word_timestamps_unavailable` | info | `reel audio` cannot give word times: no `whisper-cli` on `PATH` or in `~/.cache/whisper.cpp`, or no model | Install both as "Word timings" in [voiceover.md](voiceover.md#word-timings) shows |
 | `diff_needs_git` | error | `reel diff` outside a git repository | Run it in a repository, or skip it |
 | `unexpected_change` | warning | `reel diff`: pixels changed outside the clips your edit touched | Check that the change was meant |
 | `expected_change` | info | `reel diff`: pixels changed where your edit was | – |

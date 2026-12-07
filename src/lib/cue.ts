@@ -59,11 +59,11 @@ export function cue(line: Line, phrase: string, nth = 1): number {
   );
 }
 
-/** Lower-case letters and digits, split on everything else. */
+/** Lower-case letters (with their combining marks) and digits, split on everything else. */
 function tokens(text: string): string[] {
   return text
     .normalize("NFC")
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((token) => token !== "");
 }

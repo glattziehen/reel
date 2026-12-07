@@ -114,14 +114,18 @@ npx reel audio public/voice/01.wav
 
 ## 5. Transcribe each line
 
-Synthesise and level every line before you write the scenes. Then write each line's `reel audio --json` beside your code, through a temporary file: `reel audio` mounts the video to read its fps, and a video that imports a half-written file does not mount.
+Synthesise and level every line before you write the scenes. Then write each line's `reel audio --json` beside your code. Each `reel audio` mounts the video to read its fps, and a video that imports a half-written file, or cues a word a new transcript lacks, does not mount: so the loop writes every line to a temporary file first and moves them into place only when all succeed.
 
 ```sh
 mkdir -p src/voice
+failed=
 for wav in public/voice/*.wav; do
   name=$(basename "$wav" .wav)
-  tmp=$(mktemp "src/voice/.$name.XXXXXX")
-  if npx reel audio "$wav" --json > "$tmp"; then mv "$tmp" "src/voice/$name.json"; else rm "$tmp"; fi
+  npx reel audio "$wav" --json > "src/voice/.$name.new" || { failed=1; cat "src/voice/.$name.new"; }
+done
+for new in src/voice/.*.new; do
+  name=$(basename "$new" .new)
+  if [ -z "$failed" ]; then mv "$new" "src/voice/${name#.}.json"; else rm "$new"; fi
 done
 ```
 
@@ -137,13 +141,13 @@ mkdir -p "$dir"
 if ! command -v whisper-cli > /dev/null && [ ! -x "$dir/whisper-cli" ]; then
   if command -v brew > /dev/null; then brew install whisper-cpp
   else
-    git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp "$dir/v1.9.6" 2> "$dir/build.log" &&
+    { [ -d "$dir/v1.9.6" ] || git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp "$dir/v1.9.6" 2> "$dir/build.log"; } &&
       cmake -S "$dir/v1.9.6" -B "$dir/v1.9.6/build" -DCMAKE_BUILD_TYPE=Release >> "$dir/build.log" 2>&1 &&
       cmake --build "$dir/v1.9.6/build" -j --target whisper-cli >> "$dir/build.log" 2>&1 &&
       ln -sf "$dir/v1.9.6/build/bin/whisper-cli" "$dir/whisper-cli"
   fi
 fi
-[ -f "$dir/model.bin" ] || curl -fsSL -o "$dir/model.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+[ -f "$dir/model.bin" ] || { curl -fsSL -o "$dir/model.part" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin && mv "$dir/model.part" "$dir/model.bin"; }
 npx reel doctor
 ```
 

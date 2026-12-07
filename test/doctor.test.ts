@@ -6,11 +6,16 @@ import { pathWith } from "./audio.ts";
 import { project, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
-/** The directory Playwright installed its browsers in: an ancestor of Chromium's executable. */
-const BROWSERS = (() => {
+/**
+ * Where Playwright installed its browsers, which it otherwise looks for in
+ * the cache the tests replace: an `ms-playwright` ancestor of Chromium.
+ */
+const BROWSERS = ((): NodeJS.ProcessEnv => {
+  const named = process.env["PLAYWRIGHT_BROWSERS_PATH"];
+  if (named !== undefined) return { PLAYWRIGHT_BROWSERS_PATH: named };
   let dir = chromium.executablePath();
   while (basename(dir) !== "ms-playwright" && dirname(dir) !== dir) dir = dirname(dir);
-  return process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? dir;
+  return basename(dir) === "ms-playwright" ? { PLAYWRIGHT_BROWSERS_PATH: dir } : {};
 })();
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
@@ -22,7 +27,7 @@ type Tool = { name: string; found: boolean; version?: string; required: boolean 
 async function doctor(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
   const cache = await tempDir("cache");
   // Playwright finds its browsers in the cache, which is replaced: name them.
-  const browsers = { PLAYWRIGHT_BROWSERS_PATH: BROWSERS, HOME: process.env.HOME };
+  const browsers = { ...BROWSERS, HOME: process.env.HOME };
   return reelWith({ cwd, env: { ...browsers, XDG_CACHE_HOME: cache, ...env } }, "doctor", ...args);
 }
 
