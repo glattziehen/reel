@@ -196,10 +196,21 @@ const GRID_STEPS = [50, 100, 200, 250, 500, 1000];
 /** Closest two grid lines may be on the tile, in CSS pixels. */
 const GRID_SPACING = 60;
 
+/** Grid label chips: 12 px monospace, whose advance is 0.6 em, rounded up. */
+const CHIP_CHAR = 7.3;
+const CHIP_HEIGHT = 16;
+const CHIP_PAD = 4;
+
 /**
  * Lines every step of the source's pixels over a tile of `tile` size, the
  * smallest step at least `GRID_SPACING` apart, each labelled with its
  * pixel along the top and left edges.
+ *
+ * Each line is a magenta core on a dark casing, so one of the two contrasts
+ * with any picture, and sits on a whole pixel so it stays sharp. Labels are
+ * white on dark chips centred on their line. Only the top and left edges
+ * carry them: every line runs unbroken to its label, and the bottom edge is
+ * where captions and lower thirds sit.
  */
 function gridSvg(
   source: { width: number; height: number },
@@ -207,20 +218,42 @@ function gridSvg(
 ) {
   const scale = tile.width / source.width;
   const step = GRID_STEPS.find((one) => one * scale >= GRID_SPACING) ?? GRID_STEPS.at(-1)!;
-  const lines: string[] = [];
-  const texts: string[] = [];
+  // The sheet is captured at one device pixel per CSS pixel and every tile
+  // starts on a whole pixel, so a line drawn through the centre of the tile
+  // pixel its source pixel falls in keeps the 1 px stroke and 3 px casing unblurred.
+  const pixelOf = (coordinate: number) => Math.floor(coordinate * scale);
+  const path: string[] = [];
+  const chips: string[] = [];
+  const labels: string[] = [];
+  const chip = (label: number, line: { x?: number; y?: number }) => {
+    const width = Math.ceil(String(label).length * CHIP_CHAR) + 2 * CHIP_PAD;
+    const left = line.x === undefined ? 1 : clamp(line.x - width / 2, tile.width - width - 2);
+    const top =
+      line.y === undefined ? 1 : clamp(line.y - CHIP_HEIGHT / 2, tile.height - CHIP_HEIGHT - 2);
+    chips.push(
+      `<rect x="${left + 0.5}" y="${top + 0.5}" width="${width}" height="${CHIP_HEIGHT}" rx="3"/>`,
+    );
+    labels.push(
+      `<text x="${left + 0.5 + width / 2}" y="${top + 0.5 + CHIP_HEIGHT / 2}">${label}</text>`,
+    );
+  };
   for (let x = step; x < source.width; x += step) {
-    const at = (x * scale).toFixed(1);
-    lines.push(`<line x1="${at}" y1="0" x2="${at}" y2="${tile.height}"/>`);
-    texts.push(`<text x="${at}" y="2" dx="2" dominant-baseline="hanging">${x}</text>`);
+    const at = pixelOf(x);
+    path.push(`M${at + 0.5} 0V${tile.height}`);
+    chip(x, { x: at });
   }
   for (let y = step; y < source.height; y += step) {
-    const at = (y * scale).toFixed(1);
-    lines.push(`<line x1="0" y1="${at}" x2="${tile.width}" y2="${at}"/>`);
-    texts.push(`<text x="2" y="${at}" dy="-2">${y}</text>`);
+    const at = pixelOf(y);
+    path.push(`M0 ${at + 0.5}H${tile.width}`);
+    chip(y, { y: at });
   }
-  // A dark halo keeps the numbers readable on any picture.
-  return `<svg width="${tile.width}" height="${tile.height}" viewBox="0 0 ${tile.width} ${tile.height}" style="font: 11px ui-monospace, 'DejaVu Sans Mono', monospace"><g stroke="#ff2bd6" stroke-opacity="0.55" stroke-width="1">${lines.join("")}</g><g fill="#ff2bd6" stroke="#000" stroke-width="3" paint-order="stroke">${texts.join("")}</g></svg>`;
+  const d = path.join("");
+  return `<svg width="${tile.width}" height="${tile.height}" viewBox="0 0 ${tile.width} ${tile.height}"><path d="${d}" fill="none" stroke="#000" stroke-opacity="0.6" stroke-width="3"/><path d="${d}" fill="none" stroke="#ff2bd6" stroke-width="1"/><g fill="#000" fill-opacity="0.8" stroke="#ff2bd6" stroke-width="1">${chips.join("")}</g><g fill="#fff" text-anchor="middle" dominant-baseline="central" style="font: 600 12px ui-monospace, 'DejaVu Sans Mono', monospace">${labels.join("")}</g></svg>`;
+}
+
+/** A chip's whole-pixel start; its border keeps 1 px clear of the tile's edges. */
+function clamp(start: number, max: number): number {
+  return Math.max(1, Math.min(max, Math.round(start)));
 }
 
 export function escapeHtml(text: string): string {

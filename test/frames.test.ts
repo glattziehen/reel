@@ -446,6 +446,18 @@ describe("reel frames <file>", () => {
     expect((await probe(path)).width).toBeGreaterThanOrEqual(640);
   });
 
+  test("grid lines are a sharp magenta core between dark casing, even on white and on magenta", async () => {
+    const colours = ["white", "0xff2bd6"];
+
+    const found = await Promise.all(colours.map((colour) => gridColumns(colour)));
+
+    for (const [i, lines] of found.entries()) {
+      // 320 px wide at full size: lines at 100, 200 and 300.
+      expect(lines, colours[i]).toHaveLength(3);
+      expect([lines[1]! - lines[0]!, lines[2]! - lines[1]!], colours[i]).toEqual([100, 100]);
+    }
+  });
+
   test("a time it reports, copied into --at, shows that frame", async () => {
     const dir = await tempDir();
     await recording(join(dir, "demo.mp4"));
@@ -556,4 +568,41 @@ function creamRuns({ width, height, channels, data }: Pixels): number {
     length = 0;
   }
   return runs;
+}
+
+/**
+ * Columns of a `reel frames --at 0` sheet of a flat 320x180 clip where, in a
+ * row through the tile below the labels, a magenta core sits between two
+ * pixels of casing darker than both the core and the picture.
+ */
+async function gridColumns(colour: string): Promise<number[]> {
+  const dir = await tempDir();
+  const input = `color=${colour}:s=320x180:r=10:d=0.3`;
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    input,
+    "-pix_fmt",
+    "yuv420p",
+    join(dir, "flat.mp4"),
+  ]);
+  const result = await reelIn(dir, "frames", "flat.mp4", "--at", "0", "--json");
+  expect(result.code, result.stderr).toBe(0);
+  const sheet = decodePng(await readFile(JSON.parse(result.stdout).sheets[0]));
+  const pixel = (x: number, y: number) => {
+    const at = (y * sheet.width + x) * sheet.channels;
+    return [...sheet.data.subarray(at, at + 3)];
+  };
+  const y = Math.round(sheet.height / 2);
+  const light = (rgb: number[]) => rgb[0]! + rgb[1]! + rgb[2]!;
+  const lines: number[] = [];
+  for (let x = 1; x < sheet.width - 1; x++) {
+    const [left, core, right] = [pixel(x - 1, y), pixel(x, y), pixel(x + 1, y)];
+    const isCore = core.every((value, i) => Math.abs(value - [255, 43, 214][i]!) <= 2);
+    if (isCore && light(left) < 350 && light(right) < 350) lines.push(x);
+  }
+  return lines;
 }
