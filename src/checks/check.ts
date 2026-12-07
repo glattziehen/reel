@@ -6,7 +6,7 @@ import { scopeOf, shownWindows } from "../frames/pick.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
 import { sameFootageTransitions } from "../media/transitions.ts";
 import { videoMix } from "../audio/mix.ts";
-import { shift } from "../render/encode.ts";
+import { frameSpan, shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { textPixelsCheck } from "./contrast.ts";
@@ -249,7 +249,7 @@ async function sweepProject(
         // The sound files are checked as render checks them, and the mix is
         // measured, while frames are captured. `--at` checks frames, not
         // sound. With `--range` the mix is the range's, as a render of it.
-        const checked = { ...scope, first: sampled[0]!, end: sampled.at(-1)! + 1 };
+        const checked = { ...scope, ...frameSpan(info, options.range, options.scene) };
         const mix =
           options.at === undefined
             ? videoMix(root, info, checked, pool.sources)

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
 import { decodeMono } from "../src/audio/decode.ts";
+import type { Finding } from "../src/checks/findings.ts";
 import { isVoice, VOICE_RATE } from "../src/audio/voice.ts";
 import { parseWhisperJson } from "../src/audio/words.ts";
 import {
@@ -502,6 +503,29 @@ export default function Video() {
       expect.objectContaining({ src: "public/voice.mp3", voice: true, frames: [1, 120] }),
     ]);
     expect(json.findings).toEqual([]);
+  });
+
+  test("reel check --range measures the mix of every frame in the range, past its last sample", async () => {
+    const root = await fixtureProject("checks/voice_buried");
+
+    // Samples at f0 and f15, where the voice clip starts; the voice is heard from f16.
+    const run = await reelWith(
+      { cwd: root },
+      "check",
+      "--samples",
+      "0.5",
+      "--range",
+      "0-58",
+      "--workers",
+      "2",
+      "--json",
+    );
+
+    const json = JSON.parse(run.stdout) as { sampled: number[]; findings: Finding[] };
+    expect(json.sampled).toEqual([0, 15]);
+    expect(json.findings.filter((one) => one.code === "voice_buried")).toEqual([
+      expect.objectContaining({ frames: [15, 58] }),
+    ]);
   });
 });
 
