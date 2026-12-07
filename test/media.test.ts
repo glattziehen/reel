@@ -1169,6 +1169,45 @@ describe("media_ends_early", () => {
   });
 });
 
+describe("transition_same_footage", () => {
+  test("a fade between two moments of one file, held or playing, but not a cut, another file, or footage that starts after the fade or ran out before it", async () => {
+    const root = await fixtureProject("checks/transition_same_footage");
+    for (const name of ["recording", "other"]) {
+      await colourVideo(join(root, `src/${name}.mp4`), { frames: 30, size: "64x36", pts: "N/10" });
+    }
+
+    const result = await reelIn(root, "check", "--at", "0", ...withWorkers(["--json"]));
+    const blends = (JSON.parse(result.stdout).findings as Finding[]).filter(
+      (finding) => finding.code === "transition_same_footage",
+    );
+
+    expect(blends).toEqual([
+      {
+        code: "transition_same_footage",
+        severity: "warning",
+        file: "src/video.tsx",
+        line: 20,
+        clip: "blend",
+        frames: [6, 9],
+        message:
+          '<Clip name="blend"> enters with a 4-frame transition while the clip before it shows the same footage, src/recording.mp4: two moments of one recording show at once',
+        fix: "cut instead: remove enter from this <Clip>, which then starts where the clip before it ends, 4 frames later; shorten a clip by 4 frames to keep the video's length",
+      },
+      {
+        code: "transition_same_footage",
+        severity: "warning",
+        file: "src/video.tsx",
+        line: 46,
+        clip: "held",
+        frames: [70, 73],
+        message:
+          '<Clip name="held"> enters with a 4-frame transition while the clip before it shows the same footage, src/recording.mp4: two moments of one recording show at once',
+        fix: "cut instead: remove enter from this <Clip>, which then starts where the clip before it ends, 4 frames later; shorten a clip by 4 frames to keep the video's length",
+      },
+    ]);
+  });
+});
+
 test("speed splits into atempo stages of at most 2× and at least 0.5×: one stage of 4× drops a click", () => {
   expect(tempo(1)).toBe("");
   expect(tempo(4)).toBe("apad=pad_dur=0.5,atempo=2,atempo=2,asetpts=N/SR/TB,");
