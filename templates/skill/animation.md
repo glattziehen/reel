@@ -41,6 +41,53 @@ export function Stats() {
 - Scatter and jitter come from `random(seed)`, with a seed per particle (`random(i)`, `random(`x${i}`)`). The same seed gives the same number on every frame and in every browser.
 - `useFrame()` returns a fraction, such as 12.5, when the video is rendered at a higher rate than its `fps` (`reel render --fps 60` of a 30 fps video). Motion from `progress`, `lerp`, `appear` and transitions only gets smoother. Code that needs a whole frame takes `Math.floor(frame)` first: an index (`items[Math.floor(frame)]`), a test for one frame (`Math.floor(frame) === 30`, or better `frame >= 30`), a seed that should change once per frame (`random(Math.floor(frame))`).
 
+## State that builds up
+
+When each frame's state follows from the frame before (a queue that fills and drains, a running total, particles that bump), first look for a formula of the frame: one person served every 30 frames is `Math.floor(frame / 30)` served. Otherwise step through the whole clip once at module scope and keep every frame's state in an array; each frame reads its own entry, in whatever order reel renders them, and the steps run once per browser rather than once per frame.
+
+```tsx
+// src/scenes/queue.tsx
+import { random, useFrame } from "reel";
+
+type Person = { id: number; x: number };
+type State = { line: Person[]; served: number; arrived: number };
+
+const FRAMES = 240; // the clip's length
+const DESK = 1440;
+
+// Frame f's state from frame f − 1's, as a new object: changing the old one would change every entry.
+function step({ line, served, arrived }: State, f: number): State {
+  if (random(`arrive ${f}`) < 0.06) line = [...line, { id: arrived++, x: 0 }];
+  if (f % 30 === 0 && line.length > 0) {
+    line = line.slice(1);
+    served++;
+  }
+  // Each person moves a quarter of the way to their place in line every frame.
+  line = line.map((person, i) => ({ ...person, x: person.x + (DESK - i * 130 - person.x) * 0.25 }));
+  return { line, served, arrived };
+}
+
+const states: State[] = [{ line: [], served: 0, arrived: 0 }];
+for (let f = 1; f < FRAMES; f++) states.push(step(states[f - 1]!, f));
+
+export function Queue() {
+  const state = states[Math.min(Math.floor(useFrame()), FRAMES - 1)]!;
+  return (
+    <div style={{ position: "relative", height: "100%", background: "#0f172a", color: "white" }}>
+      <h2 style={{ position: "absolute", left: 240, top: 160, margin: 0, fontSize: 100 }}>Served: {state.served}</h2>
+      <div style={{ position: "absolute", left: DESK + 120, top: 420, width: 40, height: 240, background: "#38bdf8" }} />
+      {state.line.map((person) => (
+        <div key={person.id} style={{ position: "absolute", left: person.x, top: 480, width: 100, height: 120, borderRadius: 50, background: "#f472b6" }} />
+      ))}
+    </div>
+  );
+}
+```
+
+- Draw chance from `random(seed)` with the step's frame in the seed, never `Math.random()`.
+- Index with `Math.floor(frame)`, clamped to the last entry: a render above the video's fps asks for frames such as 12.5.
+- Easing inside the step, as `x` does here, makes motion smooth without `progress`: the state holds where each thing is drawn, not only where it belongs.
+
 ## Checking motion as text
 
 `npx reel inspect --range 0-30` prints, per element, where it shows and how its box, opacity and text change over those frames; add `--source src/scenes/stats.tsx` or `--clip stats` to see only those elements. Use it to check an entrance, a stagger or whether two elements collide, before looking at a sheet.
@@ -68,7 +115,7 @@ Each of these runs on the browser's clock, not the frame, so two renders of one 
 - `setTimeout`, `setInterval`, `requestAnimationFrame`: `timer_or_raf`. Compute the value from the frame.
 - `Date.now()`, `new Date()` without arguments, any `Date(…)` call without `new`, `performance.now()`, `Math.random()`: `nondeterministic_api`. Use frames and `random(seed)`; a fixed date such as `new Date(2025, 0, 1)` is fine.
 - A CSS `transition` with a duration or delay: `css_transition`. Compute the value from the frame, or use `@keyframes`.
-- What is shown depending on earlier frames (a counter in `useRef`, `useState` set in an effect, a module variable changed in render): `nondeterministic_frame`, which `reel check` reports when a sampled frame gives different pixels when reached along two seek paths. Derive the value from the frame instead. A cache that always yields the same result for the same input is fine.
+- What is shown depending on earlier frames (a counter in `useRef`, `useState` set in an effect, a module variable changed in render): `nondeterministic_frame`, which `reel check` reports when a sampled frame gives different pixels when reached along two seek paths. Derive the value from the frame instead, or step it through the clip once ([State that builds up](#state-that-builds-up)). A cache that always yields the same result for the same input is fine.
 
 Libraries that animate on their own clock fail the same way. Drive any library from the frame (see [canvas-3d.md](canvas-3d.md)).
 

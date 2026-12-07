@@ -74,7 +74,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - `lerp(a, b, p)`: from `a` to `b` as `p` goes from 0 to 1.
 - `ease`: `linear`, `in`, `out`, `inOut`, `back`, `spring`.
 - `random(seed)`: a number in [0, 1), the same for the same seed.
-- `zoom([x, y, w, h], p)`: the `objectViewBox` of a `<video>` or `<img>`, from the whole picture to that region of the file's pixels; see [media.md](media.md).
+- `zoom([x, y, w, h], p)`: the `objectViewBox` of a `<video>` or `<img>`, from the whole picture to that region of the file's pixels; [media.md](media.md) also shows an outline that stays on its target through the zoom.
 - `caption(line, frame)`: the caption showing at `frame` of a line transcribed by `reel audio --json`, and its spoken word; see [captions.md](captions.md).
 - `cue(line, word, nth?)`: the frame of such a line on which `word` is spoken, to time an element to it; see [voiceover.md](voiceover.md).
 
@@ -90,9 +90,10 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 
 ## Topics, read when the task needs one
 
-- [animation.md](animation.md): before animating anything beyond `appear` and a transition.
+- [animation.md](animation.md): before animating anything beyond `appear` and a transition, and before state that builds up frame by frame (a queue, a simulation).
+- [diagrams.md](diagrams.md): before a diagram that moves: things travelling along lines or curves, flows that loop, lines drawn in.
 - [timeline.md](timeline.md): placing clips, layers, transitions, and lengths.
-- [media.md](media.md): images, footage or audio files, timing to music beats.
+- [media.md](media.md): images, footage or audio files, zooming into or outlining part of a screen recording, timing to music beats.
 - [fonts.md](fonts.md): any typeface other than the system default, or text that must fit a box whatever its length (`data-fit`).
 - [videos.md](videos.md): more than one video from this project, such as a 16:9 and a 9:16 cut.
 - [canvas-3d.md](canvas-3d.md): drawing on a `<canvas>`, WebGL or three.js.
