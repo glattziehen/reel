@@ -34,9 +34,15 @@ export function alternatePath(frame: number, frames: number, windows: Window[]):
 /**
  * `nondeterministic_frame` when the two captures of sample `frame` differ,
  * with the bounding rect of the differing pixels. `forward` and
- * `alternate` are what each view showed: an element whose box, opacity or
- * text differs between them, inside the rect, is what changed, and the
- * finding names its JSX line when all such elements share one.
+ * `alternate` are what each view showed. The finding names what drew the
+ * difference, its JSX line when all suspects share one, and the likely
+ * cause, which tells the agent what to change:
+ * - an element whose box, opacity or text differs between the views
+ *   changed: state or a clock moved it;
+ * - else the topmost element that paints over the whole rect, with those
+ *   above it that paint inside it, drew the same box with other pixels: an
+ *   image (a picture that differs, or was decoded or resampled otherwise)
+ *   or an anti-aliased edge (a fractional scale or position).
  */
 export function compareFrames(
   frame: number,
@@ -48,17 +54,11 @@ export function compareFrames(
   const rect = differingRect(forwardPng, alternatePng);
   if (rect === undefined) return [];
   // The probes run after the captures, so what moves on its own clock may
-  // have moved out of the rect, or to the same place in both, by then. The
-  // suspects are the elements that differ inside the rect, else anywhere,
-  // else those that paint inside it without covering all of it (a
-  // background that does is behind the change, not its cause).
+  // have moved out of the rect, or to the same place in both, by then.
   let suspects = differing(forward, alternate, rect);
   if (suspects.length === 0) suspects = differing(forward, alternate, undefined);
-  if (suspects.length === 0) {
-    suspects = [...forward, ...alternate].filter(
-      (element) => paints(element) && partly(element, rect),
-    );
-  }
+  const moved = suspects.length > 0;
+  if (!moved) suspects = painters(forward, rect);
   const lines = [...new Set(suspects.map((element) => element.source))];
   const clips = [...new Set(suspects.map((element) => element.clip))];
   const where =
@@ -67,21 +67,58 @@ export function compareFrames(
       : clips.length === 1 && clips[0] !== undefined
         ? { clip: clips[0] }
         : {};
-  const named =
-    lines.length === 0
-      ? ""
-      : ` (it differs at ${lines.slice(0, 3).join(", ")}${lines.length > 3 ? ", …" : ""})`;
-  return [
-    {
-      ...finding("nondeterministic_frame", {
-        ...where,
-        rect,
-        message: `the frame is not a function of the frame number: a fresh page that reached it through earlier frames only and one that visited other frames and came back give different pixels${named}`,
-        fix: "compute everything shown from useFrame() alone: no timers, clocks or Math.random, no state kept between renders (module variables, refs, effects that set state), and no data that changes between page loads",
-      }),
-      frame,
-    },
+  const named = [
+    ...new Set(
+      suspects.map((element) =>
+        element.source === "" ? `<${element.tag}>` : `<${element.tag}> at ${element.source}`,
+      ),
+    ),
   ];
+  const what =
+    named.length === 0
+      ? "the page"
+      : `${named.slice(0, 3).join(", ")}${named.length > 3 ? ", …" : ""}`;
+  // A fresh page that reached the frame through earlier frames only, and one
+  // that visited other frames and came back.
+  const lead =
+    "the frame is not a function of the frame number: two seek paths to it give different pixels";
+  const cause = moved
+    ? {
+        message: `${lead}, and the box, opacity or text of ${what} differs between them`,
+        fix: "compute everything shown from useFrame() alone: no timers, clocks or Math.random, no state kept between renders (module variables, refs, effects that set state), and no data that changes between page loads",
+      }
+    : suspects.some((element) => element.paints.includes("image"))
+      ? {
+          message: `${lead} inside ${what}, while every element's box, opacity and text are the same: the picture differs, from a src or drawing that changes between page loads or visits, or an image decoded or resampled otherwise`,
+          fix: "give the image one src on every page load and visit and draw a canvas from useFrame() alone; export a large image near the size it is shown at",
+        }
+      : {
+          message: `${lead} drawn by ${what}, while every element's box, opacity and text are the same: usually an anti-aliased edge at a fractional pixel position, from a fractional scale, translate or size`,
+          fix: "put edges on whole pixels: round a scale s of a box w px wide to Math.round(s * w) / w and a translate to Math.round(x), each computed from useFrame() alone",
+        };
+  return [{ ...finding("nondeterministic_frame", { ...where, rect, ...cause }), frame }];
+}
+
+/**
+ * The elements that drew pixels inside `rect`, topmost first: the topmost
+ * that paints over all of it, as an image or a box does, and every element
+ * above it that paints inside it; without one that covers it, every
+ * element that paints inside it. Boxes count to whole pixels, so an
+ * anti-aliased edge pixel belongs to its box.
+ */
+function painters(elements: ProbedElement[], rect: Rect): ProbedElement[] {
+  const inside = elements
+    .filter((element) => {
+      if (!paints(element) || !element.visibility) return false;
+      const hit = intersect(rounded(element.visible), rect);
+      return hit.w > 0 && hit.h > 0;
+    })
+    .sort((a, b) => b.z - a.z);
+  const cover = inside.findIndex((element) => {
+    const hit = intersect(rounded(element.visible), rect);
+    return hit.w === rect.w && hit.h === rect.h;
+  });
+  return cover === -1 ? inside : inside.slice(0, cover + 1);
 }
 
 /** Whether an element draws something of its own: text or box paint. */
@@ -90,12 +127,6 @@ function paints(element: ProbedElement): boolean {
     element.paints.length > 0 ||
     element.content.some((part) => typeof part === "string" && part.trim() !== "")
   );
-}
-
-/** Whether `element` shows inside `rect` without covering all of it. */
-function partly(element: ProbedElement, rect: Rect): boolean {
-  const hit = intersect(element.visible, rect);
-  return hit.w > 0 && hit.h > 0 && (hit.w < rect.w || hit.h < rect.h);
 }
 
 /**
