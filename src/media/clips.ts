@@ -72,10 +72,22 @@ export function sourceAt(track: AudioTrack, t: number, fileEnd: number): number 
   return start + (length - phase < 1e-6 ? 0 : phase);
 }
 
-/** The JSX line of a medium, as a finding's `file` and `line`. */
-export function mediaOrigin(media: MediaInfo): Pick<Finding, "file" | "line"> {
-  const match = media.source === undefined ? null : /^(.*):(\d+)$/.exec(media.source);
+/** The JSX line of a medium or clip, as a finding's `file` and `line`. */
+export function jsxOrigin(element: { source?: string }): Pick<Finding, "file" | "line"> {
+  const match = element.source === undefined ? null : /^(.*):(\d+)$/.exec(element.source);
   return match === null ? {} : { file: match[1]!, line: Number(match[2]) };
+}
+
+/** The innermost named clip around clip `id`, as findings name it. */
+export function named(
+  id: string | undefined,
+  clips: Map<string, VideoInfo["clips"][number]>,
+): { clip?: string } {
+  for (let clip = id === undefined ? undefined : clips.get(id); clip !== undefined;) {
+    if (clip.name !== undefined) return { clip: clip.name };
+    clip = clip.parentId === null ? undefined : clips.get(clip.parentId);
+  }
+  return {};
 }
 
 /** Each medium's clip's first frame and window; the whole video outside every clip. */
@@ -141,7 +153,7 @@ export function audioTracks(
         media: index,
         src: media.src,
         kind: media.kind,
-        at: mediaOrigin(media),
+        at: jsxOrigin(media),
         start: (first - span.first) / fps,
         from,
         duration,

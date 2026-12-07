@@ -5,7 +5,7 @@ import type { VideoInfo } from "../browser/session.ts";
 import { finding, type Finding } from "../checks/findings.ts";
 import { clipWindows, type Window } from "../runtime/frames.ts";
 import type { FrameSources } from "../runtime/media.ts";
-import { mediaOrigin } from "./clips.ts";
+import { jsxOrigin, named } from "./clips.ts";
 
 /** As in `src/runtime/frames.ts`: frame times and container times differ by float error only. */
 const TIME_EPSILON = 1e-6;
@@ -36,7 +36,7 @@ export function mediaEndsEarly(info: VideoInfo, sources: FrameSources, scope: Wi
     const from = Math.max(first, runsOut);
     return [
       finding("media_ends_early", {
-        ...mediaOrigin(media),
+        ...jsxOrigin(media),
         ...named(clip?.id, clips),
         frames: [from, last],
         message: `<video src="${media.src}"> runs out at f${runsOut} (${stop.toFixed(2)} s into the file), ${last - from + 1} frames before its clip ends: no picture shows on them`,
@@ -44,16 +44,4 @@ export function mediaEndsEarly(info: VideoInfo, sources: FrameSources, scope: Wi
       }),
     ];
   });
-}
-
-/** The innermost named clip around clip `id`, as findings name it. */
-function named(
-  id: string | undefined,
-  clips: Map<string, VideoInfo["clips"][number]>,
-): { clip?: string } {
-  for (let clip = id === undefined ? undefined : clips.get(id); clip !== undefined;) {
-    if (clip.name !== undefined) return { clip: clip.name };
-    clip = clip.parentId === null ? undefined : clips.get(clip.parentId);
-  }
-  return {};
 }
