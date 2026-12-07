@@ -227,9 +227,9 @@ function gridSvg(
   const labels: string[] = [];
   const chip = (label: number, centre: { x?: number; y?: number }) => {
     const width = Math.ceil(String(label).length * CHIP_CHAR) + 2 * CHIP_PAD;
-    const left = centre.x === undefined ? 1 : clamp(centre.x - width / 2, tile.width - width - 1);
+    const left = centre.x === undefined ? 1 : clamp(centre.x - width / 2, tile.width - width - 2);
     const top =
-      centre.y === undefined ? 1 : clamp(centre.y - CHIP_HEIGHT / 2, tile.height - CHIP_HEIGHT - 1);
+      centre.y === undefined ? 1 : clamp(centre.y - CHIP_HEIGHT / 2, tile.height - CHIP_HEIGHT - 2);
     chips.push(
       `<rect x="${left + 0.5}" y="${top + 0.5}" width="${width}" height="${CHIP_HEIGHT}" rx="3"/>`,
     );
@@ -249,7 +249,7 @@ function gridSvg(
   return `<svg width="${tile.width}" height="${tile.height}" viewBox="0 0 ${tile.width} ${tile.height}"><path d="${d}" fill="none" stroke="#000" stroke-opacity="0.6" stroke-width="3"/><path d="${d}" fill="none" stroke="#ff2bd6" stroke-width="1"/><g fill="#000" fill-opacity="0.8" stroke="#ff2bd6" stroke-width="1">${chips.join("")}</g><g fill="#fff" text-anchor="middle" dominant-baseline="central" style="font: 600 12px ui-monospace, 'DejaVu Sans Mono', monospace">${labels.join("")}</g></svg>`;
 }
 
-/** A chip's whole-pixel start, kept 1 px inside the tile. */
+/** A chip's whole-pixel start; its border keeps 1 px clear of the tile's edges. */
 function clamp(start: number, max: number): number {
   return Math.max(1, Math.min(max, Math.round(start)));
 }
