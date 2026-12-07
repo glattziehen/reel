@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -589,7 +589,8 @@ describe("reel audio words", () => {
         code: "word_timestamps_unavailable",
         severity: "info",
         message:
-          "word timestamps need whisper.cpp's whisper-cli on PATH; `reel doctor` says how to install it",
+          "word timestamps need whisper.cpp's whisper-cli, on PATH or in ~/.cache/whisper.cpp",
+        fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows, in about a minute',
       },
     ]);
   });
@@ -603,7 +604,47 @@ describe("reel audio words", () => {
     expect(result.code).toBe(0);
     expect(json.words).toBeUndefined();
     expect(json.findings.map((finding) => finding.code)).toEqual(["word_timestamps_unavailable"]);
-    expect(json.findings[0]!.message).toContain("--model <path> or set REEL_WHISPER_MODEL");
+    expect(json.findings[0]!.message).toContain("--model <path> or REEL_WHISPER_MODEL");
+  });
+
+  test("whisper-cli and model.bin in the cache's whisper.cpp/ need neither PATH nor a model setting", async () => {
+    const whisper = await fakeWhisper();
+    const cache = await tempDir("cache");
+    const home = join(cache, "whisper.cpp");
+    await mkdir(home);
+    await copyFile(join(whisper.path, "whisper-cli"), join(home, "whisper-cli"));
+    await writeFile(join(home, "model.bin"), "fake model");
+
+    const result = await reelWith(
+      { env: { PATH: await pathWith(["ffmpeg", "cat"]), XDG_CACHE_HOME: cache } },
+      "audio",
+      speech,
+      "--json",
+    );
+
+    const json = JSON.parse(result.stdout) as AudioJson;
+    expect(json.findings).toEqual([]);
+    expect(json.words).toHaveLength(22);
+    const passed = (await readFile(whisper.args, "utf8")).trim().split("\n");
+    expect(passed.slice(0, 2)).toEqual(["-m", join(home, "model.bin")]);
+  });
+
+  test("--model wins over the whisper home's model.bin: a missing one still exits 2", async () => {
+    const whisper = await fakeWhisper();
+    const cache = await tempDir("cache");
+    await mkdir(join(cache, "whisper.cpp"));
+    await writeFile(join(cache, "whisper.cpp/model.bin"), "fake model");
+
+    const result = await reelWith(
+      { env: { PATH: whisper.path, XDG_CACHE_HOME: cache } },
+      "audio",
+      speech,
+      "--json",
+      "--model",
+      join(dir, "missing.bin"),
+    );
+
+    expect(result.code).toBe(2);
   });
 
   test.each([
@@ -628,7 +669,17 @@ describe("reel audio words", () => {
     expect(json.words![0]).toEqual({ text: "And", t0: 0.32, t1: 0.4 });
     const passed = (await readFile(whisper.args, "utf8")).trim().split("\n");
     expect(passed.slice(0, 2)).toEqual(["-m", model]);
-    expect(passed.slice(4)).toEqual(["-ojf", "-ml", "1", "-sow", "-np", "-of", expect.any(String)]);
+    expect(passed.slice(4)).toEqual([
+      "-l",
+      "auto",
+      "-ojf",
+      "-ml",
+      "1",
+      "-sow",
+      "-np",
+      "-of",
+      expect.any(String),
+    ]);
   });
 
   test("a model path that does not exist exits 2", async () => {

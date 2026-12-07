@@ -1,10 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { caption } from "../src/lib/caption.ts";
+import { cue } from "../src/lib/cue.ts";
 import { ease, lerp, progress, random } from "../src/lib/math.ts";
 import { appear, motionScale } from "../src/lib/motion.ts";
 import { fade, slide, transitionFrames, transitionStyle, wipe } from "../src/lib/transitions.ts";
+import { TimelineError } from "../src/lib/timeline.ts";
 import { zoom } from "../src/lib/zoom.ts";
 import voice from "./fixtures/captions/src/voice.json";
+import first from "./fixtures/voice-cues/src/voice/01.json";
 
 describe("progress", () => {
   test("is 0 at or before from, 1 at or after to, linear between", () => {
@@ -225,5 +228,61 @@ describe("caption", () => {
       { text: "yes", f0: 60, f1: 90 },
     ];
     expect(shown(words, 8).map((one) => one.words)).toEqual([["Supercalifragilistic"], ["yes"]]);
+  });
+});
+
+describe("cue", () => {
+  // "Every video starts with one frame. Here is how to make the next one count.", from whisper.cpp.
+  test("is the frame a word starts on, ignoring case and punctuation", () => {
+    expect(cue(first, "every")).toBe(2);
+    expect(cue(first, "FRAME")).toBe(45);
+    expect(cue(first, "count!")).toBe(109);
+  });
+
+  test("finds a phrase where its words are spoken in order, and the nth time", () => {
+    expect(cue(first, "one")).toBe(38);
+    expect(cue(first, "one", 2)).toBe(105);
+    expect(cue(first, "next one")).toBe(96);
+    expect(cue(first, "frame here")).toBe(45);
+  });
+
+  test("finds a word in a timestamp that holds several", () => {
+    const line = {
+      fps: 30,
+      words: [
+        { text: "Push-to-talk", f0: 10 },
+        { text: "works.", f0: 30 },
+      ],
+    };
+    expect(cue(line, "talk")).toBe(10);
+    expect(cue(line, "push to talk works")).toBe(10);
+  });
+
+  test("keeps a combining mark that does not compose inside its word", () => {
+    // Devanagari "हिंदी": its vowel signs are combining marks with no precomposed form.
+    const line = {
+      fps: 30,
+      words: [
+        { text: "हिंदी", f0: 12 },
+        { text: "बोलो", f0: 30 },
+      ],
+    };
+    expect(cue(line, "हिंदी")).toBe(12);
+    expect(() => cue(line, "ह")).toThrow(TimelineError);
+  });
+
+  test("throws timeline_invalid's error, quoting the line, for a phrase it does not say", () => {
+    expect(() => cue(first, "last one")).toThrow(
+      'cue("last one"): the line does not say it; it says "Every video starts with one frame. Here is how to make the next one count."',
+    );
+    expect(() => cue(first, "one", 3)).toThrow('cue("one", 3): the line says it 2 times');
+    expect(() => cue(first, "every", 2)).toThrow('cue("every", 2): the line says it once');
+    expect(() => cue(first, "...")).toThrow(TimelineError);
+    expect(() => cue(first, "one", 0)).toThrow(TimelineError);
+  });
+
+  test("throws for a line transcribed without whisper.cpp, which has no words", () => {
+    const { words: _, ...untimed } = first;
+    expect(() => cue(untimed, "one")).toThrow('cue("one"): the line has no words to cue');
   });
 });

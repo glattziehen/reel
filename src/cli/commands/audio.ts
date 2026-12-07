@@ -1,7 +1,14 @@
 import { analyseBeats } from "../../audio/beats.ts";
 import { analyseLevel } from "../../audio/level.ts";
 import { videoMix, type MixReport } from "../../audio/mix.ts";
-import { MODEL_ENV, transcribeWords, type Word } from "../../audio/words.ts";
+import {
+  findModel,
+  findWhisper,
+  MODEL_ENV,
+  transcribeWords,
+  whisperHome,
+  type Word,
+} from "../../audio/words.ts";
 import { withPool } from "../../browser/pool.ts";
 import { FindingsError, type Finding } from "../../checks/findings.ts";
 import { scopeOf } from "../../frames/pick.ts";
@@ -19,13 +26,12 @@ import {
   locateVideo,
   onlyVideo,
 } from "../../project/config.ts";
-import { firstLine } from "../../tools.ts";
 import { defineCommand, UsageError } from "../command.ts";
 
 export const audio = defineCommand({
   usage:
     "reel audio <file> [--video <name>] [--model <path>] [--json] | reel audio [--video <name>] [--scene <name>] [--json]",
-  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame of the video (--video names one of several). The whisper model comes from --model or ${MODEL_ENV}. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
+  summary: `Duration, peak, loudness, beat times, tempo and, with whisper.cpp, word timestamps of an audio file; in a project, each time also as a frame of the video (--video names one of several). The whisper model comes from --model, ${MODEL_ENV} or model.bin in ~/.cache/whisper.cpp, beside a whisper-cli that is not on PATH. Without a file, in a project: how the video's mix sounds, by track and scene, where the limiter works and where it is silent.`,
   options: { model: { type: "string" }, scene: { type: "string" }, video: { type: "string" } },
   maxPositionals: 1,
   async run({ positionals, values }) {
@@ -36,13 +42,12 @@ export const audio = defineCommand({
     }
     if (values.scene !== undefined)
       throw new UsageError("--scene works on the video's mix, without a file");
-    const model = values.model ?? process.env[MODEL_ENV];
     // Settled before any analysis starts, so a wrong --video fails at once.
     const video = await videoOf(values.video);
     const [level, beats, words, project] = await Promise.all([
       analyseLevel(file),
       analyseBeats(file),
-      wordsOf(file, model),
+      wordsOf(file, values.model),
       video === undefined ? NO_PROJECT : projectFps(video.root, video.name),
     ]);
     const findings = [...project.findings, ...(Array.isArray(words) ? [] : [words])];
@@ -142,23 +147,24 @@ async function projectFps(
 }
 
 /** Word timestamps, or the finding that says why there are none. */
-async function wordsOf(file: string, model: string | undefined): Promise<Word[] | Finding> {
+async function wordsOf(file: string, flag: string | undefined): Promise<Word[] | Finding> {
   const unavailable = (message: string): Finding => ({
     code: "word_timestamps_unavailable",
     severity: "info",
     message,
+    fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows, in about a minute',
   });
-  if ((await firstLine("whisper-cli", ["--version"])) === undefined) {
+  const [whisper, model] = await Promise.all([findWhisper(), findModel(flag)]);
+  const home = whisperHome() ?? "~/.cache/whisper.cpp";
+  if (whisper === undefined) {
+    return unavailable(`word timestamps need whisper.cpp's whisper-cli, on PATH or in ${home}`);
+  }
+  if (model === undefined) {
     return unavailable(
-      "word timestamps need whisper.cpp's whisper-cli on PATH; `reel doctor` says how to install it",
+      `word timestamps need a whisper.cpp model: ${home}/model.bin, --model <path> or ${MODEL_ENV}`,
     );
   }
-  if (model === undefined || model === "") {
-    return unavailable(
-      `word timestamps need a whisper.cpp model: pass --model <path> or set ${MODEL_ENV}`,
-    );
-  }
-  return transcribeWords(file, model);
+  return transcribeWords(file, whisper.command, model);
 }
 
 /** `reel audio` without a file: the video's mix, measured without encoding it. */

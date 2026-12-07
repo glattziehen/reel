@@ -85,6 +85,23 @@ const OUTPUTS: Record<string, unknown> = {
     ),
     findings: [],
   },
+  "src/voice/02.json": {
+    duration: 5.18,
+    frames: 156,
+    fps: 30,
+    beats: [],
+    beatFrames: [],
+    words: timed(
+      ["One", 0.3, 0.6],
+      ["switch,", 0.6, 1.2],
+      ["and", 1.5, 1.7],
+      ["the", 1.7, 1.8],
+      ["costs", 1.8, 2.3],
+      ["stop", 2.3, 2.7],
+      ["rising.", 2.7, 3.4],
+    ),
+    findings: [],
+  },
 };
 
 /**

@@ -61,7 +61,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - Interpolate a value that changes with `progress` and `lerp` rather than jumping it between steps.
 - Show one idea per scene, in type larger than a slide's: headings of 100 px or more at 1080p.
 
-## The thirteen names from `reel`
+## The fourteen names from `reel`
 
 - `Reel`: the video; `width`, `height`, `fps`, and optional `frames`.
 - `Clip`: shows its children for `frames` frames from `start`; `name` labels it.
@@ -76,6 +76,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - `random(seed)`: a number in [0, 1), the same for the same seed.
 - `zoom([x, y, w, h], p)`: the `objectViewBox` of a `<video>` or `<img>`, from the whole picture to that region of the file's pixels; see [media.md](media.md).
 - `caption(line, frame)`: the caption showing at `frame` of a line transcribed by `reel audio --json`, and its spoken word; see [captions.md](captions.md).
+- `cue(line, word, nth?)`: the frame of such a line on which `word` is spoken, to time an element to it; see [voiceover.md](voiceover.md).
 
 ## The loop
 
@@ -97,4 +98,5 @@ Every command takes `--json`; it exits 1 when it reports an error finding (`reel
 - [findings.md](findings.md): a finding whose message and fix do not tell you what to change.
 - [review.md](review.md): only when the user asks for a review, or has comments from `reel preview` (`.reel/comments.md`).
 - [captions.md](captions.md): before captioning speech word by word.
-- [sound-effects.md](sound-effects.md), [voiceover.md](voiceover.md), [icons.md](icons.md): before adding that kind of asset.
+- [voiceover.md](voiceover.md): before adding narration, and to make scenes as long as their lines or time an element to a spoken word.
+- [sound-effects.md](sound-effects.md), [icons.md](icons.md): before adding that kind of asset.
