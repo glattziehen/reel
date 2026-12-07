@@ -122,7 +122,7 @@ export function Intro() {
 
 **Chosen:** `<Reel>` takes an optional `frames`. Without it, the video ends where its last direct child `Clip` or `Sequence` ends. A `Clip` may likewise omit `frames` when its direct children include a `Clip` or `Sequence` to derive it from. A sequence's length is the sum of its clips' `frames` minus every `enter` overlap. Derivation reads the element's direct children only: a clip whose content is a component (`<Clip><Intro /></Clip>`) needs `frames`.
 
-A clip that ends before a sequence or clip inside it does, cutting it short, is a `timeline_cut` warning. Invalid placement (a non-integer or negative number, a non-clip child of a sequence, `start` or a first-clip `enter` in a sequence, `enter` on a clip outside one, a length that cannot be derived, a duplicate name, `useReel()` outside `<Reel>`) is `timeline_invalid`.
+A clip that ends before a sequence or clip inside it does, cutting it short, is a `timeline_cut` warning. Invalid placement (a non-integer or negative number, a non-clip child of a sequence, `start` or a first-clip `enter` in a sequence, `enter` on a clip outside one, a length that cannot be derived (an empty `<Sequence>` included: its message says to add the first clip), a duplicate name, `useReel()` outside `<Reel>`) is `timeline_invalid`.
 
 **Rejected:** deriving lengths through components by rendering twice: the sequence needs its children's lengths before it can place them.
 
@@ -273,6 +273,15 @@ The page names its video: capture and the viewer load `/__reel/page?video=<name>
 | User-owned | `package.json`, `tsconfig.json`, everything under `src/` and `public/` | Created once if missing; never modified. |
 
 Refresh rules (`src/project/init.ts`, kept from the first version): every check before the first write, atomic writes, a no-op writes nothing, whole-line markers, refusal on broken markers or a path taken by something else, scaffold content (`src/`, `public/`) only in a new project. `package.json` is written last, so a run interrupted before it is a new project again and is finished by running `init` again. `init` refuses two managed paths that are one file (a link), a link to nothing on a path it writes, a directory on such a path that links out of the project, a reel-owned file or `.gitignore` that is a link (Git does not read a linked `.gitignore`), a shared file linked to a user-owned file, a shared file that is not UTF-8, and a new project inside a `reel` project (looked up from the real path), naming the project; it refuses a directory whose `package.json` does not depend on `reel`, naming the dependency to add: it never edits a user-owned file. The `.gitignore` block ignores `node_modules/`, `.reel/`, `/render.mp4` and init's temporary files.
+
+`reel init --bare [dir]` writes the same files but the scaffold's video without its example scenes (`templates/bare/` instead of `templates/project/`): `src/video.tsx` is a 1920×1080, 30 fps `<Reel>` holding an empty `<Sequence>` with a comment saying what goes in it, `src/styles.css` holds the tokens and the `body` rule only, and there is no `src/scenes/`. It type-checks; `reel check` reports one error, `timeline_invalid` at the `<Reel>`'s line: "the video has no clip yet: its <Sequence> is empty", fix "add the first scene inside the <Sequence>: <Clip name="…" frames={…}>". Like all scaffold content the flag matters only to a new project: on an existing one `--bare` is a refresh, and it never removes or rewrites a scene or `src/video.tsx`.
+
+**Rejected:**
+- A placeholder clip so the bare project passes `reel check`: a placeholder that passes clean must show something and move, which makes it an example scene again, and an agent deletes it as it deleted those. A video of no frames cannot render, so the honest result of the bare state is the error that names the first thing to add.
+- No `src/video.tsx` at all: every command stops at "no video" instead of a finding with a fix, and the agent writes the `<Reel>` boilerplate from the skill.
+
+**Why:**
+- Agents that made a video from the default scaffold deleted its scenes first. The example still teaches a first video, so it stays the default.
 
 Measured in slice R2 (machine of the Rendering section, wall time of `reel init` on a new directory, npm 11.19): 0.69–0.72 s with npm's cache warm, 2.9–3.2 s with an empty cache. Nearly all of it is `npm install`; writing the files takes milliseconds. Without `--prefer-offline` a warm run took 0.70–1.26 s: npm revalidates cached metadata with the registry.
 
@@ -1507,7 +1516,7 @@ Every command accepts `--json` and runs in the project of the current directory 
 
 | Command | Purpose | Key flags | `--json` output |
 |---|---|---|---|
-| `reel init [dir]` | Scaffold or refresh a project; see Project lifecycle | | `{ changes: { path, action }[] }` |
+| `reel init [dir]` | Scaffold or refresh a project; see Project lifecycle | `--bare` (a new project's video has no example scenes) | `{ changes: { path, action }[] }` |
 | `reel check` | Types, lint, then determinism, layout, contrast and timing on sampled frames, and the mix (not with `--at`); writes `.reel/findings.json`, or `.reel/findings-<name>.json` for `src/videos/<name>.tsx` (the `--json` output, plus `scene` with `--scene`) | `--video <name>`, `--scene <name>`, `--range <a-b>`, `--at <f,…>`, `--samples <per-second>`, `--workers <n>` | `{ findings: Finding[], sampled: number[] }` |
 | `reel frames` | Contact sheets; see Agent surface: Eyes | `--video <name>`, `--at <f,…>`, `--range <a-b> --count <n>`, `--cuts`, `--scene <name>`, `-o <dir>` (default `.reel/frames/`, or `.reel/frames-<name>/`), `--workers <n>` | `{ sheets: string[], frames: number[], findings: Finding[] }`; paths absolute |
 | `reel frames <file>` | A source file's sheet with a pixel grid, and where its picture changes; times in seconds of the file | `--at <s,…>`, `--range <a-b> --count <n>`, `-o <dir>` (default `.reel/frames/` in a project, else `./.reel/frames/`) | `{ sheets: string[], times: number[], width, height, duration, changes?: { t0, t1, box: Rect }[], findings }`; `changes` only without `--at` and `--range`; paths absolute |
@@ -1706,6 +1715,7 @@ src/guide/guide.ts               REMOVED
 src/cli/commands/                MODIFIED  init, check, frames, inspect, preview, comments, render, audio, doctor, diff; add, lint, guide, watch, snapshot removed
 src/cli/command.ts               NEW       defineCommand: one shape for a command's flags, help and result; the shared flag parsers
 templates/project/               MODIFIED  tsconfig.json, src/video.tsx, src/scenes/intro.tsx, src/scenes/end.tsx, src/styles.css
+templates/bare/                  NEW       src/video.tsx (an empty <Sequence>), src/styles.css: the scaffold of reel init --bare
 templates/skill/                 NEW       SKILL.md and one file per topic
 templates/blocks/AGENTS.md, gitignore   MODIFIED  the short block; the .gitignore block
 templates/module/, templates/reel/, templates/config/, templates/guides/   REMOVED

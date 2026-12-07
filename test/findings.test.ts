@@ -87,6 +87,23 @@ describe("findings from the page", () => {
     });
   });
 
+  test("timeline_invalid for a clip that takes its length from an empty Sequence", async () => {
+    expect(await render("timeline-empty-sequence")).toEqual({
+      code: 1,
+      findings: [
+        {
+          code: "timeline_invalid",
+          severity: "error",
+          file: "src/video.tsx",
+          line: 6,
+          message:
+            "a <Clip> without frames takes its length from its <Sequence>, which has no clip yet",
+          fix: 'add a <Clip name="…" frames={…}> to the <Sequence>, or give the clip frames={…}',
+        },
+      ],
+    });
+  });
+
   test("runtime_error at the frame whose render threw, local to --scene", async () => {
     const threw = (frame: number) => ({
       code: 1,

@@ -13,4 +13,4 @@ Work in this loop:
 
 When the user mentions their comments or review from the preview, they are in `.reel/comments.md` (`.reel/comments-<name>.md` per video in a project of several); read the skill's `review.md` before acting on them.
 
-`npx reel init` refreshes this block and the skill after reel is upgraded; text outside the reel markers stays as you wrote it.
+`npx reel init` refreshes this block and the skill after reel is upgraded; text outside the reel markers stays as you wrote it. To start another project without the example scenes, run `npx reel init --bare <dir>`.
