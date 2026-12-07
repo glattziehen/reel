@@ -282,7 +282,7 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 ### Instructions are a short `AGENTS.md` block and a skill read on demand
 
 **Chosen:** `reel init` writes two things.
-- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, render when asked), and where the skill is.
+- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames` and, for motion and sound, a draft of the changed scene, the full render when asked), and where the skill is.
 - A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the sixteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `captions`, `videos` (several videos from one project), `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
 All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a video, `src/video.tsx` or `src/videos/*`, get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
@@ -455,10 +455,57 @@ Measurements marked slice 1 or slice 6 were taken on the first version. The path
 
 **Frame selection:** frames are whole numbers; the video has frames `[0, frames)`. `--range a-b` renders frames *a* to *b* inclusive, negative ones counted back from the last frame (see CLI), and fails (exit 2) when either lies outside the frames. `--scene <name>` renders only the frames on which that clip shows: its window cut by its ancestors' and the video's; with it, `--range` is the clip's: a non-negative end counts from its first frame, a negative one back from its last. No float arithmetic decides a frame, so the first version's rules for rounding seconds to frames are gone.
 
+### Where a full render's time goes
+
+An agent that made a 1–2 minute narrated product video with screen recordings reported that a full render took about 10 minutes, so it rendered twice and reviewed the rest as stills, which hide motion and the voice's timing. The benchmark `test/bench/` stands in for that video: 1920×1080, 30 fps, 2610 frames (87 s) in six clips joined by fades, two full-frame screen recordings (`test/evals/footage.ts`) with `data-speed="fit"` and a `zoom`, title cards with a slow push-in, a lower third, six gradient cards, and a voice line in every clip. `node test/bench/setup.ts` makes the project.
+
+Measured on a 16-core machine (no SMT) at the default 8 workers. Other worktrees ran test suites throughout (1-minute load 15–125), so wall times are noisy; CPU times and shares are steadier.
+
+- **The whole render:** 97 s at load 15, 27 frames/s; 446 s of CPU (171 ms a frame), 459% CPU. Boot 0.6–3 s. Extraction with a warm cache 0.02 s. Mix planning runs during capture; the concat and AAC mux after it take 0.3–2 s.
+- **Workers:** of each worker's time, capture took 90%, waiting for its FFmpeg 3.4%, FFmpeg's flush after the last frame 2.7%. The chunks finished within 2.3 s of each other in a 23 s render of 900 frames. The pipeline barely stalls; the work is the capture.
+- **Capture, one worker:** seek and settle 15–23 ms a frame, the 2× screenshot 110–250 ms (1× about 40, the draft's 0.5× 22–35). Footage costs nothing extra: with a 3840×2160 recording the seek took 4.6 ms against 3.8 ms at 1080p, the screenshot the same. Per 2× screenshot of gradient cards, about 170 ms of CPU: the GPU process (Chromium's software compositor) 95 ms, the browser process (readback and JPEG) 50 ms, the renderer 26 ms. `--disable-gpu`, `--disable-gpu-compositing`, `--enable-gpu-rasterization`, `--disable-oop-rasterization` and other ANGLE backends changed it by less than the noise; the headless shell composites in software whatever the flags (SwiftShader serves only WebGL).
+- **FFmpeg, per frame from the captured JPEGs:** decode 7 ms, the scale and colour step 24 ms, x264 `medium` 50–70 ms with its default threads.
+
+Changes, each against the version before on the same captured frames or renders:
+
+| Change | Measured | Output |
+|---|---|---|
+| Planar RGB (`gbrp`) in the scale step instead of packed `rgb24` | the step's CPU fell by a quarter (decode and step 4.67 s → 3.73 s for 150 frames) | byte-identical frames |
+| x264 one thread per 1920×1080 of output | FFmpeg CPU per frame −18% to −35% (150 frames: titles 12.8 → 8.0 s, gradients 16.2 → 12.8 s, footage 9.5 → 6.5 s) | size within 0.3%, PSNR against a lossless encode within 0.05 dB |
+| Both, end to end, 900 frames, three interleaved pairs | CPU 140–152 s → 122–128 s (−15%) | |
+| Both, full benchmark, three interleaved pairs | CPU 391–395 s → 350–355 s (−10%); wall 61.5–62.2 s → 60.2–60.6 s (−2.5%) | MP4 8.68 → 8.66 MB; the two renders differ by 56.9 dB PSNR |
+
+At 4K output one x264 thread took 320 ms a frame, slower than the capture, so the count grows with the output's pixels.
+
+The draft needs 8.4 times less CPU than the full render (43–45 s against 363–374 s, two interleaved runs) and finished 5.4 times sooner (12.8 s against 68.7 s); a draft of the 25 s `demo-ask` scene took 4.6 s. The skill and the `AGENTS.md` block now say to review motion and sound with `reel render --scene <name> --draft`; neither had named the flags, so the agent could not have found them.
+
+**Rejected:**
+- Chromium's downscale (CDP `clip.scale: 0.5` at device scale 2): its output was the size and bytes of a 1× capture, so it rasters at 1× again and loses the supersampling.
+- The new headless mode (`channel: "chromium"`): a second browser download for every user, not measured.
+- More segments than workers, taken from a queue, to even out chunks: they finished within 2.3 s of each other, and each segment adds a keyframe and a flush.
+
+**Later:**
+- More workers than half the CPUs. Wall time follows each worker's serial capture, not the CPU spent, so the CPU saved above shortened the render by little. Whether more workers fill idle cores could not be measured: the machine was never quiet. Under that contention (load 15–52), one interleaved pass each took 61.7 and 125 s at 8 workers, 68.7 and 69.6 s at 12, 82.1 and 70.6 s at 16, all at 470–580% CPU. The CLI's own Node process is no ceiling: 9.8 s of CPU in a 25 s render. Each worker also holds a 2× page, which caps the count on a small machine. Measure on a quiet machine before changing the default.
+- A real GPU for raster and compositing: the software compositor is the largest cost, but GPU raster differs by driver and is absent in CI.
+
+### Incremental renders: later
+
+**Not built:** reusing the encoded segments of clips that did not change since the last render, as the agent asked.
+
+The design considered:
+- **Spans.** Segments already join by stream copy, exact because each starts on a keyframe (see Render in parallel chunks). A cut between two clips could end one cached segment and start the next. A transition's frames show both clips, so a span runs from the end of one transition to the start of the next, and an edit to either clip re-renders the transition.
+- **Key per span:** the encoding (quality, scale, capture, output fps, CRF, preset, size), the versions of reel, Chromium and FFmpeg, and what the span's frames show. The last is the hard part. From the source, as `reel diff` finds which clips an edit touches: props computed in the parent, a constant shared between scenes, the cascade of a stylesheet, `useReel()`, a sibling's length that shifts the clip, or a changed image, font or footage file each reach a clip without an import, and a key that misses one puts stale frames into the final file with no finding to show it. From the page, a fingerprint of each frame (its DOM, adopted stylesheets, the seeked animation times, the hashes of the files it loads): exact only for what the DOM holds, not canvas or WebGL pixels, scroll offsets, form values or shadow roots, and it needs a seek per frame, 15–23 ms against 110–250 ms for the capture.
+- **Audio:** the mix is planned during capture and muxed in under 2 s, so it would be mixed afresh each time.
+
+**Gain on the benchmark:** an edit to one of six scenes would re-render about a sixth of the frames plus a seek per frame for the fingerprint, about a quarter of the full render's time. `reel render --scene <name>` already renders one clip with its sound at the same cost per frame, and a draft of it in a fifteenth of the full render's time (4.6 s against 68.7 s); that is what reviewing an edit needs, and the full file is rendered once at the end.
+
+**Revisit when:** users render the full video repeatedly after small edits, where `--scene` and `--draft` do not serve.
+
 ### Encoder defaults, plus a draft mode
 
 **Chosen:**
 - Default: H.264, `yuv420p`, CRF 18, preset `medium`, `+faststart`, at the project fps. `--crf` and `--preset` override. Output dimensions are rounded down to even numbers, as `yuv420p` requires, with a minimum of 2×2 (a 1-pixel side is padded).
+- x264 runs with one thread per 1920×1080 of output (`encoderThreads` in `src/render/encode.ts`), not its default of 1.5 per core: every worker runs its own encoder, and their threads only contended. See Where a full render's time goes.
 - `--draft`: half resolution, preset `ultrafast`, CRF 28. Half resolution is captured directly (see the constraint below), so capture time also drops, not just disk.
 - A full render is captured at twice the resolution and scaled down once to the video's size; see Supersample below. `--json` reports the mode as `quality`: `"draft"` or `"full"`.
 - `--scale <n>` (a number, at least 1, default 1): the MP4 is *n* times the video's width and height, with the same layout; see Output scale below. `--capture <n>` (at least `--scale`, default the larger of 2 and `--scale`): captured pixels per CSS pixel; see Capture factor below. Neither can be combined with `--draft` (exit 2).
@@ -614,7 +661,7 @@ Two Chromium settings removed the seek-path differences found in slice 1, where 
 - JPEG, quality 90, where the frame is only re-encoded or looked at: `reel render` (full and draft) and the tiles of `reel frames` sheets. Each render worker writes its frames to the stdin of its own `ffmpeg -f image2pipe -c:v mjpeg`, which encodes the chunk's segment.
 - PNG with `optimizeForSpeed`, where pixels are compared or measured: `reel check` (determinism hashes, contrast), `reel diff`, and a single frame `reel frames --at` writes as `frame-<n>.png`. The contact sheet itself stays a PNG screenshot of the sheet page.
 
-FFmpeg converts the JPEG's full-range BT.601 YCbCr to RGB in the one scale step (the downscale of Supersample when the capture is larger than the output, or a conversion at the capture size otherwise, as in a draft or `--scale 2`) with `accurate_rnd+full_chroma_int`, then to BT.709 limited range as before. Its default conversion read greys about a level dark (the green of `#0d1117` came out 15 instead of 17), and YCbCr to YCbCr keeps the BT.601 matrix under the BT.709 tag; together, luma averaged 1.6 levels dark on gradients. With the flags, an output frame differs from the PNG path's by 0.0 levels on average and 0.5 RMS before x264. `test/render.test.ts` renders flat patches at CRF 0 and requires each within a level of its BT.709 value and luma without a lean.
+FFmpeg converts the JPEG's full-range BT.601 YCbCr to RGB in the one scale step (the downscale of Supersample when the capture is larger than the output, or a conversion at the capture size otherwise, as in a draft or `--scale 2`) with `accurate_rnd+full_chroma_int`, then to BT.709 limited range as before. The RGB is planar (`gbrp`): packed `rgb24` gave byte-identical frames at a quarter more CPU in that step. Its default conversion read greys about a level dark (the green of `#0d1117` came out 15 instead of 17), and YCbCr to YCbCr keeps the BT.601 matrix under the BT.709 tag; together, luma averaged 1.6 levels dark on gradients. With the flags, an output frame differs from the PNG path's by 0.0 levels on average and 0.5 RMS before x264. `test/render.test.ts` renders flat patches at CRF 0 and requires each within a level of its BT.709 value and luma without a lean.
 
 **Why:** the 2× capture made PNG the bottleneck. A 3840×2160 PNG of gradients or footage is 7–8 MB that Chromium compresses, sends base64 over CDP, and FFmpeg inflates again (165–200 ms of CPU per frame for FFmpeg's decode alone; JPEG 9–14 ms). Flat text compresses well, so there the formats cost about the same.
 
@@ -1109,8 +1156,8 @@ The agent works through a CLI and reads instructions from files. Nothing is inst
 
 1. Write or edit the components.
 2. `reel check` until no error is left; handle each warning.
-3. `reel frames` and look at the sheet.
-4. `reel render` only when the user asks for the file.
+3. `reel frames` and look at the sheet; for motion and the voice's timing, which stills hide, `reel render --scene <name> --draft` of the changed scene.
+4. The full `reel render` only when the user asks for the file.
 
 If the user wants to watch, the agent starts `reel preview` in the background and passes on the URL.
 
@@ -1654,6 +1701,8 @@ test/evals/run.ts                NEW       per prompt: reel init in a temporary 
 test/evals/hook.ts               NEW       loaded into the agent's Node processes (NODE_OPTIONS): logs every run of reel's CLI with its arguments, exit code and duration
 test/evals/summary.ts            NEW       one Markdown table over all runs, with each render's still share and whether the source the agent wrote uses appear and transitions; run.ts keeps each run's scaffold as the baseline
 test/evals/still.ts              NEW       the still share of an MP4: frames within 2 levels of the frame before, as FFmpeg decodes them
+test/bench/project/              NEW       the render benchmark: a narrated 87 s product video with two screen recordings, a zoom, a push-in and a voice (see Rendering: Where a full render's time goes)
+test/bench/setup.ts              NEW       copies the benchmark into a temporary directory with its footage and voice, and links reel in
 ```
 
 ## Delivery
