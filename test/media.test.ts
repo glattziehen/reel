@@ -331,6 +331,51 @@ export default function Video() {
     expect(extracted).toEqual(["19.jpg"]);
   });
 
+  test("a file being written fails only the commands whose frames show it, at its line", async () => {
+    const fresh = await fixtureProject("video-scoped");
+    await colourVideo(join(fresh, "src/clean.mp4"), { frames: 10, size: "64x36", pts: "N/30" });
+    await colourVideo(join(fresh, "src/whole.mp4"), {
+      frames: 10,
+      size: "64x36",
+      pts: "N/30",
+      clicks: [0.1],
+    });
+    // An MP4 being written has no index yet: it sits at the end of the file.
+    const whole = await readFile(join(fresh, "src/whole.mp4"));
+    await writeFile(join(fresh, "src/partial.mp4"), whole.subarray(0, whole.length / 2));
+
+    const clean = ["--scene", "clean", "--json"];
+    const commands = [
+      ["frames", ...clean],
+      ["frames", "--at", "5", "--json"],
+      ["check", ...clean, ...withWorkers([])],
+      ["render", "-o", "clean.mp4", ...clean, ...withWorkers([])],
+      ["audio", ...clean],
+      ["inspect", "--at", "5", "--json"],
+    ];
+    for (const args of commands) {
+      const run = await reelIn(fresh, ...args);
+      expect(run.code, `${args.join(" ")}: ${run.stdout}${run.stderr}`).toBe(0);
+      expect(JSON.parse(run.stdout).findings).toEqual([]);
+    }
+    const shown = await reelIn(fresh, "frames", "--scene", "partial", "--json");
+
+    expect(shown.code).toBe(1);
+    expect(JSON.parse(shown.stdout)).toEqual(
+      expect.objectContaining({
+        frames: expect.any(Array),
+        findings: [
+          expect.objectContaining({
+            code: "media_unreadable",
+            file: "src/video.tsx",
+            line: 15,
+            message: expect.stringContaining("src/partial.mp4 cannot be decoded"),
+          }),
+        ],
+      }),
+    );
+  });
+
   test("extracts once: concurrent renders share the cache, clean up after a crash, and a warm run writes nothing", async () => {
     const cache = join(root, ".reel/cache/video");
     const [hash] = (await readdir(cache)).filter((name) => name !== "keys");

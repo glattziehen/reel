@@ -10,6 +10,8 @@ import type { FrameSources } from "../runtime/media.ts";
 /** A `<video>` placed on some of the captured frames. */
 export type VideoClip = {
   src: string;
+  /** Where a finding about its file points. */
+  at: Pick<Finding, "file" | "line">;
   /** The video frame that shows the source at `trim.offset`: its clip's first frame. */
   start: number;
   trim: Trim;
@@ -112,7 +114,9 @@ export function videoClips(info: VideoInfo, spans: Samples[]): VideoClip[] {
         first: Math.max(window.first, span.first),
         end: Math.min(window.end, span.end),
       };
-      return frames.end <= frames.first ? [] : [{ src: media.src, start, trim: media, frames }];
+      return frames.end <= frames.first
+        ? []
+        : [{ src: media.src, at: mediaOrigin(media), start, trim: media, frames }];
     });
   });
 }
