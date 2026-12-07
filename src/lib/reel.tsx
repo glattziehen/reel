@@ -41,7 +41,15 @@ export function Reel(props: ReelProps) {
   motionScale.fps = props.fps;
   motionScale.short = Math.min(props.width, props.height);
   const frames = props.frames ?? childrenEnd(props.children);
-  if (frames === undefined || frames < 1) {
+  // Only a <Sequence> without clips ends at 0, as the one `reel init --bare` writes.
+  if (frames === 0) {
+    throw new TimelineError(
+      "the video has no clip yet: its <Sequence> is empty",
+      'add the first scene inside the <Sequence>: <Clip name="…" frames={…}>',
+      source,
+    );
+  }
+  if (frames === undefined) {
     throw new TimelineError(
       "<Reel> without frames needs a direct child <Clip> or <Sequence> to take its length from",
       "give <Reel> frames={…}, or put the video's clips directly inside it",

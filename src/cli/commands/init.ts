@@ -4,14 +4,14 @@ import { installDependencies, initProject } from "../../project/init.ts";
 import { defineCommand } from "../command.ts";
 
 export const init = defineCommand({
-  usage: "reel init [dir] [--json]",
+  usage: "reel init [dir] [--bare] [--json]",
   summary:
-    "Scaffold a project and install its dependencies, or refresh one after upgrading reel: rewrites what reel owns, keeps your files.",
-  options: {},
+    "Scaffold a project and install its dependencies, or refresh one after upgrading reel: rewrites what reel owns, keeps your files. --bare: a new project's video has no example scenes.",
+  options: { bare: { type: "boolean" } },
   maxPositionals: 1,
-  async run({ positionals }) {
+  async run({ positionals, values }) {
     const dir = positionals[0] ?? ".";
-    const { changes, created } = await initProject(dir);
+    const { changes, created } = await initProject(dir, { bare: values.bare ?? false });
     // Also when an earlier install failed: a retry of init finishes the project.
     if (created || !installed(dir)) await installDependencies(dir);
     const changed = changes.filter((change) => change.action !== "unchanged");

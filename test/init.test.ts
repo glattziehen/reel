@@ -303,6 +303,19 @@ describe("reel init refreshes a project", () => {
     await expect(stat(join(dir, "src/scenes"))).rejects.toThrow();
   });
 
+  test("--bare on an existing project is a refresh: its scenes and video stay", async () => {
+    const dir = await scaffold();
+    const before = await state(dir);
+
+    const changes = await initProject(dir, { bare: true });
+
+    expect(changes).toEqual({
+      created: false,
+      changes: MANAGED.toSorted(byPath).map((path) => ({ path, action: "unchanged" })),
+    });
+    expect(await state(dir)).toEqual(before);
+  });
+
   test("refuses an AGENTS.md linked to another file reel writes, and changes nothing", async () => {
     const dir = await scaffold();
     await rm(join(dir, "AGENTS.md"));
@@ -473,6 +486,37 @@ describe("reel init on the command line", () => {
       stderr: "",
     });
     expect((await stat(join(dir, "node_modules/reel"))).isDirectory()).toBe(true);
+  });
+
+  test("--bare makes a project without example scenes, whose check names the first clip to add", async () => {
+    const dir = join(await fresh(), "p");
+
+    const first = await reel("init", dir, "--bare", "--json");
+    const tsc = await run(join(dir, "node_modules/.bin/tsc"), ["-p", dir]);
+    const checked = await reelIn(dir, ...withWorkers(["check", "--json"]));
+    const second = await reel("init", dir, "--bare", "--json");
+
+    expect(JSON.parse(first.stdout)).toEqual({
+      changes: [...MANAGED, "public", "src/styles.css", "src/video.tsx"]
+        .toSorted(byPath)
+        .map((path) => ({ path, action: "created" })),
+    });
+    await expect(stat(join(dir, "src/scenes"))).rejects.toThrow();
+    expect(tsc.stdout).toBe("");
+    expect(checked.code).toBe(1);
+    expect(JSON.parse(checked.stdout).findings).toEqual([
+      {
+        code: "timeline_invalid",
+        severity: "error",
+        file: "src/video.tsx",
+        line: 6,
+        message: "the video has no clip yet: its <Sequence> is empty",
+        fix: 'add the first scene inside the <Sequence>: <Clip name="…" frames={…}>',
+      },
+    ]);
+    expect(JSON.parse(second.stdout)).toEqual({
+      changes: MANAGED.toSorted(byPath).map((path) => ({ path, action: "unchanged" })),
+    });
   });
 
   test("exits 2 with { error } when it refuses", async () => {
