@@ -1159,6 +1159,7 @@ describe("media_ends_early", () => {
         file: "src/video.tsx",
         line: 14,
         clip: "bad",
+        clipFrames: [5, 9],
         frames: [5, 9],
         message:
           '<video src="src/clip.mp4"> runs out at f5 (0.90 s into the file), 5 frames before its clip ends: no picture shows on them',

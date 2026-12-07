@@ -1,5 +1,6 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import type { ClipInfo } from "../runtime/index.ts";
 import type { Rect } from "../runtime/probe.ts";
 import { union } from "./text.ts";
 
@@ -14,6 +15,8 @@ export type Finding = {
   frames?: [first: number, last: number];
   /** Name of the innermost named clip showing the element. */
   clip?: string;
+  /** `frames` counted from `clip`'s first frame, as `useFrame()` counts in it; with both. */
+  clipFrames?: [first: number, last: number];
   /** Source location; for a measured finding, the JSX element that rendered the element. */
   file?: string;
   line?: number;
@@ -201,17 +204,44 @@ export function hasErrors(findings: Finding[]): boolean {
   return findings.some((finding) => finding.severity === "error");
 }
 
+/**
+ * `findings` with `clipFrames` on each that has frames and a clip.
+ * `first` is the video frame their frames count from: the scope's first.
+ */
+export function withClipFrames(
+  findings: Finding[],
+  clips: readonly ClipInfo[],
+  first: number,
+): Finding[] {
+  const starts = new Map(
+    clips.flatMap((clip) => (clip.name === undefined ? [] : [[clip.name, clip.start]])),
+  );
+  return findings.map((finding) => {
+    const start = finding.clip === undefined ? undefined : starts.get(finding.clip);
+    if (finding.frames === undefined || start === undefined) return finding;
+    const shift = first - start;
+    return { ...finding, clipFrames: [finding.frames[0] + shift, finding.frames[1] + shift] };
+  });
+}
+
 export function formatFinding(finding: Finding): string {
+  const span = (frames: [number, number], prefix: string) =>
+    frames[0] === frames[1]
+      ? `${prefix}${frames[0]}`
+      : `${prefix}${frames[0]}–${prefix}${frames[1]}`;
   const where = [
     finding.file === undefined
       ? undefined
       : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}`,
-    finding.frames === undefined
+    finding.frames === undefined ? undefined : span(finding.frames, "f"),
+    finding.clip === undefined
       ? undefined
-      : finding.frames[0] === finding.frames[1]
-        ? `f${finding.frames[0]}`
-        : `f${finding.frames[0]}–f${finding.frames[1]}`,
-    finding.clip,
+      : finding.clipFrames === undefined
+        ? finding.clip
+        : `${finding.clip} ${span(finding.clipFrames, "+")}`,
+    finding.rect === undefined
+      ? undefined
+      : `${finding.rect.w}×${finding.rect.h} px at ${finding.rect.x},${finding.rect.y}`,
   ].filter((part) => part !== undefined);
   // One line each, whatever the page put in an error's message; JSON keeps it whole.
   const line = (text: string) => text.replace(/\s*\n\s*/g, " ");

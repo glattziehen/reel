@@ -5,11 +5,11 @@ Read this when a finding's message and fix do not tell you what to change: every
 Every reel command reports problems as findings of one shape. In text, one line each, then its fix:
 
 ```
-warning text_too_small (src/scenes/stats.tsx:21, f30–f89, stats): font size 20 px on screen, minimum 28.1 px (0.026 × the frame's short side) for "Teams"
+warning text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×28 px at 400,610): font size 20 px on screen, minimum 28.1 px (0.026 × the frame's short side) for "Teams"
   fix: raise the font size to at least 29 px as it shows on screen, after any scale or perspective on the text or its ancestors
 ```
 
-That is: severity, code, then the JSX line that rendered the element, the frames it spans and the innermost named clip, each when it applies. With `--json`, `rect` gives the area in video pixels. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
+That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
 
 - `error`: fix it; the command exits 1 while one is left.
 - `warning`: probably wrong. Fix it, or keep it on purpose and tell the user why.
@@ -52,7 +52,7 @@ Measured on the sampled frames by `reel check`.
 
 | Code | Severity | Reported when | Minimum span | Fix |
 |---|---|---|---|---|
-| `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)) |
+| `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
 | `text_overflow` | error | a text block's ink reaches outside its own padding box (more than 5% of the size sideways, 0.3 em above or below) | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
 | `text_overlap` | error | ink of two text blocks, or of two lines of one block, overlaps by 15% of the smaller height | 0.5 s | Move one block, or raise `line-height` |
 | `text_occluded` | error | an element painted later hides a quarter or more of a word | 0.5 s | Move the cover or the text, or change their order |
