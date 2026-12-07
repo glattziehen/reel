@@ -69,15 +69,17 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
       const states = frameStates(elements, blocks);
       const candidates: Candidate[] = [];
       const readable = blocks.filter((block) => block.words.length > 0);
-      const where = places(elements);
       const tones: Record<string, string> = {};
       const failing: Record<string, string[]> = {};
       const data = { states, candidates, tones, failing };
-      for (const word of readable.flatMap((block) => block.words)) {
-        const element = elements[word.element]!;
-        tones[where[word.element]!] = JSON.stringify([element.opacity, element.fill]);
-      }
       if (readable.length === 0) return { data };
+      const where = places(elements);
+      for (const block of readable) {
+        for (const index of new Set(block.words.map((word) => word.element))) {
+          const element = elements[index]!;
+          tones[where[index]!] = JSON.stringify([element.opacity, element.fill]);
+        }
+      }
       const crossing = (a: string | undefined, b: string | undefined) =>
         inTransition(windows, frame.frame, a, b);
       const images = await captureText(frame, readable, elements, canvas);
@@ -143,11 +145,15 @@ function holdingTone(
   for (const place of new Set(frames.flatMap((frame) => Object.keys(frame.data?.tones ?? {})))) {
     for (let first = 0; first < frames.length;) {
       const tone = toneAt(first, place);
+      if (tone === undefined) {
+        first++;
+        continue;
+      }
       let end = first + 1;
-      while (tone !== undefined && end < frames.length && toneAt(end, place) === tone) end++;
+      while (end < frames.length && toneAt(end, place) === tone) end++;
       const lasts = (frames[end - 1]!.frame - frames[first]!.frame) / fps >= TONE_HOLD - 1e-9;
       const alone = toneAt(first - 1, place) === undefined && toneAt(end, place) === undefined;
-      if (tone !== undefined && (lasts || alone)) {
+      if (lasts || alone) {
         for (let index = first; index < end; index++) held[index]!.add(place);
       }
       first = end;

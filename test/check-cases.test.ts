@@ -389,7 +389,7 @@ function Scene() {
       <p style={{ ...text, top: 200, color: "#8a8a8a", opacity }}>Accent words that pass</p>
       <p style={{ ...text, top: 400, color: "#707070", opacity }}>Accent words that fail</p>
       <p style={{ ...text, top: 600, color: \`rgb(\${grey}, \${grey}, \${grey})\` }}>Colour that settles</p>
-      <p style={{ ...text, top: 800, color: "#707070" }}>Typed words<span style={{ opacity: frame % 16 < 8 ? 1 : 0 }}>|</span></p>
+      <p style={{ ...text, top: 800, color: "#707070" }}>Typed words<span style={{ opacity: 0.55 + 0.45 * Math.sin(frame / 3) }}>|</span></p>
     </>
   );
 }
