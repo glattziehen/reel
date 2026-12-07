@@ -108,7 +108,20 @@ type Encoding = {
   preset: string;
   /** The output size, when frames are captured larger and must be scaled down to it. */
   downscale?: { width: number; height: number };
+  /** x264's threads; see `encoderThreads`. */
+  threads: number;
 };
+
+/**
+ * x264's threads for an output of `pixels`: one per 1920×1080. Every worker
+ * runs its own encoder, so at 1080p one thread keeps up with the 2× capture
+ * and saved 21–37% of FFmpeg's CPU against x264's default of 1.5 per core,
+ * with the same size and quality. At 4K one thread took 320 ms a frame,
+ * slower than the capture (see plan: Rendering).
+ */
+export function encoderThreads(pixels: number): number {
+  return Math.max(1, Math.ceil(pixels / (1920 * 1080)));
+}
 
 /** `chunk`: the MP4 frames `[first, end)` one worker encodes. */
 type Segment = { chunk: Window; path: string };
@@ -234,6 +247,8 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         crf: options.crf ?? (draft ? 28 : 18),
         preset: options.preset ?? (draft ? "ultrafast" : "medium"),
         ...(draft || capture === options.scale ? {} : { downscale: { width, height } }),
+        // A draft's output is half the video's width and height.
+        threads: encoderThreads(draft ? (width * height) / 4 : width * height),
       };
       const segments = chunks(
         { first: 0, end: frames },
@@ -286,6 +301,8 @@ async function encodeChunk(
       "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
     "-c:v",
     "libx264",
+    "-threads",
+    String(encoding.threads),
     "-preset",
     encoding.preset,
     "-crf",
@@ -330,11 +347,12 @@ async function encodeChunk(
  * Rendering). A JPEG's full-range BT.601 YCbCr goes to RGB in that step,
  * with exact rounding: FFmpeg's default conversion read greys about a level
  * dark, and YCbCr to YCbCr keeps the BT.601 matrix under a BT.709 tag.
+ * Planar RGB gives the same pixels as packed in a quarter less time.
  */
 function toRgb({ format, downscale }: Encoding): string {
   const size = downscale === undefined ? "" : `${downscale.width}:${downscale.height}:`;
   if (format === "jpeg")
-    return `scale=${size}flags=bilinear+accurate_rnd+full_chroma_int,format=rgb24,`;
+    return `scale=${size}flags=bilinear+accurate_rnd+full_chroma_int,format=gbrp,`;
   return downscale === undefined ? "" : `scale=${size}flags=bilinear,`;
 }
 
