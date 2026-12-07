@@ -85,6 +85,13 @@ export type ProbedElement = {
   filter: string;
   /** `data-allow-overflow`, `data-allow-overlap` and `data-hold` on it or an ancestor. */
   allows: { overflow: boolean; overlap: boolean; hold: boolean };
+  /**
+   * The border box, transforms applied, of the innermost full-frame layer
+   * holding it, itself included: an element the canvas's size before
+   * transforms, such as a clip or a camera wrapper that scales the scene.
+   * The canvas when there is none.
+   */
+  layer: Rect;
 };
 
 /** A run of non-space characters of an element's text on one line. */
@@ -115,6 +122,7 @@ type Context = {
   scale: number;
   allows: ProbedElement["allows"];
   filter: string;
+  layer: Rect;
   /** Clip for in-flow descendants, and for those whose containing block is the nearest positioned or "fixed containing" one. */
   clipping: Clipping;
   absClipping: Clipping;
@@ -176,6 +184,13 @@ export function probe(
           : context.clipping,
     );
     const scale = context.scale * scaleOf(style);
+    // offsetWidth and offsetHeight ignore transforms: a layer stays full-frame while a camera move scales it.
+    const layer =
+      element instanceof HTMLElement &&
+      element.offsetWidth === width &&
+      element.offsetHeight === height
+        ? rect
+        : context.layer;
     const filter =
       style.filter === "none" ? context.filter : `${context.filter} ${style.filter}`.trim();
     const allows = {
@@ -203,8 +218,8 @@ export function probe(
     let stackKey = context.stackKey;
     if (positioned || stacking) {
       const z = zIndex !== undefined && (positioned || context.parentLaysOutItems) ? zIndex : 0;
-      const layer = z < 0 ? 0 : z > 0 ? 3 : 2;
-      groupKey = [...context.stackKey, layer, z, index];
+      const tier = z < 0 ? 0 : z > 0 ? 3 : 2;
+      groupKey = [...context.stackKey, tier, z, index];
       if (stacking) stackKey = groupKey;
       key = [...groupKey, -1, 0, 0];
     } else {
@@ -255,6 +270,7 @@ export function probe(
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
       allows,
+      layer,
     };
     list.push(entry);
     keys.push(key);
@@ -293,6 +309,7 @@ export function probe(
       scale,
       allows,
       filter,
+      layer,
       clipping: inner,
       absClipping: positioned || contains ? inner : clipped(context.absClipping),
       fixedClipping: contains ? inner : clipped(context.fixedClipping),
@@ -323,6 +340,7 @@ export function probe(
     scale: 1,
     allows: { overflow: false, overlap: false, hold: false },
     filter: "",
+    layer: canvas,
     clipping: { rect: UNCLIPPED, by: null },
     absClipping: { rect: UNCLIPPED, by: null },
     fixedClipping: { rect: UNCLIPPED, by: null },
