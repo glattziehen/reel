@@ -461,15 +461,15 @@ describe("media findings", () => {
         late(5, "appeared after the video mounted"),
         late(
           10,
-          'changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
+          'changed its src, muted, data-volume, data-loudness, data-speed, loop or (on a <video>) data-hold after the video mounted, but plays on as at boot, with src="/a.wav"',
         ),
         late(
           15,
-          "changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold",
+          "changed its src, muted, data-volume, data-loudness, data-speed, loop or (on a <video>) data-hold",
         ),
         late(
           20,
-          "changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold",
+          "changed its src, muted, data-volume, data-loudness, data-speed, loop or (on a <video>) data-hold",
         ),
         late(25, "left the tree after the video mounted"),
       ]),
@@ -503,9 +503,10 @@ describe("media findings", () => {
     ]);
   });
 
-  test("a data-volume whose frames do not rise, and loop on a <video>, are timeline_invalid at their line", async () => {
-    const [volume, loop] = await Promise.all([
+  test("a data-volume whose frames do not rise, a data-loudness that is no LUFS, and loop on a <video>, are timeline_invalid at their line", async () => {
+    const [volume, loudness, loop] = await Promise.all([
       renderJson(await fixtureProject("media-volume")),
+      renderJson(await fixtureProject("media-loudness")),
       renderJson(await fixtureProject("media-loop")),
     ]);
 
@@ -516,6 +517,15 @@ describe("media findings", () => {
         file: "src/video.tsx",
         line: 8,
         message: expect.stringContaining('data-volume="0:1 15:1 10:0"'),
+      }),
+    ]);
+    expect(loudness.code).toBe(1);
+    expect(loudness.json.findings).toEqual([
+      expect.objectContaining({
+        code: "timeline_invalid",
+        file: "src/video.tsx",
+        line: 8,
+        message: expect.stringContaining('data-loudness="loud"'),
       }),
     ]);
     expect(loop.code).toBe(1);

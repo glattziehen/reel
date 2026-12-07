@@ -38,7 +38,7 @@ curl -fsS -A "reel-asset-guide/1.0" -o "public/sfx/shutter-1.${url##*.}" "$url"
 npx reel audio public/sfx/shutter-1.mp3
 ```
 
-It prints the length in frames, the peak's frame and level, and the loudness in LUFS. The peak is where the effect hits: before it is lead-in, after it decay. Reject a candidate that is not one clean event: a peak late in a long clip, or a title or tags naming a place or ambience (a field recording). A quiet but clean clip is fine: raise it with `data-volume`, which may exceed 1.
+It prints the length in frames, the peak's frame and level, and the loudness in LUFS. The peak is where the effect hits: before it is lead-in, after it decay. Reject a candidate that is not one clean event: a peak late in a long clip, or a title or tags naming a place or ambience (a field recording). A quiet but clean clip is fine: the mix levels it (step 5).
 
 ## 4. Choose
 
@@ -56,12 +56,12 @@ Put the effect in a clip of its own beside the scenes, not inside a scene's clip
   <Sequence>{/* the scenes */}</Sequence>
   {/* The cut is at frame 90 and the effect peaks at its frame 4. */}
   <Clip start={86} frames={20}>
-    <audio src="/sfx/whoosh-1.mp3" data-volume="0.5" />
+    <audio src="/sfx/whoosh-1.mp3" data-loudness={-20} />
   </Clip>
 </Reel>
 ```
 
-Under a voice, an effect that overlaps any part of a spoken line should sit at least 10 dB below it. With the voice at −16 LUFS ([voiceover.md](voiceover.md)), set `data-volume` to 10^((−26 − L) / 20), where L is the effect's loudness, at most 1.
+Under a voice, an effect that overlaps any part of a spoken line should sit at least 10 dB below it. With the voice at −16 LUFS ([voiceover.md](voiceover.md)), give the effect `data-loudness={-26}`; without a voice, about −20.
 
 Then run `npx reel audio` without a file: it lists each track's loudness and frames, the voice's lead in each scene, and `limiter:` lines where effects stacked on music push the sum over full scale. `reel check` reports `voice_buried` when a voice leads the music and effects playing with it by under 6 dB over half a second of its speech, and `mix_overload` when the limiter must cut more than 3 dB; each fix names the `data-volume` to set on every track it lowers.
 

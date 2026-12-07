@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, test } from "vitest";
 import { decodeMono } from "../src/audio/decode.ts";
+import { integrated, powerSums } from "../src/audio/loudness.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { isVoice, VOICE_RATE } from "../src/audio/voice.ts";
 import { parseWhisperJson } from "../src/audio/words.ts";
@@ -17,7 +18,7 @@ import {
   type ClickTrack,
 } from "./audio.ts";
 import { colourVideo } from "./media.ts";
-import { fixture, fixtureProject, reel, reelWith } from "./reel.ts";
+import { fixture, fixtureProject, reel, reelIn, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
@@ -231,7 +232,14 @@ type MixJson = {
   frames: number;
   loudness?: number;
   peak?: { frame: number; db: number };
-  tracks: { src: string; voice: boolean; frames: number[]; loudness?: number; ranOut?: boolean }[];
+  tracks: {
+    src: string;
+    voice: boolean;
+    frames: number[];
+    loudness?: number;
+    gain?: number;
+    ranOut?: boolean;
+  }[];
   segments: { frames: number[]; clip?: string; loudness?: number; voice?: number }[];
   limiter: { frames: number[]; db: number }[];
   silences: { frames: number[]; after?: string }[];
@@ -526,6 +534,126 @@ export default function Video() {
     expect(json.findings.filter((one) => one.code === "voice_buried")).toEqual([
       expect.objectContaining({ frames: [15, 58] }),
     ]);
+  });
+});
+
+describe("data-loudness: each track levelled in the mix", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await fixtureProject("audio-loudness");
+    // One line, and the same line 14 dB down, as if recorded at another level.
+    const voice = fixture("voice/voice.mp3");
+    await mkdir(join(root, "public"));
+    await Promise.all([
+      run("ffmpeg", ["-v", "error", "-i", voice, join(root, "public/loud.wav")]),
+      run("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        voice,
+        "-af",
+        "volume=0.2",
+        join(root, "public/quiet.wav"),
+      ]),
+      run("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=d=2",
+        join(root, "public/silent.wav"),
+      ]),
+    ]);
+  });
+
+  async function mix(project: string, ...args: string[]) {
+    const result = await reelWith({ cwd: project }, "audio", "--json", ...args);
+    return { code: result.code, json: JSON.parse(result.stdout) as MixJson };
+  }
+
+  /** `value` within `tolerance` dB of `want`. */
+  const near = (value: number | undefined, want: number, tolerance = 0.15) =>
+    expect(Math.abs(value! - want)).toBeLessThanOrEqual(tolerance);
+
+  async function copy(edit: (video: string) => string) {
+    const project = await fixtureProject("audio-loudness");
+    await cp(join(root, "public"), join(project, "public"), { recursive: true });
+    const video = join(project, "src/video.tsx");
+    await writeFile(video, edit(await readFile(video, "utf8")));
+    return project;
+  }
+
+  test("two lines 14 dB apart both reach the target, and the report gives each its gain", async () => {
+    const [levelled, text, plain] = await Promise.all([
+      mix(root),
+      reelWith({ cwd: root }, "audio"),
+      copy((video) => video.replaceAll(" data-loudness={-20}", "")).then((project) => mix(project)),
+    ]);
+
+    expect(levelled.code).toBe(0);
+    const [quiet, loud] = plain.json.tracks.map((one) => one.loudness!);
+    expect(loud! - quiet!).toBeCloseTo(14, 0);
+    expect(plain.json.tracks.every((one) => one.gain === undefined)).toBe(true);
+    for (const track of levelled.json.tracks) near(track.loudness, -20);
+    const [up, down] = levelled.json.tracks.map((one) => one.gain!);
+    expect(up! - down!).toBeCloseTo(14, 0);
+    near(up, -20 - quiet!);
+    expect(levelled.json.segments.map((one) => one.loudness)).toEqual([-20, -20]);
+    expect(text.stdout).toMatch(
+      /public\/quiet\.wav \(voice\): -20 LUFS, peak [^,]+, levelled \+1\d\.\d dB/,
+    );
+  });
+
+  test("a scene is levelled as the whole video is, data-volume scales the levelled track, and silence has no gain", async () => {
+    const [whole, scene, cut, softer, silent] = await Promise.all([
+      mix(root),
+      mix(root, "--scene", "two"),
+      mix(root, "--scene", "start"),
+      copy((video) =>
+        video.replace(
+          'src="/loud.wav" data-loudness={-20}',
+          'src="/loud.wav" data-loudness={-20} data-volume="0.5"',
+        ),
+      ).then((project) => mix(project)),
+      copy((video) =>
+        video.replace(
+          '<audio src="/quiet.wav" data-loudness={-20} />',
+          '<audio src="/quiet.wav" data-loudness={-20} /><audio src="/silent.wav" data-loudness={-20} />',
+        ),
+      ).then((project) => mix(project)),
+    ]);
+
+    const gain = whole.json.tracks[1]!.gain;
+    expect(scene.json.tracks).toEqual([expect.objectContaining({ src: "public/loud.wav", gain })]);
+    // The first 40 frames of the line alone would need another gain.
+    expect(cut.json.tracks).toEqual([expect.objectContaining({ src: "public/loud.wav", gain })]);
+    expect(cut.json.tracks[0]!.loudness).not.toBeCloseTo(-20, 1);
+    expect(softer.json.tracks[1]).toMatchObject({ gain });
+    near(softer.json.tracks[1]!.loudness, -26);
+    expect(silent.json.tracks.find((one) => one.src === "public/silent.wav")).not.toHaveProperty(
+      "gain",
+    );
+  });
+
+  test("the render hears what the report does: each line at the target", async () => {
+    const result = await reelIn(root, "render", "-o", "out.mp4", "--json");
+    expect(result.code, result.stderr).toBe(0);
+
+    const { stdout } = await run(
+      "ffmpeg",
+      ["-v", "error", "-i", join(root, "out.mp4"), "-ac", "2", "-ar", "48000", "-f", "f32le", "-"],
+      { encoding: "buffer", maxBuffer: 1 << 28 },
+    );
+    // A copy: the output's bytes may not be 4-byte aligned.
+    const stereo = new Float32Array(new Uint8Array(stdout).buffer);
+    const sums = powerSums(stereo);
+    const clip = Math.round((130 / 30) * 48_000);
+    const lines = [integrated(sums, 0, clip), integrated(sums, clip, 2 * clip)];
+    // AAC moves the level by a tenth of a dB or so.
+    for (const level of lines) near(level, -20);
+    near(lines[0], lines[1]!, 0.2);
   });
 });
 

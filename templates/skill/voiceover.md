@@ -1,4 +1,4 @@
-Read this before adding narration: the three ways to synthesise it, how to level it, how to size scenes by their lines and time elements to spoken words.
+Read this before adding narration: the three ways to synthesise it, how to level it in the mix, how to size scenes by their lines and time elements to spoken words.
 
 # Voiceover
 
@@ -100,21 +100,21 @@ curl -fsS https://api.openai.com/v1/audio/speech \
 - Limits: 4,096 characters of `input`. Price: $0.60 per million input tokens, $12 per million audio tokens.
 - Terms: the customer owns the output. OpenAI's usage policies require telling viewers that the voice is AI-generated.
 
-## 4. Level and save
+## 4. Save
 
-Each route's output is raw, and Kokoro's is about −25 LUFS, too quiet beside music. Bring each line to −16 LUFS with peaks under −1.5 dBFS, as the final file:
+Each route's output is raw, at its own level (Kokoro's is about −25 LUFS, too quiet beside music). Save it as it is; `data-loudness` levels it in the mix (step 6):
 
 ```sh
 mkdir -p public/voice
-ffmpeg -hide_banner -loglevel error -y -i /tmp/voice-raw.wav -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 48000 public/voice/01.wav
+cp /tmp/voice-raw.wav public/voice/01.wav
 npx reel audio public/voice/01.wav
 ```
 
-`reel audio` prints the line's length in frames and its loudness; a line of a second or two may land up to 2 LU under −16, which is fine.
+`reel audio` prints the line's length in frames.
 
 ## 5. Transcribe each line
 
-Synthesise and level every line before you write the scenes. Then write each line's `reel audio --json` beside your code. Each `reel audio` mounts the video to read its fps, and a video that imports a half-written file, or cues a word a new transcript lacks, does not mount: so the loop writes every line to a temporary file first and moves them into place only when all succeed.
+Synthesise every line before you write the scenes. Then write each line's `reel audio --json` beside your code. Each `reel audio` mounts the video to read its fps, and a video that imports a half-written file, or cues a word a new transcript lacks, does not mount: so the loop writes every line to a temporary file first and moves them into place only when all succeed.
 
 ```sh
 mkdir -p src/voice
@@ -185,13 +185,13 @@ export default function Video() {
       <Sequence>
         <Clip name="costs" frames={LEAD + costs.frames + TAIL}>
           <Clip start={LEAD} frames={costs.frames}>
-            <audio src="/voice/01.wav" />
+            <audio src="/voice/01.wav" data-loudness={-16} />
           </Clip>
           <Scene heading="Costs" detail="Up 12% a year" at={LEAD + cue(costs, "rise")} />
         </Clip>
         <Clip name="remedy" frames={LEAD + remedy.frames + TAIL} enter={fade()}>
           <Clip start={LEAD} frames={remedy.frames}>
-            <audio src="/voice/02.wav" />
+            <audio src="/voice/02.wav" data-loudness={-16} />
           </Clip>
           <Scene heading="One switch" detail="Costs stop rising" at={LEAD + cue(remedy, "stop")} />
         </Clip>
@@ -201,7 +201,7 @@ export default function Video() {
 }
 ```
 
-`cue` counts from the line's start, which is `LEAD` frames into its scene: add `LEAD` for a frame of the scene. `appear(frame - at)` starts the entrance 0.2 s before the word, so it is already moving as the word starts. A caption of the line goes in the clip with its `<audio>`, which shows exactly while the line plays; for word-by-word captions read [captions.md](captions.md). A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so give its clip some of the `TAIL`, or split the line. Duck music under the lines with `data-volume` points ([media.md](media.md#music-fades-ducking-and-loops)). Footage that must last as long as a line is timed in [media.md](media.md#timing-footage).
+`data-loudness={-16}` brings every line to −16 LUFS in the mix, however loud it was recorded, so lines match without editing the files. `cue` counts from the line's start, which is `LEAD` frames into its scene: add `LEAD` for a frame of the scene. `appear(frame - at)` starts the entrance 0.2 s before the word, so it is already moving as the word starts. A caption of the line goes in the clip with its `<audio>`, which shows exactly while the line plays; for word-by-word captions read [captions.md](captions.md). A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so give its clip some of the `TAIL`, or split the line. Duck music under the lines with `data-volume` points ([media.md](media.md#music-fades-ducking-and-loops)). Footage that must last as long as a line is timed in [media.md](media.md#timing-footage).
 
 ## 7. Hear the mix
 
@@ -211,12 +211,12 @@ With music or effects under the voice, run `npx reel audio` without a file. It r
 mix: 450 frames at 30 fps, -15.8 LUFS, peak -2.1 dBFS before the limiter at f212
 tracks:
   f0–f449 public/music.mp3: -27.4 LUFS, peak -14.0 dBFS · src/video.tsx:12
-  f15–f86 public/voice/01.wav (voice): -16.3 LUFS, peak -3.2 dBFS · src/video.tsx:15
+  f15–f86 public/voice/01.wav (voice): -16 LUFS, peak -3.2 dBFS, levelled +9.1 dB · src/video.tsx:15
 segments:
   f0–f149 intro: -17.1 LUFS, voice +11.2 dB over the rest
 ```
 
-Keep the voice at least 10 dB over the rest in every scene. Under 6 dB, `reel check` reports `voice_buried` with the `data-volume` of each other track playing there that brings the voice's median lead over them to 10 dB. A line under 1.5 s is too short to tell from an effect and is not judged.
+`levelled` is the gain `data-loudness` applied. Keep the voice at least 10 dB over the rest in every scene: `data-loudness={-28}` on the music does it for a bed under −16 LUFS lines. Under 6 dB, `reel check` reports `voice_buried` with the `data-volume` of each other track playing there that brings the voice's median lead over them to 10 dB. A line under 1.5 s is too short to tell from an effect and is not judged.
 
 ## 8. Credit
 
