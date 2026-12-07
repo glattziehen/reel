@@ -18,7 +18,7 @@ else rm "$tmp"; echo "no words"
 fi
 ```
 
-It needs `whisper-cli` and a model (`--model <path>` or `REEL_WHISPER_MODEL`; `npx reel doctor` says how). Without them, or when the file holds no speech, it prints `no words`: caption per line instead (see [voiceover.md](voiceover.md#6-place-lines-and-captions)). Check the transcript in the text output of `npx reel audio public/voice/01.wav`, not by reading the JSON. To fix a misheard word, edit its `text` in the JSON.
+It needs whisper.cpp and a model, which [voiceover.md](voiceover.md#word-timings) installs. Without them, or when the file holds no speech, it prints `no words`: caption per line instead (see [voiceover.md](voiceover.md#6-time-scenes-by-their-lines)). Check the transcript in the text output of `npx reel audio public/voice/01.wav`, not by reading the JSON. To fix a misheard word, edit its `text` in the JSON.
 
 The words' frames count from the start of the audio file, at the video's fps when you transcribed: put the captions in the clip that plays the file, and transcribe again after changing `<Reel fps>`.
 

@@ -1,4 +1,4 @@
-Read this before adding narration: the three ways to synthesise it, how to level it, and how to place lines and captions.
+Read this before adding narration: the three ways to synthesise it, how to level it, how to size scenes by their lines and time elements to spoken words.
 
 # Voiceover
 
@@ -112,29 +112,91 @@ npx reel audio public/voice/01.wav
 
 `reel audio` prints the line's length in frames and its loudness; a line of a second or two may land up to 2 LU under −16, which is fine.
 
-## 5. Let narration set the length
+## 5. Transcribe each line
 
-Synthesise and level every line before you write the scenes, then read each line's `frames` from `npx reel audio public/voice/01.wav --json`. Make each scene as long as the lines it carries plus the pauses between them; do not fit narration into lengths you chose first. Footage that must last as long as a line is timed in [media.md](media.md#timing-footage).
+Synthesise and level every line before you write the scenes. Then write each line's `reel audio --json` beside your code, through a temporary file: `reel audio` mounts the video to read its fps, and a video that imports a half-written file does not mount.
 
-## 6. Place lines and captions
-
-Put each line in a clip as long as the line (its `frames` from `reel audio`), with its caption in the same clip: the caption then shows exactly while the line plays. Leave about 10 frames (0.3 s at 30 fps) between lines. Place the narration beside the scenes, not inside a scene's clip, unless the scene's clip holds the whole line: a sound stops where its clip stops showing. Duck music under the lines with `data-volume` points ([media.md](media.md#music-fades-ducking-and-loops)).
-
-```tsx
-<Reel width={1920} height={1080} fps={30}>
-  <Sequence>{/* the scenes */}</Sequence>
-  <Clip start={15} frames={72}>
-    <audio src="/voice/01.wav" />
-    <Caption text="Every year, costs rise a little more." />
-  </Clip>
-  <Clip start={97} frames={64}>
-    <audio src="/voice/02.wav" />
-    <Caption text="Here is how to stop that." />
-  </Clip>
-</Reel>
+```sh
+mkdir -p src/voice
+for wav in public/voice/*.wav; do
+  name=$(basename "$wav" .wav)
+  tmp=$(mktemp "src/voice/.$name.XXXXXX")
+  if npx reel audio "$wav" --json > "$tmp"; then mv "$tmp" "src/voice/$name.json"; else rm "$tmp"; fi
+done
 ```
 
-`Caption` is your own component. A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so let its caption clip run longer than the audio, or split the line. For word-by-word captions timed by the words, read [captions.md](captions.md).
+Each file holds the line's length, `frames`, and, with whisper.cpp, its `words`, each with the frame it starts on, `f0`. Import the files; do not copy numbers out of them. After changing a line's text, voice or `<Reel fps>`, run the loop again: the scenes follow without an edit. Check what whisper heard in the text output of `npx reel audio public/voice/01.wav`; to fix a misheard word, edit its `text` in the JSON.
+
+### Word timings
+
+A `word_timestamps_unavailable` finding from `reel audio` means whisper.cpp or its model is missing; `npx reel doctor` says which. Install both into `~/.cache/whisper.cpp`, where reel finds them without a `PATH` or environment change. It skips what exists; building takes about a minute and needs `cmake` and a C++ compiler:
+
+```sh
+dir="${XDG_CACHE_HOME:-$HOME/.cache}/whisper.cpp"
+mkdir -p "$dir"
+if ! command -v whisper-cli > /dev/null && [ ! -x "$dir/whisper-cli" ]; then
+  if command -v brew > /dev/null; then brew install whisper-cpp
+  else
+    git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp "$dir/v1.9.6" 2> "$dir/build.log" &&
+      cmake -S "$dir/v1.9.6" -B "$dir/v1.9.6/build" -DCMAKE_BUILD_TYPE=Release >> "$dir/build.log" 2>&1 &&
+      cmake --build "$dir/v1.9.6/build" -j --target whisper-cli >> "$dir/build.log" 2>&1 &&
+      ln -sf "$dir/v1.9.6/build/bin/whisper-cli" "$dir/whisper-cli"
+  fi
+fi
+[ -f "$dir/model.bin" ] || curl -fsSL -o "$dir/model.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+npx reel doctor
+```
+
+`ggml-base.bin` (148 MB) hears any language; for English only, `ggml-base.en.bin` is more accurate. If the build fails, read `$dir/build.log`. If you cannot install, cue on whole lines instead: start a new audio file where an element should appear and place the element by that line's clip.
+
+## 6. Time scenes by their lines
+
+Each scene lasts its line plus a pause before and after it, so a scene grows and shrinks with its line. `cue(line, "word")` is the frame of the line's audio on which that word starts, so an element appears as the word is spoken. The word is matched ignoring case and punctuation; a phrase (`"next one"`) or a count (`cue(line, "one", 2)`, the second "one") picks between repeats. A word the transcript does not hold fails the video with `timeline_invalid`, quoting what it does hold.
+
+```tsx
+// src/video.tsx
+import { Clip, Reel, Sequence, appear, cue, fade, useFrame } from "reel";
+import costs from "./voice/01.json";
+import remedy from "./voice/02.json";
+
+// The silence before each line and after it: 0.3 s and 0.9 s at 30 fps. The
+// pause after is longer than the fade (18 frames), so two lines never overlap.
+const LEAD = 9;
+const TAIL = 27;
+
+function Scene({ heading, detail, at }: { heading: string; detail: string; at: number }) {
+  const frame = useFrame();
+  return (
+    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 32, textAlign: "center", background: "#0f172a", color: "white", scale: 1 + frame * 0.0004 }}>
+      <h1 style={{ ...appear(frame), fontSize: 140, margin: 0 }}>{heading}</h1>
+      <p style={{ ...appear(frame - at), fontSize: 64, margin: 0 }}>{detail}</p>
+    </div>
+  );
+}
+
+export default function Video() {
+  return (
+    <Reel width={1920} height={1080} fps={30}>
+      <Sequence>
+        <Clip name="costs" frames={LEAD + costs.frames + TAIL}>
+          <Clip start={LEAD} frames={costs.frames}>
+            <audio src="/voice/01.wav" />
+          </Clip>
+          <Scene heading="Costs" detail="Up 12% a year" at={LEAD + cue(costs, "rise")} />
+        </Clip>
+        <Clip name="remedy" frames={LEAD + remedy.frames + TAIL} enter={fade()}>
+          <Clip start={LEAD} frames={remedy.frames}>
+            <audio src="/voice/02.wav" />
+          </Clip>
+          <Scene heading="One switch" detail="Costs stop rising" at={LEAD + cue(remedy, "stop")} />
+        </Clip>
+      </Sequence>
+    </Reel>
+  );
+}
+```
+
+`cue` counts from the line's start, which is `LEAD` frames into its scene: add `LEAD` for a frame of the scene. `appear(frame - at)` starts the entrance 0.2 s before the word, so it is already moving as the word starts. A caption of the line goes in the clip with its `<audio>`, which shows exactly while the line plays; for word-by-word captions read [captions.md](captions.md). A caption is subject to the read-time check (`line_too_brief`): a short line spoken quickly can be too brief, so give its clip some of the `TAIL`, or split the line. Duck music under the lines with `data-volume` points ([media.md](media.md#music-fades-ducking-and-loops)). Footage that must last as long as a line is timed in [media.md](media.md#timing-footage).
 
 ## 7. Hear the mix
 

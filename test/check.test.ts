@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
@@ -245,6 +245,41 @@ describe("reel check: scenes of the kind an agent writes", () => {
 
     expect(result.findings).toEqual([]);
     expect(result.code).toBe(0);
+  });
+
+  test("scenes sized to their voice lines, with text cued to a spoken word, yield nothing", async () => {
+    const result = await check("voice-cues");
+
+    expect(result.findings).toEqual([]);
+    expect(result.code).toBe(0);
+    // "next" starts on frame 96 of the first line, which starts 9 frames into its scene;
+    // appear() starts 0.2 s (6 frames) before its frame.
+    const texts = async (at: number) => {
+      const run = await reelIn(result.root, "inspect", "--at", `${at}`, "--json");
+      const dump = JSON.parse(run.stdout) as { elements: { text?: string }[] };
+      return dump.elements.flatMap((one) => (one.text === undefined ? [] : [one.text]));
+    };
+    expect(await texts(98)).toEqual(["One frame"]);
+    expect(await texts(110)).toEqual(["One frame", "Then the next"]);
+  });
+
+  test("a cue on a word the line does not say is timeline_invalid, quoting the line", async () => {
+    const root = await fixtureProject("voice-cues");
+    const video = join(root, "src/video.tsx");
+    await writeFile(video, (await readFile(video, "utf8")).replace('"next one"', '"last one"'));
+
+    const run = await reelIn(root, "check", "--json");
+
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).findings).toEqual([
+      {
+        code: "timeline_invalid",
+        severity: "error",
+        message:
+          'cue("last one"): the line does not say it; it says "Every video starts with one frame. Here is how to make the next one count."',
+        fix: "cue a word as the transcript has it, which `npx reel audio <file>` prints; if whisper misheard it, correct its text in the JSON",
+      },
+    ]);
   });
 
   test("a slow scale driven by the frame, as dead_stretch's fix suggests, is deterministic", async () => {
