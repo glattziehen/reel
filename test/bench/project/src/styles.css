@@ -49,8 +49,8 @@ body {
 
 .lower {
   position: absolute;
-  left: 80px;
-  bottom: 80px;
+  left: 200px;
+  bottom: 120px;
   padding: 20px 32px;
   border-radius: 12px;
   background: #0f172acc;
