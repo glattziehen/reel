@@ -116,7 +116,7 @@ export function videoClips(info: VideoInfo, spans: Samples[]): VideoClip[] {
       };
       return frames.end <= frames.first
         ? []
-        : [{ src: media.src, at: mediaOrigin(media), start, trim: media, frames }];
+        : [{ src: media.src, at: jsxOrigin(media), start, trim: media, frames }];
     });
   });
 }
