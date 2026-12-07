@@ -181,8 +181,8 @@ async function mixCommand(name: string | undefined, scene: string | undefined) {
     return { info: pool.info, scope, pageFindings: shift(pool.findings(), scope.first) };
   });
   const held = await heldPictures(root, info, scope);
-  const mix = await videoMix(root, info, scope, held.pictures, true);
-  const report = mix.report!;
+  const mix = await videoMix(root, info, scope, held.pictures);
+  const report = mix.report;
   const frames = scope.end - scope.first;
   const findings = [...pageFindings, ...held.findings, ...mix.findings, ...report.findings];
   const json = { fps: info.fps, frames, ...report, findings };

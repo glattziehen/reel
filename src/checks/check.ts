@@ -225,7 +225,7 @@ async function sweepProject(
       },
       async (pool) => {
         const { info } = pool;
-        const { scope, windows, sampled } = planOf(info);
+        const { scope, windows, sampled, captures } = planOf(info);
         offset = scope.first;
         const context: CheckContext = {
           width: info.width,
@@ -247,18 +247,23 @@ async function sweepProject(
         ] as FrameCheck[];
         pool.grow(Math.min(options.workers, Math.ceil(sampled.length / CHUNK)));
         // The sound files are checked as render checks them, and the mix is
-        // measured, while frames are captured. `--at` checks frames, not sound.
-        const mix = videoMix(root, info, scope, pool.sources, options.at === undefined);
+        // measured, while frames are captured. `--at` checks frames, not
+        // sound. With `--range` the mix is the range's, as a render of it.
+        const checked = { ...scope, first: sampled[0]!, end: sampled.at(-1)! + 1 };
+        const mix =
+          options.at === undefined
+            ? videoMix(root, info, checked, pool.sources)
+            : Promise.resolve(undefined);
         mix.catch(() => {});
         const { observations, failures } = await sweep(pool, sampled, checks, windows, scope);
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
-        const { findings: files, report } = await mix;
+        const sound = await mix;
         const pages = [
           ...pool.findings(),
-          ...files,
-          ...mediaEndsEarly(info, pool.sources, scope),
+          ...(sound?.findings ?? []),
+          ...mediaEndsEarly(info, pool.sources, scope, captures),
           ...sameFootageTransitions(info, pool.sources, scope),
         ].filter((one) => !spanned.has(`${one.code} ${one.message}`));
         return {
@@ -268,8 +273,8 @@ async function sweepProject(
                 [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
                 offset,
               ),
-              // Already in frames of the scope.
-              ...(report?.findings ?? []),
+              // In frames from the checked frames' first.
+              ...shift(sound?.report.findings ?? [], scope.first - checked.first),
             ],
             info.clips,
             offset,

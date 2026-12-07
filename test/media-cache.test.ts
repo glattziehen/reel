@@ -52,10 +52,10 @@ describe("video cache", () => {
     await writeFile(source, await readFile(a));
     // touch -r copies the timestamp to the nanosecond, which JavaScript cannot.
     await run("touch", ["-r", source, join(dir, "stamp")]);
-    const first = await prepareVideos(dir, info, all(info), []);
+    const first = await prepareVideos(dir, info, all(info));
     await writeFile(source, await readFile(b));
     await run("touch", ["-r", join(dir, "stamp"), source]);
-    const second = await prepareVideos(dir, info, all(info), []);
+    const second = await prepareVideos(dir, info, all(info));
 
     const [now, stamp] = await Promise.all(
       [source, join(dir, "stamp")].map((path) => stat(path, { bigint: true })),
@@ -74,7 +74,7 @@ describe("video cache", () => {
     });
     const info = showing(5, 10, "clip.mkv");
 
-    const { sources } = await prepareVideos(dir, info, [{ first: 2, end: 3 }], []);
+    const { sources } = await prepareVideos(dir, info, [{ first: 2, end: 3 }]);
 
     const hash = sources["clip.mkv"]!.dir.split("/").at(-2)!;
     const { colours } = await decodedFrames(join(dir, VIDEO_CACHE, hash, "3.jpg"), 8, 8);
@@ -85,7 +85,7 @@ describe("video cache", () => {
     const dir = await fixtureProject("video");
     await colourVideo(join(dir, "clip.mp4"), { frames: 120, size: "16x16", pts: "N/30" });
     const one = showing(1, 30);
-    await prepareVideos(dir, one, all(one), []);
+    await prepareVideos(dir, one, all(one));
     const [hash] = (await readdir(join(dir, VIDEO_CACHE))).filter((name) => name !== "keys");
     const entry = join(dir, VIDEO_CACHE, hash!);
     // The index promises frames past the file's end: the last chunks fail at once, the first decode on.
@@ -95,7 +95,7 @@ describe("video cache", () => {
     await writeFile(join(entry, "index.json"), JSON.stringify(index));
 
     const long = showing(400, 30);
-    const result = await prepareVideos(dir, long, all(long), []);
+    const result = await prepareVideos(dir, long, all(long));
 
     expect(result.findings).toEqual([expect.objectContaining({ code: "media_unreadable" })]);
     expect(

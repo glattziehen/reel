@@ -59,7 +59,7 @@ export async function prepareVideos(
   root: string,
   info: VideoInfo,
   spans: Samples[],
-  visits: Samples[],
+  visits: Samples[] = [],
   cacheRoot = root,
 ): Promise<{ sources: FrameSources; findings: Finding[] }> {
   const clips = videoClips(info, spans);

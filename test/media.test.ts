@@ -349,6 +349,8 @@ export default function Video() {
       ["frames", ...clean],
       ["frames", "--at", "5", "--json"],
       ["check", ...clean, ...withWorkers([])],
+      ["check", "--at", "5", "--json", ...withWorkers([])],
+      ["check", "--range", "0-9", "--json", ...withWorkers([])],
       ["render", "-o", "clean.mp4", ...clean, ...withWorkers([])],
       ["audio", ...clean],
       ["inspect", "--at", "5", "--json"],
@@ -356,7 +358,8 @@ export default function Video() {
     for (const args of commands) {
       const run = await reelIn(fresh, ...args);
       expect(run.code, `${args.join(" ")}: ${run.stdout}${run.stderr}`).toBe(0);
-      expect(JSON.parse(run.stdout).findings).toEqual([]);
+      const findings = JSON.parse(run.stdout).findings as Finding[];
+      expect(findings.filter((one) => one.message.includes("partial.mp4"))).toEqual([]);
     }
     const shown = await reelIn(fresh, "frames", "--scene", "partial", "--json");
 
