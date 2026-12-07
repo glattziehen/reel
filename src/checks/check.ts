@@ -4,6 +4,7 @@ import type { Video } from "../project/config.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
 import { scopeOf, shownWindows } from "../frames/pick.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
+import { sameFootageTransitions } from "../media/transitions.ts";
 import { videoMix } from "../audio/mix.ts";
 import { shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
@@ -256,6 +257,7 @@ async function sweepProject(
           ...pool.findings(),
           ...files,
           ...mediaEndsEarly(info, pool.sources, scope),
+          ...sameFootageTransitions(info, pool.sources, scope),
         ].filter((one) => !spanned.has(`${one.code} ${one.message}`));
         return {
           findings: [

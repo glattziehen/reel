@@ -17,7 +17,7 @@ import {
   type Samples,
 } from "../runtime/frames.ts";
 import type { FrameSource, FrameSources } from "../runtime/media.ts";
-import { mediaOrigin, videoClips, type VideoClip } from "./clips.ts";
+import { jsxOrigin, videoClips, type VideoClip } from "./clips.ts";
 import { locateMedia, missingMedia } from "./files.ts";
 import { writeAtomically } from "../temp.ts";
 import { run } from "../tools.ts";
@@ -62,7 +62,7 @@ export async function prepareVideos(
   // The first <video> of each file names it in findings.
   const files = new Map<string, Pick<Finding, "file" | "line">>();
   for (const media of info.media) {
-    if (media.kind === "video" && !files.has(media.src)) files.set(media.src, mediaOrigin(media));
+    if (media.kind === "video" && !files.has(media.src)) files.set(media.src, jsxOrigin(media));
   }
   const clips = videoClips(info, spans);
   const findings: Finding[] = [];

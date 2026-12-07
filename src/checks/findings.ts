@@ -44,6 +44,7 @@ export const catalog = {
   font_not_declared: { severity: "warning" },
   runtime_error: { severity: "error" },
   media_ends_early: { severity: "warning" },
+  transition_same_footage: { severity: "warning" },
   media_unreadable: { severity: "error" },
   animated_image: { severity: "error" },
   image_external_resource: { severity: "error" },

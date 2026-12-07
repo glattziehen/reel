@@ -7,7 +7,7 @@ import { FindingsError, type Finding } from "../../checks/findings.ts";
 import { scopeOf } from "../../frames/pick.ts";
 import type { VideoInfo } from "../../browser/session.ts";
 import { locateMedia } from "../../media/files.ts";
-import { audioTracks, mediaOrigin } from "../../media/clips.ts";
+import { audioTracks, jsxOrigin } from "../../media/clips.ts";
 import { probeFile, SourceError } from "../../media/video.ts";
 import type { Window } from "../../runtime/frames.ts";
 import type { FrameSources } from "../../runtime/media.ts";
@@ -212,7 +212,7 @@ async function heldPictures(
         findings.push({
           code: "media_unreadable",
           severity: "error",
-          ...mediaOrigin(media),
+          ...jsxOrigin(media),
           message: `video ${located.path} cannot be decoded: ${error.message}`,
           fix: "re-encode it to a format FFmpeg reads, e.g. `ffmpeg -i in -c:v libx264 out.mp4`",
         });
