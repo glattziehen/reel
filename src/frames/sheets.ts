@@ -221,7 +221,7 @@ function gridSvg(
   // The sheet is captured at one device pixel per CSS pixel and every tile
   // starts on a whole pixel, so a line drawn through the centre of the tile
   // pixel its source pixel falls in keeps the 1 px stroke and 3 px casing unblurred.
-  const pixelOf = (source: number) => Math.floor(source * scale);
+  const pixelOf = (coordinate: number) => Math.floor(coordinate * scale);
   const path: string[] = [];
   const chips: string[] = [];
   const labels: string[] = [];
