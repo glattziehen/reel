@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { chunks, concatSegments, frameSpan } from "../src/render/encode.ts";
+import { chunks, concatSegments, encoderThreads, frameSpan } from "../src/render/encode.ts";
 import { frameTimes } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
@@ -59,6 +59,15 @@ describe("chunks", () => {
       { first: 0, end: 1 },
       { first: 1, end: 2 },
     ]);
+  });
+});
+
+describe("encoderThreads", () => {
+  test("gives x264 one thread per 1920×1080 of output, at least one", () => {
+    expect(encoderThreads(960 * 540)).toBe(1);
+    expect(encoderThreads(1920 * 1080)).toBe(1);
+    expect(encoderThreads(2560 * 1440)).toBe(2);
+    expect(encoderThreads(3840 * 2160)).toBe(4);
   });
 });
 
