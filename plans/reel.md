@@ -1,6 +1,6 @@
 # reel: an agent video harness
 
-A minimal framework for coding agents to make videos with React. A video is a React component whose output is a pure function of the current frame; `reel` captures it frame by frame in headless Chromium and encodes an MP4. The aim is that an agent writes little, predictable code and gets it right on the first try: the authoring surface is plain React, plain HTML elements and fifteen names from `reel`, and everything else is the web platform. Around that sit fast deterministic rendering, machine-readable checks, and cheap ways for the agent to look at frames. The first version of `reel` used its own module format (`scene.html` and `scene.js` in shadow roots, mounted by `<reel-scene>`, animated by GSAP); agents had to learn it and its pitfalls, so it is replaced (see Delivery). Out of scope: visual editors, style guidance beyond the motion defaults (see Authoring model: Motion defaults), asset catalogs, hosted rendering, and any command that searches, downloads or synthesises assets. `reel` is to be a standalone open-source project: it depends on no other video framework and copies nothing from one (see Scope: Borrow ideas, copy nothing).
+A minimal framework for coding agents to make videos with React. A video is a React component whose output is a pure function of the current frame; `reel` captures it frame by frame in headless Chromium and encodes an MP4. The aim is that an agent writes little, predictable code and gets it right on the first try: the authoring surface is plain React, plain HTML elements and sixteen names from `reel`, and everything else is the web platform. Around that sit fast deterministic rendering, machine-readable checks, and cheap ways for the agent to look at frames. The first version of `reel` used its own module format (`scene.html` and `scene.js` in shadow roots, mounted by `<reel-scene>`, animated by GSAP); agents had to learn it and its pitfalls, so it is replaced (see Delivery). Out of scope: visual editors, style guidance beyond the motion defaults (see Authoring model: Motion defaults), asset catalogs, hosted rendering, and any command that searches, downloads or synthesises assets. `reel` is to be a standalone open-source project: it depends on no other video framework and copies nothing from one (see Scope: Borrow ideas, copy nothing).
 
 ## Scope
 
@@ -77,9 +77,9 @@ export function Intro() {
 }
 ```
 
-### Plain React and HTML, fifteen names from `reel`
+### Plain React and HTML, sixteen names from `reel`
 
-**Chosen:** the agent writes TSX with ordinary HTML elements, inline styles or plain CSS files, and imports only what the Interfaces section lists: `Reel`, `Clip`, `Sequence`, `fade`/`slide`/`wipe`, `appear`, `useFrame`, `useReel`, `progress`, `lerp`, `ease`, `random`, `zoom` for footage (see Media: Footage timing), and `caption` for captions from word timestamps (see Audio: Captions from word timestamps). Anything the web platform already does is done its way: media are native tags, assets are bundler imports, async work is Suspense (see below).
+**Chosen:** the agent writes TSX with ordinary HTML elements, inline styles or plain CSS files, and imports only what the Interfaces section lists: `Reel`, `Clip`, `Sequence`, `fade`/`slide`/`wipe`, `appear`, `useFrame`, `useReel`, `progress`, `lerp`, `ease`, `random`, `zoom` for footage (see Media: Footage timing), `caption` for captions from word timestamps (see Audio: Captions from word timestamps), and `cue` for the frame a word is spoken (see Audio: Scenes timed by their lines). Anything the web platform already does is done its way: media are native tags, assets are bundler imports, async work is Suspense (see below).
 
 **Rejected:**
 - The module format of the first version (`scene.html` + `scene.js`, `<reel-scene>`, shadow roots, `build(ctx)` adding tweens to a GSAP timeline): every part was something to learn, and each came with pitfalls that needed a rule and a lint code (self-closed `<reel-scene />`, `:host` animations, URLs built at run time, overlapping tweens).
@@ -283,7 +283,7 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 
 **Chosen:** `reel init` writes two things.
 - An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, render when asked), and where the skill is.
-- A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the fifteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `captions`, `videos` (several videos from one project), `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
+- A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the sixteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `captions`, `videos` (several videos from one project), `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
 All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a video, `src/video.tsx` or `src/videos/*`, get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
 
@@ -311,7 +311,7 @@ Music, voice and effects are `<audio>` elements, and footage brings its own soun
 **Chosen:**
 - Beats: FFmpeg decodes to raw PCM; `reel` detects onsets and estimates tempo itself. No extra dependency.
 - Video sound: a `<video>` without `muted` contributes its audio track, trimmed by its `#t=` fragment and played at its `data-speed`, to the mix.
-- Word timestamps: whisper.cpp's `whisper-cli` when on `PATH`, using `-ojf` (`--output-json-full`, token-level timestamps) with `-ml 1 -sow` (one word per segment), `-np` and `-of` into a temporary directory. Flags verified against `examples/cli/cli.cpp` in `ggml-org/whisper.cpp` (latest release v1.9.6). When it is missing, `reel audio` returns an `info` finding saying word timestamps are unavailable.
+- Word timestamps: whisper.cpp's `whisper-cli` when on `PATH` (else in the whisper home, below), using `-l auto` (whisper-cli assumes English and writes other speech as English words; an English-only model ignores it, verified with v1.9.5 on `ggml-tiny.en.bin` and a German line on `ggml-tiny.bin`), `-ojf` (`--output-json-full`, token-level timestamps) with `-ml 1 -sow` (one word per segment), `-np` and `-of` into a temporary directory. Flags verified against `examples/cli/cli.cpp` in `ggml-org/whisper.cpp` (latest release v1.9.6). When it is missing, `reel audio` returns an `info` finding saying word timestamps are unavailable.
 
 **Beat method** (`src/audio/beats.ts`), the simplest that met the bar on test material:
 - FFmpeg decodes the first audio stream to mono 22.05 kHz float PCM on a pipe.
@@ -322,7 +322,9 @@ Music, voice and effects are `<audio>` elements, and footage brings its own soun
 
 **Words** (`src/audio/words.ts`): FFmpeg converts the input to the 16 kHz mono WAV whisper.cpp reads, so any format FFmpeg decodes works. Each non-empty segment is one word, `{ text, t0, t1 }` from its `text` (trimmed, punctuation kept) and `offsets` (ms). The model's non-speech annotations (`[BLANK_AUDIO]`, `(upbeat music)`) are dropped.
 
-**Model:** whisper.cpp needs a ggml model file, which `reel` does not ship or download. `reel audio --model <path>` names it; otherwise the `REEL_WHISPER_MODEL` environment variable. `whisper-cli` on `PATH` without a model is the same `info` finding, naming both. A model path that does not exist is exit 2.
+**Model:** whisper.cpp needs a ggml model file, which `reel` does not ship or download. `reel audio --model <path>` names it; otherwise the `REEL_WHISPER_MODEL` environment variable; otherwise `model.bin` in the whisper home. `whisper-cli` without a model is the same `info` finding, naming all three. A model path that does not exist is exit 2.
+
+**Whisper home:** `$XDG_CACHE_HOME/whisper.cpp`, else `$HOME/.cache/whisper.cpp` (from the environment only, so a test's own environment sees none), holding `whisper-cli` and `model.bin`. reel and `reel doctor` look there after `PATH` and the model settings. The skill's install script (voiceover.md, "Word timings": `brew install whisper-cpp`, else a v1.9.6 build with CMake, about a minute, and `ggml-base.bin`) puts both there: an agent's shell does not keep a `PATH` or variable from one command to the next, and an agent that found whisper.cpp missing stopped at that dead end. The finding's `fix` and `reel doctor` point at the script; reel itself still downloads nothing.
 
 **Frames** (slice R5, `src/cli/commands/audio.ts`): in a project, `reel audio` mounts the video once, while the file is analysed, to read its fps, a prop of `<Reel>`; it adds about 0.4 s (measured in slice R5) and touches no footage, so a broken video cache cannot fail it. A time *t* becomes the nearest frame, round(*t* · fps), so a clip placed there starts within half a frame of it; the duration becomes the frames that hold the whole sound, ceil(samples / rate · fps), from the exact sample count, not the duration rounded to the millisecond. Every analysis decodes on the mix's clock (`aresample=async=1:min_hard_comp=0.001:first_pts=0`, see The mix), so a sound that starts after its container's start, or has gaps, is timed as the render plays it; a peak's frame comes from its sample, not from its time rounded to the millisecond. The JSON adds `frames` and `fps` beside `duration`, `peak.frame`, `beatFrames` beside `beats` and `f0`, `f1` on each word; text shows `f45 · 1.50s`. Outside a project the output is unchanged. A video that does not mount gives its findings and no frames.
 
@@ -353,6 +355,25 @@ Measured on whisper.cpp's `jfk.wav` transcript at 30 fps (`test/lib.test.ts`): f
 
 **Why:**
 - Captions are a top use of word timestamps in short-form video, and getting both read time and the word highlight right from raw words is arithmetic an agent gets wrong on the first try.
+
+### Scenes timed by their lines, elements cued to spoken words
+
+**Chosen:** no new prop or hook. A scene's length is `LEAD + line.frames + TAIL` from the line's imported `reel audio --json`, which already gave `frames`; the skill's recipe (`templates/skill/voiceover.md`, step 6) writes it out. One pure function, `cue(line, phrase, nth = 1)` (`src/lib/cue.ts`), returns the `f0` of the line's word on which `phrase` starts for the `nth` time, a frame of the line's audio; the author adds the frame the line starts in its scene and passes the sum to `appear` or `progress`.
+- Matching: the phrase and each word's `text` are split into lower-case runs of letters and digits (NFC; accents kept, since they tell words apart), and the phrase's runs must follow each other in the line's. So `"rise"` finds `Rise,`, `"next one"` finds the two words in order, `"talk"` finds `Push-to-talk` from one timestamp, and `nth` picks between repeats.
+- A phrase the line does not say `nth` times, an empty phrase, an `nth` that is not a whole number from 1, or a line without `words` (transcribed without whisper.cpp, or silence) throws `TimelineError`: the video does not mount, with `timeline_invalid` quoting up to 120 characters of what the line does say, or, without words, how to get them. A cue never falls back to a guessed frame. The finding has no line: a pure function has no JSX source; the message names the phrase.
+- `line`'s type requires `fps`, which every `reel audio --json` in a project has, and makes `words` optional: a transcript without words then type-checks and reaches the error that says how to get words, not TypeScript's "no properties in common".
+- The skill writes every line's JSON to a temporary `src/voice/.<name>.new` and moves them all into place only when every `reel audio` exits 0, without requiring `words` (as captions do): the scene's length needs only `frames`, and a missing word is the clear error above. All or none, because each run mounts the video: a moved transcript that lacks a cued word would stop the next line's run from mounting and leave it stale (found in review).
+
+Measured: `test/fixtures/voice-cues` (two scenes from whisper.cpp transcripts of `voice.mp3` and `jfk.mp3`, a line of text on "next one" and on the second "ask") passes `reel check`; `reel inspect` shows the text absent at f98 and in at f110, the word starting on f105 of the video. The same fixture with an unspoken word is one `timeline_invalid`.
+
+**Rejected:**
+- A `fit="audio"` prop on `Clip` with `lead`/`tail`: a clip would have to read its `<audio>` child's length before it renders, and the JSON already holds the number; a prop is one more thing to learn for an addition.
+- A `useCue(word)` hook reading the line from context: it needs a provider tying a clip to a transcript, and a hook cannot be called where the clip's length is computed. A function of the imported data works in both places.
+- Estimating a word's time from its share of the line's characters: the fragile guess this replaces.
+- Accepting word timings from a TTS step: none of the three routes the voiceover topic names returns them (Kokoro through sherpa-onnx, Gemini and OpenAI speech give audio only), so there is nothing to accept yet. A provider that does can write the same `words` into the JSON.
+
+**Why:**
+- Agents made narrated videos by writing durations into a file by hand and guessing word times from text position, redone after every text change. With the line's JSON imported, a text change is one re-run of `reel audio`; every length and cue follows.
 
 ### The mix: placed by clip, summed, AAC in the MP4
 
@@ -1018,7 +1039,7 @@ type View = {                           // src/browser/session.ts, from Session.
 | `media_playback_call` | lint | error | `autoPlay` on a `<video>` or `<audio>`; `.play()`, `.pause()`, `currentTime` writes on a media element | – |
 | `external_url` | lint | error | `http(s):` or `//` in an import, a JSX `src`, `poster` or loading `href`, `url()`, `@import`, `image-set()` | – |
 | `type_error` | types | error | a TypeScript diagnostic in the project | – |
-| `timeline_invalid` | runtime | error | a `Clip`, `Sequence` or `Reel` whose placement cannot be used, see Authoring model: Lengths are derived where they can be; or a `<video>` or `<audio>` that cannot be placed: a `#t=` fragment that is not a time range, a `data-volume` that is neither a gain from 0 to 1000 nor `frame:gain` points with rising whole frames, `loop` on a `<video>`, a `data-speed` that is not a number from 0.001 to 1000 or `fit`, `fit` without a `#t=` end, `<source>` children without `src` | – |
+| `timeline_invalid` | runtime | error | a `Clip`, `Sequence` or `Reel` whose placement cannot be used, see Authoring model: Lengths are derived where they can be; or a `<video>` or `<audio>` that cannot be placed: a `#t=` fragment that is not a time range, a `data-volume` that is neither a gain from 0 to 1000 nor `frame:gain` points with rising whole frames, `loop` on a `<video>`, a `data-speed` that is not a number from 0.001 to 1000 or `fit`, `fit` without a `#t=` end, `<source>` children without `src`; or a `cue()` of a phrase its line does not say (see Audio: Scenes timed by their lines) | – |
 | `timeline_cut` | runtime | warning | a clip, or a `<Reel>` with explicit `frames`, ends before a clip or sequence inside it does | – |
 | `media_added_late` | runtime | error | a `<video>` or `<audio>` that was not in the tree at boot, whose `src`, `muted`, `data-volume`, `data-speed`, `loop` or (on a `<video>`) `data-hold` changed since, or that left the tree; see Authoring model: Clips stay mounted | – |
 | `missing_file` | lint, runtime | error | a referenced project path does not exist; at runtime an image, video or audio file the page or the mix cannot find (reported once when lint names it: at the same line, or, for an image a stylesheet names, which the page reports without a line and under the importing sheet when Vite inlined an `@import`, in the same sheet, by the URL as the page resolved it: Vite leaves a URL that names no file as written; a URL alone cannot tell two sheets' declarations apart) | – |
@@ -1047,7 +1068,7 @@ type View = {                           // src/browser/session.ts, from Session.
 | `diff_needs_git` | diff | error | not in a git repository | – |
 | `voice_buried` | audio | warning | a voice leads the other tracks by under 6 dB while it speaks, over 0.5 s; see Audio: Ears for the mix | – |
 | `mix_overload` | audio | warning | the summed tracks peak more than 3 dB over the limiter's ceiling | – |
-| `word_timestamps_unavailable` | audio | info | `whisper-cli` not on `PATH`, or no model (`--model`, `REEL_WHISPER_MODEL`) | – |
+| `word_timestamps_unavailable` | audio | info | `whisper-cli` neither on `PATH` nor in the whisper home, or no model (`--model`, `REEL_WHISPER_MODEL`, the whisper home's `model.bin`); the fix points at the skill's install script | – |
 
 Text on the two sides of a transition (`enter`) is not compared for `text_overlap` or `text_occluded` while the transition shows; a transition is meant to show both.
 
@@ -1382,9 +1403,12 @@ function zoom(region: Region, p?: number): string;                              
 // Captions: see Audio: Captions from word timestamps
 type Caption = { words: string[]; active: number; start: number; end: number };
 function caption(line: { fps: number; words: { text: string; f0: number; f1: number }[] }, frame: number, chars?: number): Caption | null;  // line: reel audio --json, imported
+
+// Cues: see Audio: Scenes timed by their lines
+function cue(line: { fps: number; words?: { text: string; f0: number }[] }, phrase: string, nth?: number): number;  // f0 of the nth occurrence; throws (timeline_invalid) when absent
 ```
 
-`ease.back` and `ease.spring` overshoot 1 before settling on it. All fifteen names are also declared for `tsc` by the package's own types.
+`ease.back` and `ease.spring` overshoot 1 before settling on it. All sixteen names are also declared for `tsc` by the package's own types.
 
 ### Markup
 
@@ -1527,9 +1551,10 @@ Memory grows with the rows seen, not with elements times frames: a range of fres
 Relative to the first version's tree. A file not listed keeps its role; `REMOVED` files go in the slice that replaces them. Slice R1 removed, with the old runtime, every file only its removed commands used (checks, media, diff, snapshot, watch, viewer, project tree, templates); a later slice that modifies one restores it from `main` before the R1 merge and ports it.
 
 ```
-src/lib/index.ts                 NEW       the "reel" package entry: the fifteen names
+src/lib/index.ts                 NEW       the "reel" package entry: the sixteen names
 src/lib/zoom.ts                  NEW       zoom: an object-view-box value from the whole frame to a region of the source
 src/lib/caption.ts               NEW       caption: words grouped into captions, the one showing at a frame and its spoken word
+src/lib/cue.ts                   NEW       cue: the frame a transcribed line speaks a word or phrase on
 src/lib/read.ts                  NEW       read time and the count of words in it, shared by caption and line_too_brief
 src/lib/reel.tsx                 NEW       <Reel>: stage, root frame store, Suspense boundary, length derivation
 src/lib/clip.tsx                 NEW       <Clip>, <Sequence>: placement, hiding, local frame, clip registry, timeline_invalid / timeline_cut

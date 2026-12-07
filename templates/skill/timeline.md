@@ -71,10 +71,11 @@ export default function Video() {
 - `<Reel>` without `frames` ends where the latest-ending of its direct child clips and sequences ends.
 - A `Clip` without `frames` lasts until the latest end among its direct child clips and sequences, as `result` does above. A clip whose content is a component (`<Clip><Scene /></Clip>`) needs `frames`: reel cannot look inside a component before it renders.
 - A sequence lasts the sum of its clips' frames minus each transition's length. The example lasts 90 + 90 + 120 + 60 − 3 × 18 = 306 frames.
+- A scene that lasts as long as its narration takes its `frames` from the line's `reel audio --json`: see [voiceover.md](voiceover.md#6-time-scenes-by-their-lines).
 
 ## Findings
 
-- `timeline_invalid` (error): a placement reel cannot use, such as a number that is not a whole number (`width`, `height`, `fps`, `frames` and a transition's `n` must be at least 1; `start` may be 0), a non-clip child of a sequence, `start` in a sequence, `enter` on a first clip or outside a sequence, a transition longer than a neighbour, a length that cannot be derived, or a duplicate name. The video does not mount until it is fixed; the message names the line.
+- `timeline_invalid` (error): a placement reel cannot use, such as a number that is not a whole number (`width`, `height`, `fps`, `frames` and a transition's `n` must be at least 1; `start` may be 0), a non-clip child of a sequence, `start` in a sequence, `enter` on a first clip or outside a sequence, a transition longer than a neighbour, a length that cannot be derived, a duplicate name, or a `cue()` of a word its line does not say. The video does not mount until it is fixed; the message names the line, or for a `cue()` the word.
 - `timeline_cut` (warning): a clip, or the `<Reel>` with explicit `frames`, ends before a clip or sequence inside it does, so the inner one is cut short. Lengthen the outer one or drop its `frames` to derive it.
 
 The MP4 needs even dimensions: `reel render` crops an odd `width` or `height` by one pixel.

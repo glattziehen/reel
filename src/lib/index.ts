@@ -7,3 +7,4 @@ export { appear } from "./motion.ts";
 export { progress, lerp, ease, random, type Ease } from "./math.ts";
 export { zoom, type Region } from "./zoom.ts";
 export { caption, type Caption } from "./caption.ts";
+export { cue } from "./cue.ts";

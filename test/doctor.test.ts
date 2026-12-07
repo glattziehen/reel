@@ -1,16 +1,34 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { chromium } from "playwright";
 import { describe, expect, test } from "vitest";
 import { pathWith } from "./audio.ts";
 import { project, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
+/**
+ * Where Playwright installed its browsers, which it otherwise looks for in
+ * the cache the tests replace: an `ms-playwright` ancestor of Chromium.
+ */
+const BROWSERS = ((): NodeJS.ProcessEnv => {
+  const named = process.env["PLAYWRIGHT_BROWSERS_PATH"];
+  if (named !== undefined) return { PLAYWRIGHT_BROWSERS_PATH: named };
+  let dir = chromium.executablePath();
+  while (basename(dir) !== "ms-playwright" && dirname(dir) !== dir) dir = dirname(dir);
+  return basename(dir) === "ms-playwright" ? { PLAYWRIGHT_BROWSERS_PATH: dir } : {};
+})();
+
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
 
-/** Runs `reel doctor` in `cwd` with only the given PATH and environment. */
+/**
+ * Runs `reel doctor` in `cwd` with only the given PATH and environment, and
+ * an empty cache unless `env` names one: not the user's whisper.cpp.
+ */
 async function doctor(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
-  // Playwright finds its browsers through HOME; keep it.
-  return reelWith({ cwd, env: { HOME: process.env.HOME, ...env } }, "doctor", ...args);
+  const cache = await tempDir("cache");
+  // Playwright finds its browsers in the cache, which is replaced: name them.
+  const browsers = { ...BROWSERS, HOME: process.env.HOME };
+  return reelWith({ cwd, env: { ...browsers, XDG_CACHE_HOME: cache, ...env } }, "doctor", ...args);
 }
 
 // Each run launches Chromium, so each asserts as much as it can.
@@ -59,6 +77,27 @@ describe("reel doctor", () => {
     });
   });
 
+  test("finds whisper-cli and model.bin in the cache's whisper.cpp/", async () => {
+    const path = await pathWith(["ffmpeg"]);
+    const cache = await tempDir("cache");
+    await mkdir(join(cache, "whisper.cpp"));
+    await writeFile(
+      join(cache, "whisper.cpp/whisper-cli"),
+      `#!/bin/sh\necho "whisper.cpp version: 1.9.6"\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    await writeFile(join(cache, "whisper.cpp/model.bin"), "fake model");
+
+    const result = await doctor(path, { PATH: path, XDG_CACHE_HOME: cache }, "--json");
+
+    expect(JSON.parse(result.stdout).tools.slice(2)).toEqual([
+      { name: "whisper-cli", found: true, version: "1.9.6", required: false },
+      { name: "whisper-model", found: true, required: false },
+    ]);
+  });
+
   test("as text, names what is missing and the size of .reel/", async () => {
     const dir = await project({});
     const path = await tempDir("path");
@@ -67,6 +106,10 @@ describe("reel doctor", () => {
 
     expect(text.code).toBe(1);
     expect(text.stdout).toMatch(/^ffmpeg +missing: install FFmpeg/m);
+    expect(text.stdout).toMatch(
+      /^whisper-cli +missing: .*"Word timings" in the reel skill's voiceover\.md/m,
+    );
+    expect(text.stdout).toMatch(/^whisper-model +missing: .*ggml-base\.bin for any language/m);
     expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel; delete .*\.reel\/cache to free/m);
   });
 });
