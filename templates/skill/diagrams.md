@@ -44,7 +44,6 @@ export function Flow() {
           }}
         />
       ))}
-      <div style={{ position: "absolute", left: label.x + 30, top: label.y - 60, fontSize: 32, opacity: shown }}>request</div>
       {boxes.map((box, i) => (
         <div
           key={box.label}
@@ -56,6 +55,7 @@ export function Flow() {
           {box.label}
         </div>
       ))}
+      <div style={{ position: "absolute", left: label.x + 30, top: label.y - 60, fontSize: 32, opacity: shown }}>request</div>
     </div>
   );
 }
