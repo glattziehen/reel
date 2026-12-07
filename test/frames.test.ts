@@ -5,9 +5,10 @@ import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import type { VideoInfo } from "../src/browser/session.ts";
 import { scopeOf, spread, Timeline } from "../src/frames/pick.ts";
-import { paginate, sheetHtml } from "../src/frames/sheets.ts";
+import { cropRegion } from "../src/frames/crop.ts";
+import { paginate, SHEET_BUDGET, sheetHtml } from "../src/frames/sheets.ts";
 import { decodePng, type Pixels } from "../src/checks/png.ts";
-import { fixtureProject, probe, reel, reelIn, withWorkers } from "./reel.ts";
+import { fixtureProject, pixel, probe, reel, reelIn, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 const run = promisify(execFile);
@@ -225,6 +226,119 @@ describe("reel frames", () => {
 
     expect(run.code).toBe(2);
     expect(JSON.parse(run.stdout)).toEqual({ error: "--count needs --range <a-b>" });
+  });
+});
+
+describe("reel frames --at --crop", () => {
+  test("writes each frame's region alone, enlarged, beside the run's other files", async () => {
+    const root = await fixtureProject("flat-colours");
+    await reelIn(root, "frames", ...withWorkers(["--at", "0"]));
+
+    // Half of the #202020 patch (x 64-127) and half of the #808080 one (128-191).
+    const run = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--at", "0", "--crop", "96,0,64,32", "--json"]),
+    );
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const path = join(root, ".reel/frames/crop-0-96-0-64x32.png");
+    expect(JSON.parse(run.stdout)).toEqual({
+      sheets: [path],
+      frames: [0],
+      crop: { x: 96, y: 0, w: 64, h: 32, scale: 4 },
+      findings: [],
+    });
+    const { width, height, channels, data } = decodePng(await readFile(path));
+    expect([width, height]).toEqual([256, 128]);
+    const wrong = [];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const value = x < 128 ? 0x20 : 0x80;
+        const at = (y * width + x) * channels;
+        if ([0, 1, 2].some((c) => data[at + c] !== value)) wrong.push([x, y]);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect((await readdir(join(root, ".reel/frames"))).sort()).toEqual([
+      "crop-0-96-0-64x32.png",
+      "frame-0.png",
+    ]);
+  });
+
+  test("clamps a region that reaches past the frame to the part on it", async () => {
+    const root = await fixtureProject("flat-colours");
+
+    const run = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--at", "0", "--crop", "480,-10,100,100", "--json"]),
+    );
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout).crop).toEqual({ x: 480, y: 0, w: 32, h: 64, scale: 4 });
+    const path = join(root, ".reel/frames/crop-0-480-0-32x64.png");
+    const { width, height } = decodePng(await readFile(path));
+    expect([width, height]).toEqual([128, 256]);
+    expect(await pixel(await readFile(path), 64, 128)).toEqual([0xff, 0xcc, 0x00]);
+  });
+
+  test("a region off the frame, a malformed one, and --crop without --at alone are usage errors", async () => {
+    const root = await fixtureProject("flat-colours");
+    const crop = (...args: string[]) => reelIn(root, "frames", ...args, "--json");
+
+    const runs = await Promise.all([
+      crop("--at", "0", "--crop", "512,0,10,10"),
+      crop("--at", "0", "--crop", "0,0,0,10"),
+      crop("--at", "0", "--crop", "0,0,10.5,10"),
+      crop("--at", "0", "--crop", "0,0,10"),
+      crop("--crop", "0,0,10,10"),
+      crop("--at", "0", "--range", "0-0", "--crop", "0,0,10,10"),
+      crop("--at", "0", "--cuts", "--crop", "0,0,10,10"),
+    ]);
+
+    expect(runs.map((run) => run.code)).toEqual([2, 2, 2, 2, 2, 2, 2]);
+    const [outside, ...rest] = runs.map((run) => JSON.parse(run.stdout).error);
+    expect(outside).toBe("--crop 512,0,10,10 lies outside the 512×64 frame");
+    expect(rest.slice(0, 3)).toEqual(
+      ["0,0,0,10", "0,0,10.5,10", "0,0,10"].map(
+        (value) =>
+          `--crop must be x,y,w,h: whole video pixels, width and height at least 1, got "${value}"`,
+      ),
+    );
+    for (const error of rest.slice(3)) expect(error).toMatch(/^--crop takes --at <f,…> alone/);
+  });
+
+  test("a file's frames take no crop", async () => {
+    const dir = await tempDir();
+    await recording(join(dir, "demo.mp4"));
+
+    const run = await reelIn(
+      dir,
+      "frames",
+      "demo.mp4",
+      "--at",
+      "0",
+      "--crop",
+      "0,0,10,10",
+      "--json",
+    );
+
+    expect(run.code).toBe(2);
+    expect(JSON.parse(run.stdout).error).toMatch(/^--crop takes --at <f,…> alone/);
+  });
+});
+
+describe("cropping a frame", () => {
+  test("enlarges a small region at most 4 times, and keeps a large one within a sheet's pixels", () => {
+    const canvas = { width: 3840, height: 2160 };
+
+    expect(cropRegion({ x: 10, y: 10, w: 100, h: 20 }, canvas).scale).toBe(4);
+    const whole = cropRegion({ x: 0, y: 0, w: 3840, h: 2160 }, canvas);
+    expect(
+      Math.floor(whole.w * whole.scale) * Math.floor(whole.h * whole.scale),
+    ).toBeLessThanOrEqual(SHEET_BUDGET);
+    expect(whole.w * whole.scale * whole.h * whole.scale).toBeCloseTo(SHEET_BUDGET);
   });
 });
 
