@@ -47,7 +47,10 @@ const INK = 0.6;
 /** A word is hidden when this fraction of its ink is unchanged and under a cover. */
 const HIDDEN = 0.25;
 
-export function textPixelsCheck(context: CheckContext): FrameCheck<LayoutData> {
+/** Per text block, by place: each member's opacity and fill, which a fade or a colour change moves. */
+type ContrastData = LayoutData & { tones: Record<string, string> };
+
+export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData> {
   const canvas = { x: 0, y: 0, w: context.width, h: context.height };
   const short = Math.min(context.width, context.height);
   const windows = transitionWindows(context.clips);
@@ -59,11 +62,17 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<LayoutData> {
       const states = frameStates(elements, blocks);
       const candidates: Candidate[] = [];
       const readable = blocks.filter((block) => block.words.length > 0);
-      if (readable.length === 0) return { data: { states, candidates } };
+      const tones = Object.fromEntries(
+        readable.map((block) => [
+          block.place,
+          JSON.stringify([...block.members].map((i) => [elements[i]!.opacity, elements[i]!.fill])),
+        ]),
+      );
+      if (readable.length === 0) return { data: { states, candidates, tones } };
       const crossing = (a: string | undefined, b: string | undefined) =>
         inTransition(windows, frame.frame, a, b);
       const images = await captureText(frame, readable, elements, canvas);
-      if (images === undefined) return { data: { states, candidates } };
+      if (images === undefined) return { data: { states, candidates, tones } };
       const add = collector(frame.frame, candidates);
       const where = places(elements);
       const measurable = readable.filter((block) => !images.unforced.has(block));
@@ -93,10 +102,39 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<LayoutData> {
           fix: "make the text lighter on a dark background or darker on a light one, or put a backing behind it (a solid or semi-opaque panel, a scrim, a text shadow)",
         });
       }
-      return { data: { states, candidates } };
+      return { data: { states, candidates, tones } };
     },
-    sequence: (frames) => settle(frames, context.fps),
+    sequence: (frames) => settle(holdingTone(frames), context.fps),
   };
+}
+
+/**
+ * Drops `low_contrast` where the text's tone (any member's opacity or fill)
+ * differs from its tone at every neighbouring sample that shows it: the text
+ * is fading or changing colour, and its contrast is judged once the tone
+ * holds. Exact values, not rounded ones: a slow fade sampled densely changes
+ * little between samples but never holds.
+ */
+function holdingTone(
+  frames: { frame: number; data?: ContrastData }[],
+): { frame: number; data?: ContrastData }[] {
+  return frames.map((frame, index) => {
+    const data = frame.data;
+    if (data === undefined) return frame;
+    const holds = (place: string): boolean => {
+      const before = frames[index - 1]?.data?.tones[place];
+      const after = frames[index + 1]?.data?.tones[place];
+      if (before === undefined && after === undefined) return true;
+      return data.tones[place] === before || data.tones[place] === after;
+    };
+    const candidates = data.candidates.filter(
+      (candidate) =>
+        candidate.code !== "low_contrast" ||
+        candidate.place === undefined ||
+        holds(candidate.place),
+    );
+    return { ...frame, data: { ...data, candidates } };
+  });
 }
 
 /** The three images of the text region, and the blocks whose styles could not be forced. */

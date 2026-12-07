@@ -70,7 +70,11 @@ export const LARGE_TEXT = 0.04;
 /** Two ink boxes overlap when they share this fraction of the smaller one's height, both ways. */
 const OVERLAP = 0.15;
 
-/** The safe zones leave out this fraction of the canvas on each side, for text and for images. */
+/**
+ * The safe zones leave out this fraction of the canvas on each side, for text
+ * and for images; text a camera move carries out of its zone still keeps out
+ * of the image margin.
+ */
 const TEXT_MARGIN = 0.1;
 const IMAGE_MARGIN = 0.05;
 
@@ -132,7 +136,7 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
       for (const block of readable) {
         // Text cut by a clipping ancestor because it spills out of its own box is one problem: the spill.
         if (!overflow(block, elements, add)) clipped(block, elements, add);
-        if (!outOfCanvas(block, canvas, add)) safeZone(block, canvas, add);
+        if (!outOfCanvas(block, canvas, add)) safeZone(block, elements, canvas, add);
         tooSmall(block, short, add);
       }
       overlaps(elements, readable, (a, b) => inTransition(windows, frame.frame, a, b), add);
@@ -236,14 +240,22 @@ function outOfCanvas(block: TextBlock, canvas: Rect, add: Add): boolean {
   return true;
 }
 
-/** Text outside the text safe zone. */
-function safeZone(block: TextBlock, canvas: Rect, add: Add): void {
+/**
+ * Text outside the text safe zone. A full-frame layer carries the zone with
+ * it: text inside its layer's zone, mapped to the screen as the layer is, was
+ * placed inside and only a camera move (a push-in, a pan) takes it out, so
+ * it is judged there, but never closer to the edge than `IMAGE_MARGIN`.
+ */
+function safeZone(block: TextBlock, elements: ProbedElement[], canvas: Rect, add: Add): void {
   const zone = inset(canvas, TEXT_MARGIN);
+  const edge = inset(canvas, IMAGE_MARGIN);
   const centred = `the centred ${100 - 200 * TEXT_MARGIN}%`;
   const tolerance = Math.max(1, Math.min(canvas.w, canvas.h) * 0.002);
-  const out = block.words.filter(
-    (word) => !word.allows.overflow && beyond(word.shown, zone) > tolerance,
-  );
+  const out = block.words.filter((word) => {
+    if (word.allows.overflow || beyond(word.shown, zone) <= tolerance) return false;
+    const carried = intersect(inset(elements[word.element]!.layer, TEXT_MARGIN), edge);
+    return beyond(word.shown, carried) > tolerance;
+  });
   if (out.length === 0) return;
   add("outside_safe_zone", [block.place], block.place, {
     ...block.at,
@@ -413,10 +425,10 @@ function beyond(rect: Rect, box: Rect): number {
   );
 }
 
-function inset(canvas: Rect, fraction: number): Rect {
-  const dx = Math.round(canvas.w * fraction);
-  const dy = Math.round(canvas.h * fraction);
-  return { x: canvas.x + dx, y: canvas.y + dy, w: canvas.w - 2 * dx, h: canvas.h - 2 * dy };
+function inset(box: Rect, fraction: number): Rect {
+  const dx = Math.round(box.w * fraction);
+  const dy = Math.round(box.h * fraction);
+  return { x: box.x + dx, y: box.y + dy, w: box.w - 2 * dx, h: box.h - 2 * dy };
 }
 
 /**

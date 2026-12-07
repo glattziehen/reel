@@ -334,4 +334,74 @@ export default function Video() {
       }),
     );
   });
+
+  test("a camera push-in carries the safe zone: a label it pushes past the zone is not reported; one placed outside, or pushed into the outer 5%, is", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, Sequence, lerp, progress, useFrame } from "reel";
+const label = { position: "absolute", margin: 0, font: "40px sans-serif", color: "#fff" } as const;
+// Pushes in over 2 s to \`to\`, then holds: the held frames are at rest.
+function Camera(props: { to: number; children: React.ReactNode }) {
+  const scale = lerp(1, props.to, progress(useFrame(), 0, 60));
+  return <div style={{ position: "absolute", inset: 0, scale: String(scale) }}>{props.children}</div>;
+}
+export default function Video() {
+  return (
+    <Reel width={1920} height={1080} fps={30}>
+      <Sequence>
+        <Clip name="slow" frames={180} style={{ background: "#123" }}>
+          <Camera to={1.03}>
+            <p style={{ ...label, left: 200, top: 300 }}>Pushed label</p>
+            <p style={{ ...label, right: 200, top: 700 }}>Pushed label</p>
+            <p style={{ ...label, left: 150, top: 500 }}>Placed outside</p>
+          </Camera>
+        </Clip>
+        <Clip name="far" frames={180} style={{ background: "#123" }}>
+          <Camera to={1.2}>
+            <p style={{ ...label, left: 200, top: 500 }}>Pushed too far</p>
+          </Camera>
+        </Clip>
+      </Sequence>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(
+      result.findings
+        .filter((one) => one.code === "outside_safe_zone")
+        .map((one) => [one.line, one.frames]),
+    ).toEqual([
+      [16, [0, 179]],
+      [21, [225, 359]],
+    ]);
+  });
+
+  test("contrast is judged once a fade holds: text whose settled contrast passes is not reported while it fades in; text whose settled contrast fails is", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, progress, useFrame } from "reel";
+function Scene() {
+  const opacity = progress(useFrame(), 0, 120);
+  const text = { position: "absolute", margin: 0, left: 400, font: "32px sans-serif", opacity } as const;
+  return (
+    <>
+      <p style={{ ...text, top: 300, color: "#8a8a8a" }}>Accent words that pass</p>
+      <p style={{ ...text, top: 600, color: "#707070" }}>Accent words that fail</p>
+    </>
+  );
+}
+export default function Video() {
+  return (
+    <Reel width={1920} height={1080} fps={30}>
+      <Clip frames={150} style={{ background: "#000" }}><Scene /></Clip>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(
+      result.findings
+        .filter((one) => one.code === "low_contrast")
+        .map((one) => [one.line, one.frames]),
+    ).toEqual([[8, [120, 149]]]);
+  });
 });
