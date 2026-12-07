@@ -17,7 +17,7 @@ import {
   type Samples,
 } from "../runtime/frames.ts";
 import type { FrameSource, FrameSources } from "../runtime/media.ts";
-import { jsxOrigin, videoClips, type VideoClip } from "./clips.ts";
+import { videoClips, type VideoClip } from "./clips.ts";
 import { locateMedia, missingMedia } from "./files.ts";
 import { writeAtomically } from "../temp.ts";
 import { run } from "../tools.ts";
@@ -45,32 +45,34 @@ const LOCK_TIMEOUT_MS = 10 * 60_000;
 export class SourceError extends Error {}
 
 /**
- * Probes every `<video>` source of the video and makes sure the frames it
- * shows on `spans`, the frames a command captures, exist in the cache under
- * `cacheRoot` (default `root`, where sources are found), extracting what is missing, files in parallel. A source no clip
- * shows in `spans` is probed but not extracted, so its element keeps its
- * size. Returns the frame sources for the page; a missing or undecodable
- * file gets `null` and a finding. A failure of the cache itself
- * (permissions, a full disk) throws, naming the path.
+ * Probes every `<video>` source whose clip shows on `spans`, the frames a
+ * command captures, and makes sure the frames it shows there and on
+ * `visits`, frames only seeked, exist in the cache under `cacheRoot`
+ * (default `root`, where sources are found), extracting what is missing,
+ * files in parallel. A source no clip shows on `spans` is not read at all:
+ * no capture displays it, so a broken or half-written file cannot matter.
+ * Returns the frame sources for the page; a missing or undecodable file
+ * gets `null` and a finding. A failure of the cache itself (permissions, a
+ * full disk) throws, naming the path.
  */
 export async function prepareVideos(
   root: string,
   info: VideoInfo,
   spans: Samples[],
+  visits: Samples[] = [],
   cacheRoot = root,
 ): Promise<{ sources: FrameSources; findings: Finding[] }> {
-  // The first <video> of each file names it in findings.
-  const files = new Map<string, Pick<Finding, "file" | "line">>();
-  for (const media of info.media) {
-    if (media.kind === "video" && !files.has(media.src)) files.set(media.src, jsxOrigin(media));
-  }
   const clips = videoClips(info, spans);
+  const seeked = [...clips, ...videoClips(info, visits)];
+  // The first <video> that shows each file names it in findings.
+  const files = new Map<string, Pick<Finding, "file" | "line">>();
+  for (const clip of clips) if (!files.has(clip.src)) files.set(clip.src, clip.at);
   const findings: Finding[] = [];
   const sources: FrameSources = {};
   const limit = limiter(availableParallelism());
   await Promise.all(
     [...files].map(async ([src, at]) => {
-      const uses = clips.filter((clip) => clip.src === src);
+      const uses = seeked.filter((clip) => clip.src === src);
       const located = await locateMedia(root, src);
       if ("problem" in located) {
         sources[src] = null;

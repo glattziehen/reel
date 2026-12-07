@@ -30,7 +30,7 @@ export type Pool = {
   grow(workers: number): void;
   /** Findings the page reported at boot and every worker collected after it. */
   findings(): Finding[];
-  /** Each `<video>` file's probed frames; `null` for one that cannot be read. Empty when nothing is captured. */
+  /** The probed frames of each `<video>` file a captured frame shows; `null` for one that cannot be read. */
   sources: FrameSources;
 };
 
@@ -42,6 +42,12 @@ export type PoolOptions = SessionOptions & {
    * command that only reads the video's info.
    */
   captures: (info: VideoInfo) => Samples[];
+  /**
+   * Frames the command seeks without capturing them (`reel check`'s
+   * alternate path). Footage a capture shows is extracted for them too; a
+   * file only they show is not read, so it cannot fail the command. Default: none.
+   */
+  visits?: (info: VideoInfo) => Samples[];
   /**
    * A project the served one lives inside and borrows from (`reel diff`'s
    * base tree): its footage cache serves extracted frames, and its files,
@@ -72,14 +78,13 @@ export async function withPool<T>(
       const first = sessions[0]!;
       // Every worker mounts the same tree, so one session's media stand for all.
       const spans = options.captures(first.info);
+      const visits = options.visits?.(first.info) ?? [];
       // A command that captures nothing (`reel audio` reading the fps) touches no footage.
-      const videos =
-        spans.length === 0
-          ? { sources: {}, findings: [] }
-          : await prepareVideos(server.root, first.info, spans, server.cacheRoot);
+      const videos = await prepareVideos(server.root, first.info, spans, visits, server.cacheRoot);
       // Every capture swaps frames in, even with nothing extracted: a video
-      // outside the captured frames must still hide, at its source's size.
-      const useFrames = (session: Session) => session.useFrames(videos.sources, spans);
+      // outside the captured frames must still hide.
+      const useFrames = (session: Session) =>
+        session.useFrames(videos.sources, [...spans, ...visits]);
       await Promise.all(sessions.map(useFrames));
       return await use({
         get size() {

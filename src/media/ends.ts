@@ -11,12 +11,18 @@ import { jsxOrigin, named } from "./clips.ts";
 const TIME_EPSILON = 1e-6;
 
 /**
- * Every `<video>` whose picture ends at or before the start of its clip's
- * last frame inside `scope`, without `data-hold`: from there it paints
- * nothing. Pictures end where their probed frames do (`sources`, from frame
- * extraction); a file that cannot be read is another finding's concern.
+ * Every `<video>` shown on `captures` whose picture ends at or before the
+ * start of its clip's last frame inside `scope`, without `data-hold`: from
+ * there it paints nothing. Pictures end where their probed frames do
+ * (`sources`, from frame extraction, which probes the files `captures`
+ * show); a file that cannot be read is another finding's concern.
  */
-export function mediaEndsEarly(info: VideoInfo, sources: FrameSources, scope: Window): Finding[] {
+export function mediaEndsEarly(
+  info: VideoInfo,
+  sources: FrameSources,
+  scope: Window,
+  captures: Window[],
+): Finding[] {
   const windows = clipWindows(info.clips, info.frames);
   const clips = new Map(info.clips.map((clip) => [clip.id, clip]));
   return info.media.flatMap((media): Finding[] => {
@@ -28,6 +34,7 @@ export function mediaEndsEarly(info: VideoInfo, sources: FrameSources, scope: Wi
     const first = Math.max(window.first, start, scope.first);
     const last = Math.min(window.end, scope.end) - 1;
     if (last < first) return [];
+    if (!captures.some((span) => span.first <= last && first < span.end)) return [];
     const stop = Math.min(media.end ?? Infinity, duration);
     // The first frame whose source time reaches the stop, as `sourceTime` counts.
     const runsOut =

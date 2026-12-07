@@ -69,19 +69,16 @@ type MixOptions = {
 
 /**
  * The mix of `scope`'s frames: its files checked as the render checks them,
- * and, with `measure`, the report, in frames from the scope's first.
- * `pictures` are the probed frames of held footage, whose sound stops with
- * its picture.
+ * and the report, in frames from the scope's first. `pictures` are the
+ * probed frames of held footage, whose sound stops with its picture.
  */
 export async function videoMix(
   root: string,
   info: VideoInfo,
   scope: Scope,
   pictures: FrameSources,
-  measure: boolean,
-): Promise<{ findings: Finding[]; report?: MixReport }> {
+): Promise<{ findings: Finding[]; report: MixReport }> {
   const { ready, findings } = await readyTracks(root, audioTracks(info, scope, pictures));
-  if (!measure) return { findings };
   const files = new Map(ready.map((one) => [one.track.src, one.file]));
   const authored = audioTracks(info, { first: 0, end: info.frames }, pictures).flatMap((track) => {
     const file = files.get(track.src);
