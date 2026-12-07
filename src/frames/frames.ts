@@ -5,7 +5,9 @@ import type { ImageFormat, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import { rangeLength } from "../runtime/frames.ts";
+import type { Rect } from "../runtime/probe.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
+import { cropFile, cropRegion, type Crop } from "./crop.ts";
 import {
   frameLabel,
   scopeOf,
@@ -24,6 +26,8 @@ export type FramesOptions = {
   range?: { from: number; to: number; count: number };
   /** Add a strip across every cut. */
   cuts: boolean;
+  /** Write only this region of each `at` frame, in video pixels, enlarged; no sheets. */
+  crop?: Rect;
   /** Name of the clip to look at alone, with frame numbers local to it. */
   scene?: string;
   /** Output directory. */
@@ -38,6 +42,8 @@ export type FramesResult = {
   sheets: string[];
   /** Every frame shown, counted from the scope's first. */
   frames: number[];
+  /** With `crop`: the region shown, clamped to the canvas, and the scale it was captured at. */
+  crop?: Crop;
   findings: Finding[];
 };
 
@@ -56,7 +62,7 @@ const SHEET_FILE = /^(sheet|cuts)-\d+\.png$/;
  * Captures the chosen frames and writes them: one frame at full size as
  * `frame-<n>.png`, several as labelled contact sheets `sheet-<i>.png`, and
  * cut strips as `cuts-<i>.png`. With neither `at` nor `range` the sheets are
- * the overview. Files are written into a staging directory and moved into
+ * the overview. With `crop`, each frame is its region alone, `crop-<n>-….png`. Files are written into a staging directory and moved into
  * place only when all of them were written, so a failed run leaves nothing
  * behind.
  */
@@ -96,18 +102,20 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         : timeline.overview(scope);
       const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
       const strips = options.cuts ? timeline.cuts(scope) : [];
-      const still = gridFrames.length === 1 ? gridFrames[0] : undefined;
+      const crop = options.crop === undefined ? undefined : cropRegion(options.crop, info);
+      const still = crop === undefined && gridFrames.length === 1 ? gridFrames[0] : undefined;
 
       // Each frame is captured once, at the largest size a sheet shows it;
       // a sheet's browser scales it down to the tile.
       const scales = new Map<number, number>();
       const need = (frame: number, scale: number) =>
         scales.set(frame, Math.max(scales.get(frame) ?? 0, scale));
-      const gridScale = still !== undefined ? 1 : captureScale("frames", info.width, info.height);
+      const gridScale =
+        crop?.scale ?? (still !== undefined ? 1 : captureScale("frames", info.width, info.height));
       for (const frame of gridFrames) need(frame, gridScale);
       const cutScale = captureScale("cuts", info.width, info.height);
       for (const strip of strips) for (const frame of strip.frames) need(frame, cutScale);
-      return { scope, timeline, gridFrames, strips, still, captures: [...scales.entries()] };
+      return { scope, timeline, gridFrames, strips, still, crop, captures: [...scales.entries()] };
     };
     const planOf = (info: VideoInfo) => (planned ??= plan(info));
     const captures = (info: VideoInfo) =>
@@ -115,15 +123,17 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     const pooled = { workers, scale: 1, video: options.video, captures };
     const written = await withPool(root, pooled, async (pool) => {
       const { info } = pool;
-      const { scope, timeline, gridFrames, strips, still, captures } = planOf(info);
+      const { scope, timeline, gridFrames, strips, still, crop, captures } = planOf(info);
       offset = scope.first;
       pool.grow(Math.min(options.workers, captures.length));
-      // A single frame is written as it was captured, a PNG; a cut strip
-      // that shows it reuses that capture.
+      // A single frame or a crop is written as it was captured, a PNG: a
+      // crop is for reading small text, which JPEG blurs at its edges. A cut
+      // strip that shows the single frame reuses that capture.
       const captured = await pool.map(captures, (session, [frame, scale], signal) =>
         session.capture(frame, signal, {
           scale,
-          format: frame === still ? "png" : TILE_FORMAT,
+          format: frame === still || crop !== undefined ? "png" : TILE_FORMAT,
+          ...(crop === undefined ? {} : { clip: crop }),
         }),
       );
       const images = new Map(captures.map(([frame], i) => [frame, captured[i]!]));
@@ -138,7 +148,14 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
         `${info.width}×${info.height} at ${info.fps} fps`,
       ].join(" · ");
       const files: ({ name: string; image: Buffer } | { name: string; sheet: Sheet })[] = [];
-      if (still !== undefined) {
+      if (crop !== undefined) {
+        for (const frame of gridFrames) {
+          files.push({
+            name: cropFile(frame - scope.first, crop, options.scene),
+            image: images.get(frame)!,
+          });
+        }
+      } else if (still !== undefined) {
         files.push({
           name: frameFile(still - scope.first, options.scene),
           image: images.get(still)!,
@@ -176,6 +193,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
       return {
         names: files.map((file) => file.name),
         frames: captures.map(([frame]) => frame - scope.first).sort((a, b) => a - b),
+        crop,
         findings: shift(pool.findings(), offset),
       };
     });
@@ -183,6 +201,7 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
     return {
       sheets: written.names.map((name) => join(output, name)),
       frames: written.frames,
+      ...(written.crop === undefined ? {} : { crop: written.crop }),
       findings: written.findings,
     };
   } catch (error) {

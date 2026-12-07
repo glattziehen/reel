@@ -68,8 +68,11 @@ export function defineCommand<O extends ParseArgsOptionsConfig>(spec: {
   };
 }
 
-/** Flags whose frame numbers may be negative, counting from the end. */
-const FRAME_FLAGS = new Set(["--at", "--range"]);
+/**
+ * Flags whose value may start with a minus: frame numbers counted from the
+ * end, and a `--crop` region starting left of or above the frame.
+ */
+const SIGNED_FLAGS = new Set(["--at", "--range", "--crop"]);
 
 /**
  * `--at -1` as `--at=-1`: `parseArgs` takes a value starting with a dash
@@ -82,7 +85,7 @@ function negativeValues(argv: string[]): string[] {
     const arg = argv[i]!;
     if (arg === "--") return [...out, ...argv.slice(i)];
     const next = argv[i + 1];
-    if (FRAME_FLAGS.has(arg) && next !== undefined && /^-\d/.test(next)) {
+    if (SIGNED_FLAGS.has(arg) && next !== undefined && /^-\d/.test(next)) {
       out.push(`${arg}=${next}`);
       i++;
     } else {

@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { footageFrames } from "../../frames/footage.ts";
 import { captureFrames } from "../../frames/frames.ts";
+import type { Rect } from "../../runtime/probe.ts";
 import { SourceError } from "../../media/video.ts";
 import { locateProject, locateVideo } from "../../project/config.ts";
 import {
@@ -17,15 +18,16 @@ const RANGE_COUNT = 8;
 
 export const frames = defineCommand({
   usage:
-    "reel frames [--video <name>] [--at <f,…>] [--range <a-b> [--count <n>]] [--cuts] [--scene <name>] [-o <dir>] [--workers <n>] [--json]\n       reel frames <file> [--at <s,…>] [--range <a-b> [--count <n>]] [-o <dir>] [--json]",
+    "reel frames [--video <name>] [--at <f,…>] [--range <a-b> [--count <n>]] [--cuts] [--scene <name>] [-o <dir>] [--workers <n>] [--json]\n       reel frames --at <f,…> --crop <x,y,w,h> [--video <name>] [--scene <name>] [-o <dir>] [--workers <n>] [--json]\n       reel frames <file> [--at <s,…>] [--range <a-b> [--count <n>]] [-o <dir>] [--json]",
   summary:
-    "Write labelled contact sheets: with no flag every named clip early, middle and late; --at those frames (one at full size); --range a spread; --cuts a strip across every cut. With a video file, its frames with a pixel grid and the times its picture changes; times in seconds of the file.",
+    "Write labelled contact sheets: with no flag every named clip early, middle and late; --at those frames (one at full size); --range a spread; --cuts a strip across every cut; --at with --crop only that region of each frame, in video pixels, enlarged. With a video file, its frames with a pixel grid and the times its picture changes; times in seconds of the file.",
   options: {
     video: { type: "string" },
     at: { type: "string" },
     range: { type: "string" },
     count: { type: "string" },
     cuts: { type: "boolean", default: false },
+    crop: { type: "string" },
     scene: { type: "string" },
     output: { type: "string", short: "o" },
     workers: { type: "string" },
@@ -49,6 +51,14 @@ export const frames = defineCommand({
     }
     if (ofFile && values.scene !== undefined) {
       throw new UsageError("--scene names a clip of the video, not of a file");
+    }
+    if (
+      values.crop !== undefined &&
+      (ofFile || values.at === undefined || values.range !== undefined || values.cuts)
+    ) {
+      throw new UsageError(
+        "--crop takes --at <f,…> alone: it writes a region of each frame, not a sheet or a file's frames",
+      );
     }
     const at = values.at === undefined ? undefined : parseFrames(values.at, ofFile);
     const range = values.range === undefined ? undefined : parseRange(values.range, ofFile);
@@ -74,12 +84,36 @@ export const frames = defineCommand({
       video: video.name,
       output: values.output ?? join(root, video.frames),
       cuts: values.cuts,
+      ...(values.crop === undefined ? {} : { crop: parseCrop(values.crop) }),
       ...(values.scene === undefined ? {} : { scene: values.scene }),
       workers: parseWorkers(values.workers),
     });
     return { json: result, text: result.sheets.join("\n"), findings: result.findings };
   },
 });
+
+/**
+ * Parses `--crop x,y,w,h`: whole video pixels, as a finding's `rect` gives
+ * them; `x` and `y` may be negative, since such a rect can start off the
+ * frame. Only the canvas, known once the video boots, clamps it.
+ */
+function parseCrop(value: string): Rect {
+  const parts = value.split(",");
+  const numbers = parts.map(Number);
+  const [x, y, w, h] = numbers;
+  if (
+    parts.length !== 4 ||
+    parts.some((part) => part.trim() === "") ||
+    !numbers.every(Number.isSafeInteger) ||
+    w! < 1 ||
+    h! < 1
+  ) {
+    throw new UsageError(
+      `--crop must be x,y,w,h: whole video pixels, width and height at least 1, got "${value}"`,
+    );
+  }
+  return { x: x!, y: y!, w: w!, h: h! };
+}
 
 /** `reel frames <file>`. */
 async function footage(
