@@ -331,6 +331,54 @@ export default function Video() {
     expect(extracted).toEqual(["19.jpg"]);
   });
 
+  test("a file being written fails only the commands whose frames show it, at its line", async () => {
+    const fresh = await fixtureProject("video-scoped");
+    await colourVideo(join(fresh, "src/clean.mp4"), { frames: 10, size: "64x36", pts: "N/30" });
+    await colourVideo(join(fresh, "src/whole.mp4"), {
+      frames: 10,
+      size: "64x36",
+      pts: "N/30",
+      clicks: [0.1],
+    });
+    // An MP4 being written has no index yet: it sits at the end of the file.
+    const whole = await readFile(join(fresh, "src/whole.mp4"));
+    await writeFile(join(fresh, "src/partial.mp4"), whole.subarray(0, whole.length / 2));
+
+    const clean = ["--scene", "clean", "--json"];
+    const commands = [
+      ["frames", ...clean],
+      ["frames", "--at", "5", "--json"],
+      ["check", ...clean, ...withWorkers([])],
+      ["check", "--at", "5", "--json", ...withWorkers([])],
+      ["check", "--range", "0-9", "--json", ...withWorkers([])],
+      ["render", "-o", "clean.mp4", ...clean, ...withWorkers([])],
+      ["audio", ...clean],
+      ["inspect", "--at", "5", "--json"],
+    ];
+    for (const args of commands) {
+      const run = await reelIn(fresh, ...args);
+      expect(run.code, `${args.join(" ")}: ${run.stdout}${run.stderr}`).toBe(0);
+      const findings = JSON.parse(run.stdout).findings as Finding[];
+      expect(findings.filter((one) => one.message.includes("partial.mp4"))).toEqual([]);
+    }
+    const shown = await reelIn(fresh, "frames", "--scene", "partial", "--json");
+
+    expect(shown.code).toBe(1);
+    expect(JSON.parse(shown.stdout)).toEqual(
+      expect.objectContaining({
+        frames: expect.any(Array),
+        findings: [
+          expect.objectContaining({
+            code: "media_unreadable",
+            file: "src/video.tsx",
+            line: 15,
+            message: expect.stringContaining("src/partial.mp4 cannot be decoded"),
+          }),
+        ],
+      }),
+    );
+  });
+
   test("extracts once: concurrent renders share the cache, clean up after a crash, and a warm run writes nothing", async () => {
     const cache = join(root, ".reel/cache/video");
     const [hash] = (await readdir(cache)).filter((name) => name !== "keys");
@@ -1189,6 +1237,7 @@ describe("transition_same_footage", () => {
         line: 20,
         clip: "blend",
         frames: [6, 9],
+        clipFrames: [0, 3],
         message:
           '<Clip name="blend"> enters with a 4-frame transition while the clip before it shows the same footage, src/recording.mp4: two moments of one recording show at once',
         fix: "cut instead: remove enter from this <Clip>, which then starts where the clip before it ends, 4 frames later; shorten a clip by 4 frames to keep the video's length",
@@ -1200,6 +1249,7 @@ describe("transition_same_footage", () => {
         line: 46,
         clip: "held",
         frames: [70, 73],
+        clipFrames: [0, 3],
         message:
           '<Clip name="held"> enters with a 4-frame transition while the clip before it shows the same footage, src/recording.mp4: two moments of one recording show at once',
         fix: "cut instead: remove enter from this <Clip>, which then starts where the clip before it ends, 4 frames later; shorten a clip by 4 frames to keep the video's length",

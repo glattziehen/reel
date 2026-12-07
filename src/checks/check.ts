@@ -6,7 +6,7 @@ import { scopeOf, shownWindows } from "../frames/pick.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
 import { sameFootageTransitions } from "../media/transitions.ts";
 import { videoMix } from "../audio/mix.ts";
-import { shift } from "../render/encode.ts";
+import { frameSpan, shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { textPixelsCheck } from "./contrast.ts";
@@ -221,10 +221,11 @@ async function sweepProject(
         scale: 1,
         video,
         captures: (info) => planOf(info).captures,
+        visits: (info) => planOf(info).visits,
       },
       async (pool) => {
         const { info } = pool;
-        const { scope, windows, sampled } = planOf(info);
+        const { scope, windows, sampled, captures } = planOf(info);
         offset = scope.first;
         const context: CheckContext = {
           width: info.width,
@@ -246,18 +247,23 @@ async function sweepProject(
         ] as FrameCheck[];
         pool.grow(Math.min(options.workers, Math.ceil(sampled.length / CHUNK)));
         // The sound files are checked as render checks them, and the mix is
-        // measured, while frames are captured. `--at` checks frames, not sound.
-        const mix = videoMix(root, info, scope, pool.sources, options.at === undefined);
+        // measured, while frames are captured. `--at` checks frames, not
+        // sound. With `--range` the mix is the range's, as a render of it.
+        const checked = { ...scope, ...frameSpan(info, options.range, options.scene) };
+        const mix =
+          options.at === undefined
+            ? videoMix(root, info, checked, pool.sources)
+            : Promise.resolve(undefined);
         mix.catch(() => {});
         const { observations, failures } = await sweep(pool, sampled, checks, windows, scope);
         const spans = mergeSamples(sampled, observations, info.fps);
         // A problem a sample's seek ran into is reported at its frames, not also without.
         const spanned = new Set(spans.map((one) => `${one.code} ${one.message}`));
-        const { findings: files, report } = await mix;
+        const sound = await mix;
         const pages = [
           ...pool.findings(),
-          ...files,
-          ...mediaEndsEarly(info, pool.sources, scope),
+          ...(sound?.findings ?? []),
+          ...mediaEndsEarly(info, pool.sources, scope, captures),
           ...sameFootageTransitions(info, pool.sources, scope),
         ].filter((one) => !spanned.has(`${one.code} ${one.message}`));
         return {
@@ -267,8 +273,8 @@ async function sweepProject(
                 [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
                 offset,
               ),
-              // Already in frames of the scope.
-              ...(report?.findings ?? []),
+              // In frames from the checked frames' first.
+              ...shift(sound?.report.findings ?? [], scope.first - checked.first),
             ],
             info.clips,
             offset,
@@ -286,35 +292,28 @@ async function sweepProject(
 
 /**
  * What the sweep seeks: the scope, the clips' windows, the sampled frames,
- * and the frames whose footage must be extracted. Every frame from the first
- * sample to the last (the frames `dead_stretch` looks at between samples lie
- * there) and every frame the alternate path visits; a `--at 0` check of a
- * long video extracts a few frames, not all of them.
+ * the frames it captures and the frames it only visits. Captures are every
+ * frame from the first sample to the last (the frames `dead_stretch` looks
+ * at between samples lie there); visits are the other frames the alternate
+ * path seeks. A `--at 0` check of a long video extracts a few frames, not
+ * all of them, and footage only a visit shows is not read.
  */
 function plan(info: VideoInfo, options: CheckOptions) {
   const scope = scopeOf(info, options.scene);
   const windows = [...shownWindows(info).values()];
   const sampled = sampleFrames(scope, info.fps, windows, options);
-  const first = sampled[0]!;
-  const last = sampled.at(-1)!;
-  const visited = new Set<number>();
-  for (const frame of sampled) {
-    for (const one of alternatePath(frame, info.frames, windows)) {
-      if (one < first || one > last) visited.add(one);
-    }
-  }
-  // With --at, exactly those frames and their paths: nothing looks between them.
-  const single = (frame: number): Window => ({ first: frame, end: frame + 1 });
+  // With --at, exactly those frames: nothing looks between them.
   const captures: Window[] =
     options.at === undefined
-      ? [{ first, end: last + 1 }, ...[...visited].map(single)]
-      : [
-          ...new Set([
-            ...sampled,
-            ...sampled.flatMap((frame) => alternatePath(frame, info.frames, windows)),
-          ]),
-        ].map(single);
-  return { scope, windows, sampled, captures };
+      ? [{ first: sampled[0]!, end: sampled.at(-1)! + 1 }]
+      : sampled.map((frame) => ({ first: frame, end: frame + 1 }));
+  const captured = (frame: number) =>
+    captures.some((span) => frame >= span.first && frame < span.end);
+  const paths = new Set(sampled.flatMap((frame) => alternatePath(frame, info.frames, windows)));
+  const visits = [...paths]
+    .filter((frame) => !captured(frame))
+    .map((frame): Window => ({ first: frame, end: frame + 1 }));
+  return { scope, windows, sampled, captures, visits };
 }
 
 /**

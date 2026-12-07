@@ -413,5 +413,6 @@ export default function Video() {
         [10, [120, 149]],
       ]);
     }
-  });
+    // Two checks, one of every frame, ran 60 s on a CI runner.
+  }, 120_000);
 });
