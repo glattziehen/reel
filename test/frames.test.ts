@@ -266,6 +266,23 @@ describe("reel frames --at --crop", () => {
     ]);
   });
 
+  test("writes one crop per frame, never a sheet", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const run = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--at", "59,0", "--crop", "0,0,10,10", "--json"]),
+    );
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const frames = join(root, ".reel/frames");
+    expect(JSON.parse(run.stdout).sheets).toEqual([
+      join(frames, "crop-0-0-0-10x10.png"),
+      join(frames, "crop-59-0-0-10x10.png"),
+    ]);
+  });
+
   test("clamps a region that reaches past the frame to the part on it", async () => {
     const root = await fixtureProject("flat-colours");
 
@@ -277,6 +294,13 @@ describe("reel frames --at --crop", () => {
 
     expect(run.code, run.stdout + run.stderr).toBe(0);
     expect(JSON.parse(run.stdout).crop).toEqual({ x: 480, y: 0, w: 32, h: 64, scale: 4 });
+    const left = await reelIn(
+      root,
+      "frames",
+      ...withWorkers(["--at", "0", "--crop", "-10,0,20,10", "--json"]),
+    );
+    expect(left.code, left.stdout + left.stderr).toBe(0);
+    expect(JSON.parse(left.stdout).crop).toEqual({ x: 0, y: 0, w: 10, h: 10, scale: 4 });
     const path = join(root, ".reel/frames/crop-0-480-0-32x64.png");
     const { width, height } = decodePng(await readFile(path));
     expect([width, height]).toEqual([128, 256]);
