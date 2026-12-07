@@ -87,8 +87,7 @@ export function compareFrames(
         message: `${lead}, and the box, opacity or text of ${what} differs between them`,
         fix: "compute everything shown from useFrame() alone: no timers, clocks or Math.random, no state kept between renders (module variables, refs, effects that set state), and no data that changes between page loads",
       }
-    : // The painter under the others: the one that covers the rect, if any.
-      suspects.at(-1)?.paints.includes("image")
+    : suspects.some((element) => element.paints.includes("image"))
       ? {
           message: `${lead} inside ${what}, while every element's box, opacity and text are the same: the picture differs, from a src or drawing that changes between page loads or visits, or an image decoded or resampled otherwise`,
           fix: "give the image one src on every page load and visit and draw a canvas from useFrame() alone; export a large image near the size it is shown at",
@@ -110,7 +109,7 @@ export function compareFrames(
 function painters(elements: ProbedElement[], rect: Rect): ProbedElement[] {
   const inside = elements
     .filter((element) => {
-      if (!paints(element) || !element.visibility || element.opacity === 0) return false;
+      if (!paints(element) || !element.visibility) return false;
       const hit = intersect(rounded(element.visible), rect);
       return hit.w > 0 && hit.h > 0;
     })

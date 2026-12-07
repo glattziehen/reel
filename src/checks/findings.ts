@@ -225,20 +225,18 @@ export function withClipFrames(
 }
 
 export function formatFinding(finding: Finding): string {
-  const span = (frames: [number, number], prefix: string) =>
-    frames[0] === frames[1]
-      ? `${prefix}${frames[0]}`
-      : `${prefix}${frames[0]}–${prefix}${frames[1]}`;
+  const span = (frames: [number, number], label: (frame: number) => string) =>
+    frames[0] === frames[1] ? label(frames[0]) : `${label(frames[0])}–${label(frames[1])}`;
   const where = [
     finding.file === undefined
       ? undefined
       : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}`,
-    finding.frames === undefined ? undefined : span(finding.frames, "f"),
+    finding.frames === undefined ? undefined : span(finding.frames, (frame) => `f${frame}`),
     finding.clip === undefined
       ? undefined
       : finding.clipFrames === undefined
         ? finding.clip
-        : `${finding.clip} ${span(finding.clipFrames, "+")}`,
+        : `${finding.clip} ${span(finding.clipFrames, (frame) => (frame < 0 ? `${frame}` : `+${frame}`))}`,
     finding.rect === undefined
       ? undefined
       : `${finding.rect.w}×${finding.rect.h} px at ${finding.rect.x},${finding.rect.y}`,
