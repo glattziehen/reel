@@ -37,6 +37,8 @@ export type AudioTrack = {
   speed: number;
   /** Gain by second from `start`: linear between points, held before the first and after the last. */
   volume: { at: number; gain: number }[];
+  /** `data-loudness`: LUFS its sound is levelled to, as placed over the whole video, before `volume`. */
+  loudness?: number;
   /**
    * `<audio loop>`: the stretch of source from `start` to `end` (the file's
    * end when absent) repeats; `from` counts on past `end`, unwrapped.
@@ -167,6 +169,7 @@ export function audioTracks(
           at: (frame - (first - start)) / fps,
           gain,
         })),
+        ...(media.loudness === undefined ? {} : { loudness: media.loudness }),
         ...(media.loop
           ? {
               loop: { start: media.offset, ...(media.end === undefined ? {} : { end: media.end }) },

@@ -1,6 +1,6 @@
 // What the video's mix sounds like, for an agent that cannot hear it: each
-// track decoded as the render's mix hears it (`trackChain`), summed here
-// before the limiter, and measured. Nothing is encoded.
+// track decoded as the render's mix hears it (`src/audio/track.ts`), summed
+// here before the limiter, and measured. Nothing is encoded.
 import { availableParallelism } from "node:os";
 import { relative } from "node:path";
 import { finding, type Finding } from "../checks/findings.ts";
@@ -8,19 +8,12 @@ import type { VideoInfo } from "../browser/session.ts";
 import type { Scope } from "../frames/pick.ts";
 import { audioTracks } from "../media/clips.ts";
 import { limiter } from "../media/video.ts";
-import {
-  LIMIT,
-  MIX_RATE,
-  readyTracks,
-  trackChain,
-  trackInput,
-  type ReadyTrack,
-} from "../render/audio.ts";
+import { LIMIT, MIX_RATE, readyTracks, type ReadyTrack } from "../render/audio.ts";
 import type { FrameSources } from "../runtime/media.ts";
 import { clipWindows, type Window } from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
-import { run } from "../tools.ts";
 import { BLOCK, energy, integrated, lufs, momentary, powerSums, round } from "./loudness.ts";
+import { applyGain, decodeTrack, levelGain } from "./track.ts";
 import { isVoice, VOICE_RATE, VOICE_SECONDS } from "./voice.ts";
 
 /** Frames `[first, last]`, both included, as findings give them. */
@@ -41,6 +34,8 @@ export type MixReport = {
     frames?: Span;
     loudness?: number;
     peak?: number;
+    /** dB that levels it to its `data-loudness`, before its `data-volume`; absent without one, or silent. */
+    gain?: number;
     /** Its sound ends a second or more before its clip stops showing. */
     ranOut?: boolean;
   }[];
@@ -62,7 +57,8 @@ type MixOptions = {
   segments: { frame: number; clip?: string }[];
   /**
    * The same tracks placed over the whole video, as written: a track cut
-   * short by `--scene` is told a voice or not from all of it.
+   * short by `--scene` is told a voice or not, and levelled to its
+   * `data-loudness`, from all of it.
    */
   authored: ReadyTrack[];
 };
@@ -153,6 +149,8 @@ type Measured = {
   loudness?: number;
   peak: number;
   voice: boolean;
+  /** Linear gain that levels it to its `data-loudness`; absent without one, or silent. */
+  level?: number;
 };
 
 /** Decodes every track as the mix hears it and measures the sum. */
@@ -183,14 +181,15 @@ async function analyseMix(ready: ReadyTrack[], options: MixOptions): Promise<Mix
   // sum of everything else, which may reinforce or cancel.
   const voices = new Float32Array(total * 2);
   const rest = new Float32Array(total * 2);
-  const classify = voiceClassifier(options.authored);
+  const judge = judgeTrack(options.authored);
   const limit = limiter(availableParallelism());
   const measure = async (one: ReadyTrack): Promise<Measured> => {
     const decoded = await decodeTrack(one);
+    const { voice, level } = await judge(one, decoded);
+    applyGain(decoded, one.track, level ?? 1);
     const start = Math.round(one.track.start * MIX_RATE);
     const length = Math.max(0, Math.min(decoded.length >> 1, total - start));
     const stereo = decoded.subarray(0, length * 2);
-    const voice = await classify(one, stereo);
     const into = voice ? voices : rest;
     let peak = 0;
     let first = -1;
@@ -224,6 +223,7 @@ async function analyseMix(ready: ReadyTrack[], options: MixOptions): Promise<Mix
       ...(loudness === undefined ? {} : { loudness }),
       peak,
       voice,
+      ...(level === undefined ? {} : { level }),
     };
   };
   const measured = await Promise.all(ready.map((one) => limit(() => measure(one))));
@@ -285,6 +285,7 @@ async function analyseMix(ready: ReadyTrack[], options: MixOptions): Promise<Mix
       ...(audible(one) ? { frames: samples(one.first, one.end) } : {}),
       ...(one.loudness === undefined ? {} : { loudness: one.loudness }),
       ...(one.peak > 0 ? { peak: round(dbfs(one.peak)) } : {}),
+      ...(one.level === undefined ? {} : { gain: round(dbfs(one.level)) }),
       ...(ranOut(one) ? { ranOut: true } : {}),
     })),
     segments: segments.map((segment) => {
@@ -330,21 +331,32 @@ function overlap(from: number, to: number, start: number, end: number): number {
 }
 
 /**
- * Tells each track a voice or not from the track as written (`authored`),
- * so a scene that cuts a line short does not make it too short to tell.
- * Matched by element: an uncut track is told from its own samples, a cut
- * one decodes its authored first VOICE_SECONDS.
+ * Tells each track a voice or not, and the gain that levels it to its
+ * `data-loudness`, from the track as written (`authored`), before its
+ * gain: a scene that cuts a line short neither makes it too short to tell
+ * nor changes its level. Matched by element: an uncut track is judged from
+ * its own samples; a cut one decodes its authored first VOICE_SECONDS, or
+ * all of it when it is levelled.
  */
-function voiceClassifier(authored: ReadyTrack[]) {
+function judgeTrack(authored: ReadyTrack[]) {
   const byMedia = new Map(authored.map((one) => [one.track.media, one]));
-  return (one: ReadyTrack, stereo: Float32Array): Promise<boolean> => {
+  return async (
+    one: ReadyTrack,
+    stereo: Float32Array,
+  ): Promise<{ voice: boolean; level?: number }> => {
     const whole = byMedia.get(one.track.media);
-    const same =
-      whole === undefined ||
-      (whole.track.from === one.track.from && whole.track.duration === one.track.duration);
-    if (same) return Promise.resolve(isVoice(downmix(stereo)));
-    const head = { ...whole.track, duration: Math.min(whole.track.duration, VOICE_SECONDS) };
-    return decodeTrack({ ...whole, track: head }).then((samples) => isVoice(downmix(samples)));
+    const target = one.track.loudness;
+    let samples = stereo;
+    if (
+      whole !== undefined &&
+      (whole.track.from !== one.track.from || whole.track.duration !== one.track.duration)
+    ) {
+      const duration =
+        target === undefined ? Math.min(whole.track.duration, VOICE_SECONDS) : whole.track.duration;
+      samples = await decodeTrack({ ...whole, track: { ...whole.track, duration } });
+    }
+    const level = target === undefined ? undefined : levelGain(target, samples);
+    return { voice: isVoice(downmix(samples)), ...(level === undefined ? {} : { level }) };
   };
 }
 
@@ -506,27 +518,6 @@ function median(values: number[]): number | undefined {
 function percentile(values: number[], p: number): number | undefined {
   if (values.length === 0) return undefined;
   return values.toSorted((a, b) => a - b)[Math.floor(p * (values.length - 1))];
-}
-
-/** The track as the mix hears it, from its first sample: interleaved stereo at MIX_RATE. */
-async function decodeTrack(ready: ReadyTrack): Promise<Float32Array> {
-  const { stdout } = await run("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostdin",
-    ...trackInput(ready),
-    "-filter_complex",
-    `${trackChain(ready.track, 0)}[out]`,
-    "-map",
-    "[out]",
-    "-f",
-    "f32le",
-    "-",
-  ]);
-  const samples = new Float32Array(stdout.length >> 2);
-  new Uint8Array(samples.buffer).set(stdout.subarray(0, samples.length * 4));
-  return samples;
 }
 
 /**

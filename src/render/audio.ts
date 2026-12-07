@@ -65,23 +65,28 @@ export async function readyTracks(
 }
 
 /**
- * Checks every track's file and builds the mix for an output of `seconds`.
- * Tracks are summed at their own volume, not scaled down by their number,
- * so a voice keeps its level when music joins it; a limiter catches only the
- * peaks where the sum would clip.
+ * Linear gains by `AudioTrack.media` that bring each track with
+ * `data-loudness` to it; a track without one, or silent, is absent (1).
  */
-export async function planMix(
-  root: string,
-  tracks: AudioTrack[],
+export type Levels = ReadonlyMap<number, number>;
+
+/**
+ * The mix of `ready` for an output of `seconds`. Tracks are summed at their
+ * own volume, not scaled down by their number, so a voice keeps its level
+ * when music joins it; a limiter catches only the peaks where the sum would
+ * clip.
+ */
+export function planMix(
+  ready: ReadyTrack[],
   seconds: number,
   firstInput: number,
-): Promise<{ plan: MixPlan | undefined; findings: Finding[] }> {
-  const { ready, findings } = await readyTracks(root, tracks);
-  if (ready.length === 0) return { plan: undefined, findings };
+  levels: Levels,
+): MixPlan | undefined {
+  if (ready.length === 0) return undefined;
   const inputs = ready.flatMap(trackInput);
   const chains = ready.map(
     ({ track }, i) =>
-      `${trackChain(track, firstInput + i)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[a${i}]`,
+      `${trackChain(track, firstInput + i)},${gain(track.volume, levels.get(track.media) ?? 1)},adelay=delays=${Math.round(track.start * MIX_RATE)}S:all=1[a${i}]`,
   );
   const samples = Math.round(seconds * MIX_RATE);
   const labels = chains.map((_, i) => `[a${i}]`).join("");
@@ -89,7 +94,7 @@ export async function planMix(
     ...chains,
     `${labels}amix=inputs=${chains.length}:normalize=0:dropout_transition=0,alimiter=limit=${LIMIT}:level=false:latency=true,apad=whole_len=${samples},atrim=end_sample=${samples}[mix]`,
   ].join(";");
-  return { plan: { inputs, filter }, findings };
+  return { inputs, filter };
 }
 
 /**
@@ -113,11 +118,11 @@ export function trackInput({ track, file }: ReadyTrack): string[] {
 }
 
 /**
- * The filter chain that turns input `input` into the track as the mix
- * hears it: 48 kHz stereo from the track's first sample, at its gain, not
- * yet placed at its start. Every user of a track's sound (the render's mix,
- * the analysis of it in `src/audio/mix.ts`) builds it here, so they hear
- * the same thing.
+ * The filter chain that turns input `input` into the track's sound: 48 kHz
+ * stereo from the track's first sample, not yet at its gain nor placed at
+ * its start. Every user of a track's sound (the render's mix, the analysis
+ * of it in `src/audio/mix.ts`) builds it here, so they hear the same thing.
+ * The gain comes after: its level depends on what this chain gives.
  */
 export function trackChain(track: AudioTrack, input: number): string {
   const { loop } = track;
@@ -150,7 +155,7 @@ export function trackChain(track: AudioTrack, input: number): string {
   // over 100 ms; 1 ms keeps a shorter one from pulling the rest early.
   // Its end is rounded on the output's clock, as its start is, so it stops
   // at its clip's last sample, not one into the next frame.
-  return `[${input}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,${cut},asetpts=N/SR/TB,${tempo(track.speed)}${gain(track.volume)},atrim=end_sample=${Math.round((track.start + track.duration) * MIX_RATE) - Math.round(track.start * MIX_RATE)}`;
+  return `[${input}:a:0]aresample=async=1:min_hard_comp=0.001:first_pts=0,aformat=sample_rates=${MIX_RATE}:channel_layouts=stereo,${cut},asetpts=N/SR/TB,${tempo(track.speed)}atrim=end_sample=${Math.round((track.start + track.duration) * MIX_RATE) - Math.round(track.start * MIX_RATE)}`;
 }
 
 /**
@@ -179,13 +184,14 @@ export function tempo(speed: number): string {
 }
 
 /**
- * The filter that applies a track's gain, `t` seconds from its start: a
- * constant `volume`, or an `aeval` of the line through its points, exact per
- * sample, where `volume` would step once per audio frame. Its stretches are
- * picked by a balanced tree of comparisons: evaluated per sample, a chain of
- * eight points cost 40% more than the tree.
+ * The filter that applies a track's gain, `t` seconds from its start, times
+ * its loudness `level`: a constant `volume`, or an `aeval` of the line
+ * through its points, exact per sample, where `volume` would step once per
+ * audio frame. Its stretches are picked by a balanced tree of comparisons:
+ * evaluated per sample, a chain of eight points cost 40% more than the tree.
  */
-function gain(points: AudioTrack["volume"]): string {
+function gain(volume: AudioTrack["volume"], level: number): string {
+  const points = volume.map(({ at, gain }) => ({ at, gain: gain * level }));
   if (points.length === 1) return `volume=${points[0]!.gain}`;
   const num = (x: number) => `(${x})`;
   // Stretch i runs from point i to point i + 1; -1 is before the first, the last after the last.
