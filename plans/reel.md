@@ -471,7 +471,7 @@ Changes, each against the version before on the same captured frames or renders:
 | Change | Measured | Output |
 |---|---|---|
 | Planar RGB (`gbrp`) in the scale step instead of packed `rgb24` | the step's CPU fell by a quarter (decode and step 4.67 s → 3.73 s for 150 frames) | byte-identical frames |
-| x264 one thread per 1920×1080 of output | FFmpeg CPU per frame −18% to −35% (150 frames: titles 12.8 → 8.0 s, gradients 16.2 → 12.8 s, footage 9.5 → 6.5 s) | size within 0.3%, PSNR against a lossless encode within 0.05 dB |
+| x264 one thread per 1920×1080 of output | FFmpeg CPU per frame −21% to −37% (150 frames: titles 12.8 → 8.0 s, gradients 16.2 → 12.8 s, footage 9.5 → 6.5 s) | size within 0.3%, PSNR against a lossless encode within 0.05 dB |
 | Both, end to end, 900 frames, three interleaved pairs | CPU 140–152 s → 122–128 s (−15%) | |
 | Both, full benchmark, three interleaved pairs | CPU 391–395 s → 350–355 s (−10%); wall 61.5–62.2 s → 60.2–60.6 s (−2.5%) | MP4 8.68 → 8.66 MB; the two renders differ by 56.9 dB PSNR |
 

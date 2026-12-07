@@ -115,7 +115,7 @@ type Encoding = {
 /**
  * x264's threads for an output of `pixels`: one per 1920×1080. Every worker
  * runs its own encoder, so at 1080p one thread keeps up with the 2× capture
- * and saved 18–35% of FFmpeg's CPU against x264's default of 1.5 per core,
+ * and saved 21–37% of FFmpeg's CPU against x264's default of 1.5 per core,
  * with the same size and quality. At 4K one thread took 320 ms a frame,
  * slower than the capture (see plan: Rendering).
  */
