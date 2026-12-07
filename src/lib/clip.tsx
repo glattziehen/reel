@@ -219,6 +219,13 @@ function clipLength(props: ClipProps, source: string | undefined): number {
   }
   const derived = childrenEnd(props.children);
   if (derived !== undefined && derived >= 1) return derived;
+  if (derived === 0) {
+    throw new TimelineError(
+      "a <Clip> without frames takes its length from its <Sequence>, which has no clip yet",
+      'add a <Clip name="…" frames={…}> to the <Sequence>, or give the clip frames={…}',
+      source,
+    );
+  }
   throw new TimelineError(
     "a <Clip> without frames needs a direct child <Clip> or <Sequence> to take its length from",
     "give the clip frames={…}; a clip whose content is a component cannot derive its length",
