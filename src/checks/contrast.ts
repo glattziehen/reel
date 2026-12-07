@@ -47,8 +47,15 @@ const INK = 0.6;
 /** A word is hidden when this fraction of its ink is unchanged and under a cover. */
 const HIDDEN = 0.25;
 
-/** Per text block, by place: each member's opacity and fill, which a fade or a colour change moves. */
-type ContrastData = LayoutData & { tones: Record<string, string> };
+/**
+ * `tones`: each element with readable words, by place: its opacity and fill,
+ * which a fade or a colour change moves. `failing`: per `low_contrast`
+ * candidate's block, the places of the elements whose cells failed.
+ */
+type ContrastData = LayoutData & {
+  tones: Record<string, string>;
+  failing: Record<string, string[]>;
+};
 
 export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData> {
   const canvas = { x: 0, y: 0, w: context.width, h: context.height };
@@ -62,19 +69,20 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
       const states = frameStates(elements, blocks);
       const candidates: Candidate[] = [];
       const readable = blocks.filter((block) => block.words.length > 0);
-      const tones = Object.fromEntries(
-        readable.map((block) => [
-          block.place,
-          JSON.stringify([...block.members].map((i) => [elements[i]!.opacity, elements[i]!.fill])),
-        ]),
-      );
-      if (readable.length === 0) return { data: { states, candidates, tones } };
+      const where = places(elements);
+      const tones: Record<string, string> = {};
+      const failing: Record<string, string[]> = {};
+      const data = { states, candidates, tones, failing };
+      for (const word of readable.flatMap((block) => block.words)) {
+        const element = elements[word.element]!;
+        tones[where[word.element]!] = JSON.stringify([element.opacity, element.fill]);
+      }
+      if (readable.length === 0) return { data };
       const crossing = (a: string | undefined, b: string | undefined) =>
         inTransition(windows, frame.frame, a, b);
       const images = await captureText(frame, readable, elements, canvas);
-      if (images === undefined) return { data: { states, candidates, tones } };
+      if (images === undefined) return { data };
       const add = collector(frame.frame, candidates);
-      const where = places(elements);
       const measurable = readable.filter((block) => !images.unforced.has(block));
       const hidden = new Map<TextBlock, Set<Word>>();
       for (const block of measurable) {
@@ -95,6 +103,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
         if (inAnyTransition(windows, frame.frame, block.clipId)) continue;
         const low = lowContrast(images, block, hidden.get(block), short);
         if (low === undefined) continue;
+        failing[block.place] = low.elements.map((index) => where[index]!);
         add("low_contrast", [block.place], block.place, {
           ...block.at,
           rect: rounded(low.rect),
@@ -102,38 +111,58 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
           fix: "make the text lighter on a dark background or darker on a light one, or put a backing behind it (a solid or semi-opaque panel, a scrim, a text shadow)",
         });
       }
-      return { data: { states, candidates, tones } };
+      return { data };
     },
-    sequence: (frames) => settle(holdingTone(frames), context.fps),
+    sequence: (frames) => settle(holdingTone(frames, context.fps), context.fps),
   };
 }
 
 /**
- * Drops `low_contrast` where the text's tone (any member's opacity or fill)
- * differs from its tone at every neighbouring sample that shows it: the text
- * is fading or changing colour, and its contrast is judged once the tone
- * holds. Exact values, not rounded ones: a slow fade sampled densely changes
- * little between samples but never holds.
+ * A tone held this long, in seconds, is settled. Fill colours are 8-bit, so
+ * a slow colour change sampled densely shows one value on a few samples in
+ * a row; 0.2 s is below the default spacing of 4 samples a second.
+ */
+const TONE_HOLD = 0.2;
+
+/**
+ * Drops `low_contrast` where no element whose cells failed holds its tone
+ * (opacity and fill): the text is fading or changing colour, and its
+ * contrast is judged once the tone holds. A blinking cursor beside settled
+ * text that fails does not excuse the text. A tone holds over a run
+ * of consecutive samples that show it equal, when the run lasts `TONE_HOLD`
+ * or no sample beside it shows the element's words. Exact values, not the
+ * motion rule's rounded state: a slow fade sampled densely changes too
+ * little between samples to survive rounding.
  */
 function holdingTone(
   frames: { frame: number; data?: ContrastData }[],
+  fps: number,
 ): { frame: number; data?: ContrastData }[] {
+  const toneAt = (index: number, place: string) => frames[index]?.data?.tones[place];
+  const held = frames.map(() => new Set<string>());
+  for (const place of new Set(frames.flatMap((frame) => Object.keys(frame.data?.tones ?? {})))) {
+    for (let first = 0; first < frames.length;) {
+      const tone = toneAt(first, place);
+      let end = first + 1;
+      while (tone !== undefined && end < frames.length && toneAt(end, place) === tone) end++;
+      const lasts = (frames[end - 1]!.frame - frames[first]!.frame) / fps >= TONE_HOLD - 1e-9;
+      const alone = toneAt(first - 1, place) === undefined && toneAt(end, place) === undefined;
+      if (tone !== undefined && (lasts || alone)) {
+        for (let index = first; index < end; index++) held[index]!.add(place);
+      }
+      first = end;
+    }
+  }
   return frames.map((frame, index) => {
-    const data = frame.data;
-    if (data === undefined) return frame;
-    const holds = (place: string): boolean => {
-      const before = frames[index - 1]?.data?.tones[place];
-      const after = frames[index + 1]?.data?.tones[place];
-      if (before === undefined && after === undefined) return true;
-      return data.tones[place] === before || data.tones[place] === after;
-    };
-    const candidates = data.candidates.filter(
+    if (frame.data === undefined) return frame;
+    const { failing } = frame.data;
+    const candidates = frame.data.candidates.filter(
       (candidate) =>
         candidate.code !== "low_contrast" ||
         candidate.place === undefined ||
-        holds(candidate.place),
+        (failing[candidate.place] ?? []).some((place) => held[index]!.has(place)),
     );
-    return { ...frame, data: { ...data, candidates } };
+    return { ...frame, data: { ...frame.data, candidates } };
   });
 }
 
@@ -518,8 +547,8 @@ function lowContrast(
   block: TextBlock,
   hidden: Set<Word> | undefined,
   short: number,
-): { ratio: number; minimum: number; size: number; rect: Rect } | undefined {
-  const cells: { ratio: number; minimum: number; size: number; rect: Rect }[] = [];
+): { ratio: number; minimum: number; size: number; rect: Rect; elements: number[] } | undefined {
+  const cells: { ratio: number; minimum: number; size: number; rect: Rect; element: number }[] = [];
   for (const word of block.words) {
     // Text below the minimum size is text_too_small's; antialiasing keeps its glyphs from their colour.
     if (hidden?.has(word) || word.size < short * MIN_TEXT) continue;
@@ -549,6 +578,7 @@ function lowContrast(
         minimum,
         size: word.size,
         rect: cell,
+        element: word.element,
       });
     }
   }
@@ -556,8 +586,10 @@ function lowContrast(
   const sorted = [...cells].sort((a, b) => a.ratio / a.minimum - b.ratio / b.minimum);
   const worst = sorted[Math.floor(sorted.length * 0.1)]!;
   if (worst.ratio >= worst.minimum) return undefined;
-  const rect = union(cells.filter((cell) => cell.ratio < cell.minimum).map((cell) => cell.rect))!;
-  return { ratio: worst.ratio, minimum: worst.minimum, size: worst.size, rect };
+  const failed = cells.filter((cell) => cell.ratio < cell.minimum);
+  const rect = union(failed.map((cell) => cell.rect))!;
+  const elements = [...new Set(failed.map((cell) => cell.element))];
+  return { ratio: worst.ratio, minimum: worst.minimum, size: worst.size, rect, elements };
 }
 
 /** Calls `visit` for each whole pixel of `rect` inside the region, with its offset in the images. */

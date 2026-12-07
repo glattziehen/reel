@@ -218,8 +218,8 @@ export function probe(
     let stackKey = context.stackKey;
     if (positioned || stacking) {
       const z = zIndex !== undefined && (positioned || context.parentLaysOutItems) ? zIndex : 0;
-      const layer = z < 0 ? 0 : z > 0 ? 3 : 2;
-      groupKey = [...context.stackKey, layer, z, index];
+      const tier = z < 0 ? 0 : z > 0 ? 3 : 2;
+      groupKey = [...context.stackKey, tier, z, index];
       if (stacking) stackKey = groupKey;
       key = [...groupKey, -1, 0, 0];
     } else {

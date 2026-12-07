@@ -376,16 +376,20 @@ export default function Video() {
     ]);
   });
 
-  test("contrast is judged once a fade holds: text whose settled contrast passes is not reported while it fades in; text whose settled contrast fails is", async () => {
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, progress, useFrame } from "reel";
+  test("contrast is judged once a fade or colour change holds; a blinking cursor does not excuse settled text beside it", async () => {
+    const files = {
+      "src/video.tsx": `import { Clip, Reel, lerp, progress, useFrame } from "reel";
 function Scene() {
-  const opacity = progress(useFrame(), 0, 120);
-  const text = { position: "absolute", margin: 0, left: 400, font: "32px sans-serif", opacity } as const;
+  const frame = useFrame();
+  const opacity = progress(frame, 0, 120);
+  const grey = Math.round(lerp(0x60, 0x8a, progress(frame, 0, 120)));
+  const text = { position: "absolute", margin: 0, left: 400, font: "32px sans-serif" } as const;
   return (
     <>
-      <p style={{ ...text, top: 300, color: "#8a8a8a" }}>Accent words that pass</p>
-      <p style={{ ...text, top: 600, color: "#707070" }}>Accent words that fail</p>
+      <p style={{ ...text, top: 200, color: "#8a8a8a", opacity }}>Accent words that pass</p>
+      <p style={{ ...text, top: 400, color: "#707070", opacity }}>Accent words that fail</p>
+      <p style={{ ...text, top: 600, color: \`rgb(\${grey}, \${grey}, \${grey})\` }}>Colour that settles</p>
+      <p style={{ ...text, top: 800, color: "#707070" }}>Typed words<span style={{ opacity: frame % 16 < 8 ? 1 : 0 }}>|</span></p>
     </>
   );
 }
@@ -396,12 +400,18 @@ export default function Video() {
     </Reel>
   );
 }`,
-    });
+    };
+    const results = await Promise.all([checkFiles(files), checkFiles(files, "--samples", "30")]);
 
-    expect(
-      result.findings
-        .filter((one) => one.code === "low_contrast")
-        .map((one) => [one.line, one.frames]),
-    ).toEqual([[8, [120, 149]]]);
+    for (const result of results) {
+      expect(
+        result.findings
+          .filter((one) => one.code === "low_contrast")
+          .map((one) => [one.line, one.frames]),
+      ).toEqual([
+        [12, [0, 149]],
+        [10, [120, 149]],
+      ]);
+    }
   });
 });

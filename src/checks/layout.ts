@@ -253,8 +253,10 @@ function safeZone(block: TextBlock, elements: ProbedElement[], canvas: Rect, add
   const tolerance = Math.max(1, Math.min(canvas.w, canvas.h) * 0.002);
   const out = block.words.filter((word) => {
     if (word.allows.overflow || beyond(word.shown, zone) <= tolerance) return false;
-    const carried = intersect(inset(elements[word.element]!.layer, TEXT_MARGIN), edge);
-    return beyond(word.shown, carried) > tolerance;
+    return (
+      beyond(word.shown, edge) > tolerance ||
+      beyond(word.shown, inset(elements[word.element]!.layer, TEXT_MARGIN)) > tolerance
+    );
   });
   if (out.length === 0) return;
   add("outside_safe_zone", [block.place], block.place, {
