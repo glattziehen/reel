@@ -1237,6 +1237,7 @@ describe("transition_same_footage", () => {
         line: 20,
         clip: "blend",
         frames: [6, 9],
+        clipFrames: [0, 3],
         message:
           '<Clip name="blend"> enters with a 4-frame transition while the clip before it shows the same footage, src/recording.mp4: two moments of one recording show at once',
         fix: "cut instead: remove enter from this <Clip>, which then starts where the clip before it ends, 4 frames later; shorten a clip by 4 frames to keep the video's length",
@@ -1248,6 +1249,7 @@ describe("transition_same_footage", () => {
         line: 46,
         clip: "held",
         frames: [70, 73],
+        clipFrames: [0, 3],
         message:
           '<Clip name="held"> enters with a 4-frame transition while the clip before it shows the same footage, src/recording.mp4: two moments of one recording show at once',
         fix: "cut instead: remove enter from this <Clip>, which then starts where the clip before it ends, 4 frames later; shorten a clip by 4 frames to keep the video's length",
