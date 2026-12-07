@@ -16,6 +16,7 @@ import {
   FindingsError,
   mergeSamples,
   sortFindings,
+  withClipFrames,
   type Finding,
   type Observation,
 } from "./findings.ts";
@@ -258,14 +259,18 @@ async function sweepProject(
           ...mediaEndsEarly(info, pool.sources, scope),
         ].filter((one) => !spanned.has(`${one.code} ${one.message}`));
         return {
-          findings: [
-            ...shift(
-              [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
-              offset,
-            ),
-            // Already in frames of the scope.
-            ...(report?.findings ?? []),
-          ],
+          findings: withClipFrames(
+            [
+              ...shift(
+                [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
+                offset,
+              ),
+              // Already in frames of the scope.
+              ...(report?.findings ?? []),
+            ],
+            info.clips,
+            offset,
+          ),
           sampled: sampled.map((frame) => frame - offset),
         };
       },

@@ -230,6 +230,43 @@ export default function Video() {
     }
     expect(new Set(frames.map((found) => found.clip))).toEqual(new Set(["timer", "hidden"]));
   });
+
+  test("nondeterministic_frame where no element's box differs names the image or edge, the cause and the clip's frames", async () => {
+    const result = await check("checks/nondeterministic_pixels");
+
+    const [image, edge] = await expectedLines("checks/nondeterministic_pixels");
+    const found = (finding: Finding) => ({ ...located(finding), clipFrames: finding.clipFrames });
+    // The other seek path happens to draw both clips' last samples (9, 19) as the forward one does.
+    expect(result.findings.map(found)).toEqual([
+      {
+        code: "nondeterministic_frame",
+        file: "src/video.tsx",
+        line: image,
+        clip: "image",
+        frames: [0, 7],
+        clipFrames: [0, 7],
+      },
+      {
+        code: "nondeterministic_frame",
+        file: "src/video.tsx",
+        line: edge,
+        clip: "edge",
+        frames: [10, 17],
+        clipFrames: [0, 7],
+      },
+    ]);
+    const [picture, scaled] = result.findings;
+    expect(picture!.rect).toEqual({ x: 40, y: 60, w: 40, h: 40 });
+    expect(picture!.message).toMatch(/inside <img> at src\/video\.tsx:\d+, .* the picture differs/);
+    expect(scaled!.rect).toEqual({ x: 39, y: 59, w: 42, h: 42 });
+    expect(scaled!.message).toMatch(/drawn by <div> at src\/video\.tsx:\d+, .* fractional scale/);
+    expect(scaled!.fix).toMatch(/Math\.round/);
+
+    const text = await reelIn(result.root, "check", ...withWorkers(["--scene", "edge"]));
+    expect(text.stdout).toContain(
+      `error nondeterministic_frame (src/video.tsx:${edge}, f0–f7, edge +0–+7, 42×42 px at 39,59): `,
+    );
+  });
 });
 
 describe("reel check: scenes of the kind an agent writes", () => {
