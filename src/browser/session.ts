@@ -25,8 +25,11 @@ export type VideoInfo = {
  */
 export type ImageFormat = "png" | "jpeg";
 
-/** `scale` shrinks the image (rastered at that scale, not resampled); default 1. Default format `png`. */
-type Shot = { scale?: number; format?: ImageFormat };
+/**
+ * `scale` sizes the image (rastered at that scale, not resampled); default 1.
+ * `clip` captures only that region, in canvas pixels. Default format `png`.
+ */
+type Shot = { scale?: number; format?: ImageFormat; clip?: Rect };
 
 /**
  * Draws one frame and returns it as an image. The capture method lives behind
@@ -379,11 +382,11 @@ async function start(
     info,
     findings,
     bootFindings: booted.findings,
-    capture: (frame, signal, { scale = 1, format = "png" } = {}) =>
+    capture: (frame, signal, { scale = 1, format = "png", clip } = {}) =>
       guarded(
         `seek(${frame})`,
         frame,
-        main.seek(frame).then(() => main.screenshot(info, scale * clipScale, format)),
+        main.seek(frame).then(() => main.screenshot(info, scale * clipScale, format, clip)),
         close,
         signal,
       ),
