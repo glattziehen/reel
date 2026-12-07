@@ -219,17 +219,17 @@ function gridSvg(
   const scale = tile.width / source.width;
   const step = GRID_STEPS.find((one) => one * scale >= GRID_SPACING) ?? GRID_STEPS.at(-1)!;
   // The sheet is captured at one device pixel per CSS pixel and every tile
-  // starts on a whole pixel, so the centre of a pixel keeps a 1 px stroke
-  // and the 3 px casing around it unblurred.
-  const at = (pixel: number) => Math.floor(pixel * scale) + 0.5;
+  // starts on a whole pixel, so a line drawn through the centre of the tile
+  // pixel its source pixel falls in keeps the 1 px stroke and 3 px casing unblurred.
+  const pixelOf = (source: number) => Math.floor(source * scale);
   const path: string[] = [];
   const chips: string[] = [];
   const labels: string[] = [];
-  const chip = (label: number, centre: { x?: number; y?: number }) => {
+  const chip = (label: number, line: { x?: number; y?: number }) => {
     const width = Math.ceil(String(label).length * CHIP_CHAR) + 2 * CHIP_PAD;
-    const left = centre.x === undefined ? 1 : clamp(centre.x - width / 2, tile.width - width - 2);
+    const left = line.x === undefined ? 1 : clamp(line.x - width / 2, tile.width - width - 2);
     const top =
-      centre.y === undefined ? 1 : clamp(centre.y - CHIP_HEIGHT / 2, tile.height - CHIP_HEIGHT - 2);
+      line.y === undefined ? 1 : clamp(line.y - CHIP_HEIGHT / 2, tile.height - CHIP_HEIGHT - 2);
     chips.push(
       `<rect x="${left + 0.5}" y="${top + 0.5}" width="${width}" height="${CHIP_HEIGHT}" rx="3"/>`,
     );
@@ -238,12 +238,14 @@ function gridSvg(
     );
   };
   for (let x = step; x < source.width; x += step) {
-    path.push(`M${at(x)} 0V${tile.height}`);
-    chip(x, { x: at(x) });
+    const at = pixelOf(x);
+    path.push(`M${at + 0.5} 0V${tile.height}`);
+    chip(x, { x: at });
   }
   for (let y = step; y < source.height; y += step) {
-    path.push(`M0 ${at(y)}H${tile.width}`);
-    chip(y, { y: at(y) });
+    const at = pixelOf(y);
+    path.push(`M0 ${at + 0.5}H${tile.width}`);
+    chip(y, { y: at });
   }
   const d = path.join("");
   return `<svg width="${tile.width}" height="${tile.height}" viewBox="0 0 ${tile.width} ${tile.height}"><path d="${d}" fill="none" stroke="#000" stroke-opacity="0.6" stroke-width="3"/><path d="${d}" fill="none" stroke="#ff2bd6" stroke-width="1"/><g fill="#000" fill-opacity="0.8" stroke="#ff2bd6" stroke-width="1">${chips.join("")}</g><g fill="#fff" text-anchor="middle" dominant-baseline="central" style="font: 600 12px ui-monospace, 'DejaVu Sans Mono', monospace">${labels.join("")}</g></svg>`;
