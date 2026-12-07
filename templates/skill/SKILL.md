@@ -74,7 +74,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 - `lerp(a, b, p)`: from `a` to `b` as `p` goes from 0 to 1.
 - `ease`: `linear`, `in`, `out`, `inOut`, `back`, `spring`.
 - `random(seed)`: a number in [0, 1), the same for the same seed.
-- `zoom([x, y, w, h], p)`: the `objectViewBox` of a `<video>` or `<img>`, from the whole picture to that region of the file's pixels; [media.md](media.md) also outlines a part of the picture that stays on target through the zoom.
+- `zoom([x, y, w, h], p)`: the `objectViewBox` of a `<video>` or `<img>`, from the whole picture to that region of the file's pixels; [media.md](media.md) also shows an outline that stays on its target through the zoom.
 - `caption(line, frame)`: the caption showing at `frame` of a line transcribed by `reel audio --json`, and its spoken word; see [captions.md](captions.md).
 - `cue(line, word, nth?)`: the frame of such a line on which `word` is spoken, to time an element to it; see [voiceover.md](voiceover.md).
 
