@@ -55,7 +55,7 @@ export async function initProject(
   const realRoot = await realpath(root).catch(() => root);
   const steps: Step[] = [];
   const problems: string[] = [];
-  const files = await projectFiles(root, created, bare);
+  const files = await projectFiles(root, created ? (bare ? "bare" : "project") : undefined);
   for (const file of files) {
     try {
       steps.push(await plan(root, realRoot, file));
@@ -153,10 +153,10 @@ async function sharedTargets(steps: Step[]): Promise<string[]> {
   return problems;
 }
 
+/** `scaffold` names the template of a new project's `src/`; none for a refresh. */
 async function projectFiles(
   root: string,
-  scaffold: boolean,
-  bare: boolean,
+  scaffold: "project" | "bare" | undefined,
 ): Promise<ProjectFile[]> {
   const template = (path: string) => readFile(join(templatesDir, path), "utf8");
   const files: ProjectFile[] = [
@@ -180,8 +180,8 @@ async function projectFiles(
       content: stamp(content),
     })),
   ];
-  if (!scaffold) return files;
-  for (const { path, content } of await filesUnder(bare ? "bare/src" : "project/src")) {
+  if (scaffold === undefined) return files;
+  for (const { path, content } of await filesUnder(`${scaffold}/src`)) {
     files.push({ owner: "example", path: `src/${path}`, content });
   }
   files.push({ owner: "example", path: "public", directory: true });
