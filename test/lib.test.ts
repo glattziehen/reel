@@ -258,6 +258,19 @@ describe("cue", () => {
     expect(cue(line, "push to talk works")).toBe(10);
   });
 
+  test("keeps a combining mark that does not compose inside its word", () => {
+    // Devanagari "हिंदी": its vowel signs are combining marks with no precomposed form.
+    const line = {
+      fps: 30,
+      words: [
+        { text: "हिंदी", f0: 12 },
+        { text: "बोलो", f0: 30 },
+      ],
+    };
+    expect(cue(line, "हिंदी")).toBe(12);
+    expect(() => cue(line, "ह")).toThrow(TimelineError);
+  });
+
   test("throws timeline_invalid's error, quoting the line, for a phrase it does not say", () => {
     expect(() => cue(first, "last one")).toThrow(
       'cue("last one"): the line does not say it; it says "Every video starts with one frame. Here is how to make the next one count."',

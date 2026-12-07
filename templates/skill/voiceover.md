@@ -127,6 +127,7 @@ for new in src/voice/.*.new; do
   name=$(basename "$new" .new)
   if [ -z "$failed" ]; then mv "$new" "src/voice/${name#.}.json"; else rm "$new"; fi
 done
+[ -z "$failed" ]
 ```
 
 Each file holds the line's length, `frames`, and, with whisper.cpp, its `words`, each with the frame it starts on, `f0`. Import the files; do not copy numbers out of them. After changing a line's text, voice or `<Reel fps>`, run the loop again: the scenes follow without an edit. Check what whisper heard in the text output of `npx reel audio public/voice/01.wav`; to fix a misheard word, edit its `text` in the JSON.

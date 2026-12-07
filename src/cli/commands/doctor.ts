@@ -13,14 +13,17 @@ type Tool = { name: string; found: boolean; version?: string; required: boolean 
 type Cache = { path: string; bytes: number };
 
 /** How to install each tool; read when run, as the whisper home comes from the environment. */
-const install = (home = whisperHome() ?? "~/.cache/whisper.cpp"): Record<string, string> => ({
-  ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
-  // reel's own Playwright: `npx playwright` in a project can fetch another
-  // version, which installs a Chromium revision reel does not launch.
-  chromium: `run \`node ${JSON.stringify(join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js"))} install chromium\``,
-  "whisper-cli": `optional, for word timestamps in \`reel audio\`: "Word timings" in the reel skill's voiceover.md builds it into ${home} in about a minute; or brew install whisper-cpp`,
-  "whisper-model": `optional, for word timestamps in \`reel audio\`: a ggml model from huggingface.co/ggerganov/whisper.cpp (ggml-base.bin for any language, ggml-base.en.bin for English only) at ${home}/model.bin, or named by ${MODEL_ENV}`,
-});
+function install(): Record<string, string> {
+  const home = whisperHome() ?? "~/.cache/whisper.cpp";
+  return {
+    ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
+    // reel's own Playwright: `npx playwright` in a project can fetch another
+    // version, which installs a Chromium revision reel does not launch.
+    chromium: `run \`node ${JSON.stringify(join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js"))} install chromium\``,
+    "whisper-cli": `optional, for word timestamps in \`reel audio\`: "Word timings" in the reel skill's voiceover.md builds it into ${home} in about a minute; or brew install whisper-cpp`,
+    "whisper-model": `optional, for word timestamps in \`reel audio\`: a ggml model from huggingface.co/ggerganov/whisper.cpp (ggml-base.bin for any language, ggml-base.en.bin for English only) at ${home}/model.bin, or named by ${MODEL_ENV}`,
+  };
+}
 
 export const doctor = defineCommand({
   usage: "reel doctor [--json]",
