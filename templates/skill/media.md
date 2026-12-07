@@ -61,7 +61,7 @@ Times inside a file are seconds (`#t=`, `reel frames <file>`); times on the time
 - **Hold:** `data-hold` keeps the picture at the video's end (its `#t=` end, else the file's last frame) until its clip ends; its sound stops there. To freeze mid-recording, end one clip's video at the freeze, `#t=0,4.2` with `data-hold`, and continue in the next clip from `#t=4.2`. While the picture holds, `dead_stretch` does not count it as a dead stretch.
 - **Cut** between two clips of one recording: give the second clip no `enter`. A `fade`, `slide` or `wipe` there shows two moments of the recording at once, a double image while it moves, and is `transition_same_footage`.
 - **Speed:** `data-speed="2"` plays a `<video>` or `<audio>` twice as fast, picture and sound, pitch kept. `data-speed="fit"` plays `#t=a,b` over exactly its clip's frames.
-- **Zoom:** `zoom([x, y, w, h], p)` from `reel` is the `objectViewBox` style: the whole frame at `p = 0`, the region (the file's pixels, read off the grid) at 1. Give the region the element's aspect, 16:9 for a full-frame video, or `object-fit` letterboxes it. It is as sharp as the file: zooming 2× into a 1080p video needs a 2160p recording to stay crisp.
+- **Zoom:** `zoom([x, y, w, h], p)` from `reel` is the `objectViewBox` style: the whole frame at `p = 0`, the region (the file's pixels, read off the grid) at 1. Give the region the element's aspect, 16:9 for a full-frame video, or `object-fit` letterboxes it. It is as sharp as the file: zooming 2× into a 1080p video needs a 2160p recording to stay crisp. To outline part of the picture through the zoom, see [Highlighting part of the picture](#highlighting-part-of-the-picture).
 
 Narration over a screen recording: type while line 1 plays, hold until it ends, then zoom into the results as the recording goes on. `reel frames signup.mp4` showed typing from 1.5 s, still from 4.2 s, and the results panel at x 880–1840, y 330–870; `reel audio` gave line 1 141 frames and line 2 156.
 
@@ -96,6 +96,43 @@ export default function Video() {
 ```
 
 Each clip is its line's frames plus a pause (10 and 15 frames). The typing video holds once 1.5–4.2 s has played. If a line is shorter than the typing, use `data-speed="fit"` on the typing video instead of the hold.
+
+### Highlighting part of the picture
+
+To outline a button or a result in the recording, draw it in the recording's own pixels, the numbers you read off the grid, on an `<svg>` laid over the `<video>`. Its `viewBox` is the part of the recording that `zoom(region, p)` shows at the same `p`: `lerp` each of `0 0 width height` (the file's size, from `reel frames <file> --json`) to the region's numbers. The outline then stays on its target through the zoom.
+
+```tsx
+// src/scenes/results.tsx
+import { ease, lerp, progress, useFrame, zoom, type Region } from "reel";
+
+const [W, H] = [1920, 1080]; // the recording's size
+const region: Region = [880, 330, 960, 540];
+const target: Region = [1000, 670, 420, 160];
+const layer = { position: "absolute", inset: 0, width: "100%", height: "100%" } as const;
+
+export function Results() {
+  const frame = useFrame();
+  const p = progress(frame, 0, 30, ease.inOut);
+  const [x, y, w, h] = region;
+  // The part of the recording zoom(region, p) shows, in the recording's pixels.
+  const view = [lerp(0, x, p), lerp(0, y, p), lerp(W, w, p), lerp(H, h, p)].join(" ");
+  return (
+    <div style={{ position: "relative", height: "100%" }}>
+      <video src="/signup.mp4#t=4.2" muted data-hold style={{ ...layer, objectViewBox: zoom(region, p) }} />
+      <svg viewBox={view} style={layer}>
+        <rect
+          x={target[0]} y={target[1]} width={target[2]} height={target[3]} rx={12}
+          fill="none" stroke="#facc15" strokeWidth={6} vectorEffect="non-scaling-stroke"
+          opacity={progress(frame, 30, 40)}
+        />
+      </svg>
+    </div>
+  );
+}
+```
+
+- `vectorEffect="non-scaling-stroke"` keeps the outline 6 px wide while the zoom grows; anything else in the SVG, `rx` and text included, grows with the picture.
+- The SVG fits its `viewBox` as a `<video>` fits by default (`object-fit: contain`). Over a video with `object-fit: cover`, give the `<svg>` `preserveAspectRatio="xMidYMid slice"`.
 
 ## Music: fades, ducking and loops
 
