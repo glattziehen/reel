@@ -241,7 +241,7 @@ function mixText(mix: MixReport & { fps: number; frames: number }): string {
   for (const track of mix.tracks) {
     const where = track.file === undefined ? "" : ` · ${track.file}:${track.line}`;
     lines.push(
-      `  ${track.frames === undefined ? "never heard" : span(track.frames)} ${track.src}${track.voice ? " (voice)" : ""}: ${level(track.loudness)}${track.peak === undefined ? "" : `, peak ${signed(track.peak)} dBFS`}${track.ranOut ? ", ends before its clip" : ""}${where}`,
+      `  ${track.frames === undefined ? "never heard" : span(track.frames)} ${track.src}${track.voice ? " (voice)" : ""}: ${level(track.loudness)}${track.peak === undefined ? "" : `, peak ${signed(track.peak)} dBFS`}${track.gain === undefined ? "" : `, levelled ${signed(track.gain)} dB`}${track.ranOut ? ", ends before its clip" : ""}${where}`,
     );
   }
   lines.push("segments:");

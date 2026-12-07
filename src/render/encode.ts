@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { ImageFormat, Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
+import { trackLevels } from "../audio/track.ts";
 import { audioTracks } from "../media/clips.ts";
 import {
   rangeFromEnd,
@@ -16,7 +17,7 @@ import {
 import type { ClipInfo } from "../runtime/index.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
-import { planMix, type MixPlan } from "./audio.ts";
+import { planMix, readyTracks, type MixPlan } from "./audio.ts";
 
 export type RenderOptions = {
   /** The name of the project's video to render. */
@@ -231,13 +232,15 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       if (options.scene !== undefined)
         offset = frameSpan(pool.info, undefined, options.scene).first;
       const frames = sampleIndices(span).to;
-      // Files are checked while frames are captured. The sound covers the
-      // video's frames, whatever rate their pictures are sampled at.
-      const mix = planMix(
-        root,
-        audioTracks(pool.info, span, pool.sources),
-        (span.end - span.first) / fps,
-        1,
+      // Files are checked, and levelled tracks measured, while frames are
+      // captured. The sound covers the video's frames, whatever rate their
+      // pictures are sampled at.
+      const whole = { first: 0, end: pool.info.frames };
+      const mix = readyTracks(root, audioTracks(pool.info, span, pool.sources)).then(
+        async ({ ready, findings }) => {
+          const levels = await trackLevels(ready, audioTracks(pool.info, whole, pool.sources));
+          return { plan: planMix(ready, (span.end - span.first) / fps, 1, levels), findings };
+        },
       );
       mix.catch(() => {});
       const encoding: Encoding = {

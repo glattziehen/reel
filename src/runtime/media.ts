@@ -41,6 +41,8 @@ export type MediaInfo = {
   hold: boolean;
   /** `data-volume`: linear gain over the frames of its clip; one point for a constant gain, default 1. */
   volume: VolumePoint[];
+  /** `data-loudness`: the integrated loudness in LUFS the track is levelled to before `volume` scales it. */
+  loudness?: number;
   /** `loop` on an `<audio>`: its fragment, or the file from the fragment's start, repeats until its clip ends. */
   loop: boolean;
   /** In the mix: every `<audio>`, and a `<video>` without `muted`. */
@@ -239,7 +241,7 @@ export class PageMedia {
         this.changed.add(element);
         this.late(
           element,
-          `changed its src, muted, data-volume, data-speed, loop or (on a <video>) data-hold after the video mounted, but plays on as at boot, with ${placement}`,
+          `changed its src, muted, data-volume, data-loudness, data-speed, loop or (on a <video>) data-hold after the video mounted, but plays on as at boot, with ${placement}`,
         );
       }
     }
@@ -253,7 +255,7 @@ export class PageMedia {
       severity: "error",
       ...elementOrigin(element),
       message: `<${tag}${src === null ? "" : ` src="${src}"`}> ${what}: reel reads media once, at boot`,
-      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-speed${tag === "video" ? " and data-hold" : " and loop"}, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
+      fix: `render each <${tag}> on every frame with fixed src, muted, data-volume, data-loudness, data-speed${tag === "video" ? " and data-hold" : " and loop"}, and place it in time with a <Clip start={…} frames={…}> around it; for another file or level, use another <${tag}> in its own clip`,
     });
   }
 }
@@ -356,6 +358,15 @@ function describe(
       at,
     );
   }
+  const loudnessText = element.getAttribute("data-loudness");
+  const loudness = parseLoudness(loudnessText);
+  if (loudness === null) {
+    throw new TimelineError(
+      `<${tag} data-loudness="${loudnessText}">: the loudness must be a number of LUFS above ${MIN_LOUDNESS} and at most 0`,
+      'give the integrated loudness the sound should have in the mix, data-loudness="-16" for a voice, or remove it to keep the file\'s own level',
+      at,
+    );
+  }
   const clipElement = element.closest("[data-reel-clip]");
   const clip = clipElement === null ? undefined : clips.get(clipElement);
   const speed = speedOf(element, trim, clip?.frames ?? video.frames, video.fps, at);
@@ -368,6 +379,7 @@ function describe(
     // On an <audio> it means nothing: a sound may always end before its clip.
     hold: tag === "video" && element.hasAttribute("data-hold"),
     volume,
+    ...(loudness === undefined ? {} : { loudness }),
     loop: tag === "audio" && element.loop,
     // React sets `muted` as a property, never as an attribute.
     audio: tag === "audio" || !element.muted,
@@ -405,6 +417,20 @@ function parseVolume(text: string | null): VolumePoint[] | undefined {
     points.push({ frame, gain });
   }
   return points;
+}
+
+/** BS.1770's absolute gate: nothing quieter has a loudness. */
+const MIN_LOUDNESS = -70;
+
+/**
+ * `data-loudness`: LUFS above MIN_LOUDNESS, at most 0; `undefined` when
+ * absent, `null` for a value reel cannot use.
+ */
+function parseLoudness(text: string | null): number | undefined | null {
+  const trimmed = text?.trim() ?? "";
+  if (trimmed === "") return undefined;
+  const value = Number(trimmed);
+  return value > MIN_LOUDNESS && value <= 0 ? value : null;
 }
 
 /** Rates reel plays: a thousandth to a thousand times the file's own. */
@@ -460,7 +486,8 @@ type Placement = { start: number; window: Window; trim: Trim };
 /** What reel reads from a medium at boot; a change after it is not followed. */
 function placementOf(element: HTMLMediaElement): string {
   const speed = element.getAttribute("data-speed");
-  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${speed === null ? "" : ` data-speed="${speed}"`}${element.loop ? " loop" : ""}${element instanceof HTMLVideoElement && element.hasAttribute("data-hold") ? " data-hold" : ""}`;
+  const loudness = element.getAttribute("data-loudness");
+  return `src="${element.getAttribute("src") ?? ""}"${element.muted ? " muted" : ""} data-volume="${element.getAttribute("data-volume") ?? "1"}"${loudness === null ? "" : ` data-loudness="${loudness}"`}${speed === null ? "" : ` data-speed="${speed}"`}${element.loop ? " loop" : ""}${element instanceof HTMLVideoElement && element.hasAttribute("data-hold") ? " data-hold" : ""}`;
 }
 
 /** One decoded placeholder per size, shared by every video of that size. */
