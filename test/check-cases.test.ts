@@ -192,9 +192,8 @@ export default function Video() {
 }`,
     });
 
-    // The ghost text is too faint to read: low contrast, which it is, not hidden.
+    // The ghost text is a watermark, below half alpha: neither hidden nor judged for contrast.
     expect(result.findings.map((one) => [one.code, one.clip])).toEqual([
-      ["low_contrast", "ghost"],
       ["text_occluded", "covered"],
     ]);
   });
@@ -345,7 +344,7 @@ function Still() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Clip frames={42} style={{ background: "#000" }}><Still /></Clip>
+      <Clip frames={62} style={{ background: "#000" }}><Still /></Clip>
     </Reel>
   );
 }`,
