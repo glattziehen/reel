@@ -394,11 +394,13 @@ async function start(
       throw error;
     }
   };
-  // The booted page has only mounted, as a fresh view has, so the first
-  // `open` takes it as its view and saves a page load. Until then it is
-  // spare; once the session seeks a page of its own, it keeps one.
-  let spare: Loaded | undefined = main;
-  let own: Promise<Loaded> | undefined;
+  // A page booted once has only mounted, as a fresh view has, so the first
+  // `open` takes it as its view and saves a page load. One reloaded at the
+  // video's size keeps what the first mount stored, so it is no fresh view.
+  // Until then it is spare; once the session seeks a page of its own, it keeps one.
+  const isReloaded = width !== GUESS.width || height !== GUESS.height;
+  let spare: Loaded | undefined = isReloaded ? undefined : main;
+  let own: Promise<Loaded> | undefined = isReloaded ? Promise.resolve(main) : undefined;
   const ownPage = (): Promise<Loaded> => {
     own ??= spare === undefined ? load() : Promise.resolve(spare);
     spare = undefined;

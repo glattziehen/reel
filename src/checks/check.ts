@@ -491,6 +491,7 @@ async function sweepChunk(
       await earlySeek?.catch(() => {});
       // The alternate view serves the chunk's first sample only (see plan: Checks).
       await alternate?.close();
+      alternate = undefined;
       // A forward view that failed is closed and reopened, so one bad sample
       // does not spoil the next. Opened apart, so a view that opens is kept,
       // and measured, when the other fails.
