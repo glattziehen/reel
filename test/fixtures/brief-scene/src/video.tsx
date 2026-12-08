@@ -1,6 +1,6 @@
 import { Clip, Reel, Montage } from "reel";
 
-// "Flash" lives in a clip of 10 frames at 30 fps: brief whether the whole
+// "Gone too fast" lives in a clip of 10 frames at 30 fps: brief whether the whole
 // video is checked or only that scene.
 const page = {
   background: "#222",
@@ -17,7 +17,7 @@ export default function Video() {
           <h1 style={{ fontSize: 120 }}>Opening title</h1>
         </Clip>
         <Clip name="short" frames={10} style={page}>
-          <h1 style={{ fontSize: 120 }}>Flash</h1> {/* expect */}
+          <h1 style={{ fontSize: 120 }}>Gone too fast</h1> {/* expect */}
         </Clip>
         <Clip name="closing" frames={60} style={page}>
           <h1 style={{ fontSize: 120 }}>Closing title</h1>

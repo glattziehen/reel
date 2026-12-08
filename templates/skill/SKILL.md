@@ -57,7 +57,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 
 - Bring content in with an eased entrance: `appear(frame, i)` fades it in and rises it over 0.8 s, each sibling 0.2 s after the one before. A scale-in of your own works too.
 - Join scenes with a transition: `enter={fade()}`, `slide()` or `wipe()`, 0.6 s without a number.
-- Keep something moving through each scene, such as a slow push-in (`scale: 1 + frame * 0.0004`); `mostly_still` warns when the picture rests for over 40% of the video.
+- Keep something moving through each scene, such as a slow push-in (`scale: 1 + frame * 0.0004`).
 - Interpolate a value that changes with `progress` and `lerp` rather than jumping it between steps.
 - Show one idea per scene, in type larger than a slide's: headings of 100 px or more at 1080p.
 

@@ -72,6 +72,8 @@ export type ProbedElement = {
   contents: boolean;
   /** The colour its glyphs are filled with (`-webkit-text-fill-color`), as computed. */
   fill: string;
+  /** Its glyphs have a `text-shadow` or `-webkit-text-stroke`: a glow or outline sets them off. */
+  outlined: boolean;
   /** Its padding box in canvas pixels, transforms applied: where its own text belongs. */
   padding: Rect;
   /**
@@ -274,6 +276,7 @@ export function probe(
           )),
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
+      outlined: style.textShadow !== "none" || parseFloat(style.webkitTextStrokeWidth) > 0,
       allows,
     };
     list.push(entry);

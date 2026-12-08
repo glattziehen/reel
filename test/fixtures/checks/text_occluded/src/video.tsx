@@ -24,7 +24,8 @@ export default function Video() {
     <Reel width={320} height={180} fps={10}>
       <Montage>
         <Clip name="bad" frames={10} style={page}>
-          <p /* expect */ style={text}>Hidden words</p>
+          {/* A shadow leaves contrast unmeasured, not occlusion. */}
+          <p /* expect */ style={{ ...text, textShadow: "0 2px 4px #000" }}>Hidden words</p>
           <div style={cover} />
         </Clip>
         <Clip name="clean" frames={10} style={page}>
@@ -36,6 +37,18 @@ export default function Video() {
             Hidden words
           </p>
           <div style={cover} />
+        </Clip>
+        <Clip name="faded" frames={10} style={page}>
+          {/* A fade to black over the whole canvas hides the text on purpose. */}
+          <p style={text}>Hidden words</p>
+          <div style={{ position: "absolute", inset: 0, background: "#000" }} />
+        </Clip>
+        <Clip name="zoomed" frames={10} style={page}>
+          {/* A camera zoomed out a little still carries a full-frame fade. */}
+          <div style={{ position: "absolute", inset: 0, scale: 0.98 }}>
+            <p style={text}>Hidden words</p>
+            <div style={{ position: "absolute", inset: 0, background: "#000" }} />
+          </div>
         </Clip>
         <Clip name="sliding" frames={10} style={page}>
           <p style={text}>Hidden words</p>
