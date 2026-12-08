@@ -182,27 +182,30 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
   });
 
   test("nondeterministic_frame where no element's box differs names the image or edge, the cause and the clip's frames", async () => {
-    const result = await check("checks/nondeterministic_pixels");
+    // Only each chunk's first sample is compared. At 4 samples a second the
+    // two chunks start at 0 and 17, one in each clip; at 2 a second they
+    // start at 0 and 19, a clip's last frame, which the other seek path
+    // happens to draw as the forward one does.
+    const result = await check("checks/nondeterministic_pixels", "--samples", "4");
 
     const [image, edge] = await expectedLines("checks/nondeterministic_pixels");
     const found = (finding: Finding) => ({ ...located(finding), clipFrames: finding.clipFrames });
-    // The other seek path happens to draw both clips' last samples (9, 19) as the forward one does.
     expect(result.findings.map(found)).toEqual([
       {
         code: "nondeterministic_frame",
         file: "src/video.tsx",
         line: image,
         clip: "image",
-        frames: [0, 5],
-        clipFrames: [0, 5],
+        frames: [0, 0],
+        clipFrames: [0, 0],
       },
       {
         code: "nondeterministic_frame",
         file: "src/video.tsx",
         line: edge,
         clip: "edge",
-        frames: [10, 15],
-        clipFrames: [0, 5],
+        frames: [17, 17],
+        clipFrames: [7, 7],
       },
     ]);
     const [picture, scaled] = result.findings;
@@ -216,7 +219,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
 
     const text = await reelIn(result.root, "check", ...withWorkers(["--scene", "edge"]));
     expect(text.stdout).toContain(
-      `error nondeterministic_frame (src/video.tsx:${edge}, f0–f5, edge +0–+5, 42×42 px at 39,59): `,
+      `error nondeterministic_frame (src/video.tsx:${edge}, f0, edge +0, 42×42 px at 39,59): `,
     );
   });
 });
@@ -337,7 +340,8 @@ describe("reel check: sampling and output", () => {
         file: "src/video.tsx",
         line,
         clip: "history",
-        frames: [0, 19],
+        // Only each chunk's first sample is compared: 0 and 20, in the clean clip.
+        frames: [0, 0],
       },
     ]);
     expect(JSON.parse(three!.stdout)).toEqual(found);
