@@ -53,5 +53,6 @@
   top: 100px;
   margin: 0;
   font-size: 24px;
-  color: #fde68a;
+  /* Dark on the dark scene, so `reel check --scene label` reports low_contrast. */
+  color: #1e293b;
 }

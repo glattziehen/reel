@@ -63,6 +63,8 @@ export type ProbedElement = {
    * per-letter spans fold into their sentence for the text checks.
    */
   inlineLevel: boolean;
+  /** A `transform`, `translate`, `scale` or `rotate` moves it from where layout put it. */
+  transformed: boolean;
   /** `display: contents`: no box of its own; its children are laid out by its parent. */
   contents: boolean;
   /** The colour its glyphs are filled with (`-webkit-text-fill-color`), as computed. */
@@ -261,6 +263,9 @@ export function probe(
       words: [],
       fontSize: parseFloat(style.fontSize) * scale,
       filter,
+      transformed: [style.transform, style.translate, style.scale, style.rotate].some(
+        (value) => value !== "none",
+      ),
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
       allows,

@@ -11,7 +11,7 @@ import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 // 10 fps, so `bad` spans frames 0–9.
 describe.concurrent("reel check: each measured code on its fixture", () => {
   const cases: [string, string, RegExp][] = [
-    ["text_overflow", "error", /131\.\d×15 px but its box is 60×24 px/],
+    ["text_overflow", "error", /"Overflowing words" runs \d+(\.\d)? px past its 60×24 px box/],
     ["text_occluded", "error", /hidden under the div at src\/video\.tsx:28/],
     ["text_too_small", "warning", /font size 2\.4 px on screen, minimum 3\.2 px/],
     ["low_contrast", "warning", /contrast 1\.\d:1 .* minimum 3:1 for its 16 px text/],

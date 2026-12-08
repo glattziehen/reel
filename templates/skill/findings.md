@@ -54,7 +54,7 @@ Measured on the sampled frames by `reel check`.
 | Code | Severity | Reported when | Minimum span | Fix |
 |---|---|---|---|---|
 | `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
-| `text_overflow` | error | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or `clip-path` cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
+| `text_overflow` | error | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
 | `text_occluded` | error | an element painted later hides a quarter or more of a word | 0.5 s | Move the cover or the text, or change their order |
 | `text_overlap` | warning | ink of two text blocks, or of two lines of one block, overlaps by a third of the smaller height | 0.5 s | Move one block, or raise `line-height` |
 | `out_of_canvas` | warning | text partly outside the frame, after any `overflow` or `clip-path` that cuts it; images may bleed | 0.5 s | Move it inside the frame |

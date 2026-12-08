@@ -53,6 +53,12 @@ export default function Video() {
         <Clip name="marquee" frames={10} style={page}>
           <Marquee />
         </Clip>
+        <Clip name="emphasis" frames={10} style={page}>
+          {/* A word scaled up for emphasis: its transform, not layout, places it. */}
+          <p style={{ position: "absolute", left: 60, top: 60, margin: 0 }}>
+            Go <span style={{ display: "inline-block", scale: "1.6" }}>fast</span>
+          </p>
+        </Clip>
         <Clip name="ellipsis" frames={10} style={page}>
           <div style={{ ...box, width: 60, overflow: "hidden", textOverflow: "ellipsis" }}>
             Overflowing words
