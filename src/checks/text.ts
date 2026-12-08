@@ -1,11 +1,11 @@
-// The text model the layout, contrast and timing checks share: which probed
+// The text model the layout and timing checks share: which probed
 // elements form one piece of text, and which of its glyphs a viewer can read.
 // The rules are in the plan (Checks: What the measured checks measure).
 
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 
 /** Below this composited opacity text is not meant to be read: it is fading in or out, or a ghost. */
-export const READABLE_OPACITY = 0.5;
+const READABLE_OPACITY = 0.5;
 
 /** One run of non-space characters on one line, as the probe measured it. */
 export type Word = {

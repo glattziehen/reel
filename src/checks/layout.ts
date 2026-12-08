@@ -1,6 +1,5 @@
 // Layout findings over the probe of each sampled frame: text overflow,
-// overlap, canvas bounds and text size. They read geometry only. Contrast
-// and occlusion, which need pixels, are in src/checks/contrast.ts.
+// overlap, canvas bounds and text size. They read geometry only.
 // Decisions are in the plan (Checks: What the measured checks measure).
 
 import type { ClipInfo } from "../runtime/index.ts";
@@ -11,7 +10,6 @@ import { finding, type Code, type Observation } from "./findings.ts";
 import {
   area,
   intersect,
-  places,
   px,
   quote,
   rounded,
@@ -45,10 +43,10 @@ export type CheckContext = {
  * A finding at one sample, with the elements it is about (`subjects`, their
  * places), so motion can be told from rest.
  */
-export type Candidate = Observation & { subjects: string[] };
+type Candidate = Observation & { subjects: string[] };
 
-export type LayoutData = {
-  /** Each text block's and painting element's geometry, opacity, size and filters, keyed by place. */
+type LayoutData = {
+  /** Each text block's geometry, opacity, size and filters, keyed by place. */
   states: Record<string, string>;
   candidates: Candidate[];
 };
@@ -77,42 +75,6 @@ type Add = (
   fields: Parameters<typeof finding>[1],
 ) => void;
 
-/** Collects candidates at sampled `frame`. */
-export function collector(frame: number, into: Candidate[]): Add {
-  return (code, subjects, place, fields) =>
-    into.push({ ...finding(code, fields), frame, place, subjects });
-}
-
-/**
- * Every text block's and painting element's state at one frame, by place,
- * computed once per probe: layout's subjects are blocks,
- * contrast's also the boxes that cover text, and all must tell motion from
- * rest the same way.
- */
-export function frameStates(
-  elements: ProbedElement[],
-  blocks: TextBlock[],
-): Record<string, string> {
-  const cached = stateCache.get(elements);
-  if (cached !== undefined) return cached;
-  const where = places(elements);
-  const states: Record<string, string> = {};
-  elements.forEach((element, index) => {
-    if (element.paints.length === 0) return;
-    states[where[index]!] = JSON.stringify([
-      rounded(element.rect),
-      Math.round(element.opacity * 50),
-      element.filter,
-    ]);
-  });
-  // A block's state, ink included, wins over its root's box.
-  for (const block of blocks) states[block.place] = blockState(block);
-  stateCache.set(elements, states);
-  return states;
-}
-
-const stateCache = new WeakMap<ProbedElement[], Record<string, string>>();
-
 export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
   const canvas = { x: 0, y: 0, w: context.width, h: context.height };
   const short = Math.min(context.width, context.height);
@@ -123,7 +85,8 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
       const elements = await frame.probe();
       const blocks = textBlocks(elements, canvas);
       const candidates: Candidate[] = [];
-      const add = collector(frame.frame, candidates);
+      const add: Add = (code, subjects, place, fields) =>
+        candidates.push({ ...finding(code, fields), frame: frame.frame, place, subjects });
       const readable = blocks.filter((block) => block.words.length > 0);
       for (const block of readable) {
         overflow(block, elements, add);
@@ -131,7 +94,8 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
         tooSmall(block, short, add);
       }
       overlaps(elements, readable, (a, b) => inTransition(windows, frame.frame, a, b), add);
-      return { data: { states: frameStates(elements, blocks), candidates } };
+      const states = Object.fromEntries(blocks.map((block) => [block.place, blockState(block)]));
+      return { data: { states, candidates } };
     },
     sequence: (frames) => settle(frames, context.fps),
   };
@@ -153,7 +117,7 @@ function blockState(block: TextBlock): string {
 }
 
 /** `src/scenes/intro.tsx:9`, for messages that name a second element. */
-export function lineOf(at: Located): string {
+function lineOf(at: Located): string {
   return at.file === undefined
     ? "the stage"
     : `${at.file}${at.line === undefined ? "" : `:${at.line}`}`;
@@ -338,10 +302,10 @@ function beyond(rect: Rect, box: Rect): number {
  * A transition (`enter`): the frames `[from, to)` two clips of a montage
  * share, and the clips inside each of the two (by `ClipInfo.id`).
  */
-export type Transition = { from: number; to: number; before: Set<string>; after: Set<string> };
+type Transition = { from: number; to: number; before: Set<string>; after: Set<string> };
 
 /** Every transition window, with the clips inside each of the two sides. */
-export function transitionWindows(clips: ClipInfo[]): Transition[] {
+function transitionWindows(clips: ClipInfo[]): Transition[] {
   const subtree = (id: string): Set<string> => {
     const ids = new Set([id]);
     // Parents come before children.
@@ -362,7 +326,7 @@ export function transitionWindows(clips: ClipInfo[]): Transition[] {
 }
 
 /** Whether clips `a` and `b` sit on the two sides of a transition that shows at `frame`. */
-export function inTransition(
+function inTransition(
   windows: Transition[],
   frame: number,
   a: string | undefined,
@@ -378,19 +342,6 @@ export function inTransition(
   );
 }
 
-/** Whether clip `id` is on either side of a transition that shows at `frame`. */
-export function inAnyTransition(
-  windows: Transition[],
-  frame: number,
-  id: string | undefined,
-): boolean {
-  if (id === undefined) return false;
-  return windows.some(
-    (window) =>
-      frame >= window.from && frame < window.to && (window.before.has(id) || window.after.has(id)),
-  );
-}
-
 /**
  * Turns per-sample candidates into observations. Candidates of one finding
  * (code and place) on consecutive samples form a run. A run is kept when, at
@@ -399,7 +350,7 @@ export function inAnyTransition(
  * sample shows it. A run whose elements move at every sample is a
  * transition, kept only when it lasts `MOVING_PERSIST`.
  */
-export function settle(frames: { frame: number; data?: LayoutData }[], fps: number): Observation[] {
+function settle(frames: { frame: number; data?: LayoutData }[], fps: number): Observation[] {
   const runs = new Map<string, { index: number; candidate: Candidate }[][]>();
   frames.forEach((frame, index) => {
     for (const candidate of frame.data?.candidates ?? []) {

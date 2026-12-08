@@ -15,6 +15,7 @@ export default function Video() {
           <Problem />
           <Clip name="label" start={20} frames={30}>
             <p className="label">Up 12%</p>
+            <p className="source">Source: survey</p>
           </Clip>
         </Clip>
       </Montage>

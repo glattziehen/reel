@@ -29,53 +29,6 @@ export default function Video() {
     ]);
   });
 
-  test("a full-frame curtain off the canvas and an SVG over the frame do not excuse low contrast", async () => {
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
-const text = { position: "absolute", margin: 0, left: 60, top: 70, font: "16px sans-serif", color: "#333" } as const;
-const layer = { position: "absolute", inset: 0 } as const;
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={10}>
-      <Montage>
-        <Clip name="curtain" frames={10} style={{ background: "#000" }}>
-          <p style={text}>Dark words</p>
-          <div style={{ ...layer, background: "#000", translate: "100% 0" }} />
-        </Clip>
-        <Clip name="drawing" frames={10} style={{ background: "#000" }}>
-          <p style={text}>Dark words</p>
-          <svg width={320} height={180} style={layer}><rect width={10} height={2} fill="#fff" /></svg>
-        </Clip>
-      </Montage>
-    </Reel>
-  );
-}`,
-    });
-
-    expect(result.findings.map((one) => [one.code, one.clip])).toEqual([
-      ["low_contrast", "curtain"],
-      ["low_contrast", "drawing"],
-    ]);
-  });
-
-  test("faint text under a transparent overlay is low contrast, not hidden", async () => {
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel } from "reel";
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={10}>
-      <Clip frames={10} style={{ background: "#202020" }}>
-        <p style={{ position: "absolute", margin: 0, left: 60, top: 70, font: "16px sans-serif", color: "#242424" }}>Faint words</p>
-        <div style={{ position: "absolute", inset: 20, background: "linear-gradient(transparent, transparent 80%, #000)" }} />
-      </Clip>
-    </Reel>
-  );
-}`,
-    });
-
-    expect(result.findings.map((one) => one.code)).toEqual(["low_contrast"]);
-  });
-
   test("words of two sizes on one line do not overlap as lines", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel } from "reel";
@@ -168,61 +121,6 @@ export default function Video() {
     expect(brief.map((one) => [one.line, one.frames])).toEqual([[9, [80, 89]]]);
   });
 
-  test("occlusion: near-transparent text is not hidden by a faint overlay; an opaque cover hides text", async () => {
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
-const text = { position: "absolute", left: 60, top: 70, margin: 0, font: "24px sans-serif" } as const;
-const box = { position: "absolute", left: 50, top: 60, width: 200, height: 50 } as const;
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={10}>
-      <Montage>
-        <Clip name="ghost" frames={10} style={{ background: "#000" }}>
-          <p style={{ ...text, color: "rgba(255, 255, 255, 0.01)" }}>Ghost words</p>
-          <div style={{ ...box, background: "rgba(255, 255, 255, 0.05)" }} />
-        </Clip>
-        <Clip name="covered" frames={10} style={{ background: "#000" }}>
-          <p style={{ ...text, color: "#fff" }}>Covered words</p>
-          <div style={{ ...box, background: "#08f" }} />
-        </Clip>
-      </Montage>
-    </Reel>
-  );
-}`,
-    });
-
-    // The ghost text is a watermark, below half alpha: neither hidden nor judged for contrast.
-    expect(result.findings.map((one) => [one.code, one.clip])).toEqual([
-      ["text_occluded", "covered"],
-    ]);
-  });
-
-  test("contrast: a gradient clipped to text by its parent, and dark text on a panel the author made important, measure their own colours", async () => {
-    const result = await checkFiles({
-      "src/styles.css": `.headline { background: linear-gradient(90deg, #fde047, #f97316); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.panel { background: white !important; }`,
-      "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
-import "./styles.css";
-const at = { position: "absolute", left: 100, top: 100, margin: 0, font: "bold 40px sans-serif" } as const;
-export default function Video() {
-  return (
-    <Reel width={640} height={360} fps={10}>
-      <Montage>
-        <Clip name="gradient" frames={20} style={{ background: "#111" }}>
-          <div className="headline" style={at}><span>Gradient text</span></div>
-        </Clip>
-        <Clip name="panel" frames={20} style={{ background: "#111" }}>
-          <div className="panel" style={{ ...at, padding: 20 }}><span style={{ color: "#000" }}>Dark on white</span></div>
-        </Clip>
-      </Montage>
-    </Reel>
-  );
-}`,
-    });
-
-    expect(result.findings).toEqual([]);
-  });
-
   test("a title over one label, then another, is two short overlaps, not one long one; two captions on one line are judged apart", async () => {
     const result = await checkFiles(
       {
@@ -309,28 +207,6 @@ export default function Video() {
     expect(result.code).toBe(0);
   });
 
-  test("contrast measured again when an element appears outside the text's region", async () => {
-    const result = await checkFiles({
-      "src/video.tsx": `import { Reel, useFrame } from "reel";
-function Scene() {
-  const frame = useFrame();
-  return (
-    <div style={{ position: "absolute", inset: 0, background: "#000" }}>
-      {frame >= 5 ? <div style={{ position: "absolute", left: 0, top: 0, width: 10, height: 10, zIndex: 5 }} /> : null}
-      <p style={{ position: "absolute", left: 100, top: 60, margin: 0, font: "16px sans-serif", color: "#333" }}>Grey text</p>
-    </div>
-  );
-}
-export default function Video() {
-  return <Reel width={320} height={180} fps={10} frames={20}><Scene /></Reel>;
-}`,
-    });
-
-    expect(result.findings.map((one) => [one.code, one.frames])).toEqual([
-      ["low_contrast", [0, 19]],
-    ]);
-  });
-
   test("a frame that fails between samples is reported at its frame, and the sweep's findings stand", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
@@ -358,44 +234,4 @@ export default function Video() {
       }),
     );
   });
-
-  test("contrast is judged once a fade or colour change holds; a blinking cursor does not excuse settled text beside it", async () => {
-    const files = {
-      "src/video.tsx": `import { Clip, Reel, lerp, progress, useFrame } from "reel";
-function Scene() {
-  const frame = useFrame();
-  const opacity = progress(frame, 0, 120);
-  const grey = Math.round(lerp(0x20, 0x50, progress(frame, 0, 120)));
-  const text = { position: "absolute", margin: 0, left: 400, font: "32px sans-serif" } as const;
-  return (
-    <>
-      <p style={{ ...text, top: 200, color: "#8a8a8a", opacity }}>Accent words that pass</p>
-      <p style={{ ...text, top: 400, color: "#333", opacity }}>Accent words that fail</p>
-      <p style={{ ...text, top: 600, color: \`rgb(\${grey}, \${grey}, \${grey})\` }}>Colour that settles</p>
-      <p style={{ ...text, top: 800, color: "#333" }}>Typed words<span style={{ opacity: 0.55 + 0.45 * Math.sin(frame / 3) }}>|</span></p>
-    </>
-  );
-}
-export default function Video() {
-  return (
-    <Reel width={1920} height={1080} fps={30}>
-      <Clip frames={150} style={{ background: "#000" }}><Scene /></Clip>
-    </Reel>
-  );
-}`,
-    };
-    const results = await Promise.all([checkFiles(files), checkFiles(files, "--samples", "30")]);
-
-    for (const result of results) {
-      expect(
-        result.findings
-          .filter((one) => one.code === "low_contrast")
-          .map((one) => [one.line, one.frames]),
-      ).toEqual([
-        [12, [0, 149]],
-        [10, [120, 149]],
-      ]);
-    }
-    // Two checks, one of every frame, ran 60 s on a CI runner.
-  }, 120_000);
 });
