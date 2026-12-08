@@ -54,7 +54,7 @@ const RASTER_NOISE_SHARE = 0.0001;
  *   changed: state or a clock moved it;
  * - else the topmost element that paints over the whole rect, with those
  *   above it that paint inside it, drew the same box with other pixels: an
- *   image (a picture that differs, or was decoded or resampled otherwise),
+ *   image that covers it (a picture that differs, or was decoded or resampled otherwise),
  *   or what the probe does not compare (a colour, a sub-pixel offset or
  *   scale, a layer `will-change: transform` keeps at its first scale).
  */
@@ -103,7 +103,8 @@ export function compareFrames(
         message: `${lead}, and the box, opacity or text of ${what} differs between them`,
         fix: "compute everything shown from useFrame() alone: no timers, clocks or Math.random, no state kept between renders (module variables, refs, effects that set state), and no data that changes between page loads",
       }
-    : suspects.some((element) => element.paints.includes("image"))
+    : // Suspects run topmost first, so the last is what covers the rect: icons on a panel are not the cause.
+      suspects.at(-1)?.paints.includes("image")
       ? {
           message: `${lead} inside ${what}, while every element's box, opacity and text are the same: the picture differs, from a src or drawing that changes between page loads or visits, or an image decoded or resampled otherwise`,
           fix: "give the image one src on every page load and visit and draw a canvas from useFrame() alone; export a large image near the size it is shown at",
