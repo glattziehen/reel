@@ -113,14 +113,14 @@ test("data-fit: one page seeking forward and another seeking backward agree on e
         expect(back.get(frame), `frame ${frame}`).toEqual(ahead.get(frame));
       // image: the label fits; the picture beside it spills. tiny: authored below the floor, kept. animated: the fit wins over the animation.
       // toggled: its own size again once data-fit is gone.
-      expect(ahead.get(65)).toEqual(["8px"]);
+      expect(ahead.get(65)).toEqual(["5px"]);
       expect(parseFloat(ahead.get(85)![0]!)).toBeLessThan(48);
       expect(ahead.get(92)).toHaveLength(1);
       expect(parseFloat(ahead.get(92)![0]!)).toBeLessThan(48);
       expect(ahead.get(97)).toEqual(["48px"]);
       expect(ahead.get(75)).toEqual(["48px"]);
       // floor: the minimum. tight: tight leading does not shrink a label that fits.
-      expect(ahead.get(55)).toEqual(["9.36px"]);
+      expect(ahead.get(55)).toEqual(["6.48px"]);
       expect(ahead.get(105)).toEqual(["48px"]);
       // typed: React commits at the authored size whatever the frame before.
       expect(new Set(typed)).toEqual(new Set(["48px"]));

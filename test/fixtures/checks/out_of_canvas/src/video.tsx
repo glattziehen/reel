@@ -1,12 +1,12 @@
 import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 
 // Clips at 10 fps: bad 0–9, clean 10–19, allowed 20–29, entrance 30–49,
-// ticker 50–69, band 70–79, corner 80–89. Only elements marked "expect"
-// may be reported: an entrance from off the canvas is a transition, and a
-// band of footage past both side edges a bleed.
+// ticker 50–69, bar 70–89, images 90–99. Only elements marked "expect"
+// may be reported: an entrance from off the canvas is a transition, a
+// ticker clipped by a bar inside the canvas is inside it, and images may
+// bleed off any edge.
 const page = { background: "#000", color: "#fff", font: "16px sans-serif" };
 const text = { position: "absolute", margin: 0, top: 80, whiteSpace: "nowrap" } as const;
-const corner = { position: "absolute", left: -30, top: -30 } as const;
 
 /** Slides in from off the left edge over 12 frames, then rests. */
 function Entrance() {
@@ -21,6 +21,18 @@ function Ticker() {
     <p /* expect */ style={{ ...text, left: 150, translate: `${x}px 0` }}>
       Markets rally on rate news today
     </p>
+  );
+}
+
+/** The ticker's twin inside a centred bar that clips it. */
+function Bar() {
+  const x = lerp(0, -50, progress(useFrame(), 0, 20));
+  return (
+    <div style={{ position: "absolute", left: 60, top: 80, width: 200, overflow: "hidden" }}>
+      <p style={{ margin: 0, whiteSpace: "nowrap", translate: `${90 + x}px 0` }}>
+        Markets rally on rate news today
+      </p>
+    </div>
   );
 }
 
@@ -45,11 +57,17 @@ export default function Video() {
         <Clip name="ticker" frames={20} style={page}>
           <Ticker />
         </Clip>
-        <Clip name="band" frames={10} style={page}>
-          <canvas width={360} height={60} style={{ position: "absolute", left: -20, top: 60 }} />
+        <Clip name="bar" frames={20} style={page}>
+          <Bar />
         </Clip>
-        <Clip name="corner" frames={10} style={page}>
-          <canvas /* expect */ width={60} height={60} style={corner} />
+        <Clip name="images" frames={10} style={page}>
+          {/* A device peeking up from the bottom edge, and a shape off a corner. */}
+          <canvas
+            width={80}
+            height={140}
+            style={{ position: "absolute", left: 120, bottom: -60 }}
+          />
+          <canvas width={60} height={60} style={{ position: "absolute", left: -30, top: -30 }} />
         </Clip>
       </Montage>
     </Reel>

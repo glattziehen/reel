@@ -3,7 +3,7 @@
 // model: Text that fits its box.
 
 /** Minimum text size, as a fraction of the frame's short side: `text_too_small`'s, and the floor a fit stops at. */
-export const MIN_TEXT = 0.026;
+export const MIN_TEXT = 0.018;
 
 /** A fit stops once the fitting and the overflowing size are this close, in CSS pixels. */
 const STEP = 0.5;
@@ -121,10 +121,10 @@ function fit(element: HTMLElement, floor: number): void {
  * the box `text_overflow` measures against; and the ratio of box to text
  * that estimates the size that fits. A range gives each line's content area,
  * ascent to descent, which on a line height under 1 reaches past the line
- * box: it is cut to the line height, as tight leading lays text out. Line
- * boxes hold the ink but for an italic's overhang, which `text_overflow`
- * still judges. Only HTML text counts: an image or an SVG beside a label is
- * not the label's to fit.
+ * box: it is cut to the line height, as tight leading lays text out.
+ * Sideways, `text_overflow` measures content areas too, so an italic's
+ * overhang counts for neither. Only HTML text counts: an image or an SVG
+ * beside a label is not the label's to fit.
  */
 function measure(element: HTMLElement): { fits: boolean; ratio: number } {
   const outer = element.getBoundingClientRect();

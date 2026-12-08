@@ -89,7 +89,7 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
         const boxShows = element.visible.w > 0 && element.visible.h > 0;
         // Text counts where its ink shows, not its box: ink pushed out of a clip shows nothing.
         const inkShows = element.words.some((word) => {
-          const shown = intersect(intersect(word.ink, element.clipping ?? word.ink), canvas);
+          const shown = intersect(intersect(word.ink, element.clipping), canvas);
           return shown.w > 0 && shown.h > 0;
         });
         return (boxShows && element.paints.length > 0) || inkShows;
