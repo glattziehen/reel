@@ -102,4 +102,4 @@ A caption starts on its first word and holds for the read time `line_too_brief` 
 
 - `CHARS = 20` makes captions of at most 20 characters: fewer words at once, for large type on a narrow frame. Fast speech can then make a caption too brief to read (`line_too_brief`); raise the number if that was not meant. Pass the same `chars` to every `caption()` call of a line, the clip's length included, or the last caption's end is computed for other captions.
 - Keep the caption box clear of the frame's edges and let it wrap, long words included (`overflowWrap: "anywhere"`; no `whiteSpace: "nowrap"`), or a long word overflows it (`text_overflow`).
-- Put a dark panel or a solid background behind the text, as above: over footage, plain white text gets a `low_contrast` note wherever the picture is light.
+- Put a dark panel or a solid background behind the text, as above: over footage, plain white text is unreadable wherever the picture is light, and `reel check` does not measure contrast.

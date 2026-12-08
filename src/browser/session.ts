@@ -54,11 +54,11 @@ export type View = {
    * frame whose seek threw, as `Session.probeRun`.
    */
   seek(frame: number | number[], signal?: AbortSignal): Promise<void>;
-  /** Screenshots what the page shows now, without seeking: a PNG of the whole frame unless `shot` says otherwise. */
-  screenshot(signal?: AbortSignal, shot?: Omit<Shot, "scale">): Promise<Buffer>;
+  /** Screenshots the whole frame the page shows now, without seeking: a PNG unless `shot` says otherwise. */
+  screenshot(signal?: AbortSignal, shot?: Pick<Shot, "format">): Promise<Buffer>;
   /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
   probe(signal?: AbortSignal): Promise<ProbedElement[]>;
-  /** Runs `fn` in the page, for measurements that change it, such as hiding text before a screenshot. */
+  /** Runs `fn` in the page, such as waiting for its next frames before a screenshot. */
   evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A, signal?: AbortSignal): Promise<R>;
   close(): Promise<void>;
 };
@@ -473,8 +473,8 @@ async function start(
                 s,
               )
             : step(`seek(${target})`, target, view.seek(target), s),
-        screenshot: (s, { format = "png", clip } = {}) =>
-          step("a screenshot", undefined, view.screenshot(info, clipScale, format, clip), s),
+        screenshot: (s, { format = "png" } = {}) =>
+          step("a screenshot", undefined, view.screenshot(info, clipScale, format), s),
         probe: (s) => step("probing the page", undefined, view.probe(), s),
         evaluate: (fn, arg, s) =>
           step(

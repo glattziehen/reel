@@ -121,6 +121,6 @@ Libraries that animate on their own clock fail the same way. Drive any library f
 
 ## Motion and the checks
 
-- Text below half opacity is not judged for layout or contrast. A layout or contrast problem is ignored while the text moves on every sampled frame, unless that motion lasts 1.5 s, so a short entrance or exit is not reported; once the text rests, the problem is reported as usual. A ticker half off the edge for 2 s is reported.
+- Text below half opacity is not judged for layout. A layout problem is ignored while the text moves on every sampled frame, unless that motion lasts 1.5 s, so a short entrance or exit is not reported; once the text rests, the problem is reported as usual. A ticker half off the edge for 2 s is reported.
 - `line_too_brief` is a note when a text block of three or more words, all its lines counted together, is on screen for less than 0.75 × (0.5 s + 0.3 s per word); if that was not meant, lengthen the clip or cut words. One or two words flashed in kinetic type, and text holding `<pre>` or `<code>`, are not judged.
 - `dead_stretch` is a note when the whole frame stays unchanged for more than 5 s. One moving element anywhere is enough. A still you mean, such as a slide held while the voice reads it, can stay as it is.

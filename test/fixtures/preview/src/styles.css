@@ -53,6 +53,15 @@
   top: 100px;
   margin: 0;
   font-size: 24px;
-  /* Dark on the dark scene, so `reel check --scene label` reports low_contrast. */
   color: #1e293b;
+}
+/* Wider than its box, so `reel check --scene label` reports text_overflow. */
+.source {
+  position: absolute;
+  left: 20px;
+  top: 140px;
+  width: 20px;
+  margin: 0;
+  font-size: 16px;
+  white-space: nowrap;
 }
