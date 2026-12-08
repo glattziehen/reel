@@ -61,9 +61,6 @@ export type LayoutData = {
  */
 const MOVING_PERSIST = 1.5;
 
-/** Text at least this large (fraction of the short side) needs contrast 3 instead of 4.5. */
-export const LARGE_TEXT = 0.04;
-
 /**
  * Two ink boxes overlap when they share this fraction of the smaller one's
  * height, both ways. Ink boxes are word bounds, not glyphs: display type at

@@ -29,6 +29,35 @@ export default function Video() {
     ]);
   });
 
+  test("a full-frame curtain off the canvas and an SVG over the frame do not excuse low contrast", async () => {
+    const result = await checkFiles({
+      "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
+const text = { position: "absolute", margin: 0, left: 60, top: 70, font: "16px sans-serif", color: "#333" } as const;
+const layer = { position: "absolute", inset: 0 } as const;
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Montage>
+        <Clip name="curtain" frames={10} style={{ background: "#000" }}>
+          <p style={text}>Dark words</p>
+          <div style={{ ...layer, background: "#000", translate: "100% 0" }} />
+        </Clip>
+        <Clip name="drawing" frames={10} style={{ background: "#000" }}>
+          <p style={text}>Dark words</p>
+          <svg width={320} height={180} style={layer}><rect width={10} height={2} fill="#fff" /></svg>
+        </Clip>
+      </Montage>
+    </Reel>
+  );
+}`,
+    });
+
+    expect(result.findings.map((one) => [one.code, one.clip])).toEqual([
+      ["low_contrast", "curtain"],
+      ["low_contrast", "drawing"],
+    ]);
+  });
+
   test("faint text under a transparent overlay is low contrast, not hidden", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel } from "reel";
@@ -37,7 +66,7 @@ export default function Video() {
     <Reel width={320} height={180} fps={10}>
       <Clip frames={10} style={{ background: "#202020" }}>
         <p style={{ position: "absolute", margin: 0, left: 60, top: 70, font: "16px sans-serif", color: "#242424" }}>Faint words</p>
-        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(transparent, transparent 80%, #000)" }} />
+        <div style={{ position: "absolute", inset: 20, background: "linear-gradient(transparent, transparent 80%, #000)" }} />
       </Clip>
     </Reel>
   );

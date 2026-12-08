@@ -12,7 +12,7 @@ import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 describe.concurrent("reel check: each measured code on its fixture", () => {
   const cases: [string, string, RegExp][] = [
     ["text_overflow", "error", /"Overflowing words" runs \d+(\.\d)? px past its 60×24 px box/],
-    ["text_occluded", "warning", /hidden under the div at src\/video\.tsx:28/],
+    ["text_occluded", "warning", /hidden under the div at src\/video\.tsx:29/],
     ["text_too_small", "warning", /font size 2\.4 px on screen, minimum 3\.2 px/],
     ["low_contrast", "warning", /contrast 1\.\d:1 .* below 2:1/],
   ];

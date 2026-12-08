@@ -55,13 +55,13 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
     name: "read time",
     async frame(frame) {
       const elements = await frame.probe();
-      // Code on screen is shown, not read token by token: its words are not counted.
+      // Code on screen is shown, not read token by token: a block holding any is not judged.
       const inCode = (index: number | null): boolean =>
         index !== null &&
         (/^(pre|code)$/.test(elements[index]!.tag) || inCode(elements[index]!.parent));
       const texts = textBlocks(elements, canvas)
         .filter((block) => block.words.length > 0 && block.text !== "")
-        .filter((block) => !block.words.every((word) => inCode(word.element)))
+        .filter((block) => !block.words.some((word) => inCode(word.element)))
         .map((block) => ({
           place: block.place,
           source: elements[block.root]!.source,
@@ -375,9 +375,14 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
   return observations;
 }
 
+/**
+ * Numbers with their separators count as one (`500` and `2,500` agree), and
+ * a trailing typewriter cursor is dropped: `Build|` lies within `Building|`.
+ */
 function sameLine(a: string, b: string): boolean {
-  const x = a.replace(/\d+/g, "#");
-  const y = b.replace(/\d+/g, "#");
+  const plain = (text: string) => text.replace(/\d[\d,.]*/g, "#").replace(/\s*[|_▌█]$/u, "");
+  const x = plain(a);
+  const y = plain(b);
   return x.includes(y) || y.includes(x);
 }
 
