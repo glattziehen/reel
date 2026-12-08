@@ -1,5 +1,5 @@
 {
-  "name": "timeline-empty-sequence",
+  "name": "montage-iterator",
   "private": true,
   "type": "module",
   "dependencies": {

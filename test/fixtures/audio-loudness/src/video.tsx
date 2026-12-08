@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 
 // Written by the test: public/quiet.wav is public/loud.wav 14 dB down, as
 // two lines recorded at different levels. Both are levelled to −20 LUFS.
@@ -6,7 +6,7 @@ import { Clip, Reel, Sequence } from "reel";
 export default function Video() {
   return (
     <Reel width={160} height={90} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="one" frames={130}>
           <audio src="/quiet.wav" data-loudness={-20} />
         </Clip>
@@ -16,7 +16,7 @@ export default function Video() {
             <div />
           </Clip>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

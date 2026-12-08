@@ -510,8 +510,8 @@ describe("reel init on the command line", () => {
         severity: "error",
         file: "src/video.tsx",
         line: 6,
-        message: "the video has no clip yet: its <Sequence> is empty",
-        fix: 'add the first scene inside the <Sequence>: <Clip name="…" frames={…}>',
+        message: "the video has no clip yet: its <Montage> is empty",
+        fix: 'add the first scene inside the <Montage>: <Clip name="…" frames={…}>',
       },
     ]);
     expect(JSON.parse(second.stdout)).toEqual({

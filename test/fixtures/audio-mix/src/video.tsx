@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 // Written by the test. click.wav: a click 0.1 s in. clicks.wav: clicks at 0
 // and 0.8 s. talk.mov: a click in its sound at 1 s.
 import click from "./click.wav";
@@ -36,7 +36,7 @@ export default function Video() {
         {/* Relative, as a path in public/ may be written. */}
         <audio src="gap.mkv" />
       </Clip>
-      <Sequence>
+      <Montage>
         <Clip name="a" frames={20} />
         <Clip name="b1" frames={20}>
           <Half />
@@ -44,7 +44,7 @@ export default function Video() {
         <Clip name="b2" frames={20}>
           <Half />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

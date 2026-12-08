@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, lerp, progress, useFrame } from "reel";
+import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 
 // Clips of 10 frames at 10 fps, so "bad" shows on frames 0–9. Each clip
 // holds one case; only the element marked "expect" may be reported.
@@ -22,7 +22,7 @@ function Sliding() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="bad" frames={10} style={page}>
           <p /* expect */ style={text}>Hidden words</p>
           <div style={cover} />
@@ -41,7 +41,7 @@ export default function Video() {
           <p style={text}>Hidden words</p>
           <Sliding />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, slide } from "reel";
+import { Clip, Reel, Montage, slide } from "reel";
 
 // During each slide two of the clips' headings show at once: the incoming one
 // is the line's second element there and its first after.
@@ -13,7 +13,7 @@ const page = {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         {words.map((word, i) => (
           <Clip
             key={word}
@@ -25,7 +25,7 @@ export default function Video() {
             <h1 style={{ fontSize: 120 }}>{word}</h1>
           </Clip>
         ))}
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

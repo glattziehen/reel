@@ -129,13 +129,13 @@ async function exampleProject(files: { path: string; code: string }[]): Promise<
     await writeFile(
       join(root, "src/video.tsx"),
       [
-        `import { Clip, Reel, Sequence } from "reel";`,
+        `import { Clip, Reel, Montage } from "reel";`,
         ...scenes.map((scene) => `import { ${scene.name} } from "${scene.from}";`),
         `import "./styles.css";`,
         `export default function Video() {`,
-        `  return (<Reel width={1920} height={1080} fps={30}><Sequence>`,
+        `  return (<Reel width={1920} height={1080} fps={30}><Montage>`,
         ...scenes.map((scene) => `<Clip name="${scene.name}" frames={90}><${scene.name} /></Clip>`),
-        `  </Sequence></Reel>);`,
+        `  </Montage></Reel>);`,
         `}`,
       ].join("\n"),
     );

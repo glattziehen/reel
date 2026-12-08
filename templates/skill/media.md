@@ -13,7 +13,7 @@ A path that names no file is `missing_file`. Set the file as the tag's own `src`
 
 ```tsx
 // src/video.tsx
-import { Clip, Reel, Sequence, fade } from "reel";
+import { Clip, Reel, Montage, fade } from "reel";
 import footage from "./footage.mp4";
 import "./styles.css";
 
@@ -23,14 +23,14 @@ export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
       <audio src="/music.mp3" data-volume="0.6" />
-      <Sequence>
+      <Montage>
         <Clip name="photo" frames={90}>
           <img src="/photo.jpg" style={fill} />
         </Clip>
         <Clip name="footage" frames={120} enter={fade()}>
           <video src={`${footage}#t=1,5`} muted style={fill} />
         </Clip>
-      </Sequence>
+      </Montage>
       <Clip start={75} frames={30}>
         <audio src="/whoosh.mp3" />
       </Clip>
@@ -68,7 +68,7 @@ Narration over a screen recording: type while line 1 plays, hold until it ends, 
 
 ```tsx
 // src/video.tsx
-import { Clip, Reel, Sequence, ease, progress, useFrame, zoom } from "reel";
+import { Clip, Reel, Montage, ease, progress, useFrame, zoom } from "reel";
 
 const fill = { width: "100%", height: "100%" } as const;
 
@@ -81,7 +81,7 @@ function Results() {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="typing" frames={151}>
           <video src="/signup.mp4#t=1.5,4.2" muted data-hold style={fill} />
           <audio src="/voice/01.wav" />
@@ -90,7 +90,7 @@ export default function Video() {
           <Results />
           <audio src="/voice/02.wav" />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }
@@ -141,7 +141,7 @@ A music bed usually runs under the whole video: outside every clip, at about 0.6
 
 ```tsx
 // src/video.tsx
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 import footage from "./footage.mp4";
 
 const fill = { width: "100%", height: "100%", objectFit: "cover" } as const;
@@ -150,7 +150,7 @@ export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
       <audio src="/music.mp3" loop data-volume="0:0.6 480:0.6 540:0" />
-      <Sequence>
+      <Montage>
         <Clip frames={180}>
           <video src={footage} muted style={fill} />
         </Clip>
@@ -160,7 +160,7 @@ export default function Video() {
         <Clip frames={180}>
           <video src={footage} muted style={fill} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

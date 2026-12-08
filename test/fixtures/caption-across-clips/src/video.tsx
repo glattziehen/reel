@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 
 // One caption across three clips cut back to back, each rendered from the
 // same JSX line: on screen for 1.8 s without a break.
@@ -12,13 +12,13 @@ const page = {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         {[0, 1, 2].map((i) => (
           <Clip key={i} name={`part-${i}`} frames={18} style={page}>
             <h1 style={{ fontSize: 120 }}>Same caption</h1>
           </Clip>
         ))}
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

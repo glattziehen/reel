@@ -16,20 +16,20 @@ import { transitionFrames, transitionStyle, type Transition } from "./transition
 type Elementish = ReactElement<Record<string, unknown>>;
 
 export type ClipProps = {
-  /** Length; may be omitted when a direct child `Clip` or `Sequence` gives it. */
+  /** Length; may be omitted when a direct child `Clip` or `Montage` gives it. */
   frames?: number;
-  /** Frames into the enclosing clip, default 0; not inside a `Sequence`. */
+  /** Frames into the enclosing clip, default 0; not inside a `Montage`. */
   start?: number;
   /** Unique label; selects the clip with `--scene`. */
   name?: string;
-  /** Inside a `Sequence`, not on its first clip. */
+  /** Inside a `Montage`, not on its first clip. */
   enter?: Transition;
   style?: CSSProperties;
   className?: string;
   children?: ReactNode;
 };
 
-/** Where a `Sequence` placed one of its clips. */
+/** Where a `Montage` placed one of its clips. */
 type Slot = { start: number; frames: number; overlap: number; enter: Transition | undefined };
 
 const SlotContext = createContext<Slot | null>(null);
@@ -55,15 +55,15 @@ export function Clip(props: ClipProps) {
   const source = sourceOf(props);
   if (slot === null && props.enter !== undefined) {
     throw new TimelineError(
-      "enter only applies to a clip in a <Sequence>, which it enters over the clip before",
-      "remove enter, or put the clip in a <Sequence> after another clip",
+      "enter only applies to a clip in a <Montage>, which it enters over the clip before",
+      "remove enter, or put the clip in a <Montage> after another clip",
       source,
     );
   }
   if (slot !== null && props.start !== undefined) {
     throw new TimelineError(
-      "a clip in a <Sequence> takes no start: the sequence places it",
-      "remove start, or move the clip out of the <Sequence>",
+      "a clip in a <Montage> takes no start: the montage places it",
+      "remove start, or move the clip out of the <Montage>",
       source,
     );
   }
@@ -136,8 +136,8 @@ function optOuts(props: ClipProps): Record<string, unknown> {
  * Plays its `Clip` children back to back; a clip's `enter` starts it that
  * many frames before the previous one ends.
  */
-export function Sequence(props: { children?: ReactNode }) {
-  const clips = useMemo(() => sequenceClips(props.children, sourceOf(props)), [props]);
+export function Montage(props: { children?: ReactNode }) {
+  const clips = useMemo(() => montageClips(props.children, sourceOf(props)), [props]);
   const slots = useMemo(() => place(clips), [clips]);
   return clips.map((clip, i) => (
     <SlotContext key={clip.key} value={slots[i]!}>
@@ -145,9 +145,9 @@ export function Sequence(props: { children?: ReactNode }) {
     </SlotContext>
   ));
 }
-Object.assign(Sequence, { [SOURCE]: true });
+Object.assign(Montage, { [SOURCE]: true });
 
-function sequenceClips(children: ReactNode, source: string | undefined): Elementish[] {
+function montageClips(children: ReactNode, source: string | undefined): Elementish[] {
   // map hands each child over as written, before it clones it with its key:
   // a clone has lost the line the JSX runtime keeps beside a component's
   // element. One pass, so an iterator's children are read once.
@@ -155,8 +155,8 @@ function sequenceClips(children: ReactNode, source: string | undefined): Element
     if (child === null || child === undefined || typeof child === "boolean") return null;
     if (isValidElement(child) && child.type === Clip) return child;
     throw new TimelineError(
-      "every child of a <Sequence> must be a <Clip>",
-      "wrap the content in a <Clip frames={…}>, or move it out of the <Sequence>",
+      "every child of a <Montage> must be a <Clip>",
+      "wrap the content in a <Clip frames={…}>, or move it out of the <Montage>",
       isValidElement(child) ? (sourceOfElement(child) ?? source) : source,
     );
   });
@@ -184,7 +184,7 @@ function place(clips: Elementish[]): Slot[] {
     if (enter !== undefined) {
       if (i === 0) {
         throw new TimelineError(
-          "the first clip of a <Sequence> has no clip before it to enter over",
+          "the first clip of a <Montage> has no clip before it to enter over",
           "remove enter from the first clip",
           source,
         );
@@ -211,7 +211,7 @@ function fitted(transition: Transition, frames: number): Transition | undefined 
   return frames > 0 ? { ...transition, frames } : undefined;
 }
 
-/** A clip's `frames`, or the end of its last direct child `Clip` or `Sequence`. */
+/** A clip's `frames`, or the end of its last direct child `Clip` or `Montage`. */
 function clipLength(props: ClipProps, source: string | undefined): number {
   if (props.frames !== undefined) {
     checkCount(props.frames, "<Clip> frames", 1, source);
@@ -221,20 +221,20 @@ function clipLength(props: ClipProps, source: string | undefined): number {
   if (derived !== undefined && derived >= 1) return derived;
   if (derived === 0) {
     throw new TimelineError(
-      "a <Clip> without frames takes its length from its <Sequence>, which has no clip yet",
-      'add a <Clip name="…" frames={…}> to the <Sequence>, or give the clip frames={…}',
+      "a <Clip> without frames takes its length from its <Montage>, which has no clip yet",
+      'add a <Clip name="…" frames={…}> to the <Montage>, or give the clip frames={…}',
       source,
     );
   }
   throw new TimelineError(
-    "a <Clip> without frames needs a direct child <Clip> or <Sequence> to take its length from",
+    "a <Clip> without frames needs a direct child <Clip> or <Montage> to take its length from",
     "give the clip frames={…}; a clip whose content is a component cannot derive its length",
     source,
   );
 }
 
 /**
- * Where the last direct child `Clip` or `Sequence` of `children` ends;
+ * Where the last direct child `Clip` or `Montage` of `children` ends;
  * `undefined` when there is none. Only direct children count: a component's
  * output is not known before it renders.
  */
@@ -248,16 +248,16 @@ export function childrenEnd(children: ReactNode): number | undefined {
       const source = sourceOf(props);
       if (props.start !== undefined) checkCount(props.start, "<Clip> start", 0, source);
       length = (props.start ?? 0) + clipLength(props, source);
-    } else if (child.type === Sequence) {
-      length = sequenceLength(props.children, sourceOf(props));
+    } else if (child.type === Montage) {
+      length = montageLength(props.children, sourceOf(props));
     }
     if (length !== undefined) end = Math.max(end ?? 0, length);
   }
   return end;
 }
 
-/** Frames from a sequence's first frame to its last clip's end. */
-function sequenceLength(children: ReactNode, source: string | undefined): number {
-  const last = place(sequenceClips(children, source)).at(-1);
+/** Frames from a montage's first frame to its last clip's end. */
+function montageLength(children: ReactNode, source: string | undefined): number {
+  const last = place(montageClips(children, source)).at(-1);
   return last === undefined ? 0 : last.start + last.frames;
 }

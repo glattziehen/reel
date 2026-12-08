@@ -53,7 +53,7 @@ Put the effect in a clip of its own beside the scenes, not inside a scene's clip
 
 ```tsx
 <Reel width={1920} height={1080} fps={30}>
-  <Sequence>{/* the scenes */}</Sequence>
+  <Montage>{/* the scenes */}</Montage>
   {/* The cut is at frame 90 and the effect peaks at its frame 4. */}
   <Clip start={86} frames={20}>
     <audio src="/sfx/whoosh-1.mp3" data-loudness={-20} />

@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 
 // Three still slides of 3 s at 10 fps, joined by cuts: the picture changes
 // on two frames of 90.
@@ -14,13 +14,13 @@ const titles = ["First idea", "Second idea", "Third idea"];
 export default function Video() {
   return (
     <Reel width={640} height={360} fps={10}>
-      <Sequence>
+      <Montage>
         {titles.map((title) => (
           <Clip key={title} frames={30} style={slide}>
             <p style={{ margin: 0 }}>{title}</p>
           </Clip>
         ))}
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

@@ -161,17 +161,17 @@ export default function Video() {
     // and keeps its second whole, so the next clip cuts; so does the 1-frame one.
     const result = await checkFiles(
       {
-        "src/video.tsx": `import { Clip, Reel, Sequence, fade } from "reel";
+        "src/video.tsx": `import { Clip, Reel, Montage, fade } from "reel";
 const page = { background: "#000" };
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip frames={10} style={page} />
         <Clip frames={2} style={{ background: "#fff" }} enter={fade()} />
         <Clip frames={10} style={page} enter={fade()} />
         <Clip frames={1} style={{ background: "#fff" }} enter={fade()} />
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,

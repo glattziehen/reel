@@ -160,7 +160,7 @@ Each scene lasts its line plus a pause before and after it, so a scene grows and
 
 ```tsx
 // src/video.tsx
-import { Clip, Reel, Sequence, appear, cue, fade, useFrame } from "reel";
+import { Clip, Reel, Montage, appear, cue, fade, useFrame } from "reel";
 import costs from "./voice/01.json";
 import remedy from "./voice/02.json";
 
@@ -182,7 +182,7 @@ function Scene({ heading, detail, at }: { heading: string; detail: string; at: n
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="costs" frames={LEAD + costs.frames + TAIL}>
           <Clip start={LEAD} frames={costs.frames}>
             <audio src="/voice/01.wav" data-loudness={-16} />
@@ -195,7 +195,7 @@ export default function Video() {
           </Clip>
           <Scene heading="One switch" detail="Costs stop rising" at={LEAD + cue(remedy, "stop")} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

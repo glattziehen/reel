@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, appear, ease, fade, lerp, progress, useFrame, zoom } from "reel";
+import { Clip, Reel, Montage, appear, ease, fade, lerp, progress, useFrame, zoom } from "reel";
 // Written by test/bench/setup.ts: a 12 s 1920×1080 screen recording of a
 // dashboard, and a narrated line.
 import demo from "./demo.mp4";
@@ -93,7 +93,7 @@ function Features() {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="title" frames={150}>
           <Title heading="Northwind BI" line="Answers from your data in seconds" />
         </Clip>
@@ -112,7 +112,7 @@ export default function Video() {
         <Clip name="end" frames={150} enter={fade()}>
           <Title heading="Try it today" line="northwind.example" />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, ease, lerp, progress, useFrame } from "reel";
+import { Clip, Reel, Montage, ease, lerp, progress, useFrame } from "reel";
 import "./styles.css";
 
 // Motions that made text jiggle: the two from a user's report (a diagonal
@@ -58,7 +58,7 @@ function PushIn() {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="diagonal" frames={FRAMES} className="stage">
           <Diagonal />
         </Clip>
@@ -71,7 +71,7 @@ export default function Video() {
         <Clip name="push-in" frames={105} className="stage">
           <PushIn />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

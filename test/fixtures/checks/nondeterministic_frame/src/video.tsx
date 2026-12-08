@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clip, Reel, Sequence, useFrame } from "reel";
+import { Clip, Reel, Montage, useFrame } from "reel";
 
 // Clips of 10 frames at 10 fps: timer 0–9, hidden 10–19, clean 20–29. Each
 // moves a box; the first two by a timer, which runs on the wall clock, so a
@@ -37,7 +37,7 @@ function Clean() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="timer" frames={10} style={page}>
           <Timer />
         </Clip>
@@ -47,7 +47,7 @@ export default function Video() {
         <Clip name="clean" frames={10} style={page}>
           <Clean />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }
