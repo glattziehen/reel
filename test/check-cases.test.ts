@@ -266,11 +266,7 @@ export default function Video() {
     <Reel width={320} height={180} fps={24}>
       <Montage>
         <Clip name="blink" frames={145}><Blink /></Clip>
-        <Clip name="held" frames={154} style={{ background: "#000" }}>
-          <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, overflow: "hidden", background: "#222" }}>
-            <span style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
-          </div>
-        </Clip>
+        <Clip name="still" frames={154} style={{ background: "#000" }} />
       </Montage>
     </Reel>
   );

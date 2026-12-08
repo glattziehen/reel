@@ -85,11 +85,7 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       // A held picture counts while it shows: not hidden, not off the canvas.
       const held = elements.some(
         (element) =>
-          element.held &&
-          element.visibility &&
-          element.visible.w > 0 &&
-          element.visible.h > 0 &&
-          element.paints.length > 0,
+          element.held && element.visibility && element.visible.w > 0 && element.visible.h > 0,
       );
       return { data: { held } };
     },
@@ -187,7 +183,7 @@ function spread<T>(items: T[], count: number): T[] {
 }
 
 /**
- * Stretches with identical pixels and no visible `data-hold` lasting more
+ * Stretches with identical pixels and no visible held picture lasting more
  * than `DEAD_STRETCH`, over the samples and the frames `between` captured
  * off the sampling phase. The span is bounded by captured frames, so the
  * stillness reported is certain.

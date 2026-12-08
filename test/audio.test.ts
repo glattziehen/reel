@@ -732,7 +732,7 @@ describe("reel audio words", () => {
     return { path, args };
   }
 
-  test("without whisper-cli on PATH, words are absent and an info finding says why", async () => {
+  test("without whisper-cli on PATH, words are absent and a note says why", async () => {
     const { code, json } = await analyse(speech, "--model", model);
 
     expect(code).toBe(0);
