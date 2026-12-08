@@ -165,17 +165,24 @@ function paeth(a: number, b: number, c: number): number {
 }
 
 /**
- * The bounding rect of the pixels that differ between two PNGs, or
- * `undefined` when they show the same pixels. Equal bytes are equal pixels,
- * so only differing files are decoded.
+ * The bounding rect of the pixels that differ between two PNGs and their
+ * share of all pixels, or `undefined` when they show the same pixels. Equal
+ * bytes are equal pixels, so only differing files are decoded.
  */
-export function differingRect(a: Buffer, b: Buffer): Rect | undefined {
+export function differingPixels(a: Buffer, b: Buffer): { rect: Rect; share: number } | undefined {
   if (a.equals(b)) return undefined;
   const one = decodePng(a);
   const two = decodePng(b);
   if (one.width !== two.width || one.height !== two.height) {
-    return { x: 0, y: 0, w: Math.max(one.width, two.width), h: Math.max(one.height, two.height) };
+    const rect = {
+      x: 0,
+      y: 0,
+      w: Math.max(one.width, two.width),
+      h: Math.max(one.height, two.height),
+    };
+    return { rect, share: 1 };
   }
+  let count = 0;
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -1;
@@ -183,13 +190,18 @@ export function differingRect(a: Buffer, b: Buffer): Rect | undefined {
   for (let y = 0; y < one.height; y++) {
     for (let x = 0; x < one.width; x++) {
       if (samePixel(one, two, y * one.width + x)) continue;
+      count++;
       x0 = Math.min(x0, x);
       x1 = Math.max(x1, x);
       y0 = Math.min(y0, y);
       y1 = Math.max(y1, y);
     }
   }
-  return x1 < 0 ? undefined : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  if (x1 < 0) return undefined;
+  return {
+    rect: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 },
+    share: count / (one.width * one.height),
+  };
 }
 
 /**

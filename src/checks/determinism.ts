@@ -1,7 +1,7 @@
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { finding, type Observation } from "./findings.ts";
-import { differingRect } from "./png.ts";
+import { differingPixels } from "./png.ts";
 import { intersect, located, places, rounded } from "./text.ts";
 
 /**
@@ -32,17 +32,31 @@ export function alternatePath(frame: number, frames: number, windows: Window[]):
 }
 
 /**
+ * The largest share of a frame's pixels two captures of it may differ in
+ * (by more than 2 levels) while every element's box, opacity and text are
+ * the same. Chromium rasters a compositor layer (`translateZ(0)`,
+ * `will-change`, `backdrop-filter`, a scaled image) apart from the page, and
+ * under a changing scale its edge pixels depend on the frames drawn before:
+ * on a board of icon rows, up to 15 pixels at 1920×1080 and 103 at
+ * 3840×2160, 0.0012% of the frame. Real differences measured are 164 pixels
+ * or more at 320×180, 0.28% (see plan: Checks).
+ */
+const RASTER_NOISE_SHARE = 0.0001;
+
+/**
  * `nondeterministic_frame` when the two captures of sample `frame` differ,
- * with the bounding rect of the differing pixels. `forward` and
- * `alternate` are what each view showed. The finding names what drew the
+ * with the bounding rect of the differing pixels; while no element differs,
+ * a difference within `RASTER_NOISE_SHARE` is Chromium's, not the video's.
+ * `forward` and `alternate` are what each view showed. The finding names what drew the
  * difference, its JSX line when all suspects share one, and the likely
  * cause, which tells the agent what to change:
  * - an element whose box, opacity or text differs between the views
  *   changed: state or a clock moved it;
  * - else the topmost element that paints over the whole rect, with those
  *   above it that paint inside it, drew the same box with other pixels: an
- *   image (a picture that differs, or was decoded or resampled otherwise)
- *   or an anti-aliased edge (a fractional scale or position).
+ *   image (a picture that differs, or was decoded or resampled otherwise),
+ *   or what the probe does not compare (a colour, a sub-pixel offset or
+ *   scale, a layer `will-change: transform` keeps at its first scale).
  */
 export function compareFrames(
   frame: number,
@@ -51,13 +65,15 @@ export function compareFrames(
   forward: ProbedElement[],
   alternate: ProbedElement[],
 ): Observation[] {
-  const rect = differingRect(forwardPng, alternatePng);
-  if (rect === undefined) return [];
+  const difference = differingPixels(forwardPng, alternatePng);
+  if (difference === undefined) return [];
+  const { rect } = difference;
   // The probes run after the captures, so what moves on its own clock may
   // have moved out of the rect, or to the same place in both, by then.
   let suspects = differing(forward, alternate, rect);
   if (suspects.length === 0) suspects = differing(forward, alternate, undefined);
   const moved = suspects.length > 0;
+  if (!moved && difference.share <= RASTER_NOISE_SHARE) return [];
   if (!moved) suspects = painters(forward, rect);
   const lines = [...new Set(suspects.map((element) => element.source))];
   const clips = [...new Set(suspects.map((element) => element.clip))];
@@ -93,8 +109,8 @@ export function compareFrames(
           fix: "give the image one src on every page load and visit and draw a canvas from useFrame() alone; export a large image near the size it is shown at",
         }
       : {
-          message: `${lead} drawn by ${what}, while every element's box, opacity and text are the same: usually an anti-aliased edge at a fractional pixel position, from a fractional scale, translate or size`,
-          fix: "put edges on whole pixels: round a scale s of a box w px wide to Math.round(s * w) / w and a translate to Math.round(x), each computed from useFrame() alone",
+          message: `${lead} drawn by ${what}, while every element's box, opacity and text are the same: a colour, sub-pixel offset or scale that depends on the frames drawn before, or a layer under will-change: transform, which Chromium keeps at the scale it first drew it at`,
+          fix: "compute colours, sizes and transforms from useFrame() alone, with no state kept between renders; remove will-change, which a rendered video does not need",
         };
   return [{ ...finding("nondeterministic_frame", { ...where, rect, ...cause }), frame }];
 }
