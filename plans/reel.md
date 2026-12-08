@@ -292,7 +292,7 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 ### Instructions are a short `AGENTS.md` block and a skill read on demand
 
 **Chosen:** `reel init` writes two things.
-- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames` and, for motion and sound, a draft of the changed scene, the full render when asked), and where the skill is.
+- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, motion with `reel inspect --range` and sound with `reel audio`, the full render when asked), and where the skill is.
 - A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the sixteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `captions`, `diagrams` (motion along paths, looping flows), `videos` (several videos from one project), `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
 All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a video, `src/video.tsx` or `src/videos/*`, get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
@@ -502,7 +502,7 @@ Changes, each against the version before on the same captured frames or renders:
 
 At 4K output one x264 thread took 320 ms a frame, slower than the capture, so the count grows with the output's pixels.
 
-The draft needs 8.4 times less CPU than the full render (43–45 s against 363–374 s, two interleaved runs) and finished 5.4 times sooner (12.8 s against 68.7 s); a draft of the 25 s `demo-ask` scene took 4.6 s. The skill and the `AGENTS.md` block now say to review motion and sound with `reel render --scene <name> --draft`; neither had named the flags, so the agent could not have found them.
+The draft needs 8.4 times less CPU than the full render (43–45 s against 363–374 s, two interleaved runs) and finished 5.4 times sooner (12.8 s against 68.7 s); a draft of the 25 s `demo-ask` scene took 4.6 s. The skill and the `AGENTS.md` block first told the agent to review motion and sound with `reel render --scene <name> --draft`. They no longer do: an agent cannot watch an MP4. In a 20 s, three-scene session (GPT-6.2 Sol, scaffold text only) the agent rendered four drafts, 8.5 s or 21% of its tool time, and reviewed motion with `reel inspect --range` and `reel frames --at` instead. The skill now sends motion to `reel inspect --range` and sound to `reel audio`, and names the draft as something to offer a user who wants to watch.
 
 **Rejected:**
 - Chromium's downscale (CDP `clip.scale: 0.5` at device scale 2): its output was the size and bytes of a 1× capture, so it rasters at 1× again and loses the supersampling.
@@ -522,7 +522,7 @@ The design considered:
 - **Key per span:** the encoding (quality, scale, capture, output fps, CRF, preset, size), the versions of reel, Chromium and FFmpeg, and what the span's frames show. The last is the hard part. From the source, as `reel diff` finds which clips an edit touches: props computed in the parent, a constant shared between scenes, the cascade of a stylesheet, `useReel()`, a sibling's length that shifts the clip, or a changed image, font or footage file each reach a clip without an import, and a key that misses one puts stale frames into the final file with no finding to show it. From the page, a fingerprint of each frame (its DOM, adopted stylesheets, the seeked animation times, the hashes of the files it loads): exact only for what the DOM holds, not canvas or WebGL pixels, scroll offsets, form values or shadow roots, and it needs a seek per frame, 15–23 ms against 110–250 ms for the capture.
 - **Audio:** the mix is planned during capture and muxed in under 2 s, so it would be mixed afresh each time.
 
-**Gain on the benchmark:** an edit to one of six scenes would re-render about a sixth of the frames plus a seek per frame for the fingerprint, about a quarter of the full render's time. `reel render --scene <name>` already renders one clip with its sound at the same cost per frame, and a draft of it in a fifteenth of the full render's time (4.6 s against 68.7 s); that is what reviewing an edit needs, and the full file is rendered once at the end.
+**Gain on the benchmark:** an edit to one of six scenes would re-render about a sixth of the frames plus a seek per frame for the fingerprint, about a quarter of the full render's time. `reel render --scene <name>` already renders one clip with its sound at the same cost per frame, and a draft of it in a fifteenth of the full render's time (4.6 s against 68.7 s); that is what a user who wants to watch an edit needs, and the full file is rendered once at the end.
 
 **Revisit when:** users render the full video repeatedly after small edits, where `--scene` and `--draft` do not serve.
 
@@ -1181,7 +1181,7 @@ The agent works through a CLI and reads instructions from files. Nothing is inst
 
 1. Write or edit the components.
 2. `reel check` until no error is left; handle each warning.
-3. `reel frames` and look at the sheet; for motion and the voice's timing, which stills hide, `reel render --scene <name> --draft` of the changed scene.
+3. `reel frames` and look at the sheet; for motion, which stills hide, `reel inspect --range` of the changed scene, and for sound `reel audio`. The agent cannot watch a video, so it reviews with what it can read; a draft render is for the user.
 4. The full `reel render` only when the user asks for the file.
 
 If the user wants to watch, the agent starts `reel preview` in the background and passes on the URL.
