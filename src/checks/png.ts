@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { constants, inflate, inflateSync } from "node:zlib";
+import { inflate } from "node:zlib";
 import type { Rect } from "./findings.ts";
 
 /** Decoded pixels: `channels` bytes per pixel, rows top to bottom. */
@@ -14,81 +14,24 @@ type Parsed = { width: number; height: number; channels: number; compressed: Buf
 
 /**
  * Decodes an 8-bit, non-interlaced greyscale, RGB or RGBA PNG: what Chromium's
- * screenshots are. Comparing frames needs no more, so no dependency.
+ * screenshots are. Comparing frames needs no more, so no dependency. zlib
+ * runs on libuv's thread pool: inflating on the main thread was a quarter of
+ * its time in `reel check`, and it serialised every worker's sweep behind it.
  */
-export function decodePng(png: Buffer): Pixels {
+export async function decodePng(png: Buffer): Promise<Pixels> {
   const parsed = parsePng(png);
-  return unfilter(parsed, inflateSync(parsed.compressed));
-}
-
-/** As `decodePng`, but zlib runs on libuv's thread pool, so captures on other workers go on meanwhile. */
-async function decodePngAsync(png: Buffer): Promise<Pixels> {
-  const parsed = parsePng(png);
-  return unfilter(parsed, await inflateAsync(parsed.compressed));
+  return unfilter(parsed, await inflateAll(parsed));
 }
 
 const inflateAsync = promisify(inflate);
 
 /**
- * Decodes only `rect` (whole pixels inside the image). Chromium's fast
- * encoder filters every row with None or Up, which never look left, so only
- * the compressed prefix holding the rect's rows is inflated and only its
- * columns of the rows above it are summed; other filters fall back to a full
- * decode.
+ * The filtered bytes of every row, in one output buffer: at zlib's default
+ * 16 KiB, a 1080p frame took 500 round trips through the main thread, each
+ * waiting behind the other workers' events.
  */
-export function decodeRegion(png: Buffer, rect: Rect): Pixels {
-  const parsed = parsePng(png);
-  const { width, channels } = parsed;
-  const stride = width * channels;
-  const last = rect.y + rect.h;
-  const raw = inflateRows(parsed, last);
-  for (let y = 0; y < last; y++) {
-    const filter = raw[y * (stride + 1)]!;
-    if (filter !== 0 && filter !== 2)
-      return crop(unfilter(parsed, inflateSync(parsed.compressed)), rect);
-  }
-  const x0 = rect.x * channels;
-  const span = rect.w * channels;
-  const column = new Uint8Array(span);
-  const data = new Uint8Array(rect.h * span);
-  for (let y = 0; y < last; y++) {
-    const base = y * (stride + 1) + 1 + x0;
-    if (raw[y * (stride + 1)] === 2) {
-      // A Uint8Array keeps the low byte: the sum modulo 256 the filter defines.
-      for (let x = 0; x < span; x++) column[x] = column[x]! + raw[base + x]!;
-    } else {
-      column.set(raw.subarray(base, base + span));
-    }
-    if (y >= rect.y) data.set(column, (y - rect.y) * span);
-  }
-  return { width: rect.w, height: rect.h, channels, data };
-}
-
-/**
- * The filtered bytes of at least the first `rows` rows. Compressed bytes run
- * roughly in step with rows, so a prefix a little past the rows' share
- * usually holds them; otherwise the whole stream is inflated.
- */
-function inflateRows({ width, height, channels, compressed }: Parsed, rows: number): Buffer {
-  const needed = rows * (width * channels + 1);
-  const share = Math.ceil(((compressed.length * rows) / height) * 1.25) + 4096;
-  if (rows < height && share < compressed.length) {
-    const partial = inflateSync(compressed.subarray(0, share), {
-      finishFlush: constants.Z_SYNC_FLUSH,
-    });
-    if (partial.length >= needed) return partial;
-  }
-  return inflateSync(compressed);
-}
-
-function crop(pixels: Pixels, rect: Rect): Pixels {
-  const span = rect.w * pixels.channels;
-  const data = new Uint8Array(rect.h * span);
-  for (let y = 0; y < rect.h; y++) {
-    const from = ((rect.y + y) * pixels.width + rect.x) * pixels.channels;
-    data.set(pixels.data.subarray(from, from + span), y * span);
-  }
-  return { width: rect.w, height: rect.h, channels: pixels.channels, data };
+function inflateAll({ width, height, channels, compressed }: Parsed): Promise<Buffer> {
+  return inflateAsync(compressed, { chunkSize: height * (width * channels + 1) });
 }
 
 function parsePng(png: Buffer): Parsed {
@@ -169,10 +112,12 @@ function paeth(a: number, b: number, c: number): number {
  * share of all pixels, or `undefined` when they show the same pixels. Equal
  * bytes are equal pixels, so only differing files are decoded.
  */
-export function differingPixels(a: Buffer, b: Buffer): { rect: Rect; share: number } | undefined {
+export async function differingPixels(
+  a: Buffer,
+  b: Buffer,
+): Promise<{ rect: Rect; share: number } | undefined> {
   if (a.equals(b)) return undefined;
-  const one = decodePng(a);
-  const two = decodePng(b);
+  const [one, two] = await Promise.all([decodePng(a), decodePng(b)]);
   if (one.width !== two.width || one.height !== two.height) {
     const rect = {
       x: 0,
@@ -218,7 +163,7 @@ export async function differingCells(
   cell: number,
 ): Promise<{ columns: number; rows: number; changed: Uint8Array } | undefined> {
   if (a.equals(b)) return undefined;
-  const [one, two] = await Promise.all([decodePngAsync(a), decodePngAsync(b)]);
+  const [one, two] = await Promise.all([decodePng(a), decodePng(b)]);
   if (one.width !== two.width || one.height !== two.height) {
     throw new Error(
       `frames of different sizes: ${one.width}x${one.height}, ${two.width}x${two.height}`,

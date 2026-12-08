@@ -60,14 +60,14 @@ const RASTER_NOISE_SHARE = 0.0001;
  *   sub-pixel offset or scale, a layer `will-change: transform` keeps at
  *   its first scale).
  */
-export function compareFrames(
+export async function compareFrames(
   frame: number,
   forwardPng: Buffer,
   alternatePng: Buffer,
   forward: ProbedElement[],
   alternate: ProbedElement[],
-): Observation[] {
-  const difference = differingPixels(forwardPng, alternatePng);
+): Promise<Observation[]> {
+  const difference = await differingPixels(forwardPng, alternatePng);
   if (difference === undefined) return [];
   const { rect } = difference;
   // The probes run after the captures, so what moves on its own clock may

@@ -162,13 +162,13 @@ describe("reel frames", () => {
     });
     // Sheet tiles may be JPEG; the still is the capture itself, so it must
     // be a PNG, which decodePng checks by its signature.
-    expect(decodePng(await readFile(join(frames, "frame-45.png")))).toMatchObject({
+    expect(await decodePng(await readFile(join(frames, "frame-45.png")))).toMatchObject({
       width: 640,
       height: 360,
     });
     // Frames 39, 44 and 45 show the intro's cream ground: in the first strip
     // they are three cream runs, the PNG still between two JPEG tiles.
-    expect(creamRuns(decodePng(await readFile(join(frames, "cuts-1.png"))))).toBe(3);
+    expect(creamRuns(await decodePng(await readFile(join(frames, "cuts-1.png"))))).toBe(3);
   });
 
   test("--scene counts --range in the clip's own frames", async () => {
@@ -249,7 +249,7 @@ describe("reel frames --at --crop", () => {
       crop: { x: 96, y: 0, w: 64, h: 32, scale: 4 },
       findings: [],
     });
-    const { width, height, channels, data } = decodePng(await readFile(path));
+    const { width, height, channels, data } = await decodePng(await readFile(path));
     expect([width, height]).toEqual([256, 128]);
     const wrong = [];
     for (let y = 0; y < height; y++) {
@@ -302,7 +302,7 @@ describe("reel frames --at --crop", () => {
     expect(left.code, left.stdout + left.stderr).toBe(0);
     expect(JSON.parse(left.stdout).crop).toEqual({ x: 0, y: 0, w: 10, h: 10, scale: 4 });
     const path = join(root, ".reel/frames/crop-0-480-0-32x64.png");
-    const { width, height } = decodePng(await readFile(path));
+    const { width, height } = await decodePng(await readFile(path));
     expect([width, height]).toEqual([128, 256]);
     expect(await pixel(await readFile(path), 64, 128)).toEqual([0xff, 0xcc, 0x00]);
   });
@@ -729,7 +729,7 @@ async function gridColumns(colour: string): Promise<number[]> {
   ]);
   const result = await reelIn(dir, "frames", "flat.mp4", "--at", "0", "--json");
   expect(result.code, result.stderr).toBe(0);
-  const sheet = decodePng(await readFile(JSON.parse(result.stdout).sheets[0]));
+  const sheet = await decodePng(await readFile(JSON.parse(result.stdout).sheets[0]));
   const pixel = (x: number, y: number) => {
     const at = (y * sheet.width + x) * sheet.channels;
     return [...sheet.data.subarray(at, at + 3)];

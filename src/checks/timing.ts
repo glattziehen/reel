@@ -97,7 +97,11 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       const observations: Observation[] = [];
       // The video's first frame is its poster and thumbnail; a clip's first
       // frame is usually mid-transition, so only the video is judged.
-      if (context.video && frame.frame === 0 && singleColour(frame.png)) {
+      if (
+        context.video &&
+        frame.frame === 0 &&
+        (await singleColour(await frame.view.screenshot(frame.signal)))
+      ) {
         observations.push({
           ...finding("first_frame_empty", {
             message:
@@ -320,8 +324,8 @@ function mostlyStill(
   }));
 }
 
-function singleColour(png: Buffer): boolean {
-  const { data, channels } = decodePng(png);
+async function singleColour(png: Buffer): Promise<boolean> {
+  const { data, channels } = await decodePng(png);
   const first = [...data.subarray(0, Math.min(3, channels))];
   for (let at = 0; at < data.length; at += channels) {
     for (let channel = 0; channel < first.length; channel++) {

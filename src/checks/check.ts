@@ -31,9 +31,10 @@ import { typeCheck } from "./types.ts";
 export type Frame = {
   /** The video's frame. */
   frame: number;
-  /** The forward view's capture of `frame`. */
-  png: Buffer;
-  /** The forward view, showing `frame`. Checks only read it: the sweep goes on from this page. */
+  /**
+   * The forward view, showing `frame`. Checks only read it, and capture
+   * exact pixels of it where they measure them: the sweep goes on from this page.
+   */
   view: View;
   /** The rendered tree at `frame`, walked once per frame however many checks ask. */
   probe(): Promise<ProbedElement[]>;
@@ -49,10 +50,19 @@ export type Frame = {
   signal: AbortSignal;
 };
 
+/**
+ * How the sweep captures a frame to compare it with others: as `render`
+ * hands frames to the encoder, a JPEG at quality 90. A difference this
+ * capture does not keep does not reach a rendered video. It is a fifth of a
+ * fast PNG's encode time and a twentieth of its bytes, which the PNG sent
+ * through the main thread twice a sample (see plan: Checks).
+ */
+const FINGERPRINT = { format: "jpeg" } as const;
+
 /** A sampled frame, after the sweep, in frame order. */
 export type FrameRecord<D> = {
   frame: number;
-  /** SHA-1 of the forward capture: equal hashes are equal pixels. */
+  /** SHA-1 of the forward view's `FINGERPRINT`: equal hashes are equal pictures. */
   hash: string;
   /** What this check's `frame` returned as `data`; absent when the frame failed. */
   data?: D;
@@ -394,7 +404,7 @@ async function sweep(
     const captured = await pool.map(extraFrames, async (session, frame, signal) => {
       try {
         return createHash("sha1")
-          .update(await session.capture(frame, signal))
+          .update(await session.capture(frame, signal, FINGERPRINT))
           .digest("hex");
       } catch (error) {
         signal.throwIfAborted();
@@ -467,14 +477,33 @@ async function sweepChunk(
       if (two.status === "rejected") {
         observations.push(...failedAt(at, two.reason, signal, context.scope.first));
       }
-      let png: Buffer;
+      // The diagnostic view, once open, seeks beside the forward view, so a
+      // check that measures there does not wait for it. A view whose seek
+      // fails is dropped; a check that uses it reports the failure.
+      const early = shared.view;
+      const earlySeek = early?.then((one) => one.seek(at, signal));
+      earlySeek?.catch(async () => {
+        if (shared.view === early) shared.view = undefined;
+        await early?.then((one) => one.close()).catch(() => {});
+      });
+      // The alternate view is another page: its path and capture run while
+      // the forward view seeks, captures and is measured.
+      const second = alternate;
+      const secondShot = second && alternateFingerprint(second, at, context, signal);
+      secondShot?.catch(() => {});
+      let fingerprint: Buffer;
       try {
         await forward.seek(at, signal);
-        png = await forward.screenshot(signal);
+        fingerprint = await forward.screenshot(signal, FINGERPRINT);
       } catch (error) {
         observations.push(...failedAt(at, error, signal, context.scope.first));
         await forward.close();
         forward = undefined;
+        // Nothing to compare with; a view whose path failed is reopened.
+        if (secondShot && !(await secondShot.then(() => true, () => false))) {
+          await second?.close();
+          alternate = undefined;
+        }
         continue;
       }
       const view = forward;
@@ -482,7 +511,6 @@ async function sweepChunk(
       let diagnosed: Promise<View> | undefined;
       const frame: Frame = {
         frame: at,
-        png,
         view,
         probe: () => (probed ??= view.probe(signal)),
         diagnostic: () =>
@@ -490,7 +518,8 @@ async function sweepChunk(
             const opening = (shared.view ??= session.open(signal));
             try {
               const one = await opening;
-              await one.seek(at, signal);
+              if (opening === early) await earlySeek;
+              else await one.seek(at, signal);
               return one;
             } catch (error) {
               // Its failure is the check's; the next use opens a fresh one.
@@ -504,7 +533,7 @@ async function sweepChunk(
       };
       const record: Sampled = {
         frame: at,
-        hash: createHash("sha1").update(png).digest("hex"),
+        hash: createHash("sha1").update(fingerprint).digest("hex"),
         data: new Map(),
       };
       for (const check of context.checks) {
@@ -519,21 +548,17 @@ async function sweepChunk(
         }
       }
       records.push(record);
-      if (alternate === undefined) continue;
+      if (second === undefined || secondShot === undefined) continue;
       try {
-        for (const visit of alternatePath(at, context.total, context.windows)) {
-          await alternate.seek(visit, signal);
-        }
-        await alternate.seek(at, signal);
-        let other = await alternate.screenshot(signal);
-        if (!other.equals(png)) {
+        let other = await secondShot;
+        if (!other.equals(fingerprint)) {
           // A capture right after a seek can keep stale pixels at anti-aliased
           // edges when a seek before it moved them and was never captured, as
           // the path's seeks are not: under a slow frame-driven scale a line's
           // end differed by up to 12 levels, and two frames later the same page
           // matched the forward view (see plan: Checks). State and clocks
           // still differ after the wait; equal samples never pay for it.
-          await alternate.evaluate(
+          await second.evaluate(
             () =>
               new Promise<void>((done) =>
                 requestAnimationFrame(() => requestAnimationFrame(() => done())),
@@ -541,11 +566,18 @@ async function sweepChunk(
             undefined,
             signal,
           );
-          other = await alternate.screenshot(signal);
+          other = await second.screenshot(signal, FINGERPRINT);
         }
-        if (!other.equals(png)) {
-          const [one, two] = await Promise.all([frame.probe(), alternate.probe(signal)]);
-          observations.push(...compareFrames(at, png, other, one, two));
+        if (!other.equals(fingerprint)) {
+          // Exact pixels for the comparison, which allows raster noise and
+          // finds the rect that differs; both views still show the frame.
+          const [png, otherPng, one, two] = await Promise.all([
+            view.screenshot(signal),
+            second.screenshot(signal),
+            frame.probe(),
+            second.probe(signal),
+          ]);
+          observations.push(...(await compareFrames(at, png, otherPng, one, two)));
         }
       } catch (error) {
         // A failure on the way is the frame's that threw, not this sample's:
@@ -567,7 +599,7 @@ async function sweepChunk(
             ...(error as FindingsError).findings.filter((one) => one.frames?.[0] === failed),
           );
         }
-        await alternate.close();
+        await second.close();
         alternate = undefined;
       }
     }
@@ -575,6 +607,17 @@ async function sweepChunk(
     await Promise.all([forward?.close(), alternate?.close()]);
   }
   return { records, observations, excursions };
+}
+
+/** The alternate view's fingerprint of `at`, after seeking `alternatePath(at)`. */
+async function alternateFingerprint(
+  view: View,
+  at: number,
+  context: { total: number; windows: Window[] },
+  signal: AbortSignal,
+): Promise<Buffer> {
+  await view.seek([...alternatePath(at, context.total, context.windows), at], signal);
+  return view.screenshot(signal, FINGERPRINT);
 }
 
 /**
