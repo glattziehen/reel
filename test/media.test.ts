@@ -1213,7 +1213,7 @@ describe("media_ends_early", () => {
     expect(ends).toEqual([
       {
         code: "media_ends_early",
-        severity: "warning",
+        severity: "note",
         file: "src/video.tsx",
         line: 14,
         clip: "bad",
@@ -1242,7 +1242,7 @@ describe("transition_same_footage", () => {
     expect(blends).toEqual([
       {
         code: "transition_same_footage",
-        severity: "warning",
+        severity: "note",
         file: "src/video.tsx",
         line: 20,
         clip: "blend",
@@ -1254,7 +1254,7 @@ describe("transition_same_footage", () => {
       },
       {
         code: "transition_same_footage",
-        severity: "warning",
+        severity: "note",
         file: "src/video.tsx",
         line: 46,
         clip: "held",

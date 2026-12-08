@@ -18,6 +18,19 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(run.stdout).toMatch(/^no findings · \d+ frames sampled\n$/);
   });
 
+  test("text marks each finding's severity and counts them; only an error fails the check", async () => {
+    const run = async (fixture: string) =>
+      reelIn(await fixtureProject(fixture), "check", ...withWorkers([]));
+    const [noted, broken] = await Promise.all([run("checks/text_too_small"), run("type-error")]);
+
+    expect(noted.code).toBe(0);
+    expect(noted.stdout).toMatch(
+      /^0 errors · 1 note \(optional: change what you did not intend, keep the rest\) · \d+ frames sampled\nnote text_too_small \(.*\n  if not intended: raise the font size/,
+    );
+    expect(broken.code).toBe(1);
+    expect(broken.stdout).toMatch(/^1 error · \d+ frames sampled\nerror type_error \(.*\n  fix: /);
+  });
+
   // Three checks of a 1920×1080 video at once, beside the file's other
   // checks: on a 4-vCPU CI runner it ran past the suite's 60 s.
   test(
@@ -74,7 +87,7 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(scene.sampled).toEqual([0, 5, 9]);
   });
 
-  test("timeline_invalid stops the sweep; timeline_cut warns and it goes on", async () => {
+  test("timeline_invalid stops the sweep; timeline_cut is a note and it goes on", async () => {
     const [invalid, cut] = await Promise.all([check("timeline-invalid"), check("timeline-cut")]);
 
     expect(invalid.code).toBe(1);

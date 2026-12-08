@@ -38,6 +38,8 @@ describe.concurrent("data-fit", () => {
       { code: "text_overflow", line: 73, clip: "floor" },
       { code: "text_overflow", line: 78, clip: "tiny" },
       { code: "text_too_small", line: 78, clip: "tiny" },
+      // toggled spills once data-fit is gone.
+      { code: "text_overflow", line: 25, clip: "toggled" },
     ]);
   });
 

@@ -19,10 +19,10 @@ const line = { ...box, height: 70, whiteSpace: "nowrap" } as const;
 const measured = { display: "inline-block" } as const;
 
 function Toggled() {
-  // data-fit only on the clip's first half; then the text spills, as allowed.
+  // data-fit only on the clip's first half; then the text spills.
   const fit = useFrame() < 5 ? { "data-fit": "" } : {};
   return (
-    <div style={line} {...fit} data-case="toggled" data-allow-overflow>
+    <div style={line} {...fit} data-case="toggled">
       <span style={measured}>One line of words that is too wide</span>
     </div>
   );

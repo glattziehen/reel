@@ -1,7 +1,7 @@
 import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 
-// Clips at 10 fps: bad 0–9, clean 10–19, allowed 20–29, entrance 30–49,
-// ticker 50–69, bar 70–89, images 90–99. Only elements marked "expect"
+// Clips at 10 fps: bad 0–9, clean 10–19, entrance 20–39, ticker 40–59,
+// bar 60–79, images 80–89. Only elements marked "expect"
 // may be reported: an entrance from off the canvas is a transition, a
 // ticker clipped by a bar inside the canvas is inside it, and images may
 // bleed off any edge.
@@ -45,11 +45,6 @@ export default function Video() {
         </Clip>
         <Clip name="clean" frames={10} style={page}>
           <p style={{ ...text, left: 60 }}>Off edge</p>
-        </Clip>
-        <Clip name="allowed" frames={10} style={page}>
-          <p style={{ ...text, left: -20 }} data-allow-overflow>
-            Off edge
-          </p>
         </Clip>
         <Clip name="entrance" frames={20} style={page}>
           <Entrance />

@@ -31,11 +31,6 @@ export default function Video() {
             Overflowing words
           </div>
         </Clip>
-        <Clip name="allowed" frames={10} style={page}>
-          <div style={{ ...box, width: 60 }} data-allow-overflow>
-            Overflowing words
-          </div>
-        </Clip>
         <Clip name="contents" frames={10} style={page}>
           {/* A wrapper without a box: its parent lays out the text. */}
           <div style={{ display: "grid", placeContent: "center", position: "absolute", inset: 0 }}>

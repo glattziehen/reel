@@ -290,8 +290,7 @@ async function finish(project: string, out: string) {
     check: {
       exitCode: check.exitCode,
       errors: count("error"),
-      warnings: count("warning"),
-      infos: count("info"),
+      notes: count("note"),
       findings,
       error: check.json?.["error"],
     },

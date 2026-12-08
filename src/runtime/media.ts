@@ -551,8 +551,8 @@ class VideoSwap {
   }
 
   async show(frame: number): Promise<void> {
-    // Marks a held picture, so `data-hold` silences dead_stretch only while
-    // the picture holds, not while the footage plays (src/runtime/probe.ts).
+    // Marks a held picture, so dead_stretch skips the hold but not still
+    // footage that plays (src/runtime/probe.ts).
     const index = this.indexAt(frame);
     // Only a picture that shows holds: a fragment before the stream starts shows none.
     const held = index >= 0 && this.heldAt(frame);

@@ -48,8 +48,7 @@ type Manifest = {
     check: {
       exitCode: number;
       errors: number;
-      warnings: number;
-      infos: number;
+      notes: number;
       findings: { code: string }[];
     };
     render: { ok: boolean };
@@ -90,7 +89,7 @@ for (const pass of passes) {
         .join(", ") || "–",
       `${m.reelExit1}/${m.reelExit2}`,
       m.skillFilesRead.join(", ") || "–",
-      `${m.final.check.errors}/${m.final.check.warnings}/${m.final.check.infos}${codes ? ` (${codes})` : ""}`,
+      `${m.final.check.errors}/${m.final.check.notes}${codes ? ` (${codes})` : ""}`,
       m.final.render.ok ? "yes" : "no",
       m.stillShare === null ? "–" : `${Math.round(m.stillShare * 100)}%`,
       /\bappear\(/.test(source) ? "yes" : "no",
@@ -111,7 +110,7 @@ const header = [
   "reel commands",
   "reel exit 1/2",
   "skill files read",
-  "final E/W/I",
+  "final E/N",
   "MP4",
   "still",
   "appear",

@@ -76,6 +76,6 @@ export default function Video() {
 ## Findings
 
 - `timeline_invalid` (error): a placement reel cannot use, such as a number that is not a whole number (`width`, `height`, `fps`, `frames` and a transition's `n` must be at least 1; `start` may be 0), a non-clip child of a montage, `start` in a montage, `enter` on a first clip or outside a montage, a transition longer than a neighbour, a length that cannot be derived, a duplicate name, or a `cue()` of a word its line does not say. The video does not mount until it is fixed; the message names the line, or for a `cue()` the word.
-- `timeline_cut` (warning): a clip, or the `<Reel>` with explicit `frames`, ends before a clip or montage inside it does, so the inner one is cut short. Lengthen the outer one or drop its `frames` to derive it.
+- `timeline_cut` (note): a clip, or the `<Reel>` with explicit `frames`, ends before a clip or montage inside it does, so the inner one is cut short. Lengthen the outer one or drop its `frames` to derive it.
 
 The MP4 needs even dimensions: `reel render` crops an odd `width` or `height` by one pixel.

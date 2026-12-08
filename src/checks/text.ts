@@ -19,8 +19,6 @@ export type Word = {
   element: number;
   /** Font size on screen. */
   size: number;
-  /** Its element's opt-outs, inherited: a marked span inside a sentence keeps its own. */
-  allows: ProbedElement["allows"];
 };
 
 /**
@@ -150,7 +148,6 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
         shown,
         element: index,
         size: probed.size,
-        allows: element.allows,
       };
       block.all.push(word);
       if (!readable) continue;

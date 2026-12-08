@@ -102,7 +102,7 @@ describe("reel diff", () => {
       expect(json.findings).toEqual([
         {
           code: "expected_change",
-          severity: "info",
+          severity: "note",
           clip: "middle",
           file: "src/scenes/middle.tsx",
           line: 5,
@@ -136,7 +136,7 @@ describe("reel diff", () => {
       expect(json.findings).toEqual([
         {
           code: "unexpected_change",
-          severity: "warning",
+          severity: "note",
           clip: "middle",
           file: "src/scenes/middle.tsx",
           line: 6,

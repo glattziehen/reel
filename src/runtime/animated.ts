@@ -170,7 +170,7 @@ export class AnimatedImages {
     const local = frame - Number(clip?.dataset["reelStart"] ?? 0);
     const fps = this.fps();
     const index = loopFrameAt(animation.pts, animation.end, local / fps, hold);
-    // Marks the last frame kept, so `data-hold` silences dead_stretch only then (src/runtime/probe.ts).
+    // Marks the last frame kept, so dead_stretch skips only the hold (src/runtime/probe.ts).
     image.toggleAttribute("data-reel-held", hold && local / fps + 1e-6 >= animation.end);
     const stepped = this.stepped.get(image) ?? this.track(image);
     // Each file's frames are their own images: another file's frame 0 is another picture.

@@ -279,7 +279,8 @@ describe("reel audio without a file: the video's mix", () => {
     expect(json.findings.map((one) => one.code)).toEqual(["voice_buried"]);
     expect(text).toMatch(/^mix: 180 frames at 30 fps, -1\d\.\d LUFS/);
     expect(text).toMatch(/\n  f16–f135 public\/voice\.mp3 \(voice\): -1\d\.\d LUFS/);
-    expect(text).toContain("warning voice_buried (src/video.tsx:11, f15–");
+    expect(text).toContain("note voice_buried (src/video.tsx:11, f15–");
+    expect(text).toMatch(/\n  if not intended: set public\/music\.mp3.s data-volume/);
   });
 
   test("names the limiter's cut, and silence after a track that ran out", async () => {
@@ -731,7 +732,7 @@ describe("reel audio words", () => {
     return { path, args };
   }
 
-  test("without whisper-cli on PATH, words are absent and an info finding says why", async () => {
+  test("without whisper-cli on PATH, words are absent and a note says why", async () => {
     const { code, json } = await analyse(speech, "--model", model);
 
     expect(code).toBe(0);
@@ -739,7 +740,7 @@ describe("reel audio words", () => {
     expect(json.findings).toEqual([
       {
         code: "word_timestamps_unavailable",
-        severity: "info",
+        severity: "note",
         message:
           "word timestamps need whisper.cpp's whisper-cli, on PATH or in ~/.cache/whisper.cpp",
         fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows, in about a minute',
