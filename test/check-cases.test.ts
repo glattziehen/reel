@@ -255,7 +255,7 @@ export default function Video() {
     ]);
   });
 
-  test("dead_stretch: a change on every midpoint between samples is seen; data-hold on text clipped out of sight holds nothing", async () => {
+  test("dead_stretch: a change on every midpoint between samples is seen", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, Montage, useFrame } from "reel";
 function Blink() {
@@ -268,7 +268,7 @@ export default function Video() {
         <Clip name="blink" frames={145}><Blink /></Clip>
         <Clip name="held" frames={154} style={{ background: "#000" }}>
           <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, overflow: "hidden", background: "#222" }}>
-            <span data-hold style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
+            <span style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
           </div>
         </Clip>
       </Montage>

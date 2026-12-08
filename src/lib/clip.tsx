@@ -26,8 +26,6 @@ export type ClipProps = {
   enter?: Transition;
   style?: CSSProperties;
   className?: string;
-  /** Marks everything in the clip as a meant still, as on any element: `dead_stretch` skips it. */
-  "data-hold"?: boolean;
   children?: ReactNode;
 };
 
@@ -110,7 +108,6 @@ export function Clip(props: ClipProps) {
       data-reel-frames={frames}
       data-reel-overlap={slot?.overlap ?? 0}
       data-reel-src={source}
-      data-hold={props["data-hold"]}
       className={props.className}
       style={style}
     >

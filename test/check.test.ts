@@ -78,7 +78,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(result.findings[0]!.message).toMatch(/at most 0\.90 s .* 3 words need 1\.05 s/);
   });
 
-  test("dead_stretch: 6 s without a change; a moving clip and one with data-hold pass", async () => {
+  test("dead_stretch: 6 s without a change; a moving clip passes", async () => {
     const result = await check("checks/dead_stretch");
 
     expect(result.findings.map(located)).toEqual([

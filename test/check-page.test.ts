@@ -87,7 +87,7 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(scene.sampled).toEqual([0, 5, 9]);
   });
 
-  test("timeline_invalid stops the sweep; timeline_cut warns and it goes on", async () => {
+  test("timeline_invalid stops the sweep; timeline_cut is a note and it goes on", async () => {
     const [invalid, cut] = await Promise.all([check("timeline-invalid"), check("timeline-cut")]);
 
     expect(invalid.code).toBe(1);

@@ -2,7 +2,7 @@ Read this when the video needs a typeface other than the system default (the thr
 
 # Fonts
 
-A family without an `@font-face` (or a `FontFace` added with `document.fonts.add(face)` in a script) renders in whatever fonts the rendering machine has installed, so the same video looks different on another machine; `reel check` warns with `font_not_declared`. Generic families (`sans-serif`, `serif`, `monospace`, `system-ui`) need no declaration. Put the font file in the project and declare it.
+A family without an `@font-face` (or a `FontFace` added with `document.fonts.add(face)` in a script) renders in whatever fonts the rendering machine has installed, so the same video looks different on another machine; `reel check` reports it as a `font_not_declared` note. Generic families (`sans-serif`, `serif`, `monospace`, `system-ui`) need no declaration. Put the font file in the project and declare it.
 
 Use a font file the user gives you first. Otherwise use one of these families, all under the SIL Open Font License 1.1; use any other font only when the user names it and gives you its file.
 
@@ -64,7 +64,7 @@ Tell the user which font is missing and keep the generic family (`sans-serif`, `
 
 ## Text that fits its box
 
-Text whose length you do not control (a quote, a name from data, a long translated line) spills out of a fixed box and fails `text_overflow`. Add `data-fit` to the element that holds it: reel shrinks its font size, once fonts have loaded, to the largest that fits the element's box.
+Text whose length you do not control (a quote, a name from data, a long translated line) spills out of a fixed box, a `text_overflow` note. Add `data-fit` to the element that holds it: reel shrinks its font size, once fonts have loaded, to the largest that fits the element's box.
 
 ```tsx
 // src/scenes/quote.tsx
@@ -85,7 +85,7 @@ export function Quote() {
 }
 ```
 
-- The font size you give is the largest; text that fits keeps it. reel never goes below the minimum text size (0.018 × the frame's short side, 19.4 px at 1080, before any `scale`); text too long even there still fails `text_overflow`, so shorten it or enlarge the box.
+- The font size you give is the largest; text that fits keeps it. reel never goes below the minimum text size (0.018 × the frame's short side, 19.4 px at 1080, before any `scale`); text too long even there still spills (`text_overflow`), so shorten it or enlarge the box.
 - The element needs a size that does not follow its text: a fixed `width` and `height`, or a flex or grid item with `min-height: 0`. A box that grows with its text never overflows, so nothing shrinks.
 - Put `data-fit` on the element itself; no wrapper is needed, so grid and flex layout stay as they are. Sizes in `em` inside it shrink with it. Put it on an HTML element, not SVG text. Do not nest one `data-fit` element in another, and give it no `!important` font size, which reel cannot override. Rotated text is measured by its bounding box, so a rotated box that clips can still cut it.
 - Put `data-fit` on text that does not change over the clip: the size follows the text on every frame, so typewriter text or a changing caption would shrink as it grows. Give such text a fixed size that fits its longest state.
