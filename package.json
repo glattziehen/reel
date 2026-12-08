@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "An agent video harness: a video is a React component whose output is a function of the frame, checked and rendered by a CLI.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "bin": {
     "reel": "dist/cli/reel.js"
   },
