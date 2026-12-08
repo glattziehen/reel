@@ -60,12 +60,12 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
   test("line_too_brief: three words seen on frames 25–27, bounded by the samples around them", async () => {
     const result = await check("checks/line_too_brief");
 
-    // Samples at frames 22 and 30 miss it: at most frames 23–29, 0.7 s, under the 1.05 s three words need.
+    // Only the sample at frame 25 sees it; those at 20 and 30 miss it: at most frames 21–29, 0.9 s, under the 1.05 s three words need.
     const [line] = await expectedLines("checks/line_too_brief");
     expect(moving(result.findings).map(located)).toEqual([
-      { code: "line_too_brief", file: "src/video.tsx", line, clip: "bad", frames: [25, 27] },
+      { code: "line_too_brief", file: "src/video.tsx", line, clip: "bad", frames: [25, 25] },
     ]);
-    expect(moving(result.findings)[0]!.message).toMatch(/at most 0\.70 s .* 3 words need 1\.05 s/);
+    expect(moving(result.findings)[0]!.message).toMatch(/at most 0\.90 s .* 3 words need 1\.05 s/);
   });
 
   test("dead_stretch: 4 s without a change; a moving clip and one with data-hold pass", async () => {
@@ -243,16 +243,16 @@ export default function Video() {
         file: "src/video.tsx",
         line: image,
         clip: "image",
-        frames: [0, 7],
-        clipFrames: [0, 7],
+        frames: [0, 5],
+        clipFrames: [0, 5],
       },
       {
         code: "nondeterministic_frame",
         file: "src/video.tsx",
         line: edge,
         clip: "edge",
-        frames: [10, 17],
-        clipFrames: [0, 7],
+        frames: [10, 15],
+        clipFrames: [0, 5],
       },
     ]);
     const [picture, scaled] = result.findings;
@@ -266,7 +266,7 @@ export default function Video() {
 
     const text = await reelIn(result.root, "check", ...withWorkers(["--scene", "edge"]));
     expect(text.stdout).toContain(
-      `error nondeterministic_frame (src/video.tsx:${edge}, f0–f7, edge +0–+7, 42×42 px at 39,59): `,
+      `error nondeterministic_frame (src/video.tsx:${edge}, f0–f5, edge +0–+5, 42×42 px at 39,59): `,
     );
   });
 });
@@ -387,7 +387,7 @@ describe("reel check: sampling and output", () => {
         file: "src/video.tsx",
         line,
         clip: "history",
-        frames: [0, 17],
+        frames: [0, 19],
       },
     ]);
     expect(JSON.parse(three!.stdout)).toEqual(found);

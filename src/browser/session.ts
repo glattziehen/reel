@@ -47,10 +47,15 @@ export type Renderer = {
  * timeout, or whose `signal` aborts, closes the view and rejects.
  */
 export type View = {
-  /** Seeks to `frame`; fails with a `FindingsError` carrying the page's finding, at `frame`. */
-  seek(frame: number, signal?: AbortSignal): Promise<void>;
-  /** Screenshots what the page shows now as a PNG, without seeking; only `clip` (canvas pixels) when given. */
-  screenshot(signal?: AbortSignal, clip?: Rect): Promise<Buffer>;
+  /**
+   * Seeks to `frame`; fails with a `FindingsError` carrying the page's
+   * finding, at `frame`. A run of frames is seeked in one call to the page,
+   * so the page draws none of them but the last; a failure names only the
+   * frame whose seek threw, as `Session.probeRun`.
+   */
+  seek(frame: number | number[], signal?: AbortSignal): Promise<void>;
+  /** Screenshots what the page shows now, without seeking: a PNG of the whole frame unless `shot` says otherwise. */
+  screenshot(signal?: AbortSignal, shot?: Omit<Shot, "scale">): Promise<Buffer>;
   /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
   probe(signal?: AbortSignal): Promise<ProbedElement[]>;
   /** Runs `fn` in the page, for measurements that change it, such as hiding text before a screenshot. */
@@ -174,7 +179,7 @@ type Loaded = {
   page: Page;
   /** Loads the page and waits for the mount; throws `FindingsError` when it fails. */
   load(): Promise<Booted>;
-  seek(frame: number): Promise<void>;
+  seek(target: number | number[]): Promise<void>;
   /** A frame, or a run of frames whose browser errors keep no frame; one walk a frame. */
   seekAndProbe(target: number | number[]): Promise<ProbedElement[][]>;
   screenshot(info: VideoInfo, scale: number, format: ImageFormat, clip?: Rect): Promise<Buffer>;
@@ -308,7 +313,7 @@ async function openPage(
         booting = false;
         return booted;
       },
-      seek: async (frame) => void (await seek(frame, false)),
+      seek: async (target) => void (await seek(target, false)),
       seekAndProbe: async (target) => (await seek(target, true)).map((one) => JSON.parse(one)),
       async screenshot(info, scale, format, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
@@ -442,9 +447,17 @@ async function start(
         s?: AbortSignal,
       ) => guarded(what, frame, work, shut, s);
       return {
-        seek: (frame, s) => step(`seek(${frame})`, frame, view.seek(frame), s),
-        screenshot: (s, clip) =>
-          step("a screenshot", undefined, view.screenshot(info, clipScale, "png", clip), s),
+        seek: (target, s) =>
+          Array.isArray(target)
+            ? step(
+                `seeking frames ${target[0]} to ${target.at(-1)}`,
+                undefined,
+                view.seek(target),
+                s,
+              )
+            : step(`seek(${target})`, target, view.seek(target), s),
+        screenshot: (s, { format = "png", clip } = {}) =>
+          step("a screenshot", undefined, view.screenshot(info, clipScale, format, clip), s),
         probe: (s) => step("probing the page", undefined, view.probe(), s),
         evaluate: (fn, arg, s) =>
           step(

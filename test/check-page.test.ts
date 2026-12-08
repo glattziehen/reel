@@ -71,7 +71,7 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     expect(scene.findings).toEqual([
       expect.objectContaining({ code: "runtime_error", frames: [5, 9] }),
     ]);
-    expect(scene.sampled).toEqual([0, 2, 5, 7, 9]);
+    expect(scene.sampled).toEqual([0, 5, 9]);
   });
 
   test("timeline_invalid stops the sweep; timeline_cut warns and it goes on", async () => {
@@ -134,9 +134,10 @@ export default function Video() {
   });
 
   test("mostly_still: a flash every fifth frame of an otherwise still picture is 60% still", async () => {
-    // At 5 fps most samples are adjacent frames: those equal pairs are known still.
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
+    // At 5 fps and 4 samples a second most samples are adjacent frames: those equal pairs are known still.
+    const result = await checkFiles(
+      {
+        "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
 function Flash() {
   const frame = useFrame();
   return <div style={{ position: "absolute", left: 100, top: 80, width: 40, height: 40, background: frame % 5 === 4 ? "#fff" : "#444" }} />;
@@ -150,7 +151,10 @@ export default function Video() {
     </Reel>
   );
 }`,
-    });
+      },
+      "--samples",
+      "4",
+    );
 
     expect(result.findings.map((one) => one.code)).toEqual(["mostly_still"]);
     expect(result.findings[0]!.message).toMatch(/does not change for (5\d|6\d)% of the video/);
