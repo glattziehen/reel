@@ -499,12 +499,13 @@ async function sweepChunk(
         forward ?? session.open(signal),
         index === 0 ? session.open(signal) : undefined,
       ]);
+      // Both kept before a failure is reported, which throws on abort, so `finally` closes them.
+      forward = one.status === "fulfilled" ? one.value : undefined;
       alternate = two.status === "fulfilled" ? two.value : undefined;
       if (two.status === "rejected") {
         observations.push(...failedAt(at, two.reason, signal, context.scope.first));
       }
       if (one.status === "rejected") {
-        forward = undefined;
         observations.push(...failedAt(at, one.reason, signal, context.scope.first));
         continue;
       }
