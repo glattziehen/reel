@@ -117,7 +117,7 @@ function blockState(block: TextBlock): string {
 }
 
 /** `src/scenes/intro.tsx:9`, for messages that name a second element. */
-export function lineOf(at: Located): string {
+function lineOf(at: Located): string {
   return at.file === undefined
     ? "the stage"
     : `${at.file}${at.line === undefined ? "" : `:${at.line}`}`;
