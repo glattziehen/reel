@@ -8,7 +8,7 @@ Work in this loop:
 
 1. Write or edit the components in `src/`.
 2. Check: `npx reel check` until it reports no error; fix each warning, or keep it on purpose and say why.
-3. Look: `npx reel frames` writes contact sheets and prints their paths; open them and fix what you see. Sheets are stills: check motion with `npx reel inspect --scene <name> --range <a-b>`, which prints how each element moves, and sound with `npx reel audio`.
+3. Look: `npx reel frames` writes contact sheets and prints their paths; open them and fix what you see. For chosen frames of one scene, such as an entrance or its settled state, add `--scene <name> --at <f,…>`, counted from 0 at the clip's start. Sheets are stills: check motion with `npx reel inspect --scene <name> --range <a-b>`, which prints how each element moves, and sound with `npx reel audio`.
 4. Run `npx reel render` only when the user asks for the video file.
 
 When the user mentions their comments or review from the preview, they are in `.reel/comments.md` (`.reel/comments-<name>.md` per video in a project of several); read the skill's `review.md` before acting on them.

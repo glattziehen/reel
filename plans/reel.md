@@ -292,7 +292,7 @@ Measured in slice R2 (machine of the Rendering section, wall time of `reel init`
 ### Instructions are a short `AGENTS.md` block and a skill read on demand
 
 **Chosen:** `reel init` writes two things.
-- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames`, motion with `reel inspect --range` and sound with `reel audio`, the render when asked), and where the skill is.
+- An `AGENTS.md` block of about fifteen lines: what the project is, the loop (write, `reel check`, look with `reel frames` and, at chosen frames of one scene, `reel frames --scene <name> --at`, motion with `reel inspect --range` and sound with `reel audio`, the render when asked), and where the skill is.
 - A skill in the project, at `.agents/skills/reel/` (user decision): `SKILL.md`, a router of about 300 words of prose besides its example (the authoring model in one example, the direction defaults in about 100 words, the sixteen names, the commands), and one file per topic that the router points to: `animation`, `timeline` (clips, sequences, transitions), `media`, `fonts`, `canvas-3d`, `captions`, `diagrams` (motion along paths, looping flows), `videos` (several videos from one project), `findings` (the catalog), `review`, and one per kind of asset (`sound-effects`, `voiceover`, `icons`). Each topic opens with one line saying when to read it.
 
 All text is written for `reel`; none is taken from another tool. Sources are `templates/skill/` and `templates/blocks/AGENTS.md`. Every code example whose first line names a project file (`// src/video.tsx`) is an example an agent copies, so `test/skill.test.ts` writes each topic's examples into a project (scenes without a video, `src/video.tsx` or `src/videos/*`, get one clip each; sound and footage the examples name are made with FFmpeg) and requires `reel check` to report nothing; it also requires `findings.md` to list exactly the codes of `src/checks/findings.ts` and the router to link every topic. Fragments without a file name (a three.js scene, placement inside `<Reel>`) were run by hand in slice R7.
@@ -1181,10 +1181,12 @@ The agent works through a CLI and reads instructions from files. Nothing is inst
 
 1. Write or edit the components.
 2. `reel check` until no error is left; handle each warning.
-3. `reel frames` and look at the sheet; for motion, which stills hide, `reel inspect --range` of the changed scene, and for sound `reel audio`. The agent cannot watch a video, so it reviews with what it can read; a draft render is for the user.
+3. `reel frames` and look at the sheet, and `reel frames --scene <name> --at` at chosen frames of one scene; for motion, which stills hide, `reel inspect --range` of the changed scene, and for sound `reel audio`. The agent cannot watch a video, so it reviews with what it can read; a draft render is for the user.
 4. The full `reel render` only when the user asks for the file.
 
 If the user wants to watch, the agent starts `reel preview` in the background and passes on the URL.
+
+The overview's frames (0.5 s in, the middle, 0.5 s before the end) can miss an entrance or the settled state. In the 20 s session of "Where a full render's time goes", the agent called picking frame numbers its biggest friction and asked for a sheet of a scene at local frames it names: that was `reel frames --scene <name> --at`, which neither text named. Both now do, with frames counted from the clip's start, as the agent's code counts them.
 
 **Rejected:** the first version's loop (lint, check, inspect at chosen times, review sheets, diff, a fresh-eyes review by a subagent repeated until it finds nothing): thorough, but many tool calls, images and a subagent per round for every change.
 
