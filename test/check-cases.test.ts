@@ -168,7 +168,7 @@ export default function Video() {
     expect(brief.map((one) => [one.line, one.frames])).toEqual([[9, [80, 89]]]);
   });
 
-  test("occlusion: near-transparent text is not hidden by a faint overlay; an opt-out on a layer under the cover does not excuse the cover", async () => {
+  test("occlusion: near-transparent text is not hidden by a faint overlay; an opaque cover hides text", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
 const text = { position: "absolute", left: 60, top: 70, margin: 0, font: "24px sans-serif" } as const;
@@ -183,7 +183,6 @@ export default function Video() {
         </Clip>
         <Clip name="covered" frames={10} style={{ background: "#000" }}>
           <p style={{ ...text, color: "#fff" }}>Covered words</p>
-          <div style={{ ...box, background: "rgba(0, 0, 0, 0.05)" }} data-allow-overlap />
           <div style={{ ...box, background: "#08f" }} />
         </Clip>
       </Montage>

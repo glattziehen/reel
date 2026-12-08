@@ -26,6 +26,8 @@ export type ClipProps = {
   enter?: Transition;
   style?: CSSProperties;
   className?: string;
+  /** Marks everything in the clip as a meant still, as on any element: `dead_stretch` skips it. */
+  "data-hold"?: boolean;
   children?: ReactNode;
 };
 
@@ -108,7 +110,7 @@ export function Clip(props: ClipProps) {
       data-reel-frames={frames}
       data-reel-overlap={slot?.overlap ?? 0}
       data-reel-src={source}
-      {...optOuts(props)}
+      data-hold={props["data-hold"]}
       className={props.className}
       style={style}
     >
@@ -121,16 +123,6 @@ export function Clip(props: ClipProps) {
   );
 }
 Object.assign(Clip, { [SOURCE]: true });
-
-/** The checks' opt-outs: on a clip they apply to everything in it, as on any element. */
-const OPT_OUTS = ["data-allow-overflow", "data-allow-overlap", "data-hold"] as const;
-
-function optOuts(props: ClipProps): Record<string, unknown> {
-  const all = props as Record<string, unknown>;
-  return Object.fromEntries(
-    OPT_OUTS.filter((name) => name in all).map((name) => [name, all[name]]),
-  );
-}
 
 /**
  * Plays its `Clip` children back to back; a clip's `enter` starts it that

@@ -52,13 +52,13 @@ describe("findings from the page", () => {
     });
   });
 
-  test("timeline_cut warns at the clip that cuts, and the render goes on", async () => {
+  test("timeline_cut is a note at the clip that cuts, and the render goes on", async () => {
     expect(await render("timeline-cut")).toEqual({
       code: 0,
       findings: [
         {
           code: "timeline_cut",
-          severity: "warning",
+          severity: "note",
           file: "src/video.tsx",
           line: 6,
           message:

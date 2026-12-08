@@ -89,8 +89,8 @@ export type ProbedElement = {
   fontSize: number;
   /** The `filter`s on it and its ancestors, outermost first; `""` when none. */
   filter: string;
-  /** `data-allow-overflow`, `data-allow-overlap` and `data-hold` on it or an ancestor. */
-  allows: { overflow: boolean; overlap: boolean; hold: boolean };
+  /** `data-hold` on it or an ancestor: a still it shows is meant. */
+  hold: boolean;
 };
 
 /** A run of non-space characters of an element's text on one line. */
@@ -119,7 +119,7 @@ type Context = {
   opacity: number;
   /** Product of the transform scales of every ancestor. */
   scale: number;
-  allows: ProbedElement["allows"];
+  hold: boolean;
   filter: string;
   /** Clip for in-flow descendants, and for those whose containing block is the nearest positioned or "fixed containing" one. */
   clipping: Rect;
@@ -181,18 +181,14 @@ export function probe(
     const scale = context.scale * scaleOf(style);
     const filter =
       style.filter === "none" ? context.filter : `${context.filter} ${style.filter}`.trim();
-    const allows = {
-      overflow: context.allows.overflow || element.hasAttribute("data-allow-overflow"),
-      overlap: context.allows.overlap || element.hasAttribute("data-allow-overlap"),
-      // On a <video> or a stepped animated <img>, only while the swap shows
-      // its held picture (data-reel-held); on an <audio> it means nothing.
-      hold:
-        context.allows.hold ||
-        (element.hasAttribute("data-hold") &&
-          element.localName !== "audio" &&
-          ((element.localName !== "video" && !element.hasAttribute("data-reel-image")) ||
-            element.hasAttribute("data-reel-held"))),
-    };
+    // On a <video> or a stepped animated <img>, only while the swap shows
+    // its held picture (data-reel-held); on an <audio> it means nothing.
+    const hold =
+      context.hold ||
+      (element.hasAttribute("data-hold") &&
+        element.localName !== "audio" &&
+        ((element.localName !== "video" && !element.hasAttribute("data-reel-image")) ||
+          element.hasAttribute("data-reel-held")));
 
     // Paint order after CSS 2.1 Appendix E: a positioned element or stacking
     // context paints as a unit at its z level, after in-flow content; a
@@ -277,7 +273,7 @@ export function probe(
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
       outlined: style.textShadow !== "none" || parseFloat(style.webkitTextStrokeWidth) > 0,
-      allows,
+      hold,
     };
     list.push(entry);
     keys.push(key);
@@ -290,7 +286,7 @@ export function probe(
       clipId,
       opacity,
       scale,
-      allows,
+      hold,
       filter,
       clipping: inner,
       absClipping: positioned || contains ? inner : clipped(context.absClipping),
@@ -320,7 +316,7 @@ export function probe(
     clipId: undefined,
     opacity: 1,
     scale: 1,
-    allows: { overflow: false, overlap: false, hold: false },
+    hold: false,
     filter: "",
     clipping: UNCLIPPED,
     absClipping: UNCLIPPED,

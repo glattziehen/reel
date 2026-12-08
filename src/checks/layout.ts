@@ -175,9 +175,7 @@ function overflow(block: TextBlock, elements: ProbedElement[], add: Add): void {
     index !== block.root &&
     (elements[index]!.displaced || displaced(elements[index]!.parent));
   const box = elements[block.root]!.padding;
-  const out = block.opaque.filter(
-    (word) => !word.allows.overflow && !displaced(word.element) && spills(word, box),
-  );
+  const out = block.opaque.filter((word) => !displaced(word.element) && spills(word, box));
   if (out.length === 0) return;
   const most = Math.max(
     ...out.map((word) => {
@@ -189,7 +187,7 @@ function overflow(block: TextBlock, elements: ProbedElement[], add: Add): void {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
     message: `"${quote(block.text)}" runs ${px(most)} px past its ${px(box.w)}×${px(box.h)} px box`,
-    fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; if it has data-fit and still spills: give the box room (remove a fixed width or height, or enlarge it) or shorten the text; add data-allow-overflow if the spill is meant",
+    fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; if it has data-fit and still spills: give the box room (remove a fixed width or height, or enlarge it) or shorten the text",
   });
 }
 
@@ -226,15 +224,13 @@ function outOfCanvas(block: TextBlock, elements: ProbedElement[], canvas: Rect, 
     const kept = intersect(word.ink, elements[word.element]!.clipping);
     return kept.w > 0 && kept.h > 0 ? beyond(kept, canvas) : 0;
   };
-  const out = block.opaque.filter(
-    (word) => !word.allows.overflow && outside(word) > Math.max(1, word.ink.h * 0.1),
-  );
+  const out = block.opaque.filter((word) => outside(word) > Math.max(1, word.ink.h * 0.1));
   if (out.length === 0) return;
   add("out_of_canvas", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
     message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map(outside)))} px outside the ${canvas.w}×${canvas.h} canvas`,
-    fix: "move the text inside the canvas, or make it smaller; add data-allow-overflow if it is meant to run off the edge",
+    fix: "move the text inside the canvas, or make it smaller",
   });
 }
 
@@ -283,9 +279,8 @@ function overlaps(
   crossing: (a: string | undefined, b: string | undefined) => boolean,
   add: Add,
 ): void {
-  const usable = (block: TextBlock) => block.words.filter((word) => !word.allows.overlap);
   for (const block of blocks) {
-    const words = usable(block);
+    const { words } = block;
     const hits: Rect[] = [];
     for (let i = 0; i < words.length; i++) {
       for (let j = i + 1; j < words.length; j++) {
@@ -299,7 +294,7 @@ function overlaps(
       ...block.at,
       rect: rounded(union(hits)!),
       message: `the lines of "${quote(block.text)}" overlap each other: the line height is less than the glyphs need`,
-      fix: "raise line-height until the glyphs of one line clear the next; add data-allow-overlap if the lines are meant to touch",
+      fix: "raise line-height until the glyphs of one line clear the next",
     });
   }
   for (let i = 0; i < blocks.length; i++) {
@@ -308,8 +303,8 @@ function overlaps(
       const b = blocks[j]!;
       if (area(intersect(a.rect, b.rect)) === 0 || crossing(a.clipId, b.clipId)) continue;
       const hits: Rect[] = [];
-      for (const one of usable(a)) {
-        for (const two of usable(b)) {
+      for (const one of a.words) {
+        for (const two of b.words) {
           const hit = inkOverlap(one.shown, two.shown);
           if (hit !== undefined) hits.push(hit);
         }
@@ -322,7 +317,7 @@ function overlaps(
         ...top.at,
         rect: rounded(union(hits)!),
         message: `"${quote(top.text)}" overlaps "${quote(under.text)}" (${lineOf(under.at)})`,
-        fix: "move one of the two texts, or shorten or shrink one so they no longer meet; add data-allow-overlap to either if the overlap is meant",
+        fix: "move one of the two texts, or shorten or shrink one so they no longer meet",
       });
     }
   }

@@ -95,14 +95,14 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
       for (const block of measurable) {
         const hit = occluded(images, block, elements, canvas, crossing);
         if (hit === undefined) continue;
-        // Covered words are not judged for contrast, opted out or not.
+        // Covered words are not judged for contrast, reported or not.
         hidden.set(block, hit.all);
         if (hit.words.size === 0) continue;
         add("text_occluded", [block.place, ...hit.covers.map((i) => where[i]!)], block.place, {
           ...block.at,
           rect: rounded(hit.rect),
           message: `"${quote(block.text)}" is hidden under the ${hit.covers.map((i) => `${elements[i]!.tag} at ${lineOf(located(elements[i]!))}`).join(", the ")}: ${Math.round(hit.share * 100)}% of the ink of ${hit.words.size} word${hit.words.size === 1 ? "" : "s"} does not show`,
-          fix: "move the text or the element covering it so they no longer meet, or put the text above it (a later sibling, or a higher z-index); if the cover is meant to hide the text (a panel sliding over it, a modal), add data-allow-overlap to the cover",
+          fix: "move the text or the element covering it so they no longer meet, or put the text above it (a later sibling, or a higher z-index)",
         });
       }
       for (const block of measurable) {
@@ -468,9 +468,8 @@ function force(arg: { mode: "kept" | "other" | "release" }): {
  * hidden and under a cover, the cover hides it. A transparent or faint
  * overlay changes with the fill and never hides; an overlay that touches no
  * ink never counts. `all` has every hidden word; `words`, `covers` and
- * `rect` only those neither the word nor its cover opts out of
- * (`data-allow-overlap`), and not under a layer over the whole canvas: a
- * fade to black, a curtain, a scrim or a vignette is meant to hide text.
+ * `rect` only those not under a layer over the whole canvas: a fade to
+ * black, a curtain, a scrim or a vignette is meant to hide text.
  */
 function occluded(
   images: TextImages,
@@ -534,9 +533,7 @@ function occluded(
       if (under === undefined) return;
       gone++;
       const cover = elements[under]!;
-      if (word.allows.overlap || cover.allows.overlap || fullFrame(cover, canvas)) {
-        return;
-      }
+      if (fullFrame(cover, canvas)) return;
       reported++;
       covers.add(under);
       hit.x0 = Math.min(hit.x0, x);

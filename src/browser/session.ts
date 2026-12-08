@@ -68,7 +68,7 @@ export type Session = Renderer & {
   info: VideoInfo;
   /** Problems seen after boot (blocked requests, page errors), from every page; boot problems throw instead. */
   findings: Finding[];
-  /** Warnings the page found at boot (`timeline_cut`). */
+  /** Notes the page found at boot (`timeline_cut`). */
   bootFindings: Finding[];
   /** Seeks to `frame` as `capture` does and walks the rendered tree; see `src/runtime/probe.ts`. */
   probe(frame: number, signal?: AbortSignal): Promise<ProbedElement[]>;

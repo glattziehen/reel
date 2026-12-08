@@ -8,7 +8,7 @@
   --accent: #2f5bd3;
   --stage: #e9e8e3;
   --error: #c8342b;
-  --warning: #b7791f;
+  --note: #b7791f;
   --info: #3b7a57;
   --selected: #eef2fd;
   --error-subtle: #fbeceb;
@@ -30,7 +30,7 @@
     --accent: #7c9cf5;
     --stage: #0e0e0d;
     --error: #ef6b60;
-    --warning: #e0a948;
+    --note: #e0a948;
     --info: #6cbf8e;
     --selected: #232a3d;
     --error-subtle: #3a2120;
@@ -333,12 +333,8 @@ body {
   border-left-color: var(--error);
 }
 
-.finding.warning {
-  border-left-color: var(--warning);
-}
-
-.finding.info {
-  border-left-color: var(--info);
+.finding.note {
+  border-left-color: var(--note);
 }
 
 .finding:hover {
@@ -365,8 +361,8 @@ body {
   color: var(--error);
 }
 
-.finding.warning .finding-code {
-  color: var(--warning);
+.finding.note .finding-code {
+  color: var(--note);
 }
 
 .finding-time {
@@ -457,8 +453,8 @@ body {
   background: var(--error);
 }
 
-.timeline-mark.warning {
-  background: var(--warning);
+.timeline-mark.note {
+  background: var(--note);
 }
 
 .timeline-row {

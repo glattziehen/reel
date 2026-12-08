@@ -10,7 +10,8 @@ export type { Rect };
 export type Finding = {
   /** Stable snake_case id from the plan's finding catalog. */
   code: string;
-  severity: "error" | "warning" | "info";
+  /** `error`: the render is wrong whatever the author meant; `note`: advice the author may overrule. */
+  severity: "error" | "note";
   /** Span in frames of the video (of the clip, with `--scene`); absent for static findings. */
   frames?: [first: number, last: number];
   /** Name of the innermost named clip showing the element. */
@@ -22,7 +23,7 @@ export type Finding = {
   line?: number;
   rect?: Rect;
   message: string;
-  /** Concrete change; absent on info. */
+  /** Concrete change; on a note, a suggestion for when its problem was not intended. */
   fix?: string;
 };
 
@@ -41,33 +42,33 @@ export const catalog = {
   external_url: { severity: "error" },
   type_error: { severity: "error" },
   timeline_invalid: { severity: "error" },
-  timeline_cut: { severity: "warning" },
+  timeline_cut: { severity: "note" },
   media_added_late: { severity: "error" },
   missing_file: { severity: "error" },
-  font_not_declared: { severity: "warning" },
+  font_not_declared: { severity: "note" },
   runtime_error: { severity: "error" },
-  media_ends_early: { severity: "warning" },
-  transition_same_footage: { severity: "warning" },
+  media_ends_early: { severity: "note" },
+  transition_same_footage: { severity: "note" },
   media_unreadable: { severity: "error" },
   animated_image: { severity: "error" },
   image_external_resource: { severity: "error" },
   network_request_blocked: { severity: "error" },
   nondeterministic_frame: { severity: "error" },
-  text_overflow: { severity: "error", persist: 0.2 },
-  text_overlap: { severity: "warning", persist: 0.5 },
-  text_occluded: { severity: "warning", persist: 0.5 },
-  out_of_canvas: { severity: "warning", persist: 0.5 },
-  text_too_small: { severity: "warning" },
-  low_contrast: { severity: "warning", persist: 0.5 },
-  line_too_brief: { severity: "warning" },
-  dead_stretch: { severity: "warning" },
-  silent_film: { severity: "info" },
-  unexpected_change: { severity: "warning" },
-  expected_change: { severity: "info" },
+  text_overflow: { severity: "note", persist: 0.2 },
+  text_overlap: { severity: "note", persist: 0.5 },
+  text_occluded: { severity: "note", persist: 0.5 },
+  out_of_canvas: { severity: "note", persist: 0.5 },
+  text_too_small: { severity: "note" },
+  low_contrast: { severity: "note", persist: 0.5 },
+  line_too_brief: { severity: "note" },
+  dead_stretch: { severity: "note" },
+  silent_film: { severity: "note" },
+  unexpected_change: { severity: "note" },
+  expected_change: { severity: "note" },
   diff_needs_git: { severity: "error" },
-  word_timestamps_unavailable: { severity: "info" },
-  voice_buried: { severity: "warning" },
-  mix_overload: { severity: "warning" },
+  word_timestamps_unavailable: { severity: "note" },
+  voice_buried: { severity: "note" },
+  mix_overload: { severity: "note" },
 } satisfies Record<string, Entry>;
 
 export type Code = keyof typeof catalog;
@@ -241,5 +242,26 @@ export function formatFinding(finding: Finding): string {
   // One line each, whatever the page put in an error's message; JSON keeps it whole.
   const line = (text: string) => text.replace(/\s*\n\s*/g, " ");
   const head = `${finding.severity} ${finding.code}${where.length > 0 ? ` (${where.join(", ")})` : ""}: ${line(finding.message)}`;
-  return finding.fix === undefined ? head : `${head}\n  fix: ${line(finding.fix)}`;
+  if (finding.fix === undefined) return head;
+  // A note's fix is a suggestion: worded so a design kept on purpose needs no change.
+  return `${head}\n  ${finding.severity === "error" ? "fix" : "if not intended"}: ${line(finding.fix)}`;
+}
+
+/**
+ * The line that counts a check's findings, with a reminder that notes are
+ * optional, so an agent reads them as advice, not as orders.
+ */
+export function countFindings(findings: Finding[]): string {
+  if (findings.length === 0) return "no findings";
+  const errors = findings.filter((finding) => finding.severity === "error").length;
+  const notes = findings.length - errors;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  return [
+    plural(errors, "error"),
+    notes === 0
+      ? undefined
+      : `${plural(notes, "note")} (optional: change what you did not intend, keep the rest)`,
+  ]
+    .filter((part) => part !== undefined)
+    .join(" · ");
 }

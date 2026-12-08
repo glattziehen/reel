@@ -28,7 +28,7 @@ export type PageFinding = {
     | "animated_image"
     | "image_external_resource"
     | "network_request_blocked";
-  severity: "error" | "warning";
+  severity: "error" | "note";
   clip?: string;
   file?: string;
   line?: number;
@@ -70,7 +70,7 @@ export type ReelPage = {
   settle(): Promise<PageFinding[]>;
   /** Every clip, parents before children. */
   clips: ClipInfo[];
-  /** Warnings found at boot (`timeline_cut`). */
+  /** Notes found at boot (`timeline_cut`). */
   findings: PageFinding[];
   /** The current frame's rendered elements, each with its JSX line and clip; see `src/runtime/probe.ts`. */
   probe(): ProbedElement[];
@@ -356,7 +356,7 @@ function readClips(
     if (end > outer.end) {
       findings.push({
         code: "timeline_cut",
-        severity: "warning",
+        severity: "note",
         ...location(outer.source),
         message: `${name === undefined ? "a clip" : `clip "${name}"`} runs to frame ${end}, but ${outer.what} ends at frame ${outer.end}: its last ${end - outer.end} frames never show`,
         fix: `lengthen ${outer.what} to ${end - outer.start} frames, or shorten the clip inside it`,

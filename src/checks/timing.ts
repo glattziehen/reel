@@ -85,7 +85,7 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
       const elements = await frame.probe();
       // The marker counts while something it covers shows: not hidden, not off the canvas.
       const held = elements.some((element) => {
-        if (!element.allows.hold || !element.visibility) return false;
+        if (!element.hold || !element.visibility) return false;
         const boxShows = element.visible.w > 0 && element.visible.h > 0;
         // Text counts where its ink shows, not its box: ink pushed out of a clip shows nothing.
         const inkShows = element.words.some((word) => {
@@ -218,7 +218,7 @@ function deadStretches(
       .map((one) => ({
         ...finding("dead_stretch", {
           message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, on every frame checked there, samples and frames between them), longer than ${DEAD_STRETCH} s`,
-          fix: "if the still is meant (a slide held while the voice speaks, a title held to be read), add data-hold to the clip or element that holds; otherwise shorten the stretch or bring in the next element sooner",
+          fix: "shorten the stretch or bring in the next element sooner",
         }),
         frame: one.frame,
       }));
