@@ -11,7 +11,7 @@ export const READABLE_OPACITY = 0.5;
 export type Word = {
   /** The font's content area (`Range.getClientRects`). */
   box: Rect;
-  /** The glyphs' ink bounds: what every geometry rule measures. */
+  /** The glyphs' ink bounds: what the geometry rules measure, but for `text_overflow` sideways. */
   ink: Rect;
   /** The ink inside the canvas and every clipping ancestor. */
   shown: Rect;
@@ -143,7 +143,7 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
     }
     const readable = element.visibility && element.opacity >= READABLE_OPACITY;
     for (const probed of element.words) {
-      const shown = intersect(intersect(probed.ink, element.clipping ?? probed.ink), canvas);
+      const shown = intersect(intersect(probed.ink, element.clipping), canvas);
       const word: Word = {
         box: probed.box,
         ink: probed.ink,

@@ -11,12 +11,9 @@ import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 // 10 fps, so `bad` spans frames 0–9.
 describe.concurrent("reel check: each measured code on its fixture", () => {
   const cases: [string, string, RegExp][] = [
-    ["text_overflow", "error", /131\.\d×15 px but its box is 60×24 px/],
-    ["text_overlap", "error", /"Second line" overlaps "First line" \(src\/video\.tsx:13\)/],
+    ["text_overflow", "error", /"Overflowing words" runs \d+(\.\d)? px past its 60×24 px box/],
     ["text_occluded", "error", /hidden under the div at src\/video\.tsx:28/],
-    ["clipped_by_ancestor", "warning", /cut off by an ancestor with overflow: hidden/],
-    ["outside_safe_zone", "warning", /reaches 23 px outside the text safe zone/],
-    ["text_too_small", "warning", /font size 3\.6 px on screen, minimum 4\.7 px/],
+    ["text_too_small", "warning", /font size 2\.4 px on screen, minimum 3\.2 px/],
     ["low_contrast", "warning", /contrast 1\.\d:1 .* minimum 3:1 for its 16 px text/],
   ];
   test.each(cases)("%s: only the bad clip, over its frames", async (code, severity, message) => {
@@ -33,10 +30,10 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(found!.rect).toEqual(expect.objectContaining({ w: expect.any(Number) }));
   });
 
-  test("out_of_canvas: the defect, a ticker that never rests and an image off a corner; an entrance from off the canvas is a transition and a band past both sides a bleed", async () => {
+  test("out_of_canvas: the defect and a ticker that never rests; an entrance from off the canvas is a transition, a ticker in a bar inside the canvas is inside, and images may bleed", async () => {
     const result = await check("checks/out_of_canvas");
 
-    const [ticker, bad, corner] = await expectedLines("checks/out_of_canvas");
+    const [ticker, bad] = await expectedLines("checks/out_of_canvas");
     expect(moving(result.findings).map(located)).toEqual([
       { code: "out_of_canvas", file: "src/video.tsx", line: bad, clip: "bad", frames: [0, 9] },
       {
@@ -46,15 +43,28 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         clip: "ticker",
         frames: [50, 69],
       },
-      {
-        code: "out_of_canvas",
-        file: "src/video.tsx",
-        line: corner,
-        clip: "corner",
-        frames: [80, 89],
-      },
     ]);
     expect(moving(result.findings)[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
+  });
+
+  test("text_overlap: two blocks, and lines set at 0.53; display leading at 0.78 passes", async () => {
+    const result = await check("checks/text_overlap");
+
+    const [bad, collide] = await expectedLines("checks/text_overlap");
+    expect(moving(result.findings).map(located)).toEqual([
+      { code: "text_overlap", file: "src/video.tsx", line: bad, clip: "bad", frames: [0, 9] },
+      {
+        code: "text_overlap",
+        file: "src/video.tsx",
+        line: collide,
+        clip: "collide",
+        frames: [40, 49],
+      },
+    ]);
+    const [blocks, lines] = moving(result.findings);
+    expect(blocks!.severity).toBe("warning");
+    expect(blocks!.message).toMatch(/"Second line" overlaps "First line" \(src\/video\.tsx:14\)/);
+    expect(lines!.fix).toMatch(/data-allow-overlap/);
   });
 
   test("line_too_brief: three words seen on frames 25–27, bounded by the samples around them", async () => {

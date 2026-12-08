@@ -85,7 +85,7 @@ export function Quote() {
 }
 ```
 
-- The font size you give is the largest; text that fits keeps it. reel never goes below the minimum text size (0.026 × the frame's short side, 28 px at 1080, before any `scale`); text too long even there still fails `text_overflow`, so shorten it or enlarge the box.
+- The font size you give is the largest; text that fits keeps it. reel never goes below the minimum text size (0.018 × the frame's short side, 19.4 px at 1080, before any `scale`); text too long even there still fails `text_overflow`, so shorten it or enlarge the box.
 - The element needs a size that does not follow its text: a fixed `width` and `height`, or a flex or grid item with `min-height: 0`. A box that grows with its text never overflows, so nothing shrinks.
 - Put `data-fit` on the element itself; no wrapper is needed, so grid and flex layout stay as they are. Sizes in `em` inside it shrink with it. Put it on an HTML element, not SVG text. Do not nest one `data-fit` element in another, and give it no `!important` font size, which reel cannot override. Rotated text is measured by its bounding box, so a rotated box that clips can still cut it.
 - Put `data-fit` on text that does not change over the clip: the size follows the text on every frame, so typewriter text or a changing caption would shrink as it grows. Give such text a fixed size that fits its longest state.

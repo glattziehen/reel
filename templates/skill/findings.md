@@ -5,11 +5,11 @@ Read this when a finding's message and fix do not tell you what to change: every
 Every reel command reports problems as findings of one shape. In text, one line each, then its fix:
 
 ```
-warning text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×28 px at 400,610): font size 20 px on screen, minimum 28.1 px (0.026 × the frame's short side) for "Teams"
-  fix: raise the font size to at least 29 px as it shows on screen, after any scale or perspective on the text or its ancestors
+warning text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×20 px at 400,610): font size 16 px on screen, minimum 19.4 px (0.018 × the frame's short side) for "Teams"
+  fix: raise the font size to at least 20 px as it shows on screen, after any scale or perspective on the text or its ancestors
 ```
 
-That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npx reel frames --at 30 --crop 400,610,120,28`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
+That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npx reel frames --at 30 --crop 400,610,120,20`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
 
 - `error`: fix it; the command exits 1 while one is left.
 - `warning`: probably wrong. Fix it, or keep it on purpose and tell the user why.
@@ -54,13 +54,11 @@ Measured on the sampled frames by `reel check`.
 | Code | Severity | Reported when | Minimum span | Fix |
 |---|---|---|---|---|
 | `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
-| `text_overflow` | error | a text block's ink reaches outside its own padding box (more than 5% of the size sideways, 0.3 em above or below) | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
-| `text_overlap` | error | ink of two text blocks, or of two lines of one block, overlaps by 15% of the smaller height | 0.5 s | Move one block, or raise `line-height` |
+| `text_overflow` | error | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
 | `text_occluded` | error | an element painted later hides a quarter or more of a word | 0.5 s | Move the cover or the text, or change their order |
-| `clipped_by_ancestor` | warning | an ancestor's `overflow` or `clip-path` cuts off more than a tenth of text | 0.5 s | Enlarge the ancestor, or move the text inside it |
-| `out_of_canvas` | warning | text, or an image that does not deliberately bleed off an edge, partly outside the frame | 0.5 s | Move it inside the frame |
-| `outside_safe_zone` | warning | text outside the centred 80% of the frame; an image reaching into the outer 5% of a side without bleeding off it | 0.5 s | Move it towards the centre or make it smaller |
-| `text_too_small` | warning | font size on screen, after transforms, below 0.026 *S* (28 px at 1080) | – | Raise the font size |
+| `text_overlap` | warning | ink of two text blocks, or of two lines of one block, overlaps by a third of the smaller height | 0.5 s | Move one block, or raise `line-height` |
+| `out_of_canvas` | warning | text partly outside the frame, after any `overflow` or `clip-path` that cuts it; images may bleed | 0.5 s | Move it inside the frame |
+| `text_too_small` | warning | font size on screen, after transforms, below 0.018 *S* (19.4 px at 1080) | – | Raise the font size |
 | `low_contrast` | warning | contrast between the glyphs and what is behind them below 4.5:1, or 3:1 for text of at least 0.04 *S* (43 px at 1080); text below the `text_too_small` size is not measured, so a contrast problem can appear once it is enlarged | 0.5 s | Darken or lighten the text or its background, or put a panel behind it |
 | `line_too_brief` | warning | a text block (all its lines and words together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow | – | Show it longer, or cut words |
 | `dead_stretch` | warning | nothing on screen changes for more than 3 s | – | Add motion (a slow drift or push-in, an element entering) or shorten the stretch |
@@ -94,7 +92,7 @@ Text below half opacity is not judged. A layout or contrast problem whose text m
 
 When a warning describes what you mean, mark the element and tell the user why:
 
-- `data-allow-overflow` silences `text_overflow`, `clipped_by_ancestor`, `out_of_canvas` and `outside_safe_zone`.
+- `data-allow-overflow` silences `text_overflow` and `out_of_canvas`: text meant to run past its box or off the frame.
 - `data-allow-overlap` silences `text_overlap` and `text_occluded`.
 - `data-hold` silences `dead_stretch` while what it marks shows. It is for a hold the user asked for, such as a title card held for them to read aloud; for any other still stretch, add motion instead. It does not silence `mostly_still`, which has no opt-out: keep that warning and tell the user.
 

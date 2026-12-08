@@ -1,8 +1,7 @@
 // Layout findings over the probe of each sampled frame: text overflow,
-// overlap, clipping, canvas and safe-zone bounds, and text size. They read
-// geometry only. Contrast and occlusion, which need pixels, are in
-// src/checks/contrast.ts. Decisions are in the plan (Checks: What the
-// measured checks measure).
+// overlap, canvas bounds and text size. They read geometry only. Contrast
+// and occlusion, which need pixels, are in src/checks/contrast.ts.
+// Decisions are in the plan (Checks: What the measured checks measure).
 
 import type { ClipInfo } from "../runtime/index.ts";
 import { MIN_TEXT } from "../runtime/fit.ts";
@@ -12,11 +11,9 @@ import { finding, type Code, type Observation } from "./findings.ts";
 import {
   area,
   intersect,
-  located,
   places,
   px,
   quote,
-  READABLE_OPACITY,
   rounded,
   textBlocks,
   union,
@@ -51,7 +48,7 @@ export type CheckContext = {
 export type Candidate = Observation & { subjects: string[] };
 
 export type LayoutData = {
-  /** Each text block's and image's geometry, opacity, size and filters, keyed by place. */
+  /** Each text block's and painting element's geometry, opacity, size and filters, keyed by place. */
   states: Record<string, string>;
   candidates: Candidate[];
 };
@@ -67,16 +64,14 @@ const MOVING_PERSIST = 1.5;
 /** Text at least this large (fraction of the short side) needs contrast 3 instead of 4.5. */
 export const LARGE_TEXT = 0.04;
 
-/** Two ink boxes overlap when they share this fraction of the smaller one's height, both ways. */
-const OVERLAP = 0.15;
-
 /**
- * The safe zones leave out this fraction of the canvas on each side, for text
- * and for images; text a camera move carries out of its zone still keeps out
- * of the image margin.
+ * Two ink boxes overlap when they share this fraction of the smaller one's
+ * height, both ways. Ink boxes are word bounds, not glyphs: display type at
+ * `line-height: 0.78` puts one line's descender boxes a sixth of a line into
+ * the next line's ascender boxes without a glyph touching; `0.53` puts them
+ * nearly half a line in.
  */
-const TEXT_MARGIN = 0.1;
-const IMAGE_MARGIN = 0.05;
+const OVERLAP = 1 / 3;
 
 type Add = (
   code: Code,
@@ -93,7 +88,7 @@ export function collector(frame: number, into: Candidate[]): Add {
 
 /**
  * Every text block's and painting element's state at one frame, by place,
- * computed once per probe: layout's subjects are blocks and images,
+ * computed once per probe: layout's subjects are blocks,
  * contrast's also the boxes that cover text, and all must tell motion from
  * rest the same way.
  */
@@ -134,16 +129,11 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
       const add = collector(frame.frame, candidates);
       const readable = blocks.filter((block) => block.words.length > 0);
       for (const block of readable) {
-        // Text cut by a clipping ancestor because it spills out of its own box is one problem: the spill.
-        if (!overflow(block, elements, add)) clipped(block, elements, add);
-        if (!outOfCanvas(block, canvas, add)) safeZone(block, elements, canvas, add);
+        overflow(block, elements, add);
+        outOfCanvas(block, elements, canvas, add);
         tooSmall(block, short, add);
       }
       overlaps(elements, readable, (a, b) => inTransition(windows, frame.frame, a, b), add);
-      const where = places(elements);
-      for (const index of imageRows(elements)) {
-        imageBounds(elements[index]!, where[index]!, canvas, add);
-      }
       return { data: { states: frameStates(elements, blocks), candidates } };
     },
     sequence: (frames) => settle(frames, context.fps),
@@ -172,98 +162,82 @@ export function lineOf(at: Located): string {
     : `${at.file}${at.line === undefined ? "" : `:${at.line}`}`;
 }
 
-/** Text whose ink reaches outside its own padding box. Returns whether it does. */
-function overflow(block: TextBlock, elements: ProbedElement[], add: Add): boolean {
+/**
+ * Text that spills out of its own padding box where nothing clips it. Text
+ * an `overflow` or clip path cuts (a marquee, a scrolling list, an
+ * ellipsis) is cut on purpose and is not judged, nor is text inside a
+ * displaced inline span (a word scaled up for emphasis, a badge nudged up
+ * with `position: relative`): its offset, not layout, places it.
+ */
+function overflow(block: TextBlock, elements: ProbedElement[], add: Add): void {
+  const cut = block.opaque.some((word) => spills(word, elements[word.element]!.clipping));
+  if (cut) return;
+  // The root is an ancestor of every word's element: the walk ends there.
+  const displaced = (index: number | null): boolean =>
+    index !== null &&
+    index !== block.root &&
+    (elements[index]!.displaced || displaced(elements[index]!.parent));
   const box = elements[block.root]!.padding;
-  const out = block.opaque.filter((word) => !word.allows.overflow && spill(word, box) > 0);
-  if (out.length === 0) return false;
-  const text = union(block.opaque.map((word) => word.ink))!;
+  const out = block.opaque.filter(
+    (word) => !word.allows.overflow && !displaced(word.element) && spills(word, box),
+  );
+  if (out.length === 0) return;
+  const most = Math.max(
+    ...out.map((word) => {
+      const { side, down } = reach(word, box);
+      return Math.max(side, down);
+    }),
+  );
   add("text_overflow", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
-    message: `the ink of "${quote(block.text)}" is ${px(text.w)}×${px(text.h)} px but its box is ${px(box.w)}×${px(box.h)} px; it spills out by ${px(Math.max(...out.map((word) => beyond(word.ink, box))))} px`,
+    message: `"${quote(block.text)}" runs ${px(most)} px past its ${px(box.w)}×${px(box.h)} px box`,
     fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; if it has data-fit and still spills: give the box room (remove a fixed width or height, or enlarge it) or shorten the text; add data-allow-overflow if the spill is meant",
   });
-  return true;
 }
 
 /**
- * How far a word's ink spills out of `box`, beyond what tight leading does:
- * descenders and accents may hang up to 0.3 em above or below a box set
- * with a line height under 1, while a box too small for its text spills by
- * a line or more. Sideways, 5% of the size (at least 1 px) is tolerated.
+ * How far a word reaches out of `box`: sideways its content area, the
+ * advance widths layout gives it, so an italic's overhang (ink past the
+ * advance) counts in no box sized to its text; above and below its ink.
  */
-function spill(word: Word, box: Rect): number {
-  const side = Math.max(1, word.size * 0.05);
-  const vertical = Math.max(1, word.size * 0.3);
-  const over = Math.max(
-    box.x - word.ink.x - side,
-    word.ink.x + word.ink.w - (box.x + box.w) - side,
-    box.y - word.ink.y - vertical,
-    word.ink.y + word.ink.h - (box.y + box.h) - vertical,
-  );
-  return Math.max(0, over);
+function reach(word: Word, box: Rect): { side: number; down: number } {
+  return {
+    side: Math.max(0, box.x - word.box.x, word.box.x + word.box.w - (box.x + box.w)),
+    down: Math.max(0, box.y - word.ink.y, word.ink.y + word.ink.h - (box.y + box.h)),
+  };
 }
 
-/** Text partly cut off by an ancestor whose `overflow` (or an `inset()` clip path) clips. */
-function clipped(block: TextBlock, elements: ProbedElement[], add: Add): void {
-  const cut = block.opaque.filter((word) => {
-    const clip = elements[word.element]!.clipping;
-    return (
-      !word.allows.overflow &&
-      clip !== null &&
-      beyond(word.ink, clip) > Math.max(1, word.ink.h * 0.1)
-    );
-  });
-  if (cut.length === 0) return;
-  const by = elements[cut[0]!.element]!.clippedBy ?? "overflow";
-  add("clipped_by_ancestor", [block.place], block.place, {
-    ...block.at,
-    rect: rounded(union(cut.map((word) => word.ink))!),
-    message: `"${quote(block.text)}" is cut off by an ancestor with ${by}; ${cut.length} of its ${block.opaque.length} words reach outside it`,
-    fix: "make the clipping ancestor large enough for the text, or move the text inside it; add data-allow-overflow if the cut is meant",
-  });
+/**
+ * Whether a word reaches out of `box` beyond what layout does on purpose:
+ * sideways 5% of the size (at least 1 px; rotated boxes are axis-aligned
+ * bounds), above and below 0.3 em: descenders and accents hang that far out
+ * of a box set with a line height under 1, while a box too small for its
+ * text spills by a line.
+ */
+function spills(word: Word, box: Rect): boolean {
+  const { side, down } = reach(word, box);
+  return side > Math.max(1, word.size * 0.05) || down > Math.max(1, word.size * 0.3);
 }
 
-/** Text partly outside the canvas. Returns whether it was. */
-function outOfCanvas(block: TextBlock, canvas: Rect, add: Add): boolean {
+/**
+ * Text partly outside the canvas, after its clipping: a ticker inside a
+ * centred bar is inside, and a word clipped out of sight is nowhere.
+ */
+function outOfCanvas(block: TextBlock, elements: ProbedElement[], canvas: Rect, add: Add): void {
+  const outside = (word: Word) => {
+    const kept = intersect(word.ink, elements[word.element]!.clipping);
+    return kept.w > 0 && kept.h > 0 ? beyond(kept, canvas) : 0;
+  };
   const out = block.opaque.filter(
-    (word) => !word.allows.overflow && beyond(word.ink, canvas) > Math.max(1, word.ink.h * 0.1),
+    (word) => !word.allows.overflow && outside(word) > Math.max(1, word.ink.h * 0.1),
   );
-  if (out.length === 0) return false;
+  if (out.length === 0) return;
   add("out_of_canvas", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
-    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map((word) => beyond(word.ink, canvas))))} px outside the ${canvas.w}×${canvas.h} canvas`,
+    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map(outside)))} px outside the ${canvas.w}×${canvas.h} canvas`,
     fix: "move the text inside the canvas, or make it smaller; add data-allow-overflow if it is meant to run off the edge",
-  });
-  return true;
-}
-
-/**
- * Text outside the text safe zone. A full-frame layer carries the zone with
- * it: text inside its layer's zone, mapped to the screen as the layer is, was
- * placed inside and only a camera move (a push-in, a pan) takes it out, so
- * it is judged there, but never closer to the edge than `IMAGE_MARGIN`.
- */
-function safeZone(block: TextBlock, elements: ProbedElement[], canvas: Rect, add: Add): void {
-  const zone = inset(canvas, TEXT_MARGIN);
-  const edge = inset(canvas, IMAGE_MARGIN);
-  const centred = `the centred ${100 - 200 * TEXT_MARGIN}%`;
-  const tolerance = Math.max(1, Math.min(canvas.w, canvas.h) * 0.002);
-  const out = block.words.filter((word) => {
-    if (word.allows.overflow || beyond(word.shown, zone) <= tolerance) return false;
-    return (
-      beyond(word.shown, edge) > tolerance ||
-      beyond(word.shown, inset(elements[word.element]!.layer, TEXT_MARGIN)) > tolerance
-    );
-  });
-  if (out.length === 0) return;
-  add("outside_safe_zone", [block.place], block.place, {
-    ...block.at,
-    rect: rounded(union(out.map((word) => word.shown))!),
-    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map((word) => beyond(word.shown, zone))))} px outside the text safe zone, ${centred} (x ${zone.x}–${zone.x + zone.w}, y ${zone.y}–${zone.y + zone.h})`,
-    fix: `move the text towards the centre or make it smaller, so it stays inside ${centred} of the frame; add data-allow-overflow if it is meant to sit at the edge`,
   });
 }
 
@@ -328,7 +302,7 @@ function overlaps(
       ...block.at,
       rect: rounded(union(hits)!),
       message: `the lines of "${quote(block.text)}" overlap each other: the line height is less than the glyphs need`,
-      fix: "raise line-height (or add space between the lines) until the glyphs of one line clear the next",
+      fix: "raise line-height until the glyphs of one line clear the next; add data-allow-overlap if the lines are meant to touch",
     });
   }
   for (let i = 0; i < blocks.length; i++) {
@@ -357,65 +331,6 @@ function overlaps(
   }
 }
 
-/** Rows that show an image: `out_of_canvas` and `outside_safe_zone` apply to them as to text. */
-function imageRows(elements: ProbedElement[]): number[] {
-  return elements.flatMap((element, index) =>
-    element.paints.includes("image") &&
-    element.visibility &&
-    element.opacity >= READABLE_OPACITY &&
-    element.visible.w > 0 &&
-    element.visible.h > 0
-      ? [index]
-      : [],
-  );
-}
-
-/**
- * An image is out of the canvas when it crosses an edge without spanning
- * that whole edge or crossing the opposite one too: a full-bleed background,
- * a Ken Burns zoom, a panel bleeding off one side or a band bleeding off two
- * is deliberate; a logo half off a corner is not. It is outside the safe
- * zone when it reaches into the outer `IMAGE_MARGIN` on a side without
- * bleeding off that side.
- */
-function imageBounds(element: ProbedElement, place: string, canvas: Rect, add: Add): void {
-  if (element.allows.overflow) return;
-  const shown = intersect(element.rect, element.clipping ?? element.rect);
-  const tolerance = 1;
-  const left = shown.x < canvas.x - tolerance;
-  const top = shown.y < canvas.y - tolerance;
-  const right = shown.x + shown.w > canvas.x + canvas.w + tolerance;
-  const bottom = shown.y + shown.h > canvas.y + canvas.h + tolerance;
-  const spansX = shown.x <= canvas.x + tolerance && shown.x + shown.w >= canvas.w - tolerance;
-  const spansY = shown.y <= canvas.y + tolerance && shown.y + shown.h >= canvas.h - tolerance;
-  // A band past both opposite edges (zoomed footage in a strip) bleeds on purpose.
-  const sideways = (left || right) && !spansY && !(left && right);
-  const upright = (top || bottom) && !spansX && !(top && bottom);
-  if (sideways || upright) {
-    add("out_of_canvas", [place], place, {
-      ...located(element),
-      rect: rounded(element.rect),
-      message: `the ${element.tag} reaches ${px(beyond(shown, canvas))} px outside the ${canvas.w}×${canvas.h} canvas, off one edge without covering that whole edge`,
-      fix: "move it inside the canvas, or let it cover the whole edge it crosses or cross the opposite edge too; add data-allow-overflow if the cut is meant",
-    });
-    return;
-  }
-  const zone = inset(canvas, IMAGE_MARGIN);
-  const sides = [
-    shown.x < zone.x - tolerance && shown.x > canvas.x + tolerance,
-    shown.y < zone.y - tolerance && shown.y > canvas.y + tolerance,
-    shown.x + shown.w > zone.x + zone.w + tolerance && shown.x + shown.w < canvas.w - tolerance,
-    shown.y + shown.h > zone.y + zone.h + tolerance && shown.y + shown.h < canvas.h - tolerance,
-  ];
-  if (!sides.some(Boolean)) return;
-  add("outside_safe_zone", [place], place, {
-    ...located(element),
-    rect: rounded(element.visible),
-    message: `the ${element.tag} reaches into the outer ${IMAGE_MARGIN * 100}% of the frame (the safe zone is x ${zone.x}–${zone.x + zone.w}, y ${zone.y}–${zone.y + zone.h})`,
-    fix: `move it inside the centred ${100 - 200 * IMAGE_MARGIN}% of the frame, or let it bleed off the edge; add data-allow-overflow if it is meant to sit there`,
-  });
-}
-
 /** How far `rect` reaches outside `box`, in pixels, on its worst side. */
 function beyond(rect: Rect, box: Rect): number {
   return Math.max(
@@ -425,12 +340,6 @@ function beyond(rect: Rect, box: Rect): number {
     rect.x + rect.w - (box.x + box.w),
     rect.y + rect.h - (box.y + box.h),
   );
-}
-
-function inset(box: Rect, fraction: number): Rect {
-  const dx = Math.round(box.w * fraction);
-  const dy = Math.round(box.h * fraction);
-  return { x: box.x + dx, y: box.y + dy, w: box.w - 2 * dx, h: box.h - 2 * dy };
 }
 
 /**

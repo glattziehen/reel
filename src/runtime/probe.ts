@@ -63,6 +63,11 @@ export type ProbedElement = {
    * per-letter spans fold into their sentence for the text checks.
    */
   inlineLevel: boolean;
+  /**
+   * Moved from where layout put it, by a `transform`, `translate`, `scale`
+   * or `rotate`, or by the offsets of `position: relative`.
+   */
+  displaced: boolean;
   /** `display: contents`: no box of its own; its children are laid out by its parent. */
   contents: boolean;
   /** The colour its glyphs are filled with (`-webkit-text-fill-color`), as computed. */
@@ -70,13 +75,12 @@ export type ProbedElement = {
   /** Its padding box in canvas pixels, transforms applied: where its own text belongs. */
   padding: Rect;
   /**
-   * Where its clipping ancestors (and its own `inset()` clip path, as a
-   * `wipe` sets) let it paint, without the canvas, per axis: an axis nothing
-   * clips is unbounded. `null` when nothing clips.
+   * Where its own text can paint, without the canvas, per axis: inside its
+   * clipping ancestors' padding boxes, its own when its `overflow` clips
+   * (an ellipsis), and its and its ancestors' `inset()` clip paths (as a
+   * `wipe` sets). An axis nothing clips is unbounded.
    */
-  clipping: Rect | null;
-  /** The property that clips it, innermost first (`overflow: hidden`, `overflow-x: clip`, `clip-path: inset(…)`). */
-  clippedBy: string | null;
+  clipping: Rect;
   /** Its own text, one entry per run of non-space characters and line. */
   words: ProbedWord[];
   /** Its computed font size times every transform scale on it and its ancestors. */
@@ -85,13 +89,6 @@ export type ProbedElement = {
   filter: string;
   /** `data-allow-overflow`, `data-allow-overlap` and `data-hold` on it or an ancestor. */
   allows: { overflow: boolean; overlap: boolean; hold: boolean };
-  /**
-   * The border box, transforms applied, of the innermost full-frame layer
-   * holding it, itself included: an element the canvas's size before
-   * transforms, such as a clip or a camera wrapper that scales the scene.
-   * The canvas when there is none.
-   */
-  layer: Rect;
 };
 
 /** A run of non-space characters of an element's text on one line. */
@@ -122,11 +119,10 @@ type Context = {
   scale: number;
   allows: ProbedElement["allows"];
   filter: string;
-  layer: Rect;
   /** Clip for in-flow descendants, and for those whose containing block is the nearest positioned or "fixed containing" one. */
-  clipping: Clipping;
-  absClipping: Clipping;
-  fixedClipping: Clipping;
+  clipping: Rect;
+  absClipping: Rect;
+  fixedClipping: Rect;
   /** Paint-order key prefixes of the nearest stacking context and the nearest positioned or stacking element. */
   stackKey: number[];
   groupKey: number[];
@@ -172,10 +168,7 @@ export function probe(
     // `clip-path` clips the element itself and every descendant, whatever
     // its containing block; `inset()` is what a `wipe` sets.
     const cut = insetOf(style.clipPath, element as HTMLElement, rect);
-    const clipped = (outer: Clipping): Clipping =>
-      cut === undefined
-        ? outer
-        : { rect: intersect(outer.rect, cut), by: `clip-path: ${style.clipPath}` };
+    const clipped = (outer: Rect): Rect => (cut === undefined ? outer : intersect(outer, cut));
     const clipping = clipped(
       position === "absolute"
         ? context.absClipping
@@ -184,13 +177,6 @@ export function probe(
           : context.clipping,
     );
     const scale = context.scale * scaleOf(style);
-    // offsetWidth and offsetHeight ignore transforms: a layer stays full-frame while a camera move scales it.
-    const layer =
-      element instanceof HTMLElement &&
-      element.offsetWidth === width &&
-      element.offsetHeight === height
-        ? rect
-        : context.layer;
     const filter =
       style.filter === "none" ? context.filter : `${context.filter} ${style.filter}`.trim();
     const allows = {
@@ -228,6 +214,20 @@ export function probe(
 
     const tag = element.localName;
     const paints = paintsOf(tag, style);
+    const padding = paddingBox(element, style, rect);
+    // `overflow` clips its text and descendants to the padding box, inside the
+    // border, on each axis whose value is not `visible`: `overflow-x: clip` leaves y free.
+    const clipsX = style.overflowX !== "visible";
+    const clipsY = style.overflowY !== "visible";
+    const inner: Rect =
+      clipsX || clipsY
+        ? intersect(clipping, {
+            x: clipsX ? padding.x : UNCLIPPED.x,
+            w: clipsX ? padding.w : UNCLIPPED.w,
+            y: clipsY ? padding.y : UNCLIPPED.y,
+            h: clipsY ? padding.h : UNCLIPPED.h,
+          })
+        : clipping;
     // Every element `visit` reaches, the walk of the whole subtree reached too.
     const { source, nth } = labels.get(element)!;
     const clip = element.hasAttribute("data-reel-clip")
@@ -253,7 +253,7 @@ export function probe(
       paints,
       visibility: style.visibility === "visible",
       rect,
-      visible: intersect(intersect(rect, clipping.rect), canvas),
+      visible: intersect(intersect(rect, clipping), canvas),
       opacity,
       z: 0,
       inlineLevel:
@@ -261,45 +261,25 @@ export function probe(
         position !== "absolute" &&
         position !== "fixed" &&
         style.float === "none",
-      padding: paddingBox(element, style, rect),
-      clipping: clipping.by === null ? null : clipping.rect,
-      clippedBy: clipping.by,
+      padding,
+      clipping: inner,
       words: [],
       fontSize: parseFloat(style.fontSize) * scale,
       filter,
+      displaced:
+        transformed(style) ||
+        (position === "relative" &&
+          [style.top, style.right, style.bottom, style.left].some(
+            (value) => value !== "auto" && value !== "0px",
+          )),
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
       allows,
-      layer,
     };
     list.push(entry);
     keys.push(key);
     if (tag === "svg") return index;
 
-    // `overflow` clips descendants to the padding box, inside the border, on
-    // each axis whose value is not `visible`: `overflow-x: clip` leaves y free.
-    const clipsX = style.overflowX !== "visible";
-    const clipsY = style.overflowY !== "visible";
-    const inner: Clipping =
-      clipsX || clipsY
-        ? {
-            rect: intersect(clipping.rect, {
-              x: clipsX ? entry.padding.x : UNCLIPPED.x,
-              w: clipsX ? entry.padding.w : UNCLIPPED.w,
-              y: clipsY ? entry.padding.y : UNCLIPPED.y,
-              h: clipsY ? entry.padding.h : UNCLIPPED.h,
-            }),
-            by:
-              style.overflowX === style.overflowY
-                ? `overflow: ${style.overflowX}`
-                : [
-                    clipsX ? `overflow-x: ${style.overflowX}` : "",
-                    clipsY ? `overflow-y: ${style.overflowY}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join("; "),
-          }
-        : clipping;
     const contains = containsFixed(style);
     const next: Context = {
       parent: index,
@@ -309,7 +289,6 @@ export function probe(
       scale,
       allows,
       filter,
-      layer,
       clipping: inner,
       absClipping: positioned || contains ? inner : clipped(context.absClipping),
       fixedClipping: contains ? inner : clipped(context.fixedClipping),
@@ -340,10 +319,9 @@ export function probe(
     scale: 1,
     allows: { overflow: false, overlap: false, hold: false },
     filter: "",
-    layer: canvas,
-    clipping: { rect: UNCLIPPED, by: null },
-    absClipping: { rect: UNCLIPPED, by: null },
-    fixedClipping: { rect: UNCLIPPED, by: null },
+    clipping: UNCLIPPED,
+    absClipping: UNCLIPPED,
+    fixedClipping: UNCLIPPED,
     stackKey: [],
     groupKey: [],
     parentLaysOutItems: false,
@@ -428,9 +406,6 @@ function length(value: string, of: number): number {
   }
   return total;
 }
-
-/** A clipping region and the property that makes it; `by` is `null` when nothing clips. */
-type Clipping = { rect: Rect; by: string | null };
 
 /**
  * Appends each run of non-space characters of `text`, per line, with its ink
@@ -569,12 +544,15 @@ function createsStackingContext(
  * The properties that make an element the containing block of fixed (and so
  * also absolute) descendants; each of them also makes a stacking context.
  */
+function transformed(style: CSSStyleDeclaration): boolean {
+  return [style.transform, style.translate, style.rotate, style.scale].some(
+    (value) => value !== "none",
+  );
+}
+
 function containsFixed(style: CSSStyleDeclaration): boolean {
   return (
-    style.transform !== "none" ||
-    style.translate !== "none" ||
-    style.rotate !== "none" ||
-    style.scale !== "none" ||
+    transformed(style) ||
     style.perspective !== "none" ||
     style.filter !== "none" ||
     style.backdropFilter !== "none" ||
