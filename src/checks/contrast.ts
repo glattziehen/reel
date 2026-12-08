@@ -122,7 +122,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
 /**
  * A tone held this long, in seconds, is settled. Fill colours are 8-bit, so
  * a slow colour change sampled densely shows one value on a few samples in
- * a row; 0.2 s is below the default spacing of 4 samples a second.
+ * a row; 0.2 s is below the default spacing of samples, half a second.
  */
 const TONE_HOLD = 0.2;
 

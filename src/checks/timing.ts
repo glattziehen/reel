@@ -175,9 +175,11 @@ function stillRuns(points: Point[], fps: number): Point[][] {
  * Thirds, for a motion symmetric about the sampling phase (a sine pulse
  * repeats itself at the midpoint), and the midpoint, for one that moves only
  * there: motion that repeats with the sampling period, or with half of it,
- * looks still at the samples and at one midpoint alike.
+ * looks still at the samples and at one midpoint alike. Quarters, for one
+ * that moves only at its own midpoint and repeats with half the sampling
+ * period: a blink four times a second, between samples two a second apart.
  */
-const PARTS = [1 / 3, 1 / 2, 2 / 3];
+const PARTS = [1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4];
 
 /** The frame `part` of the way from `a` to `b`, when one lies strictly between them. */
 function partway(a: number, b: number, part: number): number[] {
@@ -197,13 +199,26 @@ function between(runs: Point[][]): number[] {
   return runs.flatMap((run) =>
     [
       ...new Set(
-        PARTS.flatMap((part) => {
-          const frames = run.slice(1).flatMap((one, i) => partway(run[i]!.frame, one.frame, part));
-          const step = Math.max(1, Math.ceil(frames.length / PER_PART));
-          return frames.filter((_, i) => i % step === 0);
-        }),
+        PARTS.flatMap((part) =>
+          spread(
+            run.slice(1).flatMap((one, i) => partway(run[i]!.frame, one.frame, part)),
+            PER_PART,
+          ),
+        ),
       ),
     ].sort((x, y) => x - y),
+  );
+}
+
+/**
+ * At most `count` of `items`, one from each of `count` equal strata, at a
+ * position that varies from stratum to stratum: a fixed one can fall on
+ * every resting interval of a motion that recurs every other interval.
+ */
+function spread<T>(items: T[], count: number): T[] {
+  const step = Math.max(1, Math.ceil(items.length / count));
+  return items.filter(
+    (_, i) => i % step === Math.floor(((Math.floor(i / step) * GOLDEN) % 1) * step),
   );
 }
 
@@ -263,14 +278,7 @@ function pairsBetween(frames: FrameRecord<StillData>[]): number[] {
     .slice(1)
     .map((one, i) => [frames[i]!, one] as const)
     .filter(([a, b]) => a.hash === b.hash && b.frame - a.frame > 1);
-  // One pair from each of `CONFIRM_PAIRS` equal strata, at a position that
-  // varies from stratum to stratum: a fixed one can fall on every resting
-  // pair of a motion that recurs every other interval.
-  const step = Math.max(1, Math.ceil(pairs.length / CONFIRM_PAIRS));
-  const chosen = pairs.filter(
-    (_, i) => i % step === Math.floor(((Math.floor(i / step) * GOLDEN) % 1) * step),
-  );
-  return chosen.flatMap(([a, b]) => [
+  return spread(pairs, CONFIRM_PAIRS).flatMap(([a, b]) => [
     ...new Set(PARTS.flatMap((part) => partway(a.frame, b.frame, part))),
   ]);
 }

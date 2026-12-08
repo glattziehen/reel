@@ -42,7 +42,8 @@ export type Frame = {
    * A view of this worker that only checks use, seeked to `frame`: one that
    * must change the page to measure (hide text, force colours) does it here,
    * where nothing the page does in reaction reaches the sweep's captures.
-   * It serves every chunk of the worker; the check puts it back as it found it.
+   * It serves every chunk of the worker and is seeked with whatever the
+   * check left in it, so the check leaves nothing a seek would disturb.
    */
   diagnostic(): Promise<View>;
   /** The worker's identity, for what a check keeps between the frames one worker measures. */
@@ -53,9 +54,9 @@ export type Frame = {
 /**
  * How the sweep captures a frame to compare it with others: as `render`
  * hands frames to the encoder, a JPEG at quality 90. A difference this
- * capture does not keep does not reach a rendered video. It is a fifth of a
- * fast PNG's encode time and a twentieth of its bytes, which the PNG sent
- * through the main thread twice a sample (see plan: Checks).
+ * capture does not keep does not reach a rendered video. It is a third of a
+ * fast PNG's encode time and a twentieth of its bytes, which Node parsed
+ * twice a sample (see plan: Checks).
  */
 const FINGERPRINT = { format: "jpeg" } as const;
 
@@ -327,14 +328,14 @@ function plan(info: VideoInfo, options: CheckOptions) {
 }
 
 /**
- * Runs `checks` on every sampled frame and compares two captures of it.
+ * Runs `checks` on every sampled frame and compares two fingerprints of it.
  * Samples are cut into chunks of `CHUNK` by index, whatever the worker
  * count, and each chunk is one unit of work with fresh views (own context,
  * storage and mount):
  * - the forward view seeks the chunk's samples in ascending order, as
- *   `render` does; its capture is the frame every check measures;
- * - the alternate view seeks `alternatePath(frame)` before each capture; any
- *   difference is `nondeterministic_frame`;
+ *   `render` does; it shows the frame every check measures;
+ * - the alternate view seeks `alternatePath(frame)` before each capture,
+ *   beside the forward view's work; a difference is `nondeterministic_frame`;
  * - a diagnostic view, opened only when a check asks, for measurements that
  *   change the page.
  * A sample whose seek throws is a finding at its frame; the views are
@@ -500,7 +501,11 @@ async function sweepChunk(
         await forward.close();
         forward = undefined;
         // Nothing to compare with; a view whose path failed is reopened.
-        if (secondShot && !(await secondShot.then(() => true, () => false))) {
+        const pathFailed = await secondShot?.then(
+          () => false,
+          () => true,
+        );
+        if (pathFailed) {
           await second?.close();
           alternate = undefined;
         }
