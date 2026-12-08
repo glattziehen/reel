@@ -9,7 +9,8 @@
   },
   "files": [
     "dist",
-    "templates"
+    "templates",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "exports": {

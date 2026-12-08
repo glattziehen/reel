@@ -1725,6 +1725,7 @@ src/cli/commands/check.ts        MODIFIED  (R6) records --scene in .reel/finding
 src/guide/guide.ts               REMOVED
 src/cli/commands/                MODIFIED  init, check, frames, inspect, preview, comments, render, audio, doctor, diff; add, lint, guide, watch, snapshot removed
 src/cli/command.ts               NEW       defineCommand: one shape for a command's flags, help and result; the shared flag parsers
+THIRD_PARTY_NOTICES.md           NEW       licences of third-party material reel ships: Lucide's, for the rocket paths in templates/skill/icons.md
 templates/project/               MODIFIED  tsconfig.json, src/video.tsx, src/scenes/intro.tsx, src/scenes/end.tsx, src/styles.css
 templates/bare/                  NEW       src/video.tsx (an empty <Sequence>), src/styles.css: the scaffold of reel init --bare
 templates/skill/                 NEW       SKILL.md and one file per topic
