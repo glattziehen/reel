@@ -56,7 +56,10 @@ export default function Video() {
         <Clip name="emphasis" frames={10} style={page}>
           {/* A word scaled up for emphasis: its transform, not layout, places it. */}
           <p style={{ position: "absolute", left: 60, top: 60, margin: 0 }}>
-            Go <span style={{ display: "inline-block", scale: "1.6" }}><b>fast</b></span>
+            Go{" "}
+            <span style={{ display: "inline-block", scale: "1.6" }}>
+              <b>fast</b>
+            </span>
           </p>
         </Clip>
         <Clip name="ellipsis" frames={10} style={page}>
