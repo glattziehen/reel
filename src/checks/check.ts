@@ -459,9 +459,13 @@ async function sweepChunk(
   const excursions: Finding[] = [];
   let forward: View | undefined;
   let alternate: View | undefined;
+  // The diagnostic view's seek for the sample before, which no check may
+  // have awaited: the next seek or chunk on that page waits for it.
+  let earlySeek: Promise<void> | undefined;
   const shared = context.diagnostic;
   try {
     for (const at of frames) {
+      await earlySeek?.catch(() => {});
       // A view that failed is closed and reopened, so one bad sample does not spoil the next.
       // Opened apart, so a view that opens is kept, and measured, when the other fails.
       const [one, two] = await Promise.allSettled([
@@ -482,7 +486,7 @@ async function sweepChunk(
       // check that measures there does not wait for it. A view whose seek
       // fails is dropped; a check that uses it reports the failure.
       const early = shared.view;
-      const earlySeek = early?.then((one) => one.seek(at, signal));
+      earlySeek = early?.then((one) => one.seek(at, signal));
       earlySeek?.catch(async () => {
         if (shared.view === early) shared.view = undefined;
         await early?.then((one) => one.close()).catch(() => {});
@@ -577,7 +581,12 @@ async function sweepChunk(
           // Exact pixels for the comparison, which allows raster noise and
           // finds the rect that differs; both views still show the frame.
           const [png, otherPng, one, two] = await Promise.all([
-            view.screenshot(signal),
+            view.screenshot(signal).catch(async (error: unknown) => {
+              // The forward view is reopened, as when its own capture fails.
+              forward = undefined;
+              await view.close();
+              throw error;
+            }),
             second.screenshot(signal),
             frame.probe(),
             second.probe(signal),
@@ -609,6 +618,7 @@ async function sweepChunk(
       }
     }
   } finally {
+    await earlySeek?.catch(() => {});
     await Promise.all([forward?.close(), alternate?.close()]);
   }
   return { records, observations, excursions };

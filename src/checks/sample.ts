@@ -31,7 +31,7 @@ export function sampleFrames(
     for (const frame of fromEnd(options.at, length, "--at")) frames.add(scope.first + frame);
     return [...frames].sort((a, b) => a - b);
   }
-  // Below 4 fps the default is every frame; an explicit rate must fit the fps.
+  // Below 2 fps the default is every frame; an explicit rate must fit the fps.
   const rate = options.samples ?? Math.min(SAMPLES_PER_SECOND, fps);
   if (!(rate > 0 && rate <= fps)) {
     throw new Error(

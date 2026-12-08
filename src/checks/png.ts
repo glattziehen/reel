@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { inflate } from "node:zlib";
+import { constants, inflate } from "node:zlib";
 import type { Rect } from "./findings.ts";
 
 /** Decoded pixels: `channels` bytes per pixel, rows top to bottom. */
@@ -31,7 +31,9 @@ const inflateAsync = promisify(inflate);
  * waiting behind the other workers' events.
  */
 function inflateAll({ width, height, channels, compressed }: Parsed): Promise<Buffer> {
-  return inflateAsync(compressed, { chunkSize: height * (width * channels + 1) });
+  // zlib refuses a chunk under its minimum, which a small clip's rows fall below.
+  const chunkSize = Math.max(constants.Z_MIN_CHUNK, height * (width * channels + 1));
+  return inflateAsync(compressed, { chunkSize });
 }
 
 function parsePng(png: Buffer): Parsed {

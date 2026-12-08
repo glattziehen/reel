@@ -218,7 +218,13 @@ async function captureText(
   // A new scene is measured whatever A shows, so B and M are captured beside A.
   const diagnosing = same === undefined ? diagnose(frame, region) : undefined;
   diagnosing?.catch(() => {});
-  const shown = await decodePng(await frame.view.screenshot(frame.signal, { clip: region }));
+  let shown: Pixels;
+  try {
+    shown = await decodePng(await frame.view.screenshot(frame.signal, { clip: region }));
+  } finally {
+    // The diagnostic view is shared: the next sample must not find it mid-capture.
+    await diagnosing?.catch(() => {});
+  }
   const measured =
     same !== undefined && equalPixels(same.shown, shown)
       ? same

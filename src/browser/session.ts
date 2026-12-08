@@ -54,7 +54,7 @@ export type View = {
    * frame whose seek threw, as `Session.probeRun`.
    */
   seek(frame: number | number[], signal?: AbortSignal): Promise<void>;
-  /** Screenshots what the page shows now, without seeking; see `Shot`, whose `scale` it ignores. */
+  /** Screenshots what the page shows now, without seeking: a PNG of the whole frame unless `shot` says otherwise. */
   screenshot(signal?: AbortSignal, shot?: Omit<Shot, "scale">): Promise<Buffer>;
   /** Walks the rendered tree as it is now; see `src/runtime/probe.ts`. */
   probe(signal?: AbortSignal): Promise<ProbedElement[]>;
@@ -132,7 +132,6 @@ export function chromiumArgs(server: Server, scale: number): string[] {
     // and media queries match the full render. Playwright's deviceScaleFactor
     // still rasters at full size, and a smaller viewport changes layout.
     `--force-device-scale-factor=${scale}`,
-    ...(process.env["REEL_FLAGS"] ? process.env["REEL_FLAGS"].split(" ") : []),
     ...networkLaunchArgs(server.origin),
   ];
 }

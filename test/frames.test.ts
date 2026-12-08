@@ -744,3 +744,30 @@ async function gridColumns(colour: string): Promise<number[]> {
   }
   return lines;
 }
+
+describe("decodePng", () => {
+  test("decodes a PNG smaller than zlib's least output chunk", async () => {
+    // The text region of a block clipped to a sliver at the canvas edge.
+    const dir = await tempDir();
+    const path = join(dir, "dot.png");
+    await run("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=red:s=1x1",
+      "-frames:v",
+      "1",
+      "-pix_fmt",
+      "rgba",
+      path,
+    ]);
+
+    expect(await decodePng(await readFile(path))).toMatchObject({
+      width: 1,
+      height: 1,
+      channels: 4,
+    });
+  });
+});
