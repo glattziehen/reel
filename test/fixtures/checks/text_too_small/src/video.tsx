@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 
 // Clips of 10 frames at 10 fps, so "bad" shows on frames 0–9. Each clip
 // holds one case; only the element marked "expect" may be reported.
@@ -8,14 +8,14 @@ const text = { position: "absolute", margin: 0, left: 60, top: 70 } as const;
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="bad" frames={10} style={page}>
           <p /* expect */ style={{ ...text, fontSize: 12, scale: 0.3 }}>Tiny print</p>
         </Clip>
         <Clip name="clean" frames={10} style={page}>
           <p style={{ ...text, fontSize: 12 }}>Tiny print</p>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

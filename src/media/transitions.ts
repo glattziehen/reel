@@ -62,7 +62,7 @@ export function sameFootageTransitions(
   });
 }
 
-/** The clip before `id` among its parent's: in a sequence, the one it enters over. */
+/** The clip before `id` among its parent's: in a montage, the one it enters over. */
 function previousSibling(id: string): string {
   const dot = id.lastIndexOf(".");
   return `${id.slice(0, dot + 1)}${Number(id.slice(dot + 1)) - 1}`;

@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, lerp, progress, useFrame } from "reel";
+import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 
 // A caption slides to the centre in the first clip and stays there in the
 // next, cut back to back: one line, on screen for 1.2 s.
@@ -17,13 +17,13 @@ function Caption({ moves }: { moves: boolean }) {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         {[true, false].map((moves) => (
           <Clip key={String(moves)} frames={18} style={page}>
             <Caption moves={moves} />
           </Clip>
         ))}
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

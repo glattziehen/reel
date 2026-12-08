@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, lerp, progress, useFrame } from "reel";
+import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 
 // Clips at 10 fps: bad 0–9, clean 10–19, allowed 20–29, entrance 30–49,
 // ticker 50–69, band 70–79, corner 80–89. Only elements marked "expect"
@@ -27,7 +27,7 @@ function Ticker() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="bad" frames={10} style={page}>
           <p /* expect */ style={{ ...text, left: -20 }}>Off edge</p>
         </Clip>
@@ -51,7 +51,7 @@ export default function Video() {
         <Clip name="corner" frames={10} style={page}>
           <canvas /* expect */ width={60} height={60} style={corner} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

@@ -2,7 +2,7 @@
 // over a slow push-in with a CSS spinner, a lower third wiped in over a
 // zooming backdrop, a list revealed item by item, and an end card; joined by
 // fade, slide and wipe. Nothing in it may be reported.
-import { Clip, Reel, Sequence, fade, slide, wipe } from "reel";
+import { Clip, Reel, Montage, fade, slide, wipe } from "reel";
 import { List } from "./scenes/list";
 import { Lower } from "./scenes/lower";
 import { Title } from "./scenes/title";
@@ -11,7 +11,7 @@ import "./styles.css";
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="title" frames={150}>
           <Title />
         </Clip>
@@ -24,7 +24,7 @@ export default function Video() {
         <Clip name="end" frames={60} enter={wipe(15)} className="card">
           <h1>Thanks</h1>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

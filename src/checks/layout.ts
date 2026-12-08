@@ -434,7 +434,7 @@ function inset(box: Rect, fraction: number): Rect {
 }
 
 /**
- * A transition (`enter`): the frames `[from, to)` two clips of a sequence
+ * A transition (`enter`): the frames `[from, to)` two clips of a montage
  * share, and the clips inside each of the two (by `ClipInfo.id`).
  */
 export type Transition = { from: number; to: number; before: Set<string>; after: Set<string> };

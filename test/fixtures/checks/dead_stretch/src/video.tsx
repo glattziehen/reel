@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, lerp, progress, useFrame } from "reel";
+import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 
 // Clips of 40 frames at 10 fps: bad 0–39 shows nothing changing for 4 s;
 // clean 40–79 moves; allowed 80–119 is held on purpose.
@@ -13,7 +13,7 @@ function Moving() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="bad" frames={40} style={page}>
           <p style={text}>Still</p>
         </Clip>
@@ -23,7 +23,7 @@ export default function Video() {
         <Clip name="allowed" frames={40} style={page} data-hold>
           <p style={text}>Still</p>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

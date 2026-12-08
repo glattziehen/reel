@@ -9,21 +9,21 @@ A video is a React component, the default export of `src/video.tsx` (or of each 
 
 ```tsx
 // src/video.tsx
-import { Clip, Reel, Sequence, fade } from "reel";
+import { Clip, Reel, Montage, fade } from "reel";
 import { Title } from "./scenes/title";
 import "./styles.css";
 
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="title" frames={105}>
           <Title heading="Hello" lines={["Made of frames", "Rendered by reel"]} />
         </Clip>
         <Clip name="end" frames={75} enter={fade()}>
           <Title heading="Thank you" lines={[]} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }
@@ -65,7 +65,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 
 - `Reel`: the video; `width`, `height`, `fps`, and optional `frames`.
 - `Clip`: shows its children for `frames` frames from `start`; `name` labels it.
-- `Sequence`: plays its `Clip` children back to back.
+- `Montage`: plays its `Clip` children back to back.
 - `fade(n?)`, `slide(n?, from?)`, `wipe(n?, from?)`: transitions for a clip's `enter`, over `n` frames or 0.6 s; `slide("left")` gives only the side.
 - `appear(frame, order?)`: the style of an element entering, spread first in its `style`; see [animation.md](animation.md).
 - `useFrame()`: the frame, from 0 at the enclosing clip's start; outside any clip, the video's frame. A render at a higher rate than `fps` returns the frames between, such as 12.5; see [animation.md](animation.md).

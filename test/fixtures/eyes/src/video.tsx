@@ -1,13 +1,13 @@
-import { Clip, Reel, Sequence, fade } from "reel";
+import { Clip, Reel, Montage, fade } from "reel";
 import { Title } from "./scenes/title";
 import { Bars } from "./scenes/bars";
 
-// Three named clips in a sequence, the second entering over the first, and
+// Three named clips in a montage, the second entering over the first, and
 // a named clip nested in the third: 180 frames.
 export default function Video() {
   return (
     <Reel width={640} height={360} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="intro" frames={60}>
           <Title />
         </Clip>
@@ -20,7 +20,7 @@ export default function Video() {
             <p style={{ color: "white", fontSize: 32, margin: 40 }}>Made with reel</p>
           </Clip>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

@@ -22,23 +22,23 @@ describe("findings from the page", () => {
           severity: "error",
           file: "src/video.tsx",
           line: 8,
-          message: "a clip in a <Sequence> takes no start: the sequence places it",
-          fix: "remove start, or move the clip out of the <Sequence>",
+          message: "a clip in a <Montage> takes no start: the montage places it",
+          fix: "remove start, or move the clip out of the <Montage>",
         },
       ],
     });
   });
 
-  test("a Sequence takes its clips from an iterator", async () => {
-    // An empty sequence would leave frame 0 one colour: first_frame_empty.
-    const root = await fixtureProject("sequence-iterator");
+  test("a Montage takes its clips from an iterator", async () => {
+    // An empty montage would leave frame 0 one colour: first_frame_empty.
+    const root = await fixtureProject("montage-iterator");
     const run = await reelIn(root, "check", ...withWorkers(["--json"]));
 
     expect(JSON.parse(run.stdout).findings).toEqual([]);
   });
 
-  test("timeline_invalid names the line of a component that is a Sequence's child", async () => {
-    expect(await render("timeline-sequence-child")).toEqual({
+  test("timeline_invalid names the line of a component that is a Montage's child", async () => {
+    expect(await render("timeline-montage-child")).toEqual({
       code: 1,
       findings: [
         {
@@ -46,8 +46,8 @@ describe("findings from the page", () => {
           severity: "error",
           file: "src/video.tsx",
           line: 14,
-          message: "every child of a <Sequence> must be a <Clip>",
-          fix: "wrap the content in a <Clip frames={…}>, or move it out of the <Sequence>",
+          message: "every child of a <Montage> must be a <Clip>",
+          fix: "wrap the content in a <Clip frames={…}>, or move it out of the <Montage>",
         },
       ],
     });
@@ -70,7 +70,7 @@ describe("findings from the page", () => {
     });
   });
 
-  test("timeline_invalid for enter on a clip outside a sequence", async () => {
+  test("timeline_invalid for enter on a clip outside a montage", async () => {
     expect(await render("timeline-enter")).toEqual({
       code: 1,
       findings: [
@@ -80,15 +80,15 @@ describe("findings from the page", () => {
           file: "src/video.tsx",
           line: 6,
           message:
-            "enter only applies to a clip in a <Sequence>, which it enters over the clip before",
-          fix: "remove enter, or put the clip in a <Sequence> after another clip",
+            "enter only applies to a clip in a <Montage>, which it enters over the clip before",
+          fix: "remove enter, or put the clip in a <Montage> after another clip",
         },
       ],
     });
   });
 
-  test("timeline_invalid for a clip that takes its length from an empty Sequence", async () => {
-    expect(await render("timeline-empty-sequence")).toEqual({
+  test("timeline_invalid for a clip that takes its length from an empty Montage", async () => {
+    expect(await render("timeline-empty-montage")).toEqual({
       code: 1,
       findings: [
         {
@@ -97,8 +97,8 @@ describe("findings from the page", () => {
           file: "src/video.tsx",
           line: 6,
           message:
-            "a <Clip> without frames takes its length from its <Sequence>, which has no clip yet",
-          fix: 'add a <Clip name="…" frames={…}> to the <Sequence>, or give the clip frames={…}',
+            "a <Clip> without frames takes its length from its <Montage>, which has no clip yet",
+          fix: 'add a <Clip name="…" frames={…}> to the <Montage>, or give the clip frames={…}',
         },
       ],
     });

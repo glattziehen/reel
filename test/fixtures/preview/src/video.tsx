@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, fade } from "reel";
+import { Clip, Reel, Montage, fade } from "reel";
 import { Intro } from "./scenes/intro";
 import { Problem } from "./scenes/problem";
 import "./styles.css";
@@ -7,7 +7,7 @@ import "./styles.css";
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="intro" frames={30}>
           <Intro />
         </Clip>
@@ -17,7 +17,7 @@ export default function Video() {
             <p className="label">Up 12%</p>
           </Clip>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

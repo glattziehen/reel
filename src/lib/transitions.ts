@@ -3,7 +3,7 @@ import { EASE, framesOf, TRANSITION_SECONDS } from "./motion.ts";
 
 export type Side = "left" | "right" | "top" | "bottom";
 
-/** How a clip in a sequence enters over the previous clip's last frames; see `fade`, `slide`, `wipe`. */
+/** How a clip in a montage enters over the previous clip's last frames; see `fade`, `slide`, `wipe`. */
 export type Transition = {
   kind: "fade" | "slide" | "wipe";
   /** Undefined: `TRANSITION_SECONDS` at the video's fps. */

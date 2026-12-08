@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, fade } from "reel";
+import { Clip, Reel, Montage, fade } from "reel";
 // Written by the test: three seconds of footage each.
 import recording from "./recording.mp4";
 import other from "./other.mp4";
@@ -13,7 +13,7 @@ const fill = { position: "absolute", inset: 0, width: "100%", height: "100%" } a
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="start" frames={10}>
           <video src={`${recording}#t=0`} muted style={fill} />
         </Clip>
@@ -46,7 +46,7 @@ export default function Video() {
         <Clip /* expect */ name="held" frames={10} enter={fade(4)}>
           <video src={`${recording}#t=1`} muted style={fill} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

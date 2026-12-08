@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 // Written by the test: still.mp4, 5 s of one grey; moving.mp4, 1 s, a new colour every frame.
 import moving from "./moving.mp4";
 import still from "./still.mp4";
@@ -11,14 +11,14 @@ const fill = { position: "absolute", inset: 0, width: "100%", height: "100%" } a
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="playing" frames={40}>
           <video src={still} muted data-hold style={fill} />
         </Clip>
         <Clip name="held" frames={40}>
           <video src={`${moving}#t=0,0.5`} muted data-hold style={fill} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

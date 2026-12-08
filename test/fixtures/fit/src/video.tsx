@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { Clip, Reel, Sequence, useFrame } from "reel";
+import { Clip, Reel, Montage, useFrame } from "reel";
 import "./styles.css";
 
 // Clips of 10 frames at 10 fps. Each text has data-fit and, but for "short"
@@ -45,7 +45,7 @@ function Typed() {
 export default function Video() {
   return (
     <Reel width={640} height={360} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="wrap" frames={10} style={page}>
           <p style={{ ...box, margin: 0 }} data-fit>
             A sentence long enough to need four lines at the size its author gave it
@@ -102,7 +102,7 @@ export default function Video() {
             Short
           </div>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

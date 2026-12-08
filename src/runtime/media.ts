@@ -306,7 +306,7 @@ function describe(
   if (tag === "video" && element.loop) {
     throw new TimelineError(
       `<video loop>: reel loops sound, not footage`,
-      "remove loop; to repeat footage, place it in several clips of a <Sequence>",
+      "remove loop; to repeat footage, place it in several clips of a <Montage>",
       at,
     );
   }

@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 // Written by the test: one second of footage, and half a second of tone in public/.
 import clip from "./clip.mp4";
 
@@ -9,7 +9,7 @@ const fill = { position: "absolute", inset: 0, width: "100%", height: "100%" } a
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="bad" frames={10}>
           <video src={`${clip}#t=0.5`} muted style={fill} /> {/* expect */}
         </Clip>
@@ -25,7 +25,7 @@ export default function Video() {
         <Clip name="short sound" frames={10}>
           <audio src="/tone.wav" />
         </Clip>
-      </Sequence>
+      </Montage>
       <p
         style={{
           position: "absolute",

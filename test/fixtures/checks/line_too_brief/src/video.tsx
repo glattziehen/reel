@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, useFrame } from "reel";
+import { Clip, Reel, Montage, useFrame } from "reel";
 
 // Clips of 20 frames at 10 fps: clean 0–19, bad 20–39. The bad text shows
 // on frames 25–27 only, too short for three words.
@@ -17,14 +17,14 @@ function Flash() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="clean" frames={20} style={page}>
           <p style={text}>Three short words</p>
         </Clip>
         <Clip name="bad" frames={20} style={page}>
           <Flash />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

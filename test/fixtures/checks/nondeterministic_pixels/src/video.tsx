@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, useFrame } from "reel";
+import { Clip, Reel, Montage, useFrame } from "reel";
 
 // Clips of 10 frames at 10 fps: image 0–9, edge 10–19, clean 20–29. In the
 // first two, what is drawn depends on the frame the component rendered
@@ -51,7 +51,7 @@ function Clean() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="image" frames={10} style={page}>
           <Picture />
         </Clip>
@@ -61,7 +61,7 @@ export default function Video() {
         <Clip name="clean" frames={10} style={page}>
           <Clean />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }
