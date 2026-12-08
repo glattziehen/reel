@@ -34,7 +34,7 @@ export function Orbit() {
 - Give the canvas the video's `width` and `height` as its pixel size, so it is drawn at the resolution it is shown.
 - Create a WebGL renderer once and keep it in a ref: a browser allows only a few WebGL contexts per page, and one per frame would soon fail. Set only what changes with the frame in the effect.
 - An image or texture loaded asynchronously must be ready before the frame is captured: suspend while it loads (`use(promise)` in the component), and reel waits. A `<Suspense>` boundary of your own shows its fallback in the capture instead.
-- The checks cannot read pixels as text: `reel check` judges size, overlap, contrast and read time only for text in HTML elements. Put titles, labels and numbers in HTML over the canvas, not drawn on it. Text inside an SVG is not measured either.
+- The checks cannot read pixels as text: `reel check` judges size, overlap and read time only for text in HTML elements. Put titles, labels and numbers in HTML over the canvas, not drawn on it. Text inside an SVG is not measured either.
 
 ## three.js
 

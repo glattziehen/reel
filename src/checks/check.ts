@@ -9,7 +9,6 @@ import { videoMix } from "../audio/mix.ts";
 import { frameSpan, shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
-import { textPixelsCheck } from "./contrast.ts";
 import { alternatePath, compareFrames } from "./determinism.ts";
 import {
   dedupeFindings,
@@ -31,24 +30,8 @@ import { typeCheck } from "./types.ts";
 export type Frame = {
   /** The video's frame. */
   frame: number;
-  /**
-   * The forward view, showing `frame`. Checks only read it, and capture
-   * exact pixels of it where they measure them: the sweep goes on from this page.
-   */
-  view: View;
-  /** The rendered tree at `frame`, walked once per frame however many checks ask. */
+  /** The rendered tree at `frame` in the forward view, walked once per frame however many checks ask. */
   probe(): Promise<ProbedElement[]>;
-  /**
-   * A view of this worker that only checks use, seeked to `frame`: one that
-   * must change the page to measure (hide text, force colours) does it here,
-   * where nothing the page does in reaction reaches the sweep's captures.
-   * It serves every chunk of the worker and is seeked with whatever the
-   * check left in it, so the check leaves nothing a seek would disturb.
-   */
-  diagnostic(): Promise<View>;
-  /** The worker's identity, for what a check keeps between the frames one worker measures. */
-  worker: object;
-  signal: AbortSignal;
 };
 
 /**
@@ -252,7 +235,6 @@ async function sweepProject(
         };
         const checks = [
           layoutCheck(context),
-          textPixelsCheck(context),
           readTimeCheck(context),
           stillnessCheck(context),
         ] as FrameCheck[];
@@ -351,8 +333,7 @@ function chunksOf(sampled: number[]): number[][] {
  * - the forward view seeks the chunk's samples in ascending order, as
  *   `render` does; it shows the frame every check measures;
  * - the alternate view seeks `alternatePath(frame)` to the first sample,
- *   beside the forward view's work; a difference is `nondeterministic_frame`;
- * - the worker's diagnostic view, for measurements that change the page.
+ *   beside the forward view's work; a difference is `nondeterministic_frame`.
  * A sample whose seek throws is a finding at its frame; the forward view is
  * reopened and the sweep goes on.
  */
@@ -364,32 +345,16 @@ async function sweep(
   scope: Window,
 ): Promise<{ observations: Observation[]; failures: Finding[] }> {
   const sampled = chunks.flat();
-  const diagnostics = new Map<Session, Diagnostic>();
   const sampledSet = new Set(sampled);
-  let done: Awaited<ReturnType<typeof sweepChunk>>[];
-  try {
-    done = await pool.map(chunks, (session, frames, signal) => {
-      let diagnostic = diagnostics.get(session);
-      if (diagnostic === undefined) {
-        diagnostic = { view: undefined };
-        diagnostics.set(session, diagnostic);
-      }
-      return sweepChunk(session, frames, signal, {
-        checks,
-        windows,
-        total: pool.info.frames,
-        sampled: sampledSet,
-        scope,
-        diagnostic,
-      });
-    });
-  } finally {
-    await Promise.all(
-      [...diagnostics.values()].map((one) =>
-        one.view?.then((view) => view.close()).catch(() => {}),
-      ),
-    );
-  }
+  const done = await pool.map(chunks, (session, frames, signal) =>
+    sweepChunk(session, frames, signal, {
+      checks,
+      windows,
+      total: pool.info.frames,
+      sampled: sampledSet,
+      scope,
+    }),
+  );
   const records = done.flatMap((chunk) => chunk.records);
   const observations = done.flatMap((chunk) => chunk.observations);
   const framesOfCheck = (check: FrameCheck) =>
@@ -450,9 +415,6 @@ async function sweep(
 
 type Sampled = { frame: number; hash: string; data: Map<FrameCheck, unknown> };
 
-/** A worker's diagnostic view, opened with its first chunk and again after it fails. */
-type Diagnostic = { view: Promise<View> | undefined };
-
 async function sweepChunk(
   session: Session,
   frames: number[],
@@ -464,7 +426,6 @@ async function sweepChunk(
     sampled: Set<number>;
     /** The checked frames; messages count from the first, as spans do. */
     scope: Window;
-    diagnostic: Diagnostic;
   },
 ): Promise<{ records: Sampled[]; observations: Observation[]; excursions: Finding[] }> {
   const records: Sampled[] = [];
@@ -472,23 +433,8 @@ async function sweepChunk(
   const excursions: Finding[] = [];
   let forward: View | undefined;
   let alternate: View | undefined;
-  // The diagnostic view's seek for the sample before, which no check may
-  // have awaited: the next seek or chunk on that page waits for it.
-  let earlySeek: Promise<void> | undefined;
-  const shared = context.diagnostic;
-  const dropDiagnostic = async (opening: Promise<View>) => {
-    if (shared.view === opening) shared.view = undefined;
-    await opening.then((one) => one.close()).catch(() => {});
-  };
-  // Opened beside the chunk's other views, so the first check that measures
-  // there does not wait for a page load.
-  if (shared.view === undefined) {
-    shared.view = session.open(signal);
-    shared.view.catch(() => {});
-  }
   try {
     for (const [index, at] of frames.entries()) {
-      await earlySeek?.catch(() => {});
       // The alternate view serves the chunk's first sample only (see plan: Checks).
       await alternate?.close();
       alternate = undefined;
@@ -510,17 +456,6 @@ async function sweepChunk(
         continue;
       }
       forward = one.value;
-      // The diagnostic view, once open, seeks beside the forward view, so a
-      // check that measures there does not wait for it. A view whose seek
-      // fails is dropped; a check that uses it reports the failure.
-      const early = shared.view;
-      earlySeek = early
-        ?.then((one) => one.seek(at, signal))
-        .catch(async (error: unknown) => {
-          await dropDiagnostic(early);
-          throw error;
-        });
-      earlySeek?.catch(() => {});
       // The alternate view is another page: its path and capture run while
       // the forward view seeks, captures and is measured.
       const second = alternate;
@@ -539,28 +474,7 @@ async function sweepChunk(
       }
       const view = forward;
       let probed: Promise<ProbedElement[]> | undefined;
-      let diagnosed: Promise<View> | undefined;
-      const frame: Frame = {
-        frame: at,
-        view,
-        probe: () => (probed ??= view.probe(signal)),
-        diagnostic: () =>
-          (diagnosed ??= (async () => {
-            const opening = (shared.view ??= session.open(signal));
-            try {
-              const one = await opening;
-              if (opening === early) await earlySeek;
-              else await one.seek(at, signal);
-              return one;
-            } catch (error) {
-              // Its failure is the check's; the next use opens a fresh one.
-              await dropDiagnostic(opening);
-              throw error;
-            }
-          })()),
-        worker: session,
-        signal,
-      };
+      const frame: Frame = { frame: at, probe: () => (probed ??= view.probe(signal)) };
       const record: Sampled = {
         frame: at,
         hash: createHash("sha1").update(fingerprint).digest("hex"),
@@ -640,7 +554,6 @@ async function sweepChunk(
       }
     }
   } finally {
-    await earlySeek?.catch(() => {});
     await Promise.all([forward?.close(), alternate?.close()]);
   }
   return { records, observations, excursions };

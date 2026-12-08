@@ -56,15 +56,13 @@ Measured on the sampled frames by `reel check`.
 | `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
 | `text_overflow` | note | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
 | `text_overlap` | note | ink of two text blocks, or of two lines of one block, overlaps by a third of the smaller height | 0.5 s | Move one block, or raise `line-height` |
-| `text_occluded` | note | an element painted later hides a quarter or more of a word; a layer over the whole frame (a fade to black, a scrim) does not count | 0.5 s | Move the cover or the text, or change their order |
 | `out_of_canvas` | note | text partly outside the frame, after any `overflow` or `clip-path` that cuts it; images may bleed | 0.5 s | Move it inside the frame |
 | `text_too_small` | note | font size on screen, after transforms, below 0.018 *S* (19.4 px at 1080) | – | Raise the font size |
-| `low_contrast` | note | contrast between the glyphs and what is behind them below 2:1, where text barely shows; muted text above that, such as grey `#9ca3af` on white, is fine. Text with a shadow or outline and text under a full-frame scrim or fade are not measured. Nor is text below the `text_too_small` size, so a contrast problem can appear once it is enlarged | 0.5 s | Darken or lighten the text or its background, or put a panel behind it |
 | `line_too_brief` | note | a text block of three or more words (all its lines together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow; a block holding `<pre>` or `<code>` is not judged | – | Show it longer, or cut words |
 | `dead_stretch` | note | nothing on screen changes for more than 5 s, except while a `<video>` or animated `<img>` holds its last picture with `data-hold` | – | Shorten the stretch or bring in the next element sooner |
 | `silent_film` | note | the video is over 15 s long with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – | – |
 
-Text below half opacity is not judged. A layout or contrast problem whose text moves on every sampled frame is reported only when the motion lasts 1.5 s; once the text rests, the usual minimum span applies. While an `enter` transition shows, text of the two clips is not compared for `text_overlap` or `text_occluded`, and neither side is judged for `low_contrast`.
+Text below half opacity is not judged. A layout problem whose text moves on every sampled frame is reported only when the motion lasts 1.5 s; once the text rests, the usual minimum span applies. While an `enter` transition shows, text of the two clips is not compared for `text_overlap`.
 
 ## Sound
 

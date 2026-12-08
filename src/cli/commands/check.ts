@@ -15,7 +15,7 @@ export const check = defineCommand({
   usage:
     "reel check [--video <name>] [--scene <name>] [--range <a-b>] [--at <f,…>] [--samples <per-second>] [--workers <n>] [--json]",
   summary:
-    "Check the video, or every video without --video: types, lint, then determinism, layout, contrast and timing on sampled frames. Writes .reel/findings.json (.reel/findings-<name>.json for src/videos/<name>.tsx).",
+    "Check the video, or every video without --video: types, lint, then determinism, layout and timing on sampled frames. Writes .reel/findings.json (.reel/findings-<name>.json for src/videos/<name>.tsx).",
   options: {
     video: { type: "string" },
     scene: { type: "string" },

@@ -614,7 +614,7 @@ describe("reel preview: the live viewer", () => {
       expect(marks[0]![key]).toBeCloseTo(headline[key], 2);
     // A later check replaces the findings: one scoped to a clip counts from its first frame.
     await reelIn(root, "check", "--scene", "label", ...withWorkers([]));
-    const label = page.locator(".finding", { hasText: "Up 12%" });
+    const label = page.locator(".finding", { hasText: "Source: survey" });
     await page.locator(".finding", { hasText: "reel check --scene label" }).first().waitFor();
     expect(await label.locator(".finding-time").textContent()).toMatch(/^f40–f69 /);
   });
