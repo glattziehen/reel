@@ -16,8 +16,9 @@ import { intersect, located, places, rounded } from "./text.ts";
  * - a frame after it (the frame after its last, or the last frame), so the
  *   page comes back to `frame` backwards and, when another clip follows,
  *   from inside that clip, which hides this one and shows it again.
- * `windows` are the frames each clip shows, parents before children. Seeks
- * without a capture are cheap: a millisecond or less each.
+ * `windows` are the frames each clip shows, parents before children. The
+ * sweep seeks the path in one call to the page, which draws none of it:
+ * seeked one call at a time, each frame was drawn, a raster of the page.
  */
 export function alternatePath(frame: number, frames: number, windows: Window[]): number[] {
   // Windows are listed parents first, in document order: the last that holds the frame is the deepest.
@@ -60,14 +61,14 @@ const RASTER_NOISE_SHARE = 0.0001;
  *   sub-pixel offset or scale, a layer `will-change: transform` keeps at
  *   its first scale).
  */
-export function compareFrames(
+export async function compareFrames(
   frame: number,
   forwardPng: Buffer,
   alternatePng: Buffer,
   forward: ProbedElement[],
   alternate: ProbedElement[],
-): Observation[] {
-  const difference = differingPixels(forwardPng, alternatePng);
+): Promise<Observation[]> {
+  const difference = await differingPixels(forwardPng, alternatePng);
   if (difference === undefined) return [];
   const { rect } = difference;
   // The probes run after the captures, so what moves on its own clock may

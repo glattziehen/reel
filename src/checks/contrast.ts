@@ -1,6 +1,6 @@
 // Text contrast and occlusion from captured pixels. Three images of the text
 // region, all of the same frame:
-// - A, the frame as shown: cut from the forward view's capture;
+// - A, the frame as shown: a capture of the region in the forward view;
 // - B, the text's fill hidden (shadows and strokes stay): the background
 //   behind the glyphs, whatever paints it;
 // - M, the glyph mask: the text forced to white on black with nothing else
@@ -25,7 +25,7 @@ import {
   type CheckContext,
   type LayoutData,
 } from "./layout.ts";
-import { decodePng, decodeRegion, type Pixels } from "./png.ts";
+import { decodePng, type Pixels } from "./png.ts";
 import {
   area,
   intersect,
@@ -122,7 +122,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
 /**
  * A tone held this long, in seconds, is settled. Fill colours are 8-bit, so
  * a slow colour change sampled densely shows one value on a few samples in
- * a row; 0.2 s is below the default spacing of 4 samples a second.
+ * a row; 0.2 s is below the default spacing of samples, half a second.
  */
 const TONE_HOLD = 0.2;
 
@@ -208,15 +208,27 @@ async function captureText(
     h: Math.min(canvas.h, Math.ceil(ink.y + ink.h) + 2) - y,
   };
   if (region.w <= 0 || region.h <= 0) return undefined;
-  const shown = decodeRegion(frame.png, region);
   // B and M depend on the region and what paints in it, nothing else: reuse
   // them while every element over the region is unchanged and A is too.
   const scene = sceneKey(region, elements);
   // Only the pixels and the misses are reused: indices into the probe, for
   // opacity and for which blocks went unforced, are this frame's own.
   const last = previous.get(frame.worker);
-  const reused = last !== undefined && last.scene === scene && equalPixels(last.shown, shown);
-  const measured = reused ? last : await diagnose(frame, region);
+  const same = last !== undefined && last.scene === scene ? last : undefined;
+  // A new scene is measured whatever A shows, so B and M are captured beside A.
+  const diagnosing = same === undefined ? diagnose(frame, region) : undefined;
+  diagnosing?.catch(() => {});
+  let shown: Pixels;
+  try {
+    shown = await decodePng(await frame.view.screenshot(frame.signal, { clip: region }));
+  } finally {
+    // The diagnostic view is shared: the next sample must not find it mid-capture.
+    await diagnosing?.catch(() => {});
+  }
+  const measured =
+    same !== undefined && equalPixels(same.shown, shown)
+      ? same
+      : await (diagnosing ?? diagnose(frame, region));
   previous.set(frame.worker, { scene, shown, ...measured });
   // A miss is named by its JSX line and text; the blocks holding that text go unmeasured.
   const unforced = new Set(
@@ -240,23 +252,32 @@ async function captureText(
 
 type Diagnosed = { hidden: Pixels; mask: Pixels; failed: { source: string; text: string }[] };
 
-/** B and M of `region`, captured in the diagnostic view, and the text whose fill would not take. */
+/**
+ * B and M of `region`, captured in the diagnostic view, and the text whose
+ * fill would not take. The view keeps the forced stylesheet between samples
+ * and the sweep seeks it with that sheet on, so it draws each sample twice,
+ * once per mode, starting with the mode it was left in: restoring the page
+ * and seeking it bare drew it twice more, half the check's cost on a page
+ * of full-frame gradients. The sheets change no layout, only paint.
+ */
 async function diagnose(frame: Frame, region: Rect): Promise<Diagnosed> {
   const view = await frame.diagnostic();
   const failed: { source: string; text: string }[] = [];
-  const capture = async (mode: "hide" | "mask") => {
-    failed.push(...(await view.evaluate(force, { mode }, frame.signal)));
-    return decodePng(await view.screenshot(frame.signal, region));
+  const capture = async (mode: "kept" | "other") => {
+    const forced = await view.evaluate(force, { mode }, frame.signal);
+    failed.push(...forced.missed);
+    const pixels = await decodePng(await view.screenshot(frame.signal, { clip: region }));
+    return { mode: forced.mode, pixels };
   };
-  let hidden: Pixels;
-  let mask: Pixels;
   try {
-    hidden = await capture("hide");
-    mask = await capture("mask");
+    const first = await capture("kept");
+    const second = await capture("other");
+    const [hide, mask] = first.mode === "hide" ? [first, second] : [second, first];
+    return { hidden: hide.pixels, mask: mask.pixels, failed };
   } finally {
-    await view.evaluate(force, { mode: "restore" }, frame.signal);
+    // Inline styles React may write to on the next seek go back now; the sheet stays.
+    await view.evaluate(force, { mode: "release" }, frame.signal);
   }
-  return { hidden, mask, failed };
 }
 
 /** Each worker's last measurement, for reuse while nothing over the region changes. */
@@ -307,14 +328,21 @@ function equalPixels(a: Pixels, b: Pixels): boolean {
  * Runs in the page. `hide` makes glyph fills transparent and keeps shadows
  * and strokes, which are part of what makes text readable; `mask` paints
  * the text white with no shadow or stroke on black, everything else
- * transparent or hidden, opacity, transforms and clipping unchanged;
- * `restore` removes all of it. The stage's elements with text of their own
- * are then read once; returns those whose fill is still not what was
- * forced after the inline fallback, by JSX line and text.
+ * transparent or hidden, opacity, transforms and clipping unchanged. Each
+ * is a stylesheet adopted by the document, with inline fallbacks where the
+ * author's cascade wins. `kept` forces the mode whose sheet is adopted (or
+ * `hide` on a fresh page), `other` the other one; both return the mode and
+ * the stage's elements with text of their own whose fill is still not what
+ * was forced after the fallback, by JSX line and text. `release` removes
+ * the inline fallbacks and keeps the sheet.
  */
-function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; text: string }[] {
+function force(arg: { mode: "kept" | "other" | "release" }): {
+  mode: "hide" | "mask";
+  missed: { source: string; text: string }[];
+} {
   type State = {
     sheets: { hide: CSSStyleSheet; mask: CSSStyleSheet };
+    mode: "hide" | "mask";
     styles: [HTMLElement, string | null][];
   };
   const page = window as unknown as { __reelForce?: State };
@@ -334,22 +362,29 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
           `${text} { color: #fff !important; -webkit-text-fill-color: #fff !important; -webkit-text-stroke-width: 0 !important; text-shadow: none !important; text-decoration-color: transparent !important; background: transparent !important; border-color: transparent !important; outline-color: transparent !important; box-shadow: none !important; filter: none !important; backdrop-filter: none !important; mix-blend-mode: normal !important; } img, video, canvas, svg, iframe, object, embed { visibility: hidden !important; } html, body { background: #000 !important; }`,
         ),
       },
+      mode: "hide",
       styles: [],
     };
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, page.__reelForce.sheets.hide];
   }
   const state = page.__reelForce;
-  const { hide, mask } = state.sheets;
-  document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-    (one) => one !== hide && one !== mask,
-  );
   for (const [element, style] of state.styles.reverse()) {
     if (style === null) element.removeAttribute("style");
     else element.setAttribute("style", style);
   }
   state.styles = [];
-  if (arg.mode === "restore") return [];
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, state.sheets[arg.mode]];
-  const want = arg.mode === "hide" ? "rgba(0, 0, 0, 0)" : "rgb(255, 255, 255)";
+  if (arg.mode === "release") return { mode: state.mode, missed: [] };
+  if (arg.mode === "other") {
+    const { hide, mask } = state.sheets;
+    const from = state.mode === "hide" ? hide : mask;
+    state.mode = state.mode === "hide" ? "mask" : "hide";
+    document.adoptedStyleSheets = [
+      ...document.adoptedStyleSheets.filter((one) => one !== from),
+      state.sheets[state.mode],
+    ];
+  }
+  const mode = state.mode;
+  const want = mode === "hide" ? "rgba(0, 0, 0, 0)" : "rgb(255, 255, 255)";
   const missed: { source: string; text: string }[] = [];
   const keep = (element: HTMLElement) => {
     if (!state.styles.some(([one]) => one === element)) {
@@ -366,7 +401,7 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
     // M paints nothing but text: a background the author's cascade keeps (an
     // important declaration) would otherwise read as ink.
     const painted =
-      arg.mode === "mask" &&
+      mode === "mask" &&
       (style.backgroundImage !== "none" ||
         !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor));
     if (painted && !clipsText) {
@@ -390,11 +425,11 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
       }
       layers.push(current.trim());
       const kept = layers.map((layer, i) =>
-        arg.mode === "mask" || clips[i % clips.length] === "text" ? "none" : layer,
+        mode === "mask" || clips[i % clips.length] === "text" ? "none" : layer,
       );
       element.style.setProperty("background-image", kept.join(", "), "important");
       // The colour paints in the last layer's clip: clipped to the text, it is the fill.
-      if (arg.mode === "mask" || clips.at(-1) === "text") {
+      if (mode === "mask" || clips.at(-1) === "text") {
         element.style.setProperty("background-color", "transparent", "important");
       }
     }
@@ -403,7 +438,7 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
     keep(element);
     element.style.setProperty(
       "-webkit-text-fill-color",
-      arg.mode === "hide" ? "transparent" : "#fff",
+      mode === "hide" ? "transparent" : "#fff",
       "important",
     );
     if (getComputedStyle(element).webkitTextFillColor !== want) {
@@ -413,7 +448,7 @@ function force(arg: { mode: "hide" | "mask" | "restore" }): { source: string; te
       });
     }
   }
-  return missed;
+  return { mode, missed };
 }
 
 /**

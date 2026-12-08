@@ -1,7 +1,7 @@
 import { fromEnd, rangeFromEnd, type Window } from "../runtime/frames.ts";
 
 export type SampleOptions = {
-  /** Uniform samples per second, more than 0 and at most the fps; default 4. */
+  /** Uniform samples per second, more than 0 and at most the fps; default 2. */
   samples?: number;
   /** Exactly these frames, counted from the scope's first (negative: from its end); excludes `samples` and `range`. */
   at?: number[];
@@ -9,7 +9,7 @@ export type SampleOptions = {
   range?: [number, number];
 };
 
-const SAMPLES_PER_SECOND = 4;
+const SAMPLES_PER_SECOND = 2;
 
 /**
  * The frames `check` samples, in the video's frames, ascending. Either
@@ -31,7 +31,7 @@ export function sampleFrames(
     for (const frame of fromEnd(options.at, length, "--at")) frames.add(scope.first + frame);
     return [...frames].sort((a, b) => a - b);
   }
-  // Below 4 fps the default is every frame; an explicit rate must fit the fps.
+  // Below 2 fps the default is every frame; an explicit rate must fit the fps.
   const rate = options.samples ?? Math.min(SAMPLES_PER_SECOND, fps);
   if (!(rate > 0 && rate <= fps)) {
     throw new Error(

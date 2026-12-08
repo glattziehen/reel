@@ -18,7 +18,7 @@ export default function Video() {
 }`,
     });
 
-    // 2 fps, below the default 4 samples per second: every frame is sampled.
+    // 2 fps, below the default 2 samples per second: every frame is sampled.
     expect(result.sampled).toEqual([0, 1, 2, 3]);
     expect(result.findings).toEqual([
       expect.objectContaining({
