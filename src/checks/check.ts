@@ -463,6 +463,10 @@ async function sweepChunk(
   // have awaited: the next seek or chunk on that page waits for it.
   let earlySeek: Promise<void> | undefined;
   const shared = context.diagnostic;
+  const dropDiagnostic = async (opening: Promise<View>) => {
+    if (shared.view === opening) shared.view = undefined;
+    await opening.then((one) => one.close()).catch(() => {});
+  };
   try {
     for (const at of frames) {
       await earlySeek?.catch(() => {});
@@ -486,11 +490,13 @@ async function sweepChunk(
       // check that measures there does not wait for it. A view whose seek
       // fails is dropped; a check that uses it reports the failure.
       const early = shared.view;
-      earlySeek = early?.then((one) => one.seek(at, signal));
-      earlySeek?.catch(async () => {
-        if (shared.view === early) shared.view = undefined;
-        await early?.then((one) => one.close()).catch(() => {});
-      });
+      earlySeek = early
+        ?.then((one) => one.seek(at, signal))
+        .catch(async (error: unknown) => {
+          await dropDiagnostic(early);
+          throw error;
+        });
+      earlySeek?.catch(() => {});
       // The alternate view is another page: its path and capture run while
       // the forward view seeks, captures and is measured.
       const second = alternate;
@@ -532,8 +538,7 @@ async function sweepChunk(
               return one;
             } catch (error) {
               // Its failure is the check's; the next use opens a fresh one.
-              if (shared.view === opening) shared.view = undefined;
-              await opening.then((one) => one.close()).catch(() => {});
+              await dropDiagnostic(opening);
               throw error;
             }
           })()),
@@ -580,17 +585,20 @@ async function sweepChunk(
         if (!other.equals(fingerprint)) {
           // Exact pixels for the comparison, which allows raster noise and
           // finds the rect that differs; both views still show the frame.
-          const [png, otherPng, one, two] = await Promise.all([
-            view.screenshot(signal).catch(async (error: unknown) => {
-              // The forward view is reopened, as when its own capture fails.
-              forward = undefined;
-              await view.close();
-              throw error;
-            }),
-            second.screenshot(signal),
-            frame.probe(),
-            second.probe(signal),
+          // Both settle before either failure is thrown, so neither view is
+          // still busy when the next sample uses it.
+          const [mine, theirs] = await Promise.allSettled([
+            Promise.all([view.screenshot(signal), frame.probe()]),
+            Promise.all([second.screenshot(signal), second.probe(signal)]),
           ]);
+          if (mine.status === "rejected") {
+            // The forward view is reopened, as when its own capture fails.
+            forward = undefined;
+            await view.close();
+            throw mine.reason;
+          }
+          if (theirs.status === "rejected") throw theirs.reason;
+          const [[png, one], [otherPng, two]] = [mine.value, theirs.value];
           observations.push(...(await compareFrames(at, png, otherPng, one, two)));
         }
       } catch (error) {
