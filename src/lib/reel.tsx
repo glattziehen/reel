@@ -8,7 +8,7 @@ export type ReelProps = {
   width: number;
   height: number;
   fps: number;
-  /** Length; default the end of the last direct child `Clip` or `Sequence`. */
+  /** Length; default the end of the last direct child `Clip` or `Montage`. */
   frames?: number;
   children?: ReactNode;
 };
@@ -41,17 +41,17 @@ export function Reel(props: ReelProps) {
   motionScale.fps = props.fps;
   motionScale.short = Math.min(props.width, props.height);
   const frames = props.frames ?? childrenEnd(props.children);
-  // Only a <Sequence> without clips ends at 0, as the one `reel init --bare` writes.
+  // Only a <Montage> without clips ends at 0, as the one `reel init --bare` writes.
   if (frames === 0) {
     throw new TimelineError(
-      "the video has no clip yet: its <Sequence> is empty",
-      'add the first scene inside the <Sequence>: <Clip name="…" frames={…}>',
+      "the video has no clip yet: its <Montage> is empty",
+      'add the first scene inside the <Montage>: <Clip name="…" frames={…}>',
       source,
     );
   }
   if (frames === undefined) {
     throw new TimelineError(
-      "<Reel> without frames needs a direct child <Clip> or <Sequence> to take its length from",
+      "<Reel> without frames needs a direct child <Clip> or <Montage> to take its length from",
       "give <Reel> frames={…}, or put the video's clips directly inside it",
       source,
     );

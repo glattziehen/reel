@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, appear, cue, fade, useFrame } from "reel";
+import { Clip, Reel, Montage, appear, cue, fade, useFrame } from "reel";
 import first from "./voice/01.json";
 import second from "./voice/02.json";
 
@@ -30,7 +30,7 @@ function Scene({ heading, line, at }: { heading: string; line: string; at: numbe
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="frame" frames={LEAD + first.frames + TAIL}>
           <Clip start={LEAD} frames={first.frames}>
             <audio src="/voice/01.mp3" />
@@ -43,7 +43,7 @@ export default function Video() {
           </Clip>
           <Scene heading="Ask not" line="What you can do" at={LEAD + cue(second, "ask", 2)} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

@@ -44,7 +44,7 @@ export type ClipInfo = {
   /** First frame in the video's frames. */
   start: number;
   frames: number;
-  /** Frames shared with the previous clip of its sequence (its `enter`), else 0. */
+  /** Frames shared with the previous clip of its montage (its `enter`), else 0. */
   overlap: number;
   /** The JSX line of its `<Clip>`, "src/video.tsx:9": `reel diff` reads what the clip shows from there. */
   source?: string;

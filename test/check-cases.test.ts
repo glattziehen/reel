@@ -66,15 +66,15 @@ export default function Video() {
 
   test("a heading revealed by a wipe is a transition, not clipped text", async () => {
     const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Sequence, wipe } from "reel";
+      "src/video.tsx": `import { Clip, Reel, Montage, wipe } from "reel";
 const page = { background: "#111", color: "#fff", display: "grid", placeContent: "center", font: "96px sans-serif" };
 export default function Video() {
   return (
     <Reel width={1280} height={720} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="a" frames={60} style={page}><h1 style={{ margin: 0 }}>First</h1></Clip>
         <Clip name="b" frames={60} enter={wipe(34, "left")} style={page}><h1 style={{ margin: 0 }}>Second</h1></Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,
@@ -141,13 +141,13 @@ export default function Video() {
 
   test("occlusion: near-transparent text is not hidden by a faint overlay; an opt-out on a layer under the cover does not excuse the cover", async () => {
     const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Sequence } from "reel";
+      "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
 const text = { position: "absolute", left: 60, top: 70, margin: 0, font: "24px sans-serif" } as const;
 const box = { position: "absolute", left: 50, top: 60, width: 200, height: 50 } as const;
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="ghost" frames={10} style={{ background: "#000" }}>
           <p style={{ ...text, color: "rgba(255, 255, 255, 0.01)" }}>Ghost words</p>
           <div style={{ ...box, background: "rgba(255, 255, 255, 0.05)" }} />
@@ -157,7 +157,7 @@ export default function Video() {
           <div style={{ ...box, background: "rgba(0, 0, 0, 0.05)" }} data-allow-overlap />
           <div style={{ ...box, background: "#08f" }} />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,
@@ -174,20 +174,20 @@ export default function Video() {
     const result = await checkFiles({
       "src/styles.css": `.headline { background: linear-gradient(90deg, #fde047, #f97316); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .panel { background: white !important; }`,
-      "src/video.tsx": `import { Clip, Reel, Sequence } from "reel";
+      "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
 import "./styles.css";
 const at = { position: "absolute", left: 100, top: 100, margin: 0, font: "bold 40px sans-serif" } as const;
 export default function Video() {
   return (
     <Reel width={640} height={360} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="gradient" frames={20} style={{ background: "#111" }}>
           <div className="headline" style={at}><span>Gradient text</span></div>
         </Clip>
         <Clip name="panel" frames={20} style={{ background: "#111" }}>
           <div className="panel" style={{ ...at, padding: 20 }}><span style={{ color: "#000" }}>Dark on white</span></div>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,
@@ -230,21 +230,21 @@ export default function Video() {
 
   test("dead_stretch: a change on every midpoint between samples is seen; data-hold on text clipped out of sight holds nothing", async () => {
     const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+      "src/video.tsx": `import { Clip, Reel, Montage, useFrame } from "reel";
 function Blink() {
   return <div style={{ position: "absolute", inset: 0, background: useFrame() % 6 === 3 ? "#123" : "#000" }} />;
 }
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={24}>
-      <Sequence>
+      <Montage>
         <Clip name="blink" frames={97}><Blink /></Clip>
         <Clip name="held" frames={106} style={{ background: "#000" }}>
           <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, overflow: "hidden", background: "#222" }}>
             <span data-hold style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
           </div>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,
@@ -258,7 +258,7 @@ export default function Video() {
   test("--scene with --at checks only its frames: a frame elsewhere that throws on the way is not this frame's", async () => {
     const result = await checkFiles(
       {
-        "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+        "src/video.tsx": `import { Clip, Reel, Montage, useFrame } from "reel";
 function Breaks() {
   if (useFrame() === 1) throw new Error("broken");
   return null;
@@ -267,10 +267,10 @@ const text = { position: "absolute", left: 100, top: 60, margin: 0, font: "16px 
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="clean" frames={10} style={{ background: "#000" }}><p style={text}>Fine</p></Clip>
         <Clip name="after" frames={10} style={{ background: "#000" }}><Breaks /></Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,
@@ -337,7 +337,7 @@ export default function Video() {
 
   test("a camera push-in carries the safe zone: a label it pushes past the zone is not reported; one placed outside, or pushed into the outer 5%, is", async () => {
     const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, Sequence, lerp, progress, useFrame } from "reel";
+      "src/video.tsx": `import { Clip, Reel, Montage, lerp, progress, useFrame } from "reel";
 const label = { position: "absolute", margin: 0, font: "40px sans-serif", color: "#fff" } as const;
 // Pushes in over 2 s to \`to\`, then holds: the held frames are at rest.
 function Camera(props: { to: number; children: React.ReactNode }) {
@@ -347,7 +347,7 @@ function Camera(props: { to: number; children: React.ReactNode }) {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="slow" frames={180} style={{ background: "#123" }}>
           <Camera to={1.03}>
             <p style={{ ...label, left: 200, top: 300 }}>Pushed label</p>
@@ -360,7 +360,7 @@ export default function Video() {
             <p style={{ ...label, left: 200, top: 500 }}>Pushed too far</p>
           </Camera>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }`,

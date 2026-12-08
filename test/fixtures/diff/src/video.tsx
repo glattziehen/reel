@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 import { Bar } from "./bar";
 import { Intro } from "./scenes/intro";
 import { Middle } from "./scenes/middle";
@@ -9,7 +9,7 @@ import { Photo } from "./scenes/photo";
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="intro" frames={20}>
           <Intro />
         </Clip>
@@ -20,7 +20,7 @@ export default function Video() {
           <Photo />
           <img src="/logo.svg" style={{ position: "absolute", right: 8, top: 8, width: 24 }} />
         </Clip>
-      </Sequence>
+      </Montage>
       <Bar />
     </Reel>
   );

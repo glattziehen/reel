@@ -187,7 +187,7 @@ describe("reel render", () => {
 
   test("at twice the fps, a one-frame clip sees the frame between: 0, then 0.5", async () => {
     const root = await project({
-      "src/video.tsx": `import { Clip, Reel, Sequence, useFrame } from "reel";
+      "src/video.tsx": `import { Clip, Reel, Montage, useFrame } from "reel";
 
 function Probe() {
   const frame = useFrame();
@@ -197,10 +197,10 @@ function Probe() {
 export default function Video() {
   return (
     <Reel width={64} height={36} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip frames={1}><Probe /></Clip>
         <Clip frames={1}><Probe /></Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

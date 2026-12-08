@@ -1,4 +1,4 @@
-import { appear, Clip, fade, Reel, Sequence, useFrame } from "reel";
+import { appear, Clip, fade, Reel, Montage, useFrame } from "reel";
 
 // The same slides, entering in turn over a slow push-in and joined by fades.
 const slide = {
@@ -23,13 +23,13 @@ function Slide({ title }: { title: string }) {
 export default function Video() {
   return (
     <Reel width={640} height={360} fps={10}>
-      <Sequence>
+      <Montage>
         {titles.map((title, i) => (
           <Clip key={title} frames={30} style={slide} enter={i > 0 ? fade() : undefined}>
             <Slide title={title} />
           </Clip>
         ))}
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

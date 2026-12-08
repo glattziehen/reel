@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence } from "reel";
+import { Clip, Reel, Montage } from "reel";
 
 // "Flash" lives in a clip of 10 frames at 30 fps: brief whether the whole
 // video is checked or only that scene.
@@ -12,7 +12,7 @@ const page = {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Sequence>
+      <Montage>
         <Clip name="opening" frames={60} style={page}>
           <h1 style={{ fontSize: 120 }}>Opening title</h1>
         </Clip>
@@ -22,7 +22,7 @@ export default function Video() {
         <Clip name="closing" frames={60} style={page}>
           <h1 style={{ fontSize: 120 }}>Closing title</h1>
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }

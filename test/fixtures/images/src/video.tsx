@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, useFrame } from "reel";
+import { Clip, Reel, Montage, useFrame } from "reel";
 // Written by the test: 8×8 PNGs of one colour.
 import red from "./red.png";
 import "./styles.css";
@@ -22,12 +22,12 @@ export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
       <Clip style={{ background: "#fff" }}>
-        <Sequence>
+        <Montage>
           <Clip frames={5} />
           <Clip name="photo" frames={10}>
             <Photo />
           </Clip>
-        </Sequence>
+        </Montage>
       </Clip>
     </Reel>
   );

@@ -1,4 +1,4 @@
-import { Clip, Reel, Sequence, useFrame } from "reel";
+import { Clip, Reel, Montage, useFrame } from "reel";
 
 // Clips of 20 frames at 10 fps: history 0–19, clean 20–39. The history
 // clip draws the frame it rendered before, kept in a module variable, so a
@@ -23,14 +23,14 @@ function Clean() {
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
-      <Sequence>
+      <Montage>
         <Clip name="history" frames={20} style={page}>
           <Echo />
         </Clip>
         <Clip name="clean" frames={20} style={page}>
           <Clean />
         </Clip>
-      </Sequence>
+      </Montage>
     </Reel>
   );
 }
