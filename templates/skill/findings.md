@@ -55,15 +55,13 @@ Measured on the sampled frames by `reel check`.
 |---|---|---|---|---|
 | `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
 | `text_overflow` | error | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
-| `text_occluded` | error | an element painted later hides a quarter or more of a word | 0.5 s | Move the cover or the text, or change their order |
 | `text_overlap` | warning | ink of two text blocks, or of two lines of one block, overlaps by a third of the smaller height | 0.5 s | Move one block, or raise `line-height` |
+| `text_occluded` | warning | an element painted later hides a quarter or more of a word; a layer over the whole frame (a fade to black, a scrim) does not count | 0.5 s | Move the cover or the text, or change their order; when the cover is meant to hide the text (a panel sliding over it), add `data-allow-overlap` to the cover |
 | `out_of_canvas` | warning | text partly outside the frame, after any `overflow` or `clip-path` that cuts it; images may bleed | 0.5 s | Move it inside the frame |
 | `text_too_small` | warning | font size on screen, after transforms, below 0.018 *S* (19.4 px at 1080) | – | Raise the font size |
-| `low_contrast` | warning | contrast between the glyphs and what is behind them below 4.5:1, or 3:1 for text of at least 0.04 *S* (43 px at 1080); text below the `text_too_small` size is not measured, so a contrast problem can appear once it is enlarged | 0.5 s | Darken or lighten the text or its background, or put a panel behind it |
-| `line_too_brief` | warning | a text block (all its lines and words together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow | – | Show it longer, or cut words |
-| `dead_stretch` | warning | nothing on screen changes for more than 3 s | – | Add motion (a slow drift or push-in, an element entering) or shorten the stretch |
-| `mostly_still` | warning | the picture rests for more than 40% of the video and more than 3 s in all, judged between neighbouring frames checked; `data-hold` does not excuse it (judged only on the whole video: not with `--scene`, `--at` or a partial `--range`) | – | Enter elements in turn, give each scene a slow drift, join scenes with transitions; if the user asked for a still look, keep it and tell them |
-| `first_frame_empty` | warning | frame 0 is one colour (not judged with `--scene`) | – | Show something on frame 0 |
+| `low_contrast` | warning | contrast between the glyphs and what is behind them below 2:1, where text barely shows; muted text above that, such as grey `#9ca3af` on white, is fine. Text below the `text_too_small` size is not measured, so a contrast problem can appear once it is enlarged | 0.5 s | Darken or lighten the text or its background, or put a panel behind it |
+| `line_too_brief` | warning | a text block of three or more words (all its lines together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow; code in `<pre>` or `<code>` is not judged | – | Show it longer, or cut words |
+| `dead_stretch` | warning | nothing on screen changes for more than 5 s | – | If the still is meant, such as a slide held while the voice speaks, add `data-hold`; otherwise shorten the stretch or bring in the next element sooner |
 | `silent_film` | info | the video is over 15 s long with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – | – |
 
 Text below half opacity is not judged. A layout or contrast problem whose text moves on every sampled frame is reported only when the motion lasts 1.5 s; once the text rests, the usual minimum span applies. While an `enter` transition shows, text of the two clips is not compared for `text_overlap` or `text_occluded`, and neither side is judged for `low_contrast`.
@@ -94,6 +92,6 @@ When a warning describes what you mean, mark the element and tell the user why:
 
 - `data-allow-overflow` silences `text_overflow` and `out_of_canvas`: text meant to run past its box or off the frame.
 - `data-allow-overlap` silences `text_overlap` and `text_occluded`.
-- `data-hold` silences `dead_stretch` while what it marks shows. It is for a hold the user asked for, such as a title card held for them to read aloud; for any other still stretch, add motion instead. It does not silence `mostly_still`, which has no opt-out: keep that warning and tell the user.
+- `data-hold` silences `dead_stretch` while what it marks shows. Put it on a still you mean, such as a slide held while the voice reads it.
 
 Each applies to the element and everything inside it, and works on a `Clip` too (`<Clip data-hold frames={150}>`).

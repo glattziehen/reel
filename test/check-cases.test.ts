@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { check, checkFiles, expectedLines, located, moving, type Checked } from "./check.ts";
+import { check, checkFiles, expectedLines, located, type Checked } from "./check.ts";
 
 describe.concurrent("reel check: cases that once went wrong", () => {
   test("text_overlap names the text that paints on top, by z-index, not document order", async () => {
@@ -193,7 +193,7 @@ export default function Video() {
 }`,
     });
 
-    expect(moving(result.findings)).toEqual([]);
+    expect(result.findings).toEqual([]);
   });
 
   test("a title over one label, then another, is two short overlaps, not one long one; two captions on one line are judged apart", async () => {
@@ -208,7 +208,7 @@ function Scene() {
       <p style={{ ...text, left: 100, top: 60 }}>Title</p>
       {frame < 4 ? <p style={{ ...text, left: 105, top: 64 }}>Label A</p> : null}
       {frame >= 4 && frame < 8 ? <p style={{ ...text, left: 105, top: 64 }}>Label B</p> : null}
-      <p style={{ ...text, left: 100, top: 120 }}>{frame < 4 ? "First caption" : frame < 8 ? "Second caption" : ""}</p>
+      <p style={{ ...text, left: 100, top: 120 }}>{frame < 4 ? "First caption here" : frame < 8 ? "Second caption here" : ""}</p>
     </div>
   );
 }
@@ -238,8 +238,8 @@ export default function Video() {
   return (
     <Reel width={320} height={180} fps={24}>
       <Montage>
-        <Clip name="blink" frames={97}><Blink /></Clip>
-        <Clip name="held" frames={106} style={{ background: "#000" }}>
+        <Clip name="blink" frames={145}><Blink /></Clip>
+        <Clip name="held" frames={154} style={{ background: "#000" }}>
           <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, overflow: "hidden", background: "#222" }}>
             <span data-hold style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
           </div>
@@ -250,9 +250,8 @@ export default function Video() {
 }`,
     });
 
-    // The blink starts black, so frame 0 is empty too; that is not what this tests.
     const stills = result.findings.filter((one) => one.code === "dead_stretch");
-    expect(stills.map((one) => one.frames)).toEqual([[97, 202]]);
+    expect(stills.map((one) => one.frames)).toEqual([[145, 298]]);
   });
 
   test("--scene with --at checks only its frames: a frame elsewhere that throws on the way is not this frame's", async () => {
@@ -293,7 +292,7 @@ function Scene() {
   return (
     <div style={{ position: "absolute", inset: 0, background: "#000" }}>
       {frame >= 5 ? <div style={{ position: "absolute", left: 0, top: 0, width: 10, height: 10, zIndex: 5 }} /> : null}
-      <p style={{ position: "absolute", left: 100, top: 60, margin: 0, font: "16px sans-serif", color: "#444" }}>Grey text</p>
+      <p style={{ position: "absolute", left: 100, top: 60, margin: 0, font: "16px sans-serif", color: "#333" }}>Grey text</p>
     </div>
   );
 }
@@ -341,14 +340,14 @@ export default function Video() {
 function Scene() {
   const frame = useFrame();
   const opacity = progress(frame, 0, 120);
-  const grey = Math.round(lerp(0x60, 0x8a, progress(frame, 0, 120)));
+  const grey = Math.round(lerp(0x20, 0x50, progress(frame, 0, 120)));
   const text = { position: "absolute", margin: 0, left: 400, font: "32px sans-serif" } as const;
   return (
     <>
       <p style={{ ...text, top: 200, color: "#8a8a8a", opacity }}>Accent words that pass</p>
-      <p style={{ ...text, top: 400, color: "#707070", opacity }}>Accent words that fail</p>
+      <p style={{ ...text, top: 400, color: "#333", opacity }}>Accent words that fail</p>
       <p style={{ ...text, top: 600, color: \`rgb(\${grey}, \${grey}, \${grey})\` }}>Colour that settles</p>
-      <p style={{ ...text, top: 800, color: "#707070" }}>Typed words<span style={{ opacity: 0.55 + 0.45 * Math.sin(frame / 3) }}>|</span></p>
+      <p style={{ ...text, top: 800, color: "#333" }}>Typed words<span style={{ opacity: 0.55 + 0.45 * Math.sin(frame / 3) }}>|</span></p>
     </>
   );
 }

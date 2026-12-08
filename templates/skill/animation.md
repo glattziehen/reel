@@ -121,7 +121,6 @@ Libraries that animate on their own clock fail the same way. Drive any library f
 
 ## Motion and the checks
 
-- Frame 0 is the video's thumbnail. If it is a single colour, `first_frame_empty` warns, and a background alone is one colour: have a title, image or shape on screen at frame 0, such as an element entering with `appear(frame)`, rather than fading in from nothing.
 - Text below half opacity is not judged for layout or contrast. A layout or contrast problem is ignored while the text moves on every sampled frame, unless that motion lasts 1.5 s, so a short entrance or exit is not reported; once the text rests, the problem is reported as usual. A ticker half off the edge for 2 s is reported.
-- Text must stay readable long enough: `line_too_brief` warns when a text block, all its lines counted together, is on screen for less than 0.75 × (0.5 s + 0.3 s per word). Lengthen the clip or cut words.
-- `dead_stretch` warns when the whole frame stays unchanged for more than 3 s, and `mostly_still` when the picture rests for over 40% of the video in all. One moving element anywhere is enough: give each scene a slow drift or push-in (`scale: 1 + frame * 0.0004`) and let elements enter in turn.
+- Text must stay readable long enough: `line_too_brief` warns when a text block of three or more words, all its lines counted together, is on screen for less than 0.75 × (0.5 s + 0.3 s per word). Lengthen the clip or cut words. One or two words flashed in kinetic type, and code in `<pre>` or `<code>`, are not judged.
+- `dead_stretch` warns when the whole frame stays unchanged for more than 5 s. One moving element anywhere is enough. When the still is meant, such as a slide held while the voice reads it, add `data-hold` to its clip.

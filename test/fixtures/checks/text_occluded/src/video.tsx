@@ -37,6 +37,11 @@ export default function Video() {
           </p>
           <div style={cover} />
         </Clip>
+        <Clip name="faded" frames={10} style={page}>
+          {/* A fade to black over the whole canvas hides the text on purpose. */}
+          <p style={text}>Hidden words</p>
+          <div style={{ position: "absolute", inset: 0, background: "#000" }} />
+        </Clip>
         <Clip name="sliding" frames={10} style={page}>
           <p style={text}>Hidden words</p>
           <Sliding />

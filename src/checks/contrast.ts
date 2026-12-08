@@ -17,7 +17,6 @@ import {
   frameStates,
   inAnyTransition,
   inTransition,
-  LARGE_TEXT,
   lineOf,
   settle,
   transitionWindows,
@@ -31,7 +30,6 @@ import {
   intersect,
   located,
   places,
-  px,
   quote,
   rounded,
   textBlocks,
@@ -46,6 +44,12 @@ const UNCHANGED = 8;
 const INK = 0.6;
 /** A word is hidden when this fraction of its ink is unchanged and under a cover. */
 const HIDDEN = 0.25;
+/**
+ * Below this WCAG ratio text is hard to make out at all. Not WCAG AA's 4.5:1
+ * or 3:1: muted secondary text (`#9ca3af` on white, 2.5:1) is ordinary
+ * design, and flagging it taught agents to dodge the check.
+ */
+const ILLEGIBLE = 2;
 
 /**
  * `tones`: each element with readable words, by place: its opacity and fill,
@@ -88,7 +92,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
       const measurable = readable.filter((block) => !images.unforced.has(block));
       const hidden = new Map<TextBlock, Set<Word>>();
       for (const block of measurable) {
-        const hit = occluded(images, block, elements, crossing);
+        const hit = occluded(images, block, elements, canvas, crossing);
         if (hit === undefined) continue;
         // Covered words are not judged for contrast, opted out or not.
         hidden.set(block, hit.all);
@@ -97,7 +101,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
           ...block.at,
           rect: rounded(hit.rect),
           message: `"${quote(block.text)}" is hidden under the ${hit.covers.map((i) => `${elements[i]!.tag} at ${lineOf(located(elements[i]!))}`).join(", the ")}: ${Math.round(hit.share * 100)}% of the ink of ${hit.words.size} word${hit.words.size === 1 ? "" : "s"} does not show`,
-          fix: "move the text or the element covering it so they no longer meet, or put the text above it (a later sibling, or a higher z-index); add data-allow-overlap to the text if the cover is meant",
+          fix: "move the text or the element covering it so they no longer meet, or put the text above it (a later sibling, or a higher z-index); if the cover is meant to hide the text (a panel sliding over it, a modal), add data-allow-overlap to the cover",
         });
       }
       for (const block of measurable) {
@@ -109,7 +113,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
         add("low_contrast", [block.place], block.place, {
           ...block.at,
           rect: rounded(low.rect),
-          message: `contrast ${low.ratio.toFixed(1)}:1 against the background behind "${quote(block.text)}", minimum ${low.minimum}:1 for its ${px(low.size)} px text`,
+          message: `contrast ${low.ratio.toFixed(1)}:1 against the background behind "${quote(block.text)}", below ${ILLEGIBLE}:1: the text barely shows`,
           fix: "make the text lighter on a dark background or darker on a light one, or put a backing behind it (a solid or semi-opaque panel, a scrim, a text shadow)",
         });
       }
@@ -461,12 +465,14 @@ function force(arg: { mode: "kept" | "other" | "release" }): {
  * overlay changes with the fill and never hides; an overlay that touches no
  * ink never counts. `all` has every hidden word; `words`, `covers` and
  * `rect` only those neither the word nor its cover opts out of
- * (`data-allow-overlap`).
+ * (`data-allow-overlap`), and not under a layer over the whole canvas: a
+ * fade to black, a curtain, a scrim or a vignette is meant to hide text.
  */
 function occluded(
   images: TextImages,
   block: TextBlock,
   elements: ProbedElement[],
+  canvas: Rect,
   crossing: (a: string | undefined, b: string | undefined) => boolean,
 ): { all: Set<Word>; words: Set<Word>; covers: number[]; rect: Rect; share: number } | undefined {
   const painters = elements.flatMap((element, index) =>
@@ -523,7 +529,10 @@ function occluded(
       }
       if (under === undefined) return;
       gone++;
-      if (word.allows.overlap || elements[under]!.allows.overlap) return;
+      const cover = elements[under]!;
+      if (word.allows.overlap || cover.allows.overlap || area(cover.visible) >= area(canvas) - 1) {
+        return;
+      }
       reported++;
       covers.add(under);
       hit.x0 = Math.min(hit.x0, x);
@@ -576,61 +585,63 @@ function ancestorOf(elements: ProbedElement[], ancestor: number, index: number):
 /**
  * WCAG contrast of a block's glyphs against what is behind them, at the
  * ink M marks. Each word is cut into cells about one line high; a cell's
- * ratio is between the mean colour of its ink pixels in A and in B, so a
- * letter that vanishes into its background has a ratio near 1, and a word
- * half over a bright area fails on that half. Each cell is held to the
- * minimum for its own word's size (3:1 at 0.04 S and above, else 4.5:1);
- * the block fails when its worst tenth of cells (its worst cell below ten)
- * misses its minimum.
+ * ratio is between the glyph colour in A and the mean colour behind it in
+ * B, so a letter that vanishes into its background has a ratio near 1, and
+ * a word half over a bright area fails on that half. The block fails when
+ * its worst tenth of cells (its worst cell below ten) is below `ILLEGIBLE`.
  */
 function lowContrast(
   images: TextImages,
   block: TextBlock,
   hidden: Set<Word> | undefined,
   short: number,
-): { ratio: number; minimum: number; size: number; rect: Rect; elements: number[] } | undefined {
-  const cells: { ratio: number; minimum: number; size: number; rect: Rect; element: number }[] = [];
+): { ratio: number; rect: Rect; elements: number[] } | undefined {
+  const cells: { ratio: number; rect: Rect; element: number }[] = [];
   for (const word of block.words) {
     // Text below the minimum size is text_too_small's; antialiasing keeps its glyphs from their colour.
     if (hidden?.has(word) || word.size < short * MIN_TEXT) continue;
-    const minimum = word.size >= short * LARGE_TEXT ? 3 : 4.5;
     const count = Math.max(1, Math.round(word.shown.w / Math.max(4, word.shown.h)));
     const side = word.shown.w / count;
     const expected = 255 * images.opacity(word.element);
     for (let i = 0; i < count; i++) {
       const cell = { x: word.shown.x + i * side, y: word.shown.y, w: side, h: word.shown.h };
-      const shown = [0, 0, 0];
+      // An edge pixel shows the glyph blended with what is behind it by its
+      // coverage: A = coverage × glyph + (1 − coverage) × B. Summed over the
+      // cell's ink and solved for the glyph, so edges do not pull its colour
+      // towards the background.
+      const glyph = [0, 0, 0];
       const behind = [0, 0, 0];
+      let coverage = 0;
       let inked = 0;
       forPixels(images, cell, (_x, _y, at) => {
-        if (maxChannel(images.mask, at) < expected * INK) return;
+        const ink = Math.min(1, maxChannel(images.mask, at) / expected);
+        if (ink < INK) return;
         for (let c = 0; c < 3; c++) {
-          shown[c]! += channel(images.shown, at, c);
+          glyph[c]! += channel(images.shown, at, c) - (1 - ink) * channel(images.hidden, at, c);
           behind[c]! += channel(images.hidden, at, c);
         }
+        coverage += ink;
         inked++;
       });
       // A cell without ink is the gap of wide letter spacing.
       if (inked < 3) continue;
-      const a = luminance(shown.map((value) => value / inked));
+      const a = luminance(glyph.map((value) => Math.min(255, Math.max(0, value / coverage))));
       const b = luminance(behind.map((value) => value / inked));
       cells.push({
         ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-        minimum,
-        size: word.size,
         rect: cell,
         element: word.element,
       });
     }
   }
   if (cells.length === 0) return undefined;
-  const sorted = [...cells].sort((a, b) => a.ratio / a.minimum - b.ratio / b.minimum);
+  const sorted = [...cells].sort((a, b) => a.ratio - b.ratio);
   const worst = sorted[Math.floor(sorted.length * 0.1)]!;
-  if (worst.ratio >= worst.minimum) return undefined;
-  const failed = cells.filter((cell) => cell.ratio < cell.minimum);
+  if (worst.ratio >= ILLEGIBLE) return undefined;
+  const failed = cells.filter((cell) => cell.ratio < ILLEGIBLE);
   const rect = union(failed.map((cell) => cell.rect))!;
   const elements = [...new Set(failed.map((cell) => cell.element))];
-  return { ratio: worst.ratio, minimum: worst.minimum, size: worst.size, rect, elements };
+  return { ratio: worst.ratio, rect, elements };
 }
 
 /** Calls `visit` for each whole pixel of `rect` inside the region, with its offset in the images. */

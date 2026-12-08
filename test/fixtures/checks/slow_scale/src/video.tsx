@@ -1,6 +1,6 @@
 import { Clip, Reel, lerp, progress, useFrame } from "reel";
 
-// A chart under the slow scale that dead_stretch's fix suggests, from an
+// A chart under a slow scale driven by the frame, from an
 // eval run: a pure function of the frame. Chromium once drew the right ends
 // of its grid lines from an earlier frame when the frame before the capture
 // was seeked but never drawn, so the determinism check reported it.

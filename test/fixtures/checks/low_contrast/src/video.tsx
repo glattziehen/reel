@@ -10,10 +10,18 @@ export default function Video() {
     <Reel width={320} height={180} fps={10}>
       <Montage>
         <Clip name="bad" frames={10} style={page}>
-          <p /* expect */ style={{ ...text, color: "#444" }}>Grey text</p>
+          <p /* expect */ style={{ ...text, color: "#333" }}>Grey text</p>
         </Clip>
         <Clip name="clean" frames={10} style={page}>
           <p style={{ ...text, color: "#fff" }}>Grey text</p>
+        </Clip>
+        <Clip name="muted" frames={10} style={{ ...page, background: "#fff" }}>
+          {/* Muted secondary text, 2.5:1: ordinary design, and legible. */}
+          <p style={{ ...text, color: "#9ca3af" }}>Step two</p>
+        </Clip>
+        <Clip name="edges" frames={10} style={{ ...page, background: "#fff" }}>
+          {/* 2.1:1: its antialiased edges must not pull the glyphs' colour under 2:1. */}
+          <p style={{ ...text, color: "#b3b3b3" }}>Two words</p>
         </Clip>
         <Clip name="faint" frames={10} style={page}>
           <p style={{ ...text, color: "#444", opacity: 0.3 }}>Grey text</p>

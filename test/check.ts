@@ -31,11 +31,6 @@ export async function expectedLines(name: string, file = "src/video.tsx"): Promi
     .flatMap((line, index) => (/\/[/*] expect\b/.test(line) ? [index + 1] : []));
 }
 
-// The layout and contrast fixtures stand still on purpose, so most are
-// mostly_still too; that code has fixtures of its own.
-export const moving = (findings: Finding[]) =>
-  findings.filter((one) => one.code !== "mostly_still");
-
 export const located = (finding: Finding) => ({
   code: finding.code,
   file: finding.file,

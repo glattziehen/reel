@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Finding } from "../src/checks/findings.ts";
-import { check, checkFiles, expectedLines, located, moving, type Checked } from "./check.ts";
+import { check, expectedLines, located, type Checked } from "./check.ts";
 import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 
 // Each fixture is one project whose clips are the defect (`bad`), its clean
@@ -12,18 +12,18 @@ import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 describe.concurrent("reel check: each measured code on its fixture", () => {
   const cases: [string, string, RegExp][] = [
     ["text_overflow", "error", /"Overflowing words" runs \d+(\.\d)? px past its 60×24 px box/],
-    ["text_occluded", "error", /hidden under the div at src\/video\.tsx:28/],
+    ["text_occluded", "warning", /hidden under the div at src\/video\.tsx:28/],
     ["text_too_small", "warning", /font size 2\.4 px on screen, minimum 3\.2 px/],
-    ["low_contrast", "warning", /contrast 1\.\d:1 .* minimum 3:1 for its 16 px text/],
+    ["low_contrast", "warning", /contrast 1\.\d:1 .* below 2:1/],
   ];
   test.each(cases)("%s: only the bad clip, over its frames", async (code, severity, message) => {
     const result = await check(`checks/${code}`);
 
     const [line] = await expectedLines(`checks/${code}`);
-    expect(moving(result.findings).map(located)).toEqual([
+    expect(result.findings.map(located)).toEqual([
       { code, file: "src/video.tsx", line, clip: "bad", frames: [0, 9] },
     ]);
-    const [found] = moving(result.findings);
+    const [found] = result.findings;
     expect(found!.severity).toBe(severity);
     expect(found!.message).toMatch(message);
     expect(found!.fix).toEqual(expect.any(String));
@@ -34,7 +34,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     const result = await check("checks/out_of_canvas");
 
     const [ticker, bad] = await expectedLines("checks/out_of_canvas");
-    expect(moving(result.findings).map(located)).toEqual([
+    expect(result.findings.map(located)).toEqual([
       { code: "out_of_canvas", file: "src/video.tsx", line: bad, clip: "bad", frames: [0, 9] },
       {
         code: "out_of_canvas",
@@ -44,14 +44,14 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         frames: [50, 69],
       },
     ]);
-    expect(moving(result.findings)[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
+    expect(result.findings[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
   });
 
   test("text_overlap: two blocks, and lines set at 0.53; display leading at 0.78 passes", async () => {
     const result = await check("checks/text_overlap");
 
     const [bad, collide] = await expectedLines("checks/text_overlap");
-    expect(moving(result.findings).map(located)).toEqual([
+    expect(result.findings.map(located)).toEqual([
       { code: "text_overlap", file: "src/video.tsx", line: bad, clip: "bad", frames: [0, 9] },
       {
         code: "text_overlap",
@@ -61,7 +61,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         frames: [40, 49],
       },
     ]);
-    const [blocks, lines] = moving(result.findings);
+    const [blocks, lines] = result.findings;
     expect(blocks!.severity).toBe("warning");
     expect(blocks!.message).toMatch(/"Second line" overlaps "First line" \(src\/video\.tsx:14\)/);
     expect(lines!.fix).toMatch(/data-allow-overlap/);
@@ -72,80 +72,20 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
 
     // Only the sample at frame 25 sees it; those at 20 and 30 miss it: at most frames 21–29, 0.9 s, under the 1.05 s three words need.
     const [line] = await expectedLines("checks/line_too_brief");
-    expect(moving(result.findings).map(located)).toEqual([
+    expect(result.findings.map(located)).toEqual([
       { code: "line_too_brief", file: "src/video.tsx", line, clip: "bad", frames: [25, 25] },
     ]);
-    expect(moving(result.findings)[0]!.message).toMatch(/at most 0\.90 s .* 3 words need 1\.05 s/);
+    expect(result.findings[0]!.message).toMatch(/at most 0\.90 s .* 3 words need 1\.05 s/);
   });
 
-  test("dead_stretch: 4 s without a change; a moving clip and one with data-hold pass", async () => {
+  test("dead_stretch: 6 s without a change; a moving clip and one with data-hold pass", async () => {
     const result = await check("checks/dead_stretch");
 
-    // data-hold excuses the held stretch, not the video: 8 s of 12 s are still.
     expect(result.findings.map(located)).toEqual([
-      { code: "dead_stretch", file: undefined, line: undefined, clip: undefined, frames: [0, 39] },
-      { code: "mostly_still", file: undefined, line: undefined, clip: undefined, frames: [0, 119] },
+      { code: "dead_stretch", file: undefined, line: undefined, clip: undefined, frames: [0, 59] },
     ]);
-    expect(result.findings[0]!.message).toMatch(/nothing on screen changes for 3\.9 s/);
-  });
-
-  test("mostly_still: a slideshow of cuts between still slides, and the same slides entering and drifting", async () => {
-    const [slideshow, moving] = await Promise.all([
-      check("checks/mostly_still"),
-      check("checks/mostly_still_clean"),
-    ]);
-
-    expect(slideshow.findings.map(located)).toEqual([
-      { code: "mostly_still", file: undefined, line: undefined, clip: undefined, frames: [0, 89] },
-    ]);
-    expect(slideshow.findings[0]!.severity).toBe("warning");
-    expect(slideshow.findings[0]!.message).toMatch(
-      /does not change for 9\d% of the video .* if the user asked for a still look, keep it/,
-    );
-    expect(moving.findings).toEqual([]);
-    // fade() at 10 fps lasts 6 frames: 3 × 30 − 2 × 6.
-    expect(moving.sampled.at(-1)).toBe(77);
-  });
-
-  test("mostly_still: motion that repeats with the sampling period, under data-hold, is seen between samples", async () => {
-    // At 24 fps the samples fall every 6 frames, and so does every second
-    // frame halfway between them: the dot is always at x = 0 there.
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
-function Dot() {
-  const frame = useFrame();
-  return <div style={{ position: "absolute", left: 100 + (frame % 3) * 20, top: 80, width: 20, height: 20, background: "#fff" }} />;
-}
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={24}>
-      <Clip frames={120} style={{ background: "#000" }} data-hold>
-        <Dot />
-      </Clip>
-    </Reel>
-  );
-}`,
-    });
-
-    expect(result.findings).toEqual([]);
-  });
-
-  test("first_frame_empty: a video that fades in from black, and one that shows its title at frame 0", async () => {
-    const [empty, shown] = await Promise.all([
-      check("checks/first_frame_empty"),
-      check("checks/first_frame_empty_clean"),
-    ]);
-
-    expect(empty.findings.map(located)).toEqual([
-      {
-        code: "first_frame_empty",
-        file: undefined,
-        line: undefined,
-        clip: undefined,
-        frames: [0, 0],
-      },
-    ]);
-    expect(shown.findings).toEqual([]);
+    expect(result.findings[0]!.message).toMatch(/nothing on screen changes for 5\.\d s/);
+    expect(result.findings[0]!.fix).toMatch(/data-hold/);
   });
 
   test("voice_buried: a voice line over music at full volume, and over music 12 dB down", async () => {
@@ -331,7 +271,7 @@ describe("reel check: scenes of the kind an agent writes", () => {
     ]);
   });
 
-  test("a slow scale driven by the frame, as dead_stretch's fix suggests, is deterministic", async () => {
+  test("a slow scale driven by the frame is deterministic", async () => {
     // Before the fix, 9 of 10 checks of this fixture reported nondeterministic_frame.
     const result = await check("checks/slow_scale");
 
