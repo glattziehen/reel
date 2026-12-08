@@ -172,14 +172,22 @@ export function lineOf(at: Located): string {
 function overflow(block: TextBlock, elements: ProbedElement[], add: Add): void {
   const cut = block.opaque.some((word) => spills(word, elements[word.element]!.clipping));
   if (cut) return;
-  const displaced = (index: number): boolean =>
-    index !== block.root && (elements[index]!.displaced || displaced(elements[index]!.parent!));
+  // The root is an ancestor of every word's element: the walk ends there.
+  const displaced = (index: number | null): boolean =>
+    index !== null &&
+    index !== block.root &&
+    (elements[index]!.displaced || displaced(elements[index]!.parent));
   const box = elements[block.root]!.padding;
   const out = block.opaque.filter(
     (word) => !word.allows.overflow && !displaced(word.element) && spills(word, box),
   );
   if (out.length === 0) return;
-  const most = Math.max(...out.map((word) => Math.max(...Object.values(reach(word, box)))));
+  const most = Math.max(
+    ...out.map((word) => {
+      const { side, down } = reach(word, box);
+      return Math.max(side, down);
+    }),
+  );
   add("text_overflow", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
@@ -217,18 +225,18 @@ function spills(word: Word, box: Rect): boolean {
  * centred bar is inside, and a word clipped out of sight is nowhere.
  */
 function outOfCanvas(block: TextBlock, elements: ProbedElement[], canvas: Rect, add: Add): void {
-  const reach = (word: Word) => {
+  const outside = (word: Word) => {
     const kept = intersect(word.ink, elements[word.element]!.clipping);
     return kept.w > 0 && kept.h > 0 ? beyond(kept, canvas) : 0;
   };
   const out = block.opaque.filter(
-    (word) => !word.allows.overflow && reach(word) > Math.max(1, word.ink.h * 0.1),
+    (word) => !word.allows.overflow && outside(word) > Math.max(1, word.ink.h * 0.1),
   );
   if (out.length === 0) return;
   add("out_of_canvas", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
-    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map(reach)))} px outside the ${canvas.w}×${canvas.h} canvas`,
+    message: `"${quote(block.text)}" reaches ${px(Math.max(...out.map(outside)))} px outside the ${canvas.w}×${canvas.h} canvas`,
     fix: "move the text inside the canvas, or make it smaller; add data-allow-overflow if it is meant to run off the edge",
   });
 }

@@ -62,6 +62,12 @@ export default function Video() {
             </span>
           </p>
         </Clip>
+        <Clip name="badge" frames={10} style={page}>
+          {/* A badge nudged up with position: relative, out of its line's box. */}
+          <p style={{ position: "absolute", left: 60, top: 60, margin: 0 }}>
+            Alerts <span style={{ position: "relative", top: -12, fontSize: 10 }}>9+</span>
+          </p>
+        </Clip>
         <Clip name="ellipsis" frames={10} style={page}>
           <div style={{ ...box, width: 60, overflow: "hidden", textOverflow: "ellipsis" }}>
             Overflowing words

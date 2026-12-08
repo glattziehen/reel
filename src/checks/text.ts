@@ -11,7 +11,7 @@ export const READABLE_OPACITY = 0.5;
 export type Word = {
   /** The font's content area (`Range.getClientRects`). */
   box: Rect;
-  /** The glyphs' ink bounds: what every geometry rule measures. */
+  /** The glyphs' ink bounds: what the geometry rules measure, but for `text_overflow` sideways. */
   ink: Rect;
   /** The ink inside the canvas and every clipping ancestor. */
   shown: Rect;
