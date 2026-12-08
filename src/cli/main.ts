@@ -1,7 +1,13 @@
 #!/usr/bin/env node
+import { enableCompileCache } from "node:module";
 import { constants } from "node:os";
 import { FindingsError, formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
 import { UsageError, type Command } from "./command.ts";
+
+// Node keeps the compiled code of the modules loaded after this in its
+// cache directory, so later starts skip compiling Vite, Playwright and the
+// commands: the scaffold's check started 0.1–0.2 s sooner (see plan: Budgets).
+enableCompileCache();
 
 // Each command's module is loaded only when it runs: most import Playwright
 // and Vite, which take hundreds of milliseconds to load, and `audio` and

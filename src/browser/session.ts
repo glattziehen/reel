@@ -382,6 +382,28 @@ async function start(
   const close = () => browser.close();
   let sheetPage: Page | undefined;
   let frames: [FrameSources, Samples[]] | undefined;
+  /** A fresh page that has mounted the video and shows extracted frames. */
+  const load = async (): Promise<Loaded> => {
+    const loaded = await openPage(browser, server, options.video, info, findings);
+    try {
+      await loaded.load();
+      if (frames !== undefined) await loaded.useFrames(...frames);
+      return loaded;
+    } catch (error) {
+      await loaded.context.close().catch(() => {});
+      throw error;
+    }
+  };
+  // The booted page has only mounted, as a fresh view has, so the first
+  // `open` takes it as its view and saves a page load. Until then it is
+  // spare; once the session seeks a page of its own, it keeps one.
+  let spare: Loaded | undefined = main;
+  let own: Promise<Loaded> | undefined;
+  const ownPage = (): Promise<Loaded> => {
+    own ??= spare === undefined ? load() : Promise.resolve(spare);
+    spare = undefined;
+    return own;
+  };
 
   return {
     info,
@@ -391,7 +413,10 @@ async function start(
       guarded(
         `seek(${frame})`,
         frame,
-        main.seek(frame).then(() => main.screenshot(info, scale * clipScale, format, clip)),
+        ownPage().then(async (page) => {
+          await page.seek(frame);
+          return page.screenshot(info, scale * clipScale, format, clip);
+        }),
         close,
         signal,
       ),
@@ -399,7 +424,7 @@ async function start(
       guarded(
         `seek(${frame})`,
         frame,
-        main.seekAndProbe(frame).then(([one]) => one!),
+        ownPage().then(async (page) => (await page.seekAndProbe(frame))[0]!),
         close,
         signal,
       ),
@@ -407,38 +432,28 @@ async function start(
       guarded(
         `seeking frames ${frames[0]} to ${frames.at(-1)}`,
         undefined,
-        main.seekAndProbe(frames),
+        ownPage().then((page) => page.seekAndProbe(frames)),
         close,
         signal,
       ),
     async useFrames(sources, captures) {
       frames = [sources, captures];
-      await main.useFrames(sources, captures);
+      await (spare ?? (await own))?.useFrames(sources, captures);
     },
     async open(signal) {
-      let opened: Loaded | undefined;
-      const loading = openPage(browser, server, options.video, info, findings).then(
-        async (loaded) => {
-          opened = loaded;
-          await loaded.load();
-          if (frames !== undefined) await loaded.useFrames(...frames);
-          return loaded;
-        },
-      );
-      // A load that overruns closes only its own context, once it exists.
+      const booted = spare;
+      spare = undefined;
+      const loading = booted === undefined ? load() : Promise.resolve(booted);
+      // A load that overruns closes its context once it exists.
       const view = await guarded(
         "loading the page",
         undefined,
         loading,
         async () => {
-          await loading.catch(() => {});
-          await opened?.context.close().catch(() => {});
+          await loading.then((loaded) => loaded.context.close()).catch(() => {});
         },
         signal,
-      ).catch(async (error: unknown) => {
-        await opened?.context.close().catch(() => {});
-        throw error;
-      });
+      );
       const shut = () => view.context.close().catch(() => {});
       const step = <T>(
         what: string,
@@ -470,7 +485,7 @@ async function start(
       };
     },
     async screenshotHtml(html, width) {
-      sheetPage ??= await main.context.newPage();
+      sheetPage ??= await (await ownPage()).context.newPage();
       await sheetPage.setViewportSize({ width, height: 1 });
       await sheetPage.setContent(html);
       return sheetPage.screenshot({ fullPage: true });
