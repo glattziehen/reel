@@ -63,8 +63,11 @@ export type ProbedElement = {
    * per-letter spans fold into their sentence for the text checks.
    */
   inlineLevel: boolean;
-  /** A `transform`, `translate`, `scale` or `rotate` moves it from where layout put it. */
-  transformed: boolean;
+  /**
+   * Moved from where layout put it, by a `transform`, `translate`, `scale`
+   * or `rotate`, or by the offsets of `position: relative`.
+   */
+  displaced: boolean;
   /** `display: contents`: no box of its own; its children are laid out by its parent. */
   contents: boolean;
   /** The colour its glyphs are filled with (`-webkit-text-fill-color`), as computed. */
@@ -263,9 +266,12 @@ export function probe(
       words: [],
       fontSize: parseFloat(style.fontSize) * scale,
       filter,
-      transformed: [style.transform, style.translate, style.scale, style.rotate].some(
-        (value) => value !== "none",
-      ),
+      displaced:
+        transformed(style) ||
+        (position === "relative" &&
+          [style.top, style.right, style.bottom, style.left].some(
+            (value) => value !== "auto" && value !== "0px",
+          )),
       contents: style.display === "contents",
       fill: style.webkitTextFillColor,
       allows,
@@ -538,12 +544,15 @@ function createsStackingContext(
  * The properties that make an element the containing block of fixed (and so
  * also absolute) descendants; each of them also makes a stacking context.
  */
+function transformed(style: CSSStyleDeclaration): boolean {
+  return [style.transform, style.translate, style.rotate, style.scale].some(
+    (value) => value !== "none",
+  );
+}
+
 function containsFixed(style: CSSStyleDeclaration): boolean {
   return (
-    style.transform !== "none" ||
-    style.translate !== "none" ||
-    style.rotate !== "none" ||
-    style.scale !== "none" ||
+    transformed(style) ||
     style.perspective !== "none" ||
     style.filter !== "none" ||
     style.backdropFilter !== "none" ||

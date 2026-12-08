@@ -165,45 +165,51 @@ export function lineOf(at: Located): string {
 /**
  * Text that spills out of its own padding box where nothing clips it. Text
  * an `overflow` or clip path cuts (a marquee, a scrolling list, an
- * ellipsis) is cut on purpose and is not judged, nor is a transformed
- * inline span (a word scaled up for emphasis): its transform, not layout,
- * places it.
+ * ellipsis) is cut on purpose and is not judged, nor is text inside a
+ * displaced inline span (a word scaled up for emphasis, a badge nudged up
+ * with `position: relative`): its offset, not layout, places it.
  */
 function overflow(block: TextBlock, elements: ProbedElement[], add: Add): void {
-  const cut = block.opaque.some((word) => spill(word, elements[word.element]!.clipping) > 0);
+  const cut = block.opaque.some((word) => spills(word, elements[word.element]!.clipping));
   if (cut) return;
+  const displaced = (index: number): boolean =>
+    index !== block.root && (elements[index]!.displaced || displaced(elements[index]!.parent!));
   const box = elements[block.root]!.padding;
-  const judged = (word: Word) =>
-    !word.allows.overflow && (word.element === block.root || !elements[word.element]!.transformed);
-  const out = block.opaque.filter((word) => judged(word) && spill(word, box) > 0);
+  const out = block.opaque.filter(
+    (word) => !word.allows.overflow && !displaced(word.element) && spills(word, box),
+  );
   if (out.length === 0) return;
+  const most = Math.max(...out.map((word) => Math.max(...Object.values(reach(word, box)))));
   add("text_overflow", [block.place], block.place, {
     ...block.at,
     rect: rounded(union(out.map((word) => word.ink))!),
-    message: `"${quote(block.text)}" runs ${px(Math.max(...out.map((word) => spill(word, box))))} px past its ${px(box.w)}×${px(box.h)} px box`,
+    message: `"${quote(block.text)}" runs ${px(most)} px past its ${px(box.w)}×${px(box.h)} px box`,
     fix: "add data-fit to the element, which shrinks its text until it fits, down to the minimum text size; if it has data-fit and still spills: give the box room (remove a fixed width or height, or enlarge it) or shorten the text; add data-allow-overflow if the spill is meant",
   });
 }
 
 /**
- * How far a word reaches out of `box`, beyond what layout does on purpose.
- * Sideways its content area counts, the advance widths layout gives it,
- * beyond 5% of the size (at least 1 px; rotated boxes are axis-aligned
- * bounds): an italic's overhang is ink past the advance and spills out of
- * every box sized to its text. Above and below its ink counts, beyond
- * 0.3 em: descenders and accents hang that far out of a box set with a
- * line height under 1, while a box too small for its text spills by a line.
+ * How far a word reaches out of `box`: sideways its content area, the
+ * advance widths layout gives it, so an italic's overhang (ink past the
+ * advance) counts in no box sized to its text; above and below its ink.
  */
-function spill(word: Word, box: Rect): number {
-  const side = Math.max(1, word.size * 0.05);
-  const down = Math.max(1, word.size * 0.3);
-  return Math.max(
-    0,
-    box.x - word.box.x - side,
-    word.box.x + word.box.w - (box.x + box.w) - side,
-    box.y - word.ink.y - down,
-    word.ink.y + word.ink.h - (box.y + box.h) - down,
-  );
+function reach(word: Word, box: Rect): { side: number; down: number } {
+  return {
+    side: Math.max(0, box.x - word.box.x, word.box.x + word.box.w - (box.x + box.w)),
+    down: Math.max(0, box.y - word.ink.y, word.ink.y + word.ink.h - (box.y + box.h)),
+  };
+}
+
+/**
+ * Whether a word reaches out of `box` beyond what layout does on purpose:
+ * sideways 5% of the size (at least 1 px; rotated boxes are axis-aligned
+ * bounds), above and below 0.3 em: descenders and accents hang that far out
+ * of a box set with a line height under 1, while a box too small for its
+ * text spills by a line.
+ */
+function spills(word: Word, box: Rect): boolean {
+  const { side, down } = reach(word, box);
+  return side > Math.max(1, word.size * 0.05) || down > Math.max(1, word.size * 0.3);
 }
 
 /**
