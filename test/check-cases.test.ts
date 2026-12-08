@@ -266,7 +266,9 @@ export default function Video() {
     <Reel width={320} height={180} fps={24}>
       <Montage>
         <Clip name="blink" frames={145}><Blink /></Clip>
-        <Clip name="still" frames={154} style={{ background: "#000" }} />
+        <Clip name="still" frames={154} style={{ background: "#000" }}>
+          <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, background: "#222" }} />
+        </Clip>
       </Montage>
     </Reel>
   );
