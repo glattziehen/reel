@@ -143,7 +143,7 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
     }
     const readable = element.visibility && element.opacity >= READABLE_OPACITY;
     for (const probed of element.words) {
-      const shown = intersect(intersect(probed.ink, element.clipping ?? probed.ink), canvas);
+      const shown = intersect(intersect(probed.ink, element.clipping), canvas);
       const word: Word = {
         box: probed.box,
         ink: probed.ink,

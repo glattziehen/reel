@@ -4,6 +4,7 @@ import { Clip, Reel, Montage } from "reel";
 // holds one case; only the element marked "expect" may be reported.
 const page = { background: "#000", color: "#fff", font: "16px sans-serif" };
 const text = { position: "absolute", margin: 0, left: 60, top: 70 } as const;
+const display = { ...text, left: 60, top: 40, width: 150, font: "800 40px sans-serif" } as const;
 
 export default function Video() {
   return (
@@ -22,6 +23,13 @@ export default function Video() {
           <p style={{ ...text, left: 70, top: 66 }} data-allow-overlap>
             Second line
           </p>
+        </Clip>
+        <Clip name="leading" frames={10} style={page}>
+          {/* Tight display leading: the lines' word boxes meet, their glyphs do not. */}
+          <p style={{ ...display, lineHeight: 0.78 }}>Typing bold</p>
+        </Clip>
+        <Clip name="collide" frames={10} style={page}>
+          <p /* expect */ style={{ ...display, lineHeight: 0.53 }}>Typing bold</p>
         </Clip>
       </Montage>
     </Reel>

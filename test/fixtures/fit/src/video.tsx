@@ -5,7 +5,7 @@ import "./styles.css";
 // Clips of 10 frames at 10 fps. Each text has data-fit and, but for "short"
 // and "image", would spill out of its box at its own size; only the
 // elements marked "expect" are too long even at the minimum size
-// (0.026 × 360 = 9.36 px) or, in "tiny", at their own smaller size.
+// (0.018 × 360 = 6.48 px) or, in "tiny", at their own smaller size.
 
 declare global {
   interface Window {
@@ -75,7 +75,7 @@ export default function Video() {
           </div>
         </Clip>
         <Clip name="tiny" frames={10} style={page}>
-          <div /* expect */ style={{ ...line, width: 60, fontSize: 8 }} data-fit>
+          <div /* expect */ style={{ ...line, width: 60, fontSize: 5 }} data-fit>
             Words set smaller than the minimum
           </div>
         </Clip>
