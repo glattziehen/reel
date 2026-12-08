@@ -8,10 +8,10 @@ import { Clip, Reel, Montage, useFrame } from "reel";
 const page = { background: "#000", color: "#fff", font: "16px sans-serif" };
 const text = { position: "absolute", margin: 0, left: 60, top: 80 } as const;
 
-/** Typed letter by letter with a cursor: one line as it grows. */
+/** Typed letter by letter with a thin block cursor: one line as it grows. */
 function Typing() {
   const words = "Typing out four words";
-  return <p style={text}>{`${words.slice(0, Math.min(words.length, useFrame()))}|`}</p>;
+  return <p style={text}>{`${words.slice(0, Math.min(words.length, useFrame()))}▏`}</p>;
 }
 
 function Flash({ children }: { children: ReactNode }) {

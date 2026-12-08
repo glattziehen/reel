@@ -290,7 +290,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     const brief = finding("line_too_brief", {
       ...line.at,
       rect: line.rect,
-      message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} word${words === 1 ? "" : "s"} need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
+      message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} words need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
       fix: `keep it on screen for at least ${Math.ceil((needed / READ_SHARE) * fps)} frames (0.5 s + 0.3 s per word), or shorten it`,
     });
     // One observation per sample it shows on, so its span is the frames it was seen.
@@ -380,7 +380,8 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
  * a trailing typewriter cursor is dropped: `Build|` lies within `Building|`.
  */
 function sameLine(a: string, b: string): boolean {
-  const plain = (text: string) => text.replace(/\d[\d,.]*/g, "#").replace(/\s*[|_▌█]$/u, "");
+  const plain = (text: string) =>
+    text.replace(/\d[\d,.]*/g, "#").replace(/\s*[|_\u2588-\u258F\u25AE]$/u, "");
   const x = plain(a);
   const y = plain(b);
   return x.includes(y) || y.includes(x);

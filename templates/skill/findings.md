@@ -15,7 +15,7 @@ That is: severity, code, then the JSX line that rendered the element, the frames
 - `warning`: probably wrong. Fix it, or keep it on purpose and tell the user why.
 - `info`: a note; nothing to change.
 
-`reel check` samples 4 frames per second plus the first, middle and last frame of the video and of every clip. A sampled finding is reported only when it lasts at least its minimum span (below), so a brief state during an entrance is not reported. Elements rendered from one line of a `map` share the line and differ in `rect`.
+`reel check` samples 2 frames per second plus the first, middle and last frame of the video and of every clip. A sampled finding is reported only when it lasts at least its minimum span (below), so a brief state during an entrance is not reported. Elements rendered from one line of a `map` share the line and differ in `rect`.
 
 *S* is the frame's short side in pixels: 1080 at 1920×1080, also at 1080×1920.
 

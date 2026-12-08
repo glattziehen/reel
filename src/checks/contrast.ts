@@ -107,9 +107,7 @@ export function textPixelsCheck(context: CheckContext): FrameCheck<ContrastData>
       }
       for (const block of measurable) {
         // A transition changes what lies behind both sides' text.
-        if (images.outlined.has(block) || inAnyTransition(windows, frame.frame, block.clipId)) {
-          continue;
-        }
+        if (inAnyTransition(windows, frame.frame, block.clipId)) continue;
         const skipped = new Set([...(hidden.get(block) ?? []), ...veiled(block, elements, canvas)]);
         const low = lowContrast(images, block, elements, skipped, short);
         if (low === undefined) continue;
@@ -189,8 +187,6 @@ type TextImages = {
   /** Composited opacity per element index, for each word's expected mask brightness. */
   opacity: (element: number) => number;
   unforced: Set<TextBlock>;
-  /** Blocks with a glow or outline: judged for occlusion, not contrast. */
-  outlined: Set<TextBlock>;
 };
 
 /**
@@ -241,35 +237,27 @@ async function captureText(
       : await (diagnosing ?? diagnose(frame, region));
   previous.set(frame.worker, { scene, shown, ...measured });
   // A miss is named by its JSX line and text; the blocks holding that text go unmeasured.
-  const holding = (outlined: boolean) =>
-    new Set(
-      blocks.filter((block) =>
-        measured.failed.some(
-          (miss) =>
-            miss.outlined === outlined &&
-            [...block.members].some((index) => elements[index]!.source === miss.source) &&
-            block.text.includes(miss.text),
-        ),
+  const unforced = new Set(
+    blocks.filter((block) =>
+      measured.failed.some(
+        (miss) =>
+          [...block.members].some((index) => elements[index]!.source === miss.source) &&
+          block.text.includes(miss.text),
       ),
-    );
+    ),
+  );
   return {
     region,
     shown,
     hidden: measured.hidden,
     mask: measured.mask,
     opacity: (index: number) => elements[index]!.opacity,
-    unforced: holding(false),
-    outlined: holding(true),
+    unforced,
   };
 }
 
-/**
- * Text the forced styles do not measure, by JSX line and text: its fill
- * would not take, or it has a glow or outline (`outlined`), which B keeps
- * under the glyphs, so a glow in the text's own colour would read as no
- * contrast. Occlusion still judges outlined text.
- */
-type Miss = { source: string; text: string; outlined: boolean };
+/** Text whose forced fill would not take, by JSX line and text: it goes unmeasured. */
+type Miss = { source: string; text: string };
 
 type Diagnosed = { hidden: Pixels; mask: Pixels; failed: Miss[] };
 
@@ -454,19 +442,10 @@ function force(arg: { mode: "kept" | "other" | "release" }): {
         element.style.setProperty("background-color", "transparent", "important");
       }
     }
-    const named = (outlined: boolean) => ({
+    const named = () => ({
       source: element.closest("[data-reel-src]")?.getAttribute("data-reel-src") ?? "",
       text: (element.textContent ?? "").replace(/\s+/g, " ").trim(),
-      outlined,
     });
-    // The mask sheet removes shadows and strokes, so only `hide` sees them.
-    if (
-      hasText &&
-      mode === "hide" &&
-      (style.textShadow !== "none" || parseFloat(style.webkitTextStrokeWidth) > 0)
-    ) {
-      missed.push(named(true));
-    }
     if (!hasText || (style.webkitTextFillColor === want && !clipsText)) continue;
     // The author's cascade won (an important inline style, a layer): set it inline, here only.
     keep(element);
@@ -475,7 +454,7 @@ function force(arg: { mode: "kept" | "other" | "release" }): {
       mode === "hide" ? "transparent" : "#fff",
       "important",
     );
-    if (getComputedStyle(element).webkitTextFillColor !== want) missed.push(named(false));
+    if (getComputedStyle(element).webkitTextFillColor !== want) missed.push(named());
   }
   return { mode, missed };
 }
@@ -594,23 +573,35 @@ function rgba(color: string): number[] | undefined {
   return alpha === 0 ? undefined : [Number(match[1]), Number(match[2]), Number(match[3]), alpha];
 }
 
+/**
+ * The alpha of a computed fill, `rgba(…, a)` or CSS Color 4's `… / a`
+ * (`oklch(1 0 0 / 0.08)`). A fully transparent fill is text painted by a
+ * clipped background, which shows whole: 1.
+ */
+function fillAlpha(color: string): number {
+  const rgb = rgba(color);
+  if (rgb !== undefined) return rgb[3]!;
+  const match = /\/\s*([\d.]+)(%?)\s*\)$/.exec(color);
+  const alpha = match === null ? 1 : Number(match[1]) / (match[2] === "%" ? 100 : 1);
+  return alpha === 0 ? 1 : alpha;
+}
+
 function fillDifference(fill: number[], image: Pixels, at: number): number {
   let most = 0;
   for (let c = 0; c < 3; c++) most = Math.max(most, Math.abs(fill[c]! - channel(image, at, c)));
   return most;
 }
 
+/** A cover showing over at least this share of the canvas is a full-frame layer. */
+const FULL_FRAME = 0.9;
+
 /**
- * A layer over the whole picture: it shows over the whole canvas, or it is
- * the canvas's size before transforms and shows whole (a fade inside a
- * camera that zooms out). A curtain waiting off the canvas, clipped away or
- * half slid in is not one.
+ * A layer over the whole picture: a fade, a scrim, a curtain drawn shut.
+ * Not all of it, so a fade inside a camera zoomed out to 0.95 counts; a
+ * curtain waiting off the canvas, clipped away or half slid in does not.
  */
 function fullFrame(element: ProbedElement, canvas: Rect): boolean {
-  const { rect, layer, visible } = element;
-  const isLayer =
-    rect.x === layer.x && rect.y === layer.y && rect.w === layer.w && rect.h === layer.h;
-  return area(visible) >= area(canvas) - 1 || (isLayer && area(visible) >= area(rect) - 1);
+  return area(element.visible) >= FULL_FRAME * area(canvas);
 }
 
 /**
@@ -662,9 +653,13 @@ function lowContrast(
   for (const word of block.words) {
     // Text below the minimum size is text_too_small's; antialiasing keeps its glyphs from their colour.
     if (skipped.has(word) || word.size < short * MIN_TEXT) continue;
-    // A fill below half alpha is a ghost on purpose (a watermark), as text below half opacity is.
     const element = elements[word.element]!;
-    if ((rgba(element.fill)?.[3] ?? 1) * element.opacity < READABLE_OPACITY) continue;
+    // A fill below half alpha is a ghost on purpose (a watermark), as text below half opacity is.
+    if (fillAlpha(element.fill) * element.opacity < READABLE_OPACITY) continue;
+    // B keeps a glow, outline or drop shadow under the glyphs, so a glow in
+    // the text's own colour would read as no contrast: such text is set off
+    // on purpose and not measured. Occlusion still judges it.
+    if (element.outlined || /\bdrop-shadow\(/.test(element.filter)) continue;
     const count = Math.max(1, Math.round(word.shown.w / Math.max(4, word.shown.h)));
     const side = word.shown.w / count;
     const expected = 255 * images.opacity(word.element);

@@ -24,9 +24,11 @@ export default function Video() {
           <p style={{ ...text, color: "#b3b3b3" }}>Two words</p>
         </Clip>
         <Clip name="neon" frames={10} style={{ ...page, background: "#0f172a" }}>
-          {/* A glow in the text's own colour sets it off; it is not measured. */}
+          {/* A glow in the text's own colour sets it off; it is not measured, over two lines too. */}
           <p style={{ ...text, color: "#38bdf8", textShadow: "0 0 2px #38bdf8, 0 0 8px #38bdf8" }}>
-            Neon sign
+            Neon
+            <br />
+            sign
           </p>
         </Clip>
         <Clip name="backdrop" frames={10} style={page}>
@@ -36,7 +38,11 @@ export default function Video() {
         </Clip>
         <Clip name="watermark" frames={10} style={page}>
           {/* A fill at 8% alpha is a ghost on purpose, as opacity 0.08 is. */}
-          <p style={{ ...text, color: "rgba(255, 255, 255, 0.08)" }}>Grey text</p>
+          <p style={{ ...text, color: "oklch(1 0 0 / 0.08)" }}>Grey text</p>
+        </Clip>
+        <Clip name="lifted" frames={10} style={{ ...page, background: "#fff" }}>
+          {/* A drop shadow sets white text off a white background. */}
+          <p style={{ ...text, filter: "drop-shadow(0 1px 2px #000)" }}>Grey text</p>
         </Clip>
         <Clip name="faint" frames={10} style={page}>
           <p style={{ ...text, color: "#444", opacity: 0.3 }}>Grey text</p>
