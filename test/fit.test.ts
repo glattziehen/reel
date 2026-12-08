@@ -28,9 +28,7 @@ describe.concurrent("data-fit", () => {
 
     const findings: Finding[] = JSON.parse(run.stdout).findings;
     // The fixture's clips are short and still on purpose.
-    const layout = findings.filter(
-      (finding) => finding.code !== "line_too_brief" && finding.code !== "mostly_still",
-    );
+    const layout = findings.filter((finding) => finding.code !== "line_too_brief");
     const key = (f: { code: string; clip?: string | undefined }) => `${f.clip} ${f.code}`;
     expect(
       layout

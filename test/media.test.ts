@@ -1175,7 +1175,7 @@ describe("data-hold on footage and dead_stretch", () => {
       "-f",
       "lavfi",
       "-i",
-      "color=gray:s=64x36:r=10:d=5",
+      "color=gray:s=64x36:r=10:d=7",
       "-pix_fmt",
       "yuv420p",
       join(root, "src/still.mp4"),
@@ -1186,7 +1186,7 @@ describe("data-hold on footage and dead_stretch", () => {
       (finding) => finding.code === "dead_stretch",
     );
 
-    expect(stills.map((finding) => finding.frames)).toEqual([[0, 39]]);
+    expect(stills.map((finding) => finding.frames)).toEqual([[0, 59]]);
   });
 });
 

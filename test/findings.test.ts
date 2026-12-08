@@ -30,7 +30,6 @@ describe("findings from the page", () => {
   });
 
   test("a Montage takes its clips from an iterator", async () => {
-    // An empty montage would leave frame 0 one colour: first_frame_empty.
     const root = await fixtureProject("montage-iterator");
     const run = await reelIn(root, "check", ...withWorkers(["--json"]));
 

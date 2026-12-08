@@ -109,57 +109,6 @@ export default function Video() {
     ]);
   });
 
-  test("mostly_still: motion in every other interval between samples is found in the pairs looked between", async () => {
-    // At 24 fps the samples fall every 6 frames, all on x = 0; the dot moves
-    // inside every second interval, so half the video moves.
-    const result = await checkFiles({
-      "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
-function Dot() {
-  const frame = useFrame();
-  const moving = Math.floor(frame / 6) % 2 === 1;
-  return <div style={{ position: "absolute", left: 100 + (moving ? (frame % 6) * 20 : 0), top: 80, width: 20, height: 20, background: "#fff" }} />;
-}
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={24}>
-      <Clip frames={96} style={{ background: "#000" }}>
-        <Dot />
-      </Clip>
-    </Reel>
-  );
-}`,
-    });
-
-    expect(result.findings.filter((one) => one.code === "mostly_still")).toEqual([]);
-  });
-
-  test("mostly_still: a flash every fifth frame of an otherwise still picture is 60% still", async () => {
-    // At 5 fps and 4 samples a second most samples are adjacent frames: those equal pairs are known still.
-    const result = await checkFiles(
-      {
-        "src/video.tsx": `import { Clip, Reel, useFrame } from "reel";
-function Flash() {
-  const frame = useFrame();
-  return <div style={{ position: "absolute", left: 100, top: 80, width: 40, height: 40, background: frame % 5 === 4 ? "#fff" : "#444" }} />;
-}
-export default function Video() {
-  return (
-    <Reel width={320} height={180} fps={5}>
-      <Clip frames={51} style={{ background: "#000" }}>
-        <Flash />
-      </Clip>
-    </Reel>
-  );
-}`,
-      },
-      "--samples",
-      "4",
-    );
-
-    expect(result.findings.map((one) => one.code)).toEqual(["mostly_still"]);
-    expect(result.findings[0]!.message).toMatch(/does not change for (5\d|6\d)% of the video/);
-  });
-
   test("a transition without a length fits short clips, leaving each a whole frame", async () => {
     // fade() is 18 frames at 30 fps. The 2-frame clip fades in over 1 frame
     // and keeps its second whole, so the next clip cuts; so does the 1-frame one.

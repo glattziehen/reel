@@ -1,6 +1,5 @@
 // Timing findings over the whole sample sequence: read time per line of text,
-// dead stretches, a mostly still video, an empty first frame, and a long video
-// without sound. The rules are in the plan (Checks: What the measured checks
+// dead stretches, and a long video without sound. The rules are in the plan (Checks: What the measured checks
 // measure).
 
 import type { Rect } from "../runtime/probe.ts";
@@ -8,7 +7,6 @@ import type { ExtraFrame, FrameCheck, FrameRecord } from "./check.ts";
 import { finding, type Finding, type Observation } from "./findings.ts";
 import type { CheckContext } from "./layout.ts";
 import { clipWindows } from "../runtime/frames.ts";
-import { decodePng } from "./png.ts";
 import { countWords, readSeconds } from "../lib/read.ts";
 import { intersect, px, quote, rounded, textBlocks, type Located } from "./text.ts";
 
@@ -30,23 +28,25 @@ type StillData = {
   held: boolean;
 };
 
-/** Longest stretch without any pixel change, in seconds. */
-const DEAD_STRETCH = 3;
-/** A colour within this many levels per channel of frame 0's first pixel counts as the same colour. */
-const SAME_COLOUR = 2;
+/**
+ * Longest stretch without any pixel change, in seconds. Long enough for a
+ * slide of 15 words to be read (0.5 s + 0.3 s per word) after its entrance.
+ */
+const DEAD_STRETCH = 5;
 /** At most this many frames per offset in `PARTS` confirm one still stretch. */
 const PER_PART = 6;
-/** At most this many pairs of equal samples are looked between to confirm how still the video is. */
-const CONFIRM_PAIRS = 8;
-/** Spreads the pair chosen in each stratum over the stratum's positions. */
+/** Spreads the frame chosen in each stratum over the stratum's positions. */
 const GOLDEN = 0.618034;
-/** Above this share of the video unchanged between neighbouring captures, it is `mostly_still`. */
-const MOSTLY_STILL = 0.4;
 /** A video longer than this, in seconds, with no sound is `silent_film`. */
 const SILENT_FILM = 15;
 
 /** A line must show for this share of its read time. */
 const READ_SHARE = 0.75;
+/**
+ * A line of at most this many words is read at a glance: kinetic type
+ * flashes single words and short punches on purpose.
+ */
+const GLANCE = 2;
 
 /** `line_too_brief`, from geometry alone. */
 export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
@@ -55,8 +55,13 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
     name: "read time",
     async frame(frame) {
       const elements = await frame.probe();
+      // Code on screen is shown, not read token by token: a block holding any is not judged.
+      const inCode = (index: number | null): boolean =>
+        index !== null &&
+        (/^(pre|code)$/.test(elements[index]!.tag) || inCode(elements[index]!.parent));
       const texts = textBlocks(elements, canvas)
         .filter((block) => block.words.length > 0 && block.text !== "")
+        .filter((block) => !block.words.some((word) => inCode(word.element)))
         .map((block) => ({
           place: block.place,
           source: elements[block.root]!.source,
@@ -71,14 +76,9 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
   };
 }
 
-/** `dead_stretch`, `mostly_still` and `first_frame_empty`, from the captures. */
+/** `dead_stretch`, from the captures. */
 export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
   const canvas = { x: 0, y: 0, w: context.width, h: context.height };
-  // Frames to capture between samples: for `dead_stretch`, and for `mostly_still` when it judges.
-  const wanted = (frames: FrameRecord<StillData>[]) => ({
-    dead: between(stillRuns(frames.map(point), context.fps)),
-    still: judgesVideo(frames, context) ? pairsBetween(frames) : undefined,
-  });
   return {
     name: "stillness",
     async frame(frame) {
@@ -94,45 +94,12 @@ export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
         });
         return (boxShows && element.paints.length > 0) || inkShows;
       });
-      const observations: Observation[] = [];
-      // The video's first frame is its poster and thumbnail; a clip's first
-      // frame is usually mid-transition, so only the video is judged.
-      if (
-        context.video &&
-        frame.frame === 0 &&
-        (await singleColour(await frame.view.screenshot(frame.signal)))
-      ) {
-        observations.push({
-          ...finding("first_frame_empty", {
-            message:
-              "frame 0 is a single colour: the video's first frame, its thumbnail, shows nothing",
-            fix: "show something on the first frame: have the background or title visible at frame 0 instead of fading in from an empty frame",
-          }),
-          frame: 0,
-        });
-      }
-      return { observations, data: { held } };
+      return { data: { held } };
     },
     // Hand-picked frames (--at) say nothing of the frames between them.
-    refine: (frames) => {
-      if (context.exact) return [];
-      const { dead, still } = wanted(frames);
-      return [...new Set([...dead, ...(still ?? [])])].sort((a, b) => a - b);
-    },
-    // Each rule reads only the frames it asked for, so a `data-hold`, which
-    // changes what `dead_stretch` asks for, cannot change `mostly_still`.
-    sequence: (frames, extra) => {
-      if (context.exact) return [];
-      const own = (asked: number[]) => {
-        const set = new Set(asked);
-        return extra.filter((one) => set.has(one.frame));
-      };
-      const { dead, still } = wanted(frames);
-      return [
-        ...deadStretches(frames, own(dead), context),
-        ...(still === undefined ? [] : mostlyStill(frames, own(still), context)),
-      ];
-    },
+    // Frames between samples, to confirm each still stretch.
+    refine: (frames) => (context.exact ? [] : between(stillRuns(frames.map(point), context.fps))),
+    sequence: (frames, extra) => (context.exact ? [] : deadStretches(frames, extra, context)),
   };
 }
 
@@ -251,96 +218,11 @@ function deadStretches(
       .map((one) => ({
         ...finding("dead_stretch", {
           message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, on every frame checked there, samples and frames between them), longer than ${DEAD_STRETCH} s`,
-          fix: "add motion in that stretch (a slow drift or scale on the scene, a new element entering) or shorten it",
+          fix: "if the still is meant (a slide held while the voice speaks, a title held to be read), add data-hold to the clip or element that holds; otherwise shorten the stretch or bring in the next element sooner",
         }),
         frame: one.frame,
       }));
   });
-}
-
-/** `mostly_still` judges the whole video: not a `--scene`, nor a `--range` that leaves some out. */
-function judgesVideo(frames: FrameRecord<StillData>[], context: CheckContext): boolean {
-  return (
-    context.video &&
-    frames.length > 1 &&
-    frames[0]!.frame === context.first &&
-    frames.at(-1)!.frame === context.end - 1
-  );
-}
-
-/**
- * Frames between neighbouring samples with equal pixels and frames left
- * unseen between them, for at most `CONFIRM_PAIRS` such pairs spread over
- * the video. A video that changes between every two samples needs none.
- */
-function pairsBetween(frames: FrameRecord<StillData>[]): number[] {
-  const pairs = frames
-    .slice(1)
-    .map((one, i) => [frames[i]!, one] as const)
-    .filter(([a, b]) => a.hash === b.hash && b.frame - a.frame > 1);
-  return spread(pairs, CONFIRM_PAIRS).flatMap(([a, b]) => [
-    ...new Set(PARTS.flatMap((part) => partway(a.frame, b.frame, part))),
-  ]);
-}
-
-/**
- * `mostly_still`: the share of the video whose frames show no change, from
- * the captures: the frames between two neighbouring samples with equal
- * pixels count as still, the others as moving. Adjacent equal samples are
- * known still. Frames captured between two equal samples confirm them
- * (all equal too) or refute them; equal pairs nobody looked between count
- * as still in the share the confirmed ones hold. A cut or a stepped value counts its whole sample interval as
- * moving, so the share leans low. `data-hold` does not count: it excuses a
- * stretch, and this judges the whole video.
- */
-function mostlyStill(
-  frames: FrameRecord<StillData>[],
-  extra: ExtraFrame[],
-  context: CheckContext,
-): Observation[] {
-  let known = 0;
-  let confirmed = 0;
-  let refuted = 0;
-  let unconfirmed = 0;
-  for (let i = 1; i < frames.length; i++) {
-    const [a, b] = [frames[i - 1]!, frames[i]!];
-    // A failed sample is unknown: the frames on either side of it count as moving.
-    if (a.data === undefined || b.data === undefined || a.hash !== b.hash) continue;
-    const length = b.frame - a.frame;
-    const inside = extra.filter((one) => one.frame > a.frame && one.frame < b.frame);
-    if (length === 1) known += 1;
-    else if (inside.length === 0) unconfirmed += length;
-    else if (inside.every((one) => one.hash === a.hash)) confirmed += length;
-    else refuted += length;
-  }
-  const looked = confirmed + refuted;
-  const still =
-    known + confirmed + (looked === 0 ? unconfirmed : (unconfirmed * confirmed) / looked);
-  const span = frames.at(-1)!.frame - frames[0]!.frame;
-  const share = still / span;
-  // A short video still for under `DEAD_STRETCH` in all is a sting, not a slideshow.
-  if (!(share > MOSTLY_STILL) || !(still / context.fps > DEAD_STRETCH)) return [];
-  const percent = Math.round(share * 100);
-  const message = `the picture does not change for ${percent}% of the video (${px(still / context.fps)} s of ${px(span / context.fps)} s), more than ${MOSTLY_STILL * 100}%: it plays like a slideshow. This is a warning: if the user asked for a still look, keep it and tell them`;
-  // One observation per sample, so the span is the whole video.
-  return frames.map((one) => ({
-    ...finding("mostly_still", {
-      message,
-      fix: "keep something moving in every scene: enter elements in turn with appear(), give each scene a slow drift or push-in, interpolate values instead of stepping them, and join scenes with a transition",
-    }),
-    frame: one.frame,
-  }));
-}
-
-async function singleColour(png: Buffer): Promise<boolean> {
-  const { data, channels } = await decodePng(png);
-  const first = [...data.subarray(0, Math.min(3, channels))];
-  for (let at = 0; at < data.length; at += channels) {
-    for (let channel = 0; channel < first.length; channel++) {
-      if (Math.abs(data[at + channel]! - first[channel]!) > SAME_COLOUR) return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -400,6 +282,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     if (line.start > 0 && frames[line.start - 1]!.data === undefined) return;
     if (line.end < frames.length - 1 && frames[line.end + 1]!.data === undefined) return;
     const words = countWords(line.longest);
+    if (words <= GLANCE) return;
     const needed = READ_SHARE * readSeconds(words);
     // Frames strictly between `before` and `after` can show it.
     const longest = (after - before - 1) / fps;
@@ -407,7 +290,7 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
     const brief = finding("line_too_brief", {
       ...line.at,
       rect: line.rect,
-      message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} word${words === 1 ? "" : "s"} need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
+      message: `"${quote(line.longest)}" is readable for at most ${(Math.floor(longest * 100 + 1e-6) / 100).toFixed(2)} s (seen from f${frames[line.start]!.frame - context.first} to f${frames[line.end]!.frame - context.first}); ${words} words need ${(Math.ceil(needed * 100 - 1e-9) / 100).toFixed(2)} s`,
       fix: `keep it on screen for at least ${Math.ceil((needed / READ_SHARE) * fps)} frames (0.5 s + 0.3 s per word), or shorten it`,
     });
     // One observation per sample it shows on, so its span is the frames it was seen.
@@ -492,9 +375,15 @@ function briefLines(frames: FrameRecord<ReadData>[], context: CheckContext): Obs
   return observations;
 }
 
+/**
+ * Numbers with their separators count as one (`500` and `2,500` agree), and
+ * a trailing typewriter cursor is dropped: `Build|` lies within `Building|`.
+ */
 function sameLine(a: string, b: string): boolean {
-  const x = a.replace(/\d+/g, "#");
-  const y = b.replace(/\d+/g, "#");
+  const plain = (text: string) =>
+    text.replace(/\d[\d,.]*/g, "#").replace(/\s*[|_\u2588-\u258F\u25AE]$/u, "");
+  const x = plain(a);
+  const y = plain(b);
   return x.includes(y) || y.includes(x);
 }
 
