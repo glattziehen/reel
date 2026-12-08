@@ -35,8 +35,9 @@ export function alternatePath(frame: number, frames: number, windows: Window[]):
  * The largest share of a frame's pixels two captures of it may differ in
  * (by more than 2 levels) while every element's box, opacity and text are
  * the same. Chromium rasters a compositor layer (`translateZ(0)`,
- * `will-change`, `backdrop-filter`, a scaled image) apart from the page, and
- * under a changing scale its edge pixels depend on the frames drawn before:
+ * `will-change: opacity`, `backdrop-filter`, a scaled image) apart from
+ * the page, and under a changing scale its edge pixels depend on the frames
+ * drawn before:
  * on a board of icon rows, up to 15 pixels at 1920×1080 and 103 at
  * 3840×2160, 0.0012% of the frame. Real differences measured are 164 pixels
  * or more at 320×180, 0.28% (see plan: Checks).
@@ -54,9 +55,10 @@ const RASTER_NOISE_SHARE = 0.0001;
  *   changed: state or a clock moved it;
  * - else the topmost element that paints over the whole rect, with those
  *   above it that paint inside it, drew the same box with other pixels: an
- *   image that covers it (a picture that differs, or was decoded or resampled otherwise),
- *   or what the probe does not compare (a colour, a sub-pixel offset or
- *   scale, a layer `will-change: transform` keeps at its first scale).
+ *   image that covers it (a picture that differs, or was decoded or
+ *   resampled otherwise), or what the probe does not compare (a colour, a
+ *   sub-pixel offset or scale, a layer `will-change: transform` keeps at
+ *   its first scale).
  */
 export function compareFrames(
   frame: number,
@@ -103,8 +105,8 @@ export function compareFrames(
         message: `${lead}, and the box, opacity or text of ${what} differs between them`,
         fix: "compute everything shown from useFrame() alone: no timers, clocks or Math.random, no state kept between renders (module variables, refs, effects that set state), and no data that changes between page loads",
       }
-    : // Suspects run topmost first, so the last is what covers the rect: icons on a panel are not the cause.
-      suspects.at(-1)?.paints.includes("image")
+    : // Icons drawn on a panel are not the cause: only an image that covers the rect is.
+      suspects.some((element) => element.paints.includes("image") && covers(element, rect))
       ? {
           message: `${lead} inside ${what}, while every element's box, opacity and text are the same: the picture differs, from a src or drawing that changes between page loads or visits, or an image decoded or resampled otherwise`,
           fix: "give the image one src on every page load and visit and draw a canvas from useFrame() alone; export a large image near the size it is shown at",
@@ -131,11 +133,14 @@ function painters(elements: ProbedElement[], rect: Rect): ProbedElement[] {
       return hit.w > 0 && hit.h > 0;
     })
     .sort((a, b) => b.z - a.z);
-  const cover = inside.findIndex((element) => {
-    const hit = intersect(rounded(element.visible), rect);
-    return hit.w === rect.w && hit.h === rect.h;
-  });
+  const cover = inside.findIndex((element) => covers(element, rect));
   return cover === -1 ? inside : inside.slice(0, cover + 1);
+}
+
+/** Whether an element's box, rounded outward to whole pixels, holds all of `rect`. */
+function covers(element: ProbedElement, rect: Rect): boolean {
+  const hit = intersect(rounded(element.visible), rect);
+  return hit.w === rect.w && hit.h === rect.h;
 }
 
 /** Whether an element draws something of its own: text or box paint. */
