@@ -259,8 +259,10 @@ export default function Video() {
     expect(picture!.rect).toEqual({ x: 40, y: 60, w: 40, h: 40 });
     expect(picture!.message).toMatch(/inside <img> at src\/video\.tsx:\d+, .* the picture differs/);
     expect(scaled!.rect).toEqual({ x: 39, y: 59, w: 42, h: 42 });
-    expect(scaled!.message).toMatch(/drawn by <div> at src\/video\.tsx:\d+, .* fractional scale/);
-    expect(scaled!.fix).toMatch(/Math\.round/);
+    expect(scaled!.message).toMatch(
+      /drawn by <div> at src\/video\.tsx:\d+, .* sub-pixel offset or scale/,
+    );
+    expect(scaled!.fix).toMatch(/from useFrame\(\) alone/);
 
     const text = await reelIn(result.root, "check", ...withWorkers(["--scene", "edge"]));
     expect(text.stdout).toContain(
@@ -324,6 +326,13 @@ describe("reel check: scenes of the kind an agent writes", () => {
     const result = await check("checks/slow_scale");
 
     expect(result.findings).toEqual([]);
+  });
+
+  test("rows that dim in turn on a compositor layer under a slow zoom are deterministic", async () => {
+    // Before the tolerance, 4 or 5 of its 90 samples reported nondeterministic_frame.
+    const result = await check("checks/composited_scale", "--samples", "30");
+
+    expect(result.findings.filter((one) => one.code === "nondeterministic_frame")).toEqual([]);
   });
 });
 
