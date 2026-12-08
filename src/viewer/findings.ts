@@ -14,7 +14,7 @@ export type Listed = {
   at?: [number, number];
 };
 
-const ORDER = { error: 0, warning: 1, info: 2 };
+const ORDER = { error: 0, note: 1 };
 
 export class FindingsPanel {
   readonly element: HTMLElement;
@@ -42,12 +42,13 @@ export class FindingsPanel {
         (a.at?.[0] ?? Infinity) - (b.at?.[0] ?? Infinity),
     );
     const errors = items.filter((item) => item.finding.severity === "error").length;
+    const notes = items.length - errors;
     this.count.textContent =
       items.length === 0
         ? checked
           ? "none"
           : ""
-        : `${errors} error${errors === 1 ? "" : "s"} · ${items.length} total`;
+        : `${errors} error${errors === 1 ? "" : "s"} · ${notes} note${notes === 1 ? "" : "s"}`;
     this.count.classList.toggle("bad", errors > 0);
     if (sorted.length === 0) {
       this.list.replaceChildren(

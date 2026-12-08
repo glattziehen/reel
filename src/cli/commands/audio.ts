@@ -150,7 +150,7 @@ async function projectFps(
 async function wordsOf(file: string, flag: string | undefined): Promise<Word[] | Finding> {
   const unavailable = (message: string): Finding => ({
     code: "word_timestamps_unavailable",
-    severity: "info",
+    severity: "note",
     message,
     fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows, in about a minute',
   });

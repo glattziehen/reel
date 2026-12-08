@@ -5,16 +5,16 @@ import type { Finding } from "../src/checks/findings.ts";
 import { check, expectedLines, located, type Checked } from "./check.ts";
 import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
 
-// Each fixture is one project whose clips are the defect (`bad`), its clean
-// twin and, where the code has one, the opt-out: one sweep shows that only
+// Each fixture is one project whose clips are the defect (`bad`) and its
+// clean twins: one sweep shows that only
 // the defect is reported, over exactly its frames. Clips last 10 frames at
 // 10 fps, so `bad` spans frames 0–9.
 describe.concurrent("reel check: each measured code on its fixture", () => {
   const cases: [string, string, RegExp][] = [
-    ["text_overflow", "error", /"Overflowing words" runs \d+(\.\d)? px past its 60×24 px box/],
-    ["text_occluded", "warning", /hidden under the div at src\/video\.tsx:29/],
-    ["text_too_small", "warning", /font size 2\.4 px on screen, minimum 3\.2 px/],
-    ["low_contrast", "warning", /contrast 1\.\d:1 .* below 2:1/],
+    ["text_overflow", "note", /"Overflowing words" runs \d+(\.\d)? px past its 60×24 px box/],
+    ["text_occluded", "note", /hidden under the div at src\/video\.tsx:29/],
+    ["text_too_small", "note", /font size 2\.4 px on screen, minimum 3\.2 px/],
+    ["low_contrast", "note", /contrast 1\.\d:1 .* below 2:1/],
   ];
   test.each(cases)("%s: only the bad clip, over its frames", async (code, severity, message) => {
     const result = await check(`checks/${code}`);
@@ -41,7 +41,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         file: "src/video.tsx",
         line: ticker,
         clip: "ticker",
-        frames: [50, 69],
+        frames: [40, 59],
       },
     ]);
     expect(result.findings[0]!.message).toMatch(/reaches 20 px outside the 320×180 canvas/);
@@ -58,13 +58,13 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
         file: "src/video.tsx",
         line: collide,
         clip: "collide",
-        frames: [40, 49],
+        frames: [30, 39],
       },
     ]);
     const [blocks, lines] = result.findings;
-    expect(blocks!.severity).toBe("warning");
+    expect(blocks!.severity).toBe("note");
     expect(blocks!.message).toMatch(/"Second line" overlaps "First line" \(src\/video\.tsx:14\)/);
-    expect(lines!.fix).toMatch(/data-allow-overlap/);
+    expect(lines!.fix).toMatch(/line-height/);
   });
 
   test("line_too_brief: three words seen on frames 25–27, bounded by the samples around them", async () => {
@@ -78,14 +78,14 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(result.findings[0]!.message).toMatch(/at most 0\.90 s .* 3 words need 1\.05 s/);
   });
 
-  test("dead_stretch: 6 s without a change; a moving clip and one with data-hold pass", async () => {
+  test("dead_stretch: 6 s without a change; a moving clip passes", async () => {
     const result = await check("checks/dead_stretch");
 
     expect(result.findings.map(located)).toEqual([
       { code: "dead_stretch", file: undefined, line: undefined, clip: undefined, frames: [0, 59] },
     ]);
     expect(result.findings[0]!.message).toMatch(/nothing on screen changes for 5\.\d s/);
-    expect(result.findings[0]!.fix).toMatch(/data-hold/);
+    expect(result.findings[0]!.fix).toMatch(/shorten the stretch/);
   });
 
   test("voice_buried: a voice line over music at full volume, and over music 12 dB down", async () => {
@@ -124,7 +124,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(mixed(loud)).toEqual([
       {
         code: "mix_overload",
-        severity: "warning",
+        severity: "note",
         file: "src/video.tsx",
         line: 9,
         frames: [0, 29],
@@ -146,7 +146,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(silent.findings).toEqual([
       {
         code: "silent_film",
-        severity: "info",
+        severity: "note",
         message:
           "the video is 16 s long and has no audio: no <audio>, and no <video> without muted",
       },

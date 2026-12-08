@@ -24,7 +24,7 @@ type ReadData = {
 };
 
 type StillData = {
-  /** A `data-hold` element, or something inside one, shows on screen. */
+  /** A held `<video>` or animated `<img>` picture shows on screen. */
   held: boolean;
 };
 
@@ -78,22 +78,15 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
 
 /** `dead_stretch`, from the captures. */
 export function stillnessCheck(context: CheckContext): FrameCheck<StillData> {
-  const canvas = { x: 0, y: 0, w: context.width, h: context.height };
   return {
     name: "stillness",
     async frame(frame) {
       const elements = await frame.probe();
-      // The marker counts while something it covers shows: not hidden, not off the canvas.
-      const held = elements.some((element) => {
-        if (!element.allows.hold || !element.visibility) return false;
-        const boxShows = element.visible.w > 0 && element.visible.h > 0;
-        // Text counts where its ink shows, not its box: ink pushed out of a clip shows nothing.
-        const inkShows = element.words.some((word) => {
-          const shown = intersect(intersect(word.ink, element.clipping), canvas);
-          return shown.w > 0 && shown.h > 0;
-        });
-        return (boxShows && element.paints.length > 0) || inkShows;
-      });
+      // A held picture counts while it shows: not hidden, not off the canvas.
+      const held = elements.some(
+        (element) =>
+          element.held && element.visibility && element.visible.w > 0 && element.visible.h > 0,
+      );
       return { data: { held } };
     },
     // Hand-picked frames (--at) say nothing of the frames between them.
@@ -190,7 +183,7 @@ function spread<T>(items: T[], count: number): T[] {
 }
 
 /**
- * Stretches with identical pixels and no visible `data-hold` lasting more
+ * Stretches with identical pixels and no visible held picture lasting more
  * than `DEAD_STRETCH`, over the samples and the frames `between` captured
  * off the sampling phase. The span is bounded by captured frames, so the
  * stillness reported is certain.
@@ -218,7 +211,7 @@ function deadStretches(
       .map((one) => ({
         ...finding("dead_stretch", {
           message: `nothing on screen changes for ${px((last - first) / fps)} s (f${first - offset}–f${last - offset}, on every frame checked there, samples and frames between them), longer than ${DEAD_STRETCH} s`,
-          fix: "if the still is meant (a slide held while the voice speaks, a title held to be read), add data-hold to the clip or element that holds; otherwise shorten the stretch or bring in the next element sooner",
+          fix: "shorten the stretch or bring in the next element sooner",
         }),
         frame: one.frame,
       }));

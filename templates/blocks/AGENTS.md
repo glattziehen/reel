@@ -7,7 +7,7 @@ Before writing or editing the video, read `.agents/skills/reel/SKILL.md`.
 Work in this loop:
 
 1. Write or edit the components in `src/`.
-2. Check: `npx reel check` until it reports no error; fix each warning, or keep it on purpose and say why.
+2. Check: `npx reel check` until it reports no error. Notes are optional advice: change what a note describes only if you did not mean it; keep a deliberate design as it is and tell the user why in one line.
 3. Look: `npx reel frames` writes contact sheets and prints their paths; open them and fix what you see. For chosen frames of one scene, such as an entrance or its settled state, add `--scene <name> --at <f,…>`, counted from 0 at the clip's start. Sheets are stills: check motion with `npx reel inspect --scene <name> --range <a-b>`, which prints how each element moves, and sound with `npx reel audio`.
 4. Run `npx reel render` only when the user asks for the video file.
 

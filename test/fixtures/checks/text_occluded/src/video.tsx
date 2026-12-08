@@ -32,12 +32,6 @@ export default function Video() {
           <p style={text}>Hidden words</p>
           <div style={{ ...cover, opacity: 0.3 }} />
         </Clip>
-        <Clip name="allowed" frames={10} style={page}>
-          <p style={text} data-allow-overlap>
-            Hidden words
-          </p>
-          <div style={cover} />
-        </Clip>
         <Clip name="faded" frames={10} style={page}>
           {/* A fade to black over the whole canvas hides the text on purpose. */}
           <p style={text}>Hidden words</p>

@@ -375,7 +375,7 @@ const PASS_THROUGH = new Set([
 
 /**
  * Whether a `new FontFace(…)` may reach `document.fonts`: only an added face
- * renders. A false warning sends an agent to change code that is fine, so
+ * renders. A false finding sends an agent to change code that is fine, so
  * every use lint cannot follow counts as added (an argument, a `then`
  * callback, a return, an export); only a face that is surely dropped does
  * not: one whose value, through `.load()` and `await`, is discarded, or

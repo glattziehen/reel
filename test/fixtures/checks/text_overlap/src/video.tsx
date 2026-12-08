@@ -18,12 +18,6 @@ export default function Video() {
           <p style={{ ...text, left: 60, top: 60 }}>First line</p>
           <p style={{ ...text, left: 60, top: 110 }}>Second line</p>
         </Clip>
-        <Clip name="allowed" frames={10} style={page}>
-          <p style={{ ...text, left: 60, top: 60 }}>First line</p>
-          <p style={{ ...text, left: 70, top: 66 }} data-allow-overlap>
-            Second line
-          </p>
-        </Clip>
         <Clip name="leading" frames={10} style={page}>
           {/* Tight display leading: the lines' word boxes meet, their glyphs do not. */}
           <p style={{ ...display, lineHeight: 0.78 }}>Typing bold</p>

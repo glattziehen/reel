@@ -168,7 +168,7 @@ export default function Video() {
     expect(brief.map((one) => [one.line, one.frames])).toEqual([[9, [80, 89]]]);
   });
 
-  test("occlusion: near-transparent text is not hidden by a faint overlay; an opt-out on a layer under the cover does not excuse the cover", async () => {
+  test("occlusion: near-transparent text is not hidden by a faint overlay; an opaque cover hides text", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, Montage } from "reel";
 const text = { position: "absolute", left: 60, top: 70, margin: 0, font: "24px sans-serif" } as const;
@@ -183,7 +183,6 @@ export default function Video() {
         </Clip>
         <Clip name="covered" frames={10} style={{ background: "#000" }}>
           <p style={{ ...text, color: "#fff" }}>Covered words</p>
-          <div style={{ ...box, background: "rgba(0, 0, 0, 0.05)" }} data-allow-overlap />
           <div style={{ ...box, background: "#08f" }} />
         </Clip>
       </Montage>
@@ -256,7 +255,7 @@ export default function Video() {
     ]);
   });
 
-  test("dead_stretch: a change on every midpoint between samples is seen; data-hold on text clipped out of sight holds nothing", async () => {
+  test("dead_stretch: a change on every midpoint between samples is seen", async () => {
     const result = await checkFiles({
       "src/video.tsx": `import { Clip, Reel, Montage, useFrame } from "reel";
 function Blink() {
@@ -267,10 +266,8 @@ export default function Video() {
     <Reel width={320} height={180} fps={24}>
       <Montage>
         <Clip name="blink" frames={145}><Blink /></Clip>
-        <Clip name="held" frames={154} style={{ background: "#000" }}>
-          <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, overflow: "hidden", background: "#222" }}>
-            <span data-hold style={{ position: "relative", left: 300, color: "#fff", font: "16px sans-serif" }}>Away</span>
-          </div>
+        <Clip name="still" frames={154} style={{ background: "#000" }}>
+          <div style={{ position: "absolute", left: 100, top: 60, width: 100, height: 30, background: "#222" }} />
         </Clip>
       </Montage>
     </Reel>

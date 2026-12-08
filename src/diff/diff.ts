@@ -291,7 +291,7 @@ function describer(edits: Edits, sides: Record<Side, SideClips>, rev: string, no
       message: `${name} differs from ${rev}${note}, but nothing it shows changed; ${
         editedNames.length === 0 ? "no clip was edited" : `edited: ${editedNames.join(", ")}`
       }`,
-      fix: "find what your edit shares with this clip (a stylesheet, asset, component or helper it also uses, or its place in time) and undo that; if the change is intended, say so",
+      fix: "find what your edit shares with this clip (a stylesheet, asset, component or helper it also uses, or its place in time) and undo that",
     });
   };
 }

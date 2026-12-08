@@ -1,5 +1,5 @@
 import { checkProject } from "../../checks/check.ts";
-import { writeFindings } from "../../checks/findings.ts";
+import { countFindings, writeFindings } from "../../checks/findings.ts";
 import { locateVideos } from "../../project/config.ts";
 import {
   defineCommand,
@@ -54,11 +54,7 @@ export const check = defineCommand({
           video.findings,
           values.scene === undefined ? result : { ...result, scene: values.scene },
         );
-        // Text is for agents: the findings alone, or one line when there are none.
-        const summary =
-          result.findings.length === 0
-            ? `no findings · ${result.sampled.length} frames sampled`
-            : "";
+        const summary = `${countFindings(result.findings)} · ${result.sampled.length} frames sampled`;
         return { video: video.name, json: result, text: summary, findings: result.findings };
       }),
     );
