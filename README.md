@@ -52,7 +52,7 @@ You need Node 24 or newer and FFmpeg on your `PATH`.
 
 ```sh
 npm pack github:glattziehen/reel
-npm install -g ./reel-*.tgz
+npm install -g ./glattziehen-reel-*.tgz
 reel init my-video   # a project with an example video
 cd my-video
 npx reel doctor      # checks FFmpeg and Chromium
