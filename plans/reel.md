@@ -1742,6 +1742,8 @@ test/evals/summary.ts            NEW       one Markdown table over all runs, wit
 test/evals/still.ts              NEW       the still share of an MP4: frames within 2 levels of the frame before, as FFmpeg decodes them
 test/bench/project/              NEW       the render benchmark: a narrated 87 s product video with two screen recordings, a zoom, a push-in and a voice (see Rendering: Where a full render's time goes)
 test/bench/setup.ts              NEW       copies the benchmark into a temporary directory with its footage and voice, and links reel in
+README.md                        NEW       what reel offers, the demo video, how to start
+demo/                            NEW       the README's demo video, a reel project that links the checkout (`file:..`); its README says how to update and render it
 ```
 
 ## Delivery
