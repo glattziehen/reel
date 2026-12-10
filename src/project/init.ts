@@ -12,12 +12,12 @@ export type FileChange = {
 };
 
 /**
- * Who owns a path decides what a refresh may do to it (plan: Project
- * lifecycle). `reel` files are replaced whole and carry the generated
- * marker; `shared` files have only their marked block rewritten; `user`
- * files are created when missing and never touched again. `example` paths
- * are user-owned scaffold content, created only in a new project, so a scene
- * the user deleted does not come back on a refresh.
+ * Who owns a path decides what a refresh may do to it. `reel` files are
+ * replaced whole and carry the generated marker; `shared` files have only
+ * their marked block rewritten; `user` files are created when missing and
+ * never touched again. `example` paths are user-owned scaffold content,
+ * created only in a new project, so a scene the user deleted does not come
+ * back on a refresh.
  */
 type ProjectFile =
   | { owner: "reel" | "user" | "example"; path: string; content: string }

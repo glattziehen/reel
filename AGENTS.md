@@ -1,6 +1,6 @@
 # reel
 
-An agent video harness: a video is a React component whose output is a function of the frame, checked and rendered by a CLI. The design is `plans/reel.md`; read the sections your task names before writing code. Where code and plan disagree, the plan wins, or the plan changes in the same PR with the reason.
+An agent video harness: a video is a React component whose output is a function of the frame, checked and rendered by a CLI.
 
 ## Stack
 
@@ -21,10 +21,10 @@ An agent video harness: a video is a React component whose output is a function 
 
 - Write all code and instruction text from scratch. Copy nothing from HyperFrames or Remotion: no code, no skill text, no API names or signatures. Do not read their source while implementing the equivalent part.
 - Speed is a requirement. A slow path is a bug: measure anything that captures frames, and state the numbers in the PR.
-- Every finding uses the `Finding` schema and a code from the plan's finding catalog. A new code needs a plan change.
-- Every command supports `--json`; its shape is in the plan's CLI table.
+- Every finding uses the `Finding` schema and a code from `catalog` in `src/checks/findings.ts`.
+- Every command supports `--json`.
 - Tests assert behaviour through the CLI or a public function on a fixture project under `test/fixtures/`. Each finding code has a fixture that yields it and one that does not.
-- Keep files small and named as in the plan's Files section. If you need a file the plan lacks, add it to the plan.
+- Keep files small and named for what they hold.
 - Comments say why, not what. No dead code, no compatibility shims: nothing is released yet.
 - Stay inside your task. If code outside it needs a change, make the smallest one and call it out in the PR.
 

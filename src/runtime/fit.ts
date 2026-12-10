@@ -1,6 +1,5 @@
 // `data-fit`: text that takes the largest font size at which it fits its
-// box, from its own size down to the minimum text size. See plan: Authoring
-// model: Text that fits its box.
+// box, from its own size down to the minimum text size.
 
 /** Minimum text size, as a fraction of the frame's short side: `text_too_small`'s, and the floor a fit stops at. */
 export const MIN_TEXT = 0.018;

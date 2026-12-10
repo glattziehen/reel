@@ -1,5 +1,5 @@
 // In-page image settling for capture: every image a frame shows is loaded,
-// decoded and still before the frame is captured. See plan: Media: Images.
+// decoded and still before the frame is captured.
 import type { PageFinding } from "./index.ts";
 
 const IMAGE_PROPERTY =

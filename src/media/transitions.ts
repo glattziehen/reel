@@ -1,7 +1,6 @@
 // transition_same_footage: a clip that enters with a transition while the
 // clip before it shows the same footage file. Two moments of one recording
-// then show at once, a double image while the picture moves. See plan:
-// Media: Footage timing.
+// then show at once, a double image while the picture moves.
 import type { VideoInfo } from "../browser/session.ts";
 import { finding, type Finding } from "../checks/findings.ts";
 import { clipWindows, sourceFrameAt, sourceTime, type Window } from "../runtime/frames.ts";

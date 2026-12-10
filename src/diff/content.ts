@@ -1,8 +1,7 @@
 // What a clip shows, read from the source: the `<Clip>` element at the JSX
 // line its element carries, and every name that element and the JSX around
 // it in its file use, followed to the imports they come from. `reel diff`
-// counts a clip as edited when one of those files changed. See plan: Checks,
-// `reel diff`.
+// counts a clip as edited when one of those files changed.
 import { lineOf } from "../checks/lint/lines.ts";
 import type { Node } from "../checks/lint/scope.ts";
 import type { ParsedScript } from "../checks/lint/script.ts";

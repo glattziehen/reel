@@ -8,7 +8,7 @@ export type { Rect };
 
 /** One problem reported by any check; the shape every command shares. */
 export type Finding = {
-  /** Stable snake_case id from the plan's finding catalog. */
+  /** Stable snake_case id from `catalog`. */
   code: string;
   /** `error`: the render is wrong whatever the author meant; `note`: advice the author may overrule. */
   severity: "error" | "note";
@@ -30,7 +30,7 @@ export type Finding = {
 type Entry = { severity: Finding["severity"]; persist?: number };
 
 /**
- * The plan's finding catalog: each code's severity and, for sampled codes,
+ * The finding catalog: each code's severity and, for sampled codes,
  * the shortest span in seconds it must last to be reported. A code without
  * `persist` is reported from a single sample.
  */

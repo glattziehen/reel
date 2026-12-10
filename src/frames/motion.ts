@@ -1,6 +1,5 @@
 // `reel inspect --range`: how each element's box, opacity and text change
 // over a run of frames, as text an agent reads instead of many images.
-// The shapes and the reading rules are in the plan (Interfaces: `MotionDump`).
 
 import { withPool } from "../browser/pool.ts";
 import type { VideoInfo } from "../browser/session.ts";
@@ -10,7 +9,7 @@ import type { Rect } from "../runtime/probe.ts";
 import { rowFilter, rowsOf, type Narrow, type Row } from "./inspect.ts";
 import { scopeOf, scopeRange } from "./pick.ts";
 
-/** The plan's `MotionDump`. Frames count from the scope's first. */
+/** Frames count from the scope's first. */
 export type MotionDump = {
   from: number;
   to: number;

@@ -1,6 +1,6 @@
 // Frame extraction for <video>: FFmpeg decodes the frames each clip shows
 // into .reel/cache/video/<content-hash>/<index>.jpg, once per source file,
-// shared by every run, fps and range that needs them. See plan: Media.
+// shared by every run, fps and range that needs them.
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { BigIntStats } from "node:fs";
