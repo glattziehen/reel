@@ -9,7 +9,7 @@ cd demo
 npm install
 npx reel init        # writes AGENTS.md and the skill for an agent working here
 npx reel check
-npx reel render -o reel.mp4
+npx reel render --crf 30 -o reel.mp4   # about 0.8 MB, small enough for git
 ffmpeg -y -loglevel error -ss 15 -i reel.mp4 -frames:v 1 -q:v 3 poster.jpg
 ```
 
