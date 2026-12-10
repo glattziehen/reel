@@ -10,5 +10,4 @@ node_modules/
 *.reel-*.tmp
 # reel:end
 # Written by `npx reel init`; the checkout's templates are the source.
-/AGENTS.md
 /.agents/
