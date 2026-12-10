@@ -6,7 +6,7 @@ import { UsageError, type Command } from "./command.ts";
 
 // Node keeps the compiled code of the modules loaded after this in its
 // cache directory, so later starts skip compiling Vite, Playwright and the
-// commands: the scaffold's check took about 0.1 s less (see plan: Budgets).
+// commands: the scaffold's check took about 0.1 s less.
 enableCompileCache();
 
 // Each command's module is loaded only when it runs: most import Playwright

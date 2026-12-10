@@ -1,6 +1,5 @@
 // Timing findings over the whole sample sequence: read time per line of text,
-// dead stretches, and a long video without sound. The rules are in the plan (Checks: What the measured checks
-// measure).
+// dead stretches, and a long video without sound.
 
 import type { Rect } from "../runtime/probe.ts";
 import type { ExtraFrame, FrameCheck, FrameRecord } from "./check.ts";

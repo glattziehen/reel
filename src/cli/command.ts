@@ -4,7 +4,7 @@ import { formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
 import { rangeLength } from "../runtime/frames.ts";
 
 export type CommandResult = {
-  /** The `--json` shape from the plan's CLI table. */
+  /** The command's `--json` output. */
   json: unknown;
   /** Human-readable summary printed without `--json`. */
   text: string;

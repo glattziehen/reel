@@ -1,8 +1,7 @@
 // In-page measurement of the frame on screen: one walk of the rendered tree
 // that records each element's own text, geometry, opacity and paint order,
 // the JSX line that drew it and the clip showing it. `reel inspect` derives
-// its rows from it; the measured checks read it. The rules are in the plan
-// (Interfaces: `FrameDump`).
+// its rows from it; the measured checks read it.
 
 import type { ClipInfo } from "./index.ts";
 

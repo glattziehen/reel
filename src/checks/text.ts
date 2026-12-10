@@ -1,6 +1,5 @@
 // The text model the layout and timing checks share: which probed
 // elements form one piece of text, and which of its glyphs a viewer can read.
-// The rules are in the plan (Checks: What the measured checks measure).
 
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 

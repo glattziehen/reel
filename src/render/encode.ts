@@ -65,7 +65,7 @@ export const MAX_FPS = 240;
 
 /**
  * Captured pixels per CSS pixel. A full render defaults to at least 2: a 1×
- * capture made slow text motion jiggle (see plan: Rendering).
+ * capture made slow text motion jiggle.
  */
 function captureScale(options: RenderOptions): number {
   if (options.quality === "draft") {
@@ -95,7 +95,7 @@ export type RenderResult = {
 
 /**
  * How each render mode captures; the format decides FFmpeg's decoder and
- * colour conversion too (see plan: Rendering: Capture JPEG through CDP).
+ * colour conversion too.
  */
 const CAPTURE_FORMAT: Record<Quality, ImageFormat> = { full: "jpeg", draft: "jpeg" };
 
@@ -118,7 +118,7 @@ type Encoding = {
  * runs its own encoder, so at 1080p one thread keeps up with the 2× capture
  * and saved 21–37% of FFmpeg's CPU against x264's default of 1.5 per core,
  * with the same size and quality. At 4K one thread took 320 ms a frame,
- * slower than the capture (see plan: Rendering).
+ * slower than the capture.
  */
 export function encoderThreads(pixels: number): number {
   return Math.max(1, Math.ceil(pixels / (1920 * 1080)));
@@ -346,11 +346,11 @@ async function encodeChunk(
  * The filter that brings a capture to the output's size in RGB. A capture
  * larger than the output is scaled to the output's size first, the only
  * resampling: bilinear kept words nearest their intended positions among
- * area, bilinear, bicubic and lanczos, at 2×, 3× and 4× (see plan:
- * Rendering). A JPEG's full-range BT.601 YCbCr goes to RGB in that step,
- * with exact rounding: FFmpeg's default conversion read greys about a level
- * dark, and YCbCr to YCbCr keeps the BT.601 matrix under a BT.709 tag.
- * Planar RGB gives the same pixels as packed in a quarter less time.
+ * area, bilinear, bicubic and lanczos, at 2×, 3× and 4×. A JPEG's full-range
+ * BT.601 YCbCr goes to RGB in that step, with exact rounding: FFmpeg's
+ * default conversion read greys about a level dark, and YCbCr to YCbCr keeps
+ * the BT.601 matrix under a BT.709 tag. Planar RGB gives the same pixels as
+ * packed in a quarter less time.
  */
 function toRgb({ format, downscale }: Encoding): string {
   const size = downscale === undefined ? "" : `${downscale.width}:${downscale.height}:`;

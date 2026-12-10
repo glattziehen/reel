@@ -1,5 +1,4 @@
-// Which changed pixels of one sample an edit explains. See plan: Checks,
-// `reel diff`, "Comparing".
+// Which changed pixels of one sample an edit explains.
 import type { Rect } from "../checks/findings.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import type { ProbedElement } from "../runtime/probe.ts";

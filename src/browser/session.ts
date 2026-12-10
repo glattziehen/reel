@@ -21,7 +21,7 @@ export type VideoInfo = {
 /**
  * How a frame is encoded. `png` is exact, for anything that compares or
  * measures pixels. `jpeg` is lossy and much cheaper on gradients and footage,
- * for frames that are only looked at or re-encoded (see plan: Rendering).
+ * for frames that are only looked at or re-encoded.
  */
 export type ImageFormat = "png" | "jpeg";
 
@@ -106,7 +106,7 @@ const CAPTURE_TIMEOUT_MS = 30_000;
 const GUESS = { width: 1920, height: 1080 };
 /**
  * After the H.264 encode, 80 lost 0.7 dB more than 90 on gradients, and 95
- * gained 0.2 dB for 5% more CPU in a full render (see plan: Rendering).
+ * gained 0.2 dB for 5% more CPU in a full render.
  */
 const JPEG_QUALITY = 90;
 
@@ -126,7 +126,7 @@ export function chromiumArgs(server: Server, scale: number): string[] {
     // slowly jumps between grid positions and its word gaps change from frame
     // to frame. Unhinted glyphs follow their exact positions; measured on a
     // slow zoom, the largest frame-to-frame change of a word gap fell from
-    // 2.0 to 0.7 px, at no measured cost (see plan: Rendering).
+    // 2.0 to 0.7 px, at no measured cost.
     "--font-render-hinting=none",
     // Rasters at `scale` while CSS keeps the project's viewport, so vw units
     // and media queries match the full render. Playwright's deviceScaleFactor
@@ -318,7 +318,7 @@ async function openPage(
       async screenshot(info, scale, format, clip) {
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
-        // faster zlib level; it measured fastest end to end (see plan: Rendering).
+        // faster zlib level; it measured fastest end to end.
         const { data } = await cdp.send("Page.captureScreenshot", {
           format,
           ...(format === "jpeg" ? { quality: JPEG_QUALITY } : {}),

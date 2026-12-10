@@ -39,7 +39,7 @@ export type Frame = {
  * hands frames to the encoder, a JPEG at quality 90. A difference this
  * capture does not keep does not reach a rendered video. It is a third of a
  * fast PNG's encode time and a twentieth of its bytes, which Node parsed
- * twice a sample (see plan: Checks).
+ * twice a sample.
  */
 const FINGERPRINT = { format: "jpeg" } as const;
 
@@ -90,7 +90,7 @@ export type VideoCheck = CheckResult & { video: Video };
 /**
  * Most samples per chunk. Each chunk opens fresh views and compares one
  * sample's seek history, so a larger chunk spends less on page loads and
- * compares fewer samples; see the plan's determinism section.
+ * compares fewer samples.
  */
 const CHUNK = 8;
 
@@ -435,7 +435,7 @@ async function sweepChunk(
   let alternate: View | undefined;
   try {
     for (const [index, at] of frames.entries()) {
-      // The alternate view serves the chunk's first sample only (see plan: Checks).
+      // The alternate view serves the chunk's first sample only.
       await alternate?.close();
       alternate = undefined;
       // A forward view that failed is closed and reopened, so one bad sample
@@ -500,7 +500,7 @@ async function sweepChunk(
           // edges when a seek before it moved them and was never captured, as
           // the path's seeks are not: under a slow frame-driven scale a line's
           // end differed by up to 12 levels, and two frames later the same page
-          // matched the forward view (see plan: Checks). State and clocks
+          // matched the forward view. State and clocks
           // still differ after the wait; equal samples never pay for it.
           await second.evaluate(
             () =>

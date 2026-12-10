@@ -1,6 +1,6 @@
 // media_ends_early: footage whose picture runs out before its clip does,
 // without data-hold. A sound shorter than its clip is the normal case and
-// is not judged. See plan: Media: Footage timing.
+// is not judged.
 import type { VideoInfo } from "../browser/session.ts";
 import { finding, type Finding } from "../checks/findings.ts";
 import { clipWindows, type Window } from "../runtime/frames.ts";

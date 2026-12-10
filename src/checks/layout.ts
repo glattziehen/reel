@@ -1,6 +1,5 @@
 // Layout findings over the probe of each sampled frame: text overflow,
 // overlap, canvas bounds and text size. They read geometry only.
-// Decisions are in the plan (Checks: What the measured checks measure).
 
 import type { ClipInfo } from "../runtime/index.ts";
 import { MIN_TEXT } from "../runtime/fit.ts";

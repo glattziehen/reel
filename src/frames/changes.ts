@@ -1,6 +1,6 @@
 // Where a source file's picture changes: typing, a panel appearing, a cut.
 // One FFmpeg pass decodes every frame small and grey; Node compares each
-// with the one before. See plan: Agent surface: Eyes, Footage.
+// with the one before.
 import { spawn } from "node:child_process";
 import type { Rect } from "../checks/findings.ts";
 import type { Probe } from "../media/video.ts";
