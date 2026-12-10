@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- Cold-press paper: fine tooth and a faint unevenness, multiplied over the frame. -->
+  <filter id="paper" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4" result="tooth"/>
+    <feColorMatrix in="tooth" type="matrix" values="0 0 0 0 0.45  0 0 0 0 0.42  0 0 0 0 0.38  0 0 0 -0.5 0.3" result="grain"/>
+    <feTurbulence type="fractalNoise" baseFrequency="0.0025" numOctaves="2" seed="9" result="cloud"/>
+    <feColorMatrix in="cloud" type="matrix" values="0 0 0 0 0.6  0 0 0 0 0.56  0 0 0 0 0.5  0 0 0 0.12 -0.04" result="blotch"/>
+    <feMerge>
+      <feMergeNode in="blotch"/>
+      <feMergeNode in="grain"/>
+    </feMerge>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#paper)"/>
+</svg>

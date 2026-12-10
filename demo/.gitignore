@@ -1,0 +1,14 @@
+# reel:begin
+# reel rewrites the lines between the reel markers on `reel init`.
+node_modules/
+# Caches, sheets and findings reel writes at run time.
+.reel/
+# The default outputs of `reel render`: one video, or each of several.
+/render.mp4
+/render-*.mp4
+# Temporary files of an interrupted `reel init`.
+*.reel-*.tmp
+# reel:end
+# Written by `npx reel init`; the checkout's templates are the source.
+/AGENTS.md
+/.agents/
