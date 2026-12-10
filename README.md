@@ -2,7 +2,7 @@
 
 **Put your agent in the director’s chair.**
 
-[![A 32-second film about reel: an agent writes a component, reel checks it, the agent fixes it, reel renders it](demo/poster.jpg)](demo/reel.mp4)
+https://github.com/user-attachments/assets/bd67700f-20cf-4ddf-8d72-fb138e1240b1
 
 <sub>Made with reel. Source in [`demo/`](demo/).</sub>
 
