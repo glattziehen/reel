@@ -1,5 +1,5 @@
 /**
- * The marked block reel keeps in a shared file (plan: Project lifecycle).
+ * The marked block reel keeps in a shared file.
  * reel owns the marker lines and everything between them; every other byte
  * of the file is the user's.
  */

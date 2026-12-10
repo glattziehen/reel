@@ -7,7 +7,7 @@ import type { ClipInfo } from "../runtime/index.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { scopeOf, Timeline, videoFrames } from "./pick.ts";
 
-/** The plan's `FrameDump`: one frame as text. */
+/** One frame as text. */
 export type FrameDump = {
   /** Counted from the scope's first frame: the clip's with `--scene`. */
   frame: number;

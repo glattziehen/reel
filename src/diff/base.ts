@@ -1,6 +1,6 @@
 // The base side of `reel diff`: the project as a commit had it, exported
 // under .reel/cache/rev/<tree>/ and captured there, frames cached on disk so
-// a second run captures only the working tree. See plan: Checks, `reel diff`.
+// a second run captures only the working tree.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import {

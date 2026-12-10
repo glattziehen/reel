@@ -41,7 +41,7 @@ export function alternatePath(frame: number, frames: number, windows: Window[]):
  * drawn before:
  * on a board of icon rows, up to 15 pixels at 1920×1080 and 103 at
  * 3840×2160, 0.0012% of the frame. Real differences measured are 164 pixels
- * or more at 320×180, 0.28% (see plan: Checks).
+ * or more at 320×180, 0.28%.
  */
 const RASTER_NOISE_SHARE = 0.0001;
 

@@ -1,7 +1,7 @@
 // `reel diff`: did an edit change what it meant to change, and nothing else?
 // Captures the working tree and a git revision at the same sampled frames
 // and sorts every changed pixel into expected (inside an edited clip) or
-// unexpected. See plan: Checks, `reel diff`.
+// unexpected.
 import { withPool } from "../browser/pool.ts";
 import type { Video } from "../project/config.ts";
 import {

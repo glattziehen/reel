@@ -1,6 +1,6 @@
 // In-page media for capture: every <video> and <audio> of the tree, found at
 // boot; <video> elements showing extracted frames by frame; and the video's
-// images (src/runtime/images.ts). See plan: Media.
+// images (src/runtime/images.ts).
 import {
   clipWindows,
   parseTrim,
@@ -25,7 +25,7 @@ import {
 import type { ClipInfo, PageFinding } from "./index.ts";
 import { TimelineError } from "../lib/timeline.ts";
 
-/** A `<video>` or `<audio>` in the tree at boot; see the plan's Page contract. */
+/** A `<video>` or `<audio>` in the tree at boot. */
 export type MediaInfo = {
   /** `ClipInfo.id` of the enclosing clip; `null` outside every clip. */
   clip: string | null;

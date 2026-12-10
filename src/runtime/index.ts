@@ -50,7 +50,7 @@ export type ClipInfo = {
   source?: string;
 };
 
-/** The page contract; see the plan's Interfaces: Page contract. */
+/** The page contract between the runtime and the CLI. */
 export type ReelPage = {
   width: number;
   height: number;

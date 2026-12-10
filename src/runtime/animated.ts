@@ -1,7 +1,6 @@
 // Animated GIF, APNG, WebP and AVIF in an <img>: each shows the frame for the
 // time since its clip's first frame instead of playing on the browser's clock.
-// Capture and the viewer's live page both step them on every seek. See plan:
-// Media: Animated images.
+// Capture and the viewer's live page both step them on every seek.
 import { loopFrameAt } from "./frames.ts";
 import { elementOrigin, load, pathOf, readImage, reelSheets, type Loading } from "./images.ts";
 import type { PageFinding } from "./index.ts";

@@ -1,7 +1,7 @@
 // `reel frames <file>`: a source file's frames on a sheet, with a grid in
 // the source's own pixels and the times where its picture changes, so the
 // agent can choose `#t=` times, holds and `zoom` regions before placing it.
-// See plan: Agent surface: Eyes, Footage.
+//
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";

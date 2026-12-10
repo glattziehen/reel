@@ -52,7 +52,7 @@ const OVERVIEW_WORKERS = 3;
 
 /**
  * A sheet's tiles are only looked at, so they may be lossy where that is
- * faster (see plan: Rendering: Capture JPEG through CDP).
+ * faster.
  */
 const TILE_FORMAT: ImageFormat = "jpeg";
 /** Sheets of earlier runs, which this run replaces: one look at a time. */

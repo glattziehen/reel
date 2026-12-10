@@ -3,7 +3,7 @@
 // (`src/diff/content.ts`); stylesheets, the package manifest and files no
 // source names touch every clip. Where the source cannot tell, the clip
 // counts as edited: a false `unexpected_change` sends an agent to fix code
-// that is fine. See plan: Checks, `reel diff`.
+// that is fine.
 import { existsSync, statSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix, relative } from "node:path";

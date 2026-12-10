@@ -1,7 +1,7 @@
 // What the page does differently when `reel preview`'s viewer runs it in the
 // user's browser instead of capture's: the clock capture fixes, the network
 // capture's proxy blocks, `<video>` playing natively between seeks, and hot
-// updates from the bundler. See plan: Agent surface: The viewer is snappy.
+// updates from the bundler.
 import { clipWindows, nativeRate, sourceTime, type Trim, type Window } from "./frames.ts";
 import { reelSheets } from "./images.ts";
 import type { ClipInfo, PageFinding } from "./index.ts";
