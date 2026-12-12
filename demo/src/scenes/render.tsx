@@ -28,10 +28,10 @@ export function Render() {
       </div>
       {[0, 15, 30, 45, 60].map((sample, i) => {
         if (join === 1 && i > 0) return null;
-        // Keep the painting at its native size. Resizing all five SVG filter
-        // surfaces during the merge can leave blank tiles in Chromium.
-        const first = i === 0;
-        const width = first ? 1920 : 336;
+        const width = lerp(336, 1920, join);
+        // Each painting hides all but the right edge of the next. Clip before
+        // rasterizing so Chromium never has to paint five full-screen filters.
+        const visible = i === 0 ? width : Math.min(width, 356 * (1 - join) + 2);
         return (
           <div
             key={sample}
@@ -39,7 +39,7 @@ export function Render() {
               ...appear(frame - 12, i * 1.5),
               position: "absolute",
               left: lerp(80 + i * 356, 0, join),
-              top: lerp(498, first ? 0 : 445.5, join),
+              top: lerp(498, 0, join),
               width,
               height: (width * 9) / 16,
               zIndex: 5 - i,
@@ -47,22 +47,35 @@ export function Render() {
           >
             <div
               style={{
-                width,
-                height: (width * 9) / 16,
-                transformOrigin: "top left",
-                transform: first ? `scale(${lerp(336 / 1920, 1, join)})` : undefined,
+                position: "absolute",
+                right: 0,
+                width: visible,
+                height: "100%",
+                overflow: "hidden",
               }}
             >
-              <Sunrise
-                id={`sky${i}`}
-                t={i === 0 ? play : sample / 60}
-                drift={i === 0 ? progress(frame, 143, 300) : sample / 157}
-              />
+              <div
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: 0,
+                  width: 1920,
+                  height: 1080,
+                  transformOrigin: "right top",
+                  transform: `scale(${width / 1920})`,
+                }}
+              >
+                <Sunrise
+                  id={`sky${i}`}
+                  t={i === 0 ? play : sample / 60}
+                  drift={i === 0 ? progress(frame, 143, 300) : sample / 157}
+                />
+              </div>
             </div>
             {join < 0.5 && (
               <div
                 className="mono"
-                style={{ position: "absolute", top: 209, opacity: 1 - progress(frame, 89, 101) }}
+                style={{ position: "absolute", top: "100%", marginTop: 20, opacity: 1 - join * 2 }}
               >
                 f{String(sample).padStart(2, "0")}
               </div>
