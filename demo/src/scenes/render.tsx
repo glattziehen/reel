@@ -1,69 +1,111 @@
 import { appear, ease, lerp, progress, useFrame } from "reel";
 import { Sunrise } from "../paint/sunrise";
-import { Wash } from "../paint/wash";
 
-// Long enough for the sun to settle and be seen before the outro fades in.
-export const RENDER_FRAMES = 210;
+export const RENDER_FRAMES = 300;
 
-const SAMPLES = [0, 15, 30, 45, 60];
-const STRIP = { left: 860, top: 330, width: 168, height: 105, gap: 20 };
-const SCREEN = { left: 860, top: 150, width: 920, height: 575 };
-
-// Frames of the sunrise are captured one by one, then join into the video,
-// which plays.
 export function Render() {
   const frame = useFrame();
-  const join = progress(frame, 70, 100, ease.inOut);
-  const play = progress(frame, 100, 150, ease.inOut);
+  const join = progress(frame, 93, 143, ease.inOut);
+  const play = progress(frame, 143, 203);
+  const end = progress(frame, 217, 248, ease.inOut);
   return (
     <>
-      {SAMPLES.map((sample, i) => {
-        const left = lerp(STRIP.left + i * (STRIP.width + STRIP.gap), SCREEN.left, join);
-        const top = lerp(STRIP.top, SCREEN.top, join);
-        const width = lerp(STRIP.width, SCREEN.width, join);
-        const height = lerp(STRIP.height, SCREEN.height, join);
-        const last = i === SAMPLES.length - 1;
-        // Once joined, the top frame plays the whole sunrise.
-        const t = last && join === 1 ? play : sample / 60;
+      <div
+        style={{
+          position: "absolute",
+          top: 240,
+          width: "100%",
+          textAlign: "center",
+          opacity: 1 - join,
+        }}
+      >
+        <div className="mono" style={appear(frame)}>
+          npx reel render
+        </div>
+        <h2 className="headline" style={appear(frame, 1)}>
+          Frame by frame.
+        </h2>
+      </div>
+      {[0, 15, 30, 45, 60].map((sample, i) => {
+        if (join === 1 && i > 0) return null;
+        const width = lerp(336, 1920, join);
+        // Each painting hides all but the right edge of the next. Clip before
+        // rasterizing so Chromium never has to paint five full-screen filters.
+        const visible = i === 0 ? width : Math.min(width, 356 * (1 - join) + 2);
         return (
           <div
             key={sample}
-            style={{ ...appear(frame - 6, i), position: "absolute", left, top, width }}
+            style={{
+              ...appear(frame - 12, i * 1.5),
+              position: "absolute",
+              left: lerp(80 + i * 356, 0, join),
+              top: lerp(498, 0, join),
+              width,
+              height: (width * 9) / 16,
+              zIndex: 5 - i,
+            }}
           >
-            <Wash
-              color="var(--paper-light)"
-              seed={(i % 3) + 1}
-              style={{ position: "relative", width, height, padding: 8, boxSizing: "border-box" }}
-            >
-              <Sunrise t={t} />
-            </Wash>
-            <p
-              className="mono"
+            <div
               style={{
-                margin: "14px 0 0",
-                fontSize: 24,
-                color: "var(--ink-soft)",
-                opacity: 1 - join,
+                position: "absolute",
+                right: 0,
+                width: visible,
+                height: "100%",
+                overflow: "hidden",
               }}
             >
-              f{sample}
-            </p>
+              <div
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: 0,
+                  width: 1920,
+                  height: 1080,
+                  transformOrigin: "right top",
+                  transform: `scale(${width / 1920})`,
+                }}
+              >
+                <Sunrise
+                  id={`sky${i}`}
+                  t={i === 0 ? play : sample / 60}
+                  drift={i === 0 ? progress(frame, 143, 300) : sample / 157}
+                />
+              </div>
+            </div>
+            {join < 0.5 && (
+              <div
+                className="mono"
+                style={{ position: "absolute", top: "100%", marginTop: 20, opacity: 1 - join * 2 }}
+              >
+                f{String(sample).padStart(2, "0")}
+              </div>
+            )}
           </div>
         );
       })}
-      <p
-        className="mono"
-        style={{
-          ...appear(frame - 100),
-          position: "absolute",
-          left: SCREEN.left,
-          top: SCREEN.top + SCREEN.height + 36,
-          margin: 0,
-          fontSize: 30,
-        }}
-      >
-        <span style={{ color: "var(--teal)" }}>▶</span> render.mp4
-      </p>
+      <Brand opacity={end} />
     </>
+  );
+}
+
+export function Brand({ opacity = 1, opening = false }: { opacity?: number; opening?: boolean }) {
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 130,
+        top: 86,
+        zIndex: 6,
+        opacity,
+        translate: `0 ${(1 - opacity) * 34}px`,
+      }}
+    >
+      <h1 className="headline" style={{ fontSize: 265, letterSpacing: "-.065em" }}>
+        reel
+      </h1>
+      <div style={{ fontSize: 48, marginTop: 22 }}>
+        {opening ? "Put your agent in the director’s chair." : "Write. Check. Render."}
+      </div>
+    </div>
   );
 }
