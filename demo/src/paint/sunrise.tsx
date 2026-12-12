@@ -1,3 +1,4 @@
+import { Canvas } from "./canvas";
 import { lerp, random } from "reel";
 
 const ripples = Array.from({ length: 105 }, (_, i) => ({
@@ -28,9 +29,23 @@ export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: n
       </defs>
       <rect width="800" height="450" fill={`url(#${id})`} />
       <g fill="#fff3bd" clipPath={`url(#${id}-sky)`}>
-        <circle cx="559" cy={y} r="96" opacity=".14" />
-        <circle cx="559" cy={y} r="80" opacity=".22" />
-        <circle cx="559" cy={y} r="66" filter="url(#edge-1)" />
+        <g transform={`translate(559 ${y})`}>
+          <path
+            fill="#ffe59a"
+            opacity=".6"
+            filter="url(#brush-1)"
+            d="M-91 -28 Q-70 -82 1 -76 T83 4 Q80 78 -4 75 T-78 -17Z"
+          />
+          <path
+            filter="url(#edge-1)"
+            d="M-65 -7 Q-63 -56 -15 -63 C24 -74 61 -44 64 -9 Q72 34 31 58 Q-8 78 -45 49 Q-70 29 -65 -7Z"
+          />
+          <path
+            fill="#fffade"
+            filter="url(#brush-2)"
+            d="M-60 -14Q-39 -66 8 -58 L-20 -47 30 -51 53 -31 -28 -17 54 -25 59 -6 -37 11 47 1 54 18 -53 33Z"
+          />
+        </g>
       </g>
       <g
         filter="url(#brush-1)"
@@ -38,7 +53,7 @@ export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: n
         opacity=".55"
         transform={`translate(${drift * 28} 0)`}
       >
-        <path d="M383 114l103 -3 39 3 -32 2z M645 74l50 -4 37 2 46 3 -100 1z M602 162l76 -5 43 2 73 4 -155 1z M35 65l90 -5 49 2 58 4z" />
+        <path d="M300 113Q370 110 390 99T453 98L502 108 463 109 538 116 376 119Z M610 74Q665 68 690 53T756 53L810 67 704 72Z M560 169L651 151Q689 134 705 148L817 160 679 162Z M-15 47L98 31Q128 23 167 41L244 50 114 47Z" />
       </g>
       <g filter="url(#edge-2)">
         <path
@@ -50,14 +65,18 @@ export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: n
           d="M-10 198L75 222 114 218 151 249 216 268 268 264 369 298 465 306H0Z M612 306L695 282 722 266 747 268 810 237V306Z"
         />
       </g>
-      {ripples.map(({ x, y, width }, i) => (
-        <path key={i} d={`M${x} ${y}l${width} -1 -4 1.5z`} fill="#ffe1aa" opacity=".48" />
-      ))}
-      {Array.from({ length: 42 }, (_, i) => {
-        const w = (62 - i * 1.1) * (0.35 + random(i + 800) * 0.75);
-        const x = 559 + Math.sin(i * 3 + drift * 9) * 9;
-        return <path key={i} d={`M${x - w} ${307 + i * 3.5}l${w * 2} -1 -7 2.5z`} fill="#fff3b9" />;
-      })}
+      <g filter="url(#edge-2)">
+        {ripples.map(({ x, y, width }, i) => (
+          <path key={i} d={`M${x} ${y}l${width} -1 -4 1.5z`} fill="#ffe1aa" opacity=".48" />
+        ))}
+        {Array.from({ length: 42 }, (_, i) => {
+          const w = (62 - i * 1.1) * (0.35 + random(i + 800) * 0.75);
+          const x = 559 + Math.sin(i * 3 + drift * 9) * 9;
+          return (
+            <path key={i} d={`M${x - w} ${307 + i * 3.5}l${w * 2} -1 -7 2.5z`} fill="#fff3b9" />
+          );
+        })}
+      </g>
       <g filter="url(#edge-3)">
         <path
           fill="#623950"
@@ -119,6 +138,7 @@ export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: n
           />
         </g>
       ))}
+      <Canvas id={id} />
     </svg>
   );
 }

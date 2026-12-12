@@ -12,7 +12,7 @@ export function Filters() {
             {/* Long horizontal streaks: where the noise is dark, the brush left paper bare. */}
             <feTurbulence
               type="fractalNoise"
-              baseFrequency="0.004 0.16"
+              baseFrequency="0.014 0.24"
               numOctaves="3"
               seed={seed}
               result="streaks"
@@ -54,7 +54,7 @@ export function Filters() {
             <feDisplacementMap
               in="body"
               in2="wobble"
-              scale="14"
+              scale={seed === 3 ? 4 : 14}
               xChannelSelector="R"
               yChannelSelector="G"
             />
