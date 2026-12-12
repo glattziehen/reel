@@ -12,7 +12,7 @@ export function Filters() {
             {/* Long horizontal streaks: where the noise is dark, the brush left paper bare. */}
             <feTurbulence
               type="fractalNoise"
-              baseFrequency="0.004 0.16"
+              baseFrequency="0.014 0.24"
               numOctaves="3"
               seed={seed}
               result="streaks"
@@ -20,7 +20,7 @@ export function Filters() {
             <feColorMatrix
               in="streaks"
               type="matrix"
-              values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  4 0 0 0 -1.25"
+              values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  3 0 0 0 -0.75"
               result="cover"
             />
             <feComposite in="SourceGraphic" in2="cover" operator="in" result="painted" />
@@ -54,7 +54,7 @@ export function Filters() {
             <feDisplacementMap
               in="body"
               in2="wobble"
-              scale="14"
+              scale={seed === 3 ? 4 : 14}
               xChannelSelector="R"
               yChannelSelector="G"
             />
@@ -81,23 +81,5 @@ export function Filters() {
         ))}
       </defs>
     </svg>
-  );
-}
-
-// Grain over the whole frame, multiplied into everything below. A static
-// image, so the browser rasterises it once rather than on every frame.
-export function Paper() {
-  return (
-    <img
-      src="/paper.svg"
-      alt=""
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        mixBlendMode: "multiply",
-      }}
-    />
   );
 }
