@@ -66,7 +66,7 @@ export function Brand({ opacity = 1, opening = false }: { opacity?: number; open
       style={{
         position: "absolute",
         left: 130,
-        top: 142,
+        top: 86,
         zIndex: 6,
         opacity,
         translate: `0 ${(1 - opacity) * 34}px`,
