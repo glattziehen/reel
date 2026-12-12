@@ -107,13 +107,12 @@ export function Workbench() {
           position: "absolute",
           left: 1230,
           width: 595,
-          top: 282,
+          top: 390,
           opacity: Math.max(0, 2 * focus - 1),
           translate: `${(1 - focus) * 32}px 0`,
         }}
       >
-        <div className="mono">npx reel check</div>
-        <h2 className="headline" style={{ fontSize: 76, marginTop: 40 }}>
+        <h2 className="headline" style={{ fontSize: 76 }}>
           The sun runs
           <br />
           on a <em>clock.</em>
@@ -123,9 +122,6 @@ export function Workbench() {
           <br />
           to set its position.
         </p>
-        <div className="mono" style={{ color: "var(--terracotta)" }}>
-          css_transition · line 6
-        </div>
       </div>
     </>
   );
