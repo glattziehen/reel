@@ -237,6 +237,41 @@ const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}
 export const openComments = (comments: Comment[]): Comment[] =>
   comments.filter((comment) => comment.done !== true);
 
+/**
+ * The open comments as a prompt to paste into an agent, one block each:
+ * where, the targets, the quote, the note, then a rule. Unlike the Markdown
+ * it carries no intro, numbers or boxes, which only `.reel/comments.md`'s
+ * reader can act on.
+ */
+export function toPrompt(comments: Comment[]): string {
+  return comments
+    .map((comment) => {
+      const clip =
+        comment.clip === undefined
+          ? ""
+          : `, frame ${comment.clip.frame} of clip ${comment.clip.name}`;
+      const targets = comment.targets.map((target) => targetName(target).replaceAll("`", ""));
+      const quote = comment.quote === undefined ? [] : ["", quoted(comment.quote)];
+      return [
+        `(frame ${comment.frame}${clip})`,
+        ...targets,
+        ...quote,
+        "",
+        comment.note.trim(),
+        "",
+        "---",
+        "",
+      ].join("\n");
+    })
+    .join("\n");
+}
+
+const quoted = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => (line === "" ? ">" : `> ${line}`))
+    .join("\n");
+
 /** `.reel/comments.md`: the open comments, for the agent. */
 export function toMarkdown(comments: Comment[], video: VideoSize): string {
   if (comments.length === 0) return "No open review comments from reel preview.\n";

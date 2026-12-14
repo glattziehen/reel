@@ -813,7 +813,10 @@ describe("reel preview: review comments", () => {
     root = await fixtureProject("preview");
     preview = await startPreview(root);
     browser = await chromium.launch();
-    page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page = await browser.newPage({
+      viewport: { width: 1280, height: 800 },
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
     await page.goto(`${preview.url}#f=45`);
     await showsTime("f45 / f79");
   });
@@ -893,6 +896,12 @@ describe("reel preview: review comments", () => {
     const printed = await reelIn(root, "comments");
     expect(printed.code).toBe(0);
     expect(printed.stdout).toBe(MARKDOWN);
+  });
+
+  test("Copy all copies the open comments as a prompt", async () => {
+    await page.locator(".comments-copy").click();
+    await page.locator(".comment-toast", { hasText: "Copied 5 comments" }).waitFor();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT);
   });
 
   test("comments persist across a reload; delete keeps the numbers and undo restores", async () => {
@@ -1280,4 +1289,43 @@ Say rose, not doubled
 - the whole frame
 
 Too much empty space on the right
+`;
+
+const PROMPT = `(frame 45, frame 5 of clip label)
+src/scenes/problem.tsx:9 h2 "Rents doubled since 2015"
+
+Fit the headline inside the frame
+
+---
+
+(frame 45, frame 5 of clip label)
+src/scenes/problem.tsx:8 div "Rents doubled since 2015 / 25"
+
+Darker background
+
+---
+
+(frame 45, frame 5 of clip label)
+src/video.tsx:17 p "Up 12%"
+src/scenes/problem.tsx:9 h2 "Rents doubled since 2015"
+
+Align these two on the left edge
+
+---
+
+(frame 45, frame 5 of clip label)
+src/scenes/problem.tsx:9 h2 "Rents doubled since 2015"
+
+> Rents
+
+Say rose, not doubled
+
+---
+
+(frame 45, frame 5 of clip label)
+the whole frame
+
+Too much empty space on the right
+
+---
 `;

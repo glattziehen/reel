@@ -1,8 +1,8 @@
 // The Comments tab: every review comment with its number, frame and clip,
 // targets, quote and note, which edits in place; jump, Done or Reopen, and
-// Delete per comment, Clear all for the list. Deleting takes a second click
+// Delete per comment; Copy all and Clear all for the list. Deleting takes a second click
 // and offers Undo. The agent reads the open ones in `.reel/comments.md`.
-import { place, targetName, type Comment, type CommentStore } from "./comments.ts";
+import { place, targetName, toPrompt, type Comment, type CommentStore } from "./comments.ts";
 import { el } from "./stage.ts";
 
 const ARMED_MS = 3000;
@@ -16,6 +16,7 @@ export type ListHost = {
 export class CommentList {
   readonly element: HTMLElement;
   private readonly list = el("ol", "comment-list");
+  private readonly copy = el("button", "button comments-copy", "Copy all");
   private readonly clear = el("button", "button");
   private readonly toast = el("div", "comment-toast");
   /** Each comment's card, kept while its comment is unchanged but for the note. */
@@ -36,7 +37,18 @@ export class CommentList {
     const head = el("div", "comments-head");
     const where = el("span", "comments-file", "The agent reads the open ones in ");
     where.append(el("code", "", ".reel/comments.md"));
-    head.append(where, el("span", "spacer"), this.clear);
+    head.append(where, el("span", "spacer"), this.copy, this.clear);
+    this.copy.title = "Copy the open comments as a prompt to paste into an agent";
+    this.copy.addEventListener("click", async () => {
+      const open = this.store.open;
+      try {
+        await navigator.clipboard.writeText(toPrompt(open));
+        this.notify(`Copied ${countLabel(open.length)}`);
+      } catch (error) {
+        // Otherwise the clipboard keeps what it had, and that is what gets pasted.
+        this.notify(`Not copied: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
     this.element.append(head, this.list);
     this.toast.hidden = true;
     toastParent.append(this.toast);
@@ -60,6 +72,7 @@ export class CommentList {
 
   render(): void {
     const empty = this.store.comments.length === 0;
+    this.copy.disabled = this.store.open.length === 0;
     this.clear.disabled = empty;
     this.disarmClear();
     if (empty) {
