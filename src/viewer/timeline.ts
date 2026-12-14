@@ -1,6 +1,6 @@
 // The timeline under the stage: a ruler with the playhead and finding marks,
 // and one block per named clip, a row per nesting depth. Dragging anywhere on
-// it scrubs.
+// it scrubs; the playhead's knob shows where to grab.
 import type { NamedClip } from "./clips.ts";
 import { el } from "./stage.ts";
 
@@ -29,7 +29,11 @@ export class Timeline {
     };
     this.element.addEventListener("pointerdown", (event) => {
       this.element.setPointerCapture(event.pointerId);
+      this.element.classList.add("scrubbing");
       scrub(at(event));
+    });
+    this.element.addEventListener("lostpointercapture", () => {
+      this.element.classList.remove("scrubbing");
     });
     this.element.addEventListener("pointermove", (event) => {
       if (this.element.hasPointerCapture(event.pointerId)) scrub(at(event));
