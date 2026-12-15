@@ -2,7 +2,7 @@
 
 **Put your agent in the director’s chair.**
 
-https://github.com/user-attachments/assets/ae6554f6-16ea-4b61-9f20-9b9df42279ee
+![A 26-second video made with reel: an agent writes a sunrise as a React component, reel checks it, and the painted sunrise plays.](demo/demo.webp)
 
 <sub>Made with reel. Source in [`demo/`](demo/).</sub>
 
