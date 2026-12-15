@@ -116,9 +116,14 @@ function entry(pkg: string, manifest: Record<string, unknown>, subpath: string |
 function patterned(exported: unknown, key: string): string | undefined {
   if (typeof exported !== "object" || exported === null || Array.isArray(exported))
     return undefined;
-  for (const [pattern, value] of Object.entries(exported)) {
+  // Node tries the most specific pattern first: the longer part before `*`,
+  // then the longer key. Fontsource maps both `./*` and `./*.css`, and
+  // `full.css` must take the second.
+  const patterns = Object.entries(exported)
+    .filter(([pattern]) => pattern.includes("*"))
+    .sort(([a], [b]) => b.indexOf("*") - a.indexOf("*") || b.length - a.length);
+  for (const [pattern, value] of patterns) {
     const star = pattern.indexOf("*");
-    if (star < 0) continue;
     const prefix = pattern.slice(0, star);
     const suffix = pattern.slice(star + 1);
     if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length < pattern.length - 1) {

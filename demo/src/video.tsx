@@ -3,6 +3,10 @@ import { Clip, Montage, Reel, fade, progress, useFrame } from "reel";
 import { Sunrise } from "./paint/sunrise";
 import { Brand, RENDER_FRAMES, Render } from "./scenes/render";
 import { Workbench } from "./scenes/workbench";
+// full.css carries every axis; the headlines use SOFT and WONK.
+import "@fontsource-variable/fraunces/full.css";
+import "@fontsource-variable/fraunces/full-italic.css";
+import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
 function Title() {

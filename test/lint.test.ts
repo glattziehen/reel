@@ -106,6 +106,20 @@ export const title = <h1 style={{ fontFamily: "Inter, sans-serif" }}>Title</h1>;
     expect(await lintProject(dir)).toEqual([]);
   });
 
+  test("the most specific subpath pattern wins, as in Node: Fontsource's `./*.css` over `./*`", async () => {
+    const dir = await project({
+      "src/video.tsx": `import "@fontsource-variable/fraunces/full.css";
+export const title = <h1 style={{ fontFamily: "'Fraunces Variable', serif" }}>Title</h1>;`,
+      "node_modules/@fontsource-variable/fraunces/package.json": JSON.stringify({
+        name: "@fontsource-variable/fraunces",
+        exports: { ".": "./index.css", "./*": "./*.css", "./*.css": "./*.css" },
+      }),
+      "node_modules/@fontsource-variable/fraunces/full.css": `@font-face { font-family: "Fraunces Variable"; src: url(./f.woff2); }`,
+    });
+
+    expect(await lintProject(dir)).toEqual([]);
+  });
+
   test("a file that does not parse is left to the type check", async () => {
     const dir = await project({ "src/video.tsx": "export const broken = <div>;" });
 
