@@ -42,6 +42,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The runner image ships a packages.microsoft.com apt source that we never use. It
+      # intermittently answers 403, which fails every apt-get update, including the one in
+      # `playwright install-deps` below, so drop it first.
+      - name: Remove the Microsoft apt source
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Read the Playwright version
