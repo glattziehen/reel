@@ -35,7 +35,7 @@ curl -fsS -A "reel-asset-guide/1.0" -o "public/sfx/shutter-1.${url##*.}" "$url"
 ## 3. Measure
 
 ```sh
-npx reel audio public/sfx/shutter-1.mp3
+npm run -s reel -- audio public/sfx/shutter-1.mp3
 ```
 
 It prints the length in frames, the peak's frame and level, and the loudness in LUFS. The peak is where the effect hits: before it is lead-in, after it decay. Reject a candidate that is not one clean event: a peak late in a long clip, or a title or tags naming a place or ambience (a field recording). A quiet but clean clip is fine: the mix levels it (step 5).
@@ -63,7 +63,7 @@ Put the effect in a clip of its own beside the scenes, not inside a scene's clip
 
 Under a voice, an effect that overlaps any part of a spoken line should sit at least 10 dB below it. With the voice at −16 LUFS ([voiceover.md](voiceover.md)), give the effect `data-loudness={-26}`; without a voice, about −20.
 
-Then run `npx reel audio` without a file: it lists each track's loudness and frames, the voice's lead in each scene, and `limiter:` lines where effects stacked on music push the sum over full scale. `reel check` reports `voice_buried` when a voice leads the music and effects playing with it by under 6 dB over half a second of its speech, and `mix_overload` when the limiter must cut more than 3 dB; each fix names the `data-volume` to set on every track it lowers.
+Then run `npm run -s reel -- audio` without a file: it lists each track's loudness and frames, the voice's lead in each scene, and `limiter:` lines where effects stacked on music push the sum over full scale. `reel check` reports `voice_buried` when a voice leads the music and effects playing with it by under 6 dB over half a second of its speech, and `mix_overload` when the limiter must cut more than 3 dB; each fix names the `data-volume` to set on every track it lowers.
 
 ## 6. Credit
 

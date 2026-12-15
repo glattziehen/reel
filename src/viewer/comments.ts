@@ -285,7 +285,7 @@ export function toMarkdown(comments: Comment[], video: VideoSize): string {
     `Review from reel preview: ${countLabel(comments.length)} open${video.name === undefined ? "" : ` on the video ${video.name} (--video ${video.name})`}. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
     ` Boxes are x,y width×height in video pixels (${video.width}×${video.height}, origin top left).` +
     " Each target is the JSX line that drew it." +
-    " Once one is fixed, mark it done: `npx reel comments --done <number>`.";
+    " Once one is fixed, mark it done: `npm run -s reel -- comments --done <number>`.";
   const entries = comments.map((comment) => {
     const targets = comment.targets.map((target) => {
       const { x, y, w, h } = target.box;

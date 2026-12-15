@@ -267,7 +267,7 @@ describe("reel check: scenes of the kind an agent writes", () => {
         severity: "error",
         message:
           'cue("last one"): the line does not say it; it says "Every video starts with one frame. Here is how to make the next one count."',
-        fix: "cue a word as the transcript has it, which `npx reel audio <file>` prints; if whisper misheard it, correct its text in the JSON",
+        fix: "cue a word as the transcript has it, which `npm run -s reel -- audio <file>` prints; if whisper misheard it, correct its text in the JSON",
       },
     ]);
   });

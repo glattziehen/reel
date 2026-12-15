@@ -6,16 +6,16 @@ The user's open comments from `reel preview` are in `.reel/comments.md` (each vi
 
 - Edit the element at the target's line. When one line draws several elements (a list), the text and box tell which. A `› svg > path` after the line names an element inside what that line drew; `the whole frame` is a note about the frame as a whole.
 - Read a comment with several targets as one note about them together, such as aligning them.
-- Fix every comment. Then run `npx reel check`, then `npx reel frames --at` with the commented frames (`--at 45,150`), and look at each.
-- Mark each fixed comment done: `npx reel comments --done 3,4`. It leaves the file, and the user's viewer shows it done. Leave a comment open when you did not fix it, and tell the user which you left and why.
+- Fix every comment. Then run `npm run -s reel -- check`, then `npm run -s reel -- frames --at` with the commented frames (`--at 45,150`), and look at each.
+- Mark each fixed comment done: `npm run -s reel -- comments --done 3,4`. It leaves the file, and the user's viewer shows it done. Leave a comment open when you did not fix it, and tell the user which you left and why.
 
 
 # Review
 
-1. Run `npx reel check` and fix its errors first; a reviewer's eyes are for what checks cannot see.
-2. Run `npx reel frames --cuts` (with `--video <name>` in a project of several videos, once per video under review). It prints the paths of the overview sheets (`sheet-*.png`) and the cut strips (`cuts-*.png`).
+1. Run `npm run -s reel -- check` and fix its errors first; a reviewer's eyes are for what checks cannot see.
+2. Run `npm run -s reel -- frames --cuts` (with `--video <name>` in a project of several videos, once per video under review). It prints the paths of the overview sheets (`sheet-*.png`) and the cut strips (`cuts-*.png`).
 3. Give a fresh subagent the brief below and those paths, and nothing else: it judges what a viewer sees, not the code. Without subagents, read the sheets yourself against the brief.
-4. Fix the P0 and P1 lines, run `npx reel check` again, and tell the user which lines you left and why.
+4. Fix the P0 and P1 lines, run `npm run -s reel -- check` again, and tell the user which lines you left and why.
 
 ## The brief
 

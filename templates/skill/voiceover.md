@@ -107,7 +107,7 @@ Each route's output is raw, at its own level (Kokoro's is about −25 LUFS, too 
 ```sh
 mkdir -p public/voice
 cp /tmp/voice-raw.wav public/voice/01.wav
-npx reel audio public/voice/01.wav
+npm run -s reel -- audio public/voice/01.wav
 ```
 
 `reel audio` prints the line's length in frames.
@@ -121,7 +121,7 @@ mkdir -p src/voice
 failed=
 for wav in public/voice/*.wav; do
   name=$(basename "$wav" .wav)
-  npx reel audio "$wav" --json > "src/voice/.$name.new" || { failed=1; cat "src/voice/.$name.new"; }
+  npm run -s reel -- audio "$wav" --json > "src/voice/.$name.new" || { failed=1; cat "src/voice/.$name.new"; }
 done
 for new in src/voice/.*.new; do
   name=$(basename "$new" .new)
@@ -130,11 +130,11 @@ done
 [ -z "$failed" ]
 ```
 
-Each file holds the line's length, `frames`, and, with whisper.cpp, its `words`, each with the frame it starts on, `f0`. Import the files; do not copy numbers out of them. After changing a line's text, voice or `<Reel fps>`, run the loop again: the scenes follow without an edit. Check what whisper heard in the text output of `npx reel audio public/voice/01.wav`; to fix a misheard word, edit its `text` in the JSON.
+Each file holds the line's length, `frames`, and, with whisper.cpp, its `words`, each with the frame it starts on, `f0`. Import the files; do not copy numbers out of them. After changing a line's text, voice or `<Reel fps>`, run the loop again: the scenes follow without an edit. Check what whisper heard in the text output of `npm run -s reel -- audio public/voice/01.wav`; to fix a misheard word, edit its `text` in the JSON.
 
 ### Word timings
 
-A `word_timestamps_unavailable` finding from `reel audio` means whisper.cpp or its model is missing; `npx reel doctor` says which. Install both into `~/.cache/whisper.cpp`, where reel finds them without a `PATH` or environment change. It skips what exists; building takes about a minute and needs `cmake` and a C++ compiler:
+A `word_timestamps_unavailable` finding from `reel audio` means whisper.cpp or its model is missing; `npm run -s reel -- doctor` says which. Install both into `~/.cache/whisper.cpp`, where reel finds them without a `PATH` or environment change. It skips what exists; building takes about a minute and needs `cmake` and a C++ compiler:
 
 ```sh
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/whisper.cpp"
@@ -149,7 +149,7 @@ if ! command -v whisper-cli > /dev/null && [ ! -x "$dir/whisper-cli" ]; then
   fi
 fi
 [ -f "$dir/model.bin" ] || { curl -fsSL -o "$dir/model.part" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin && mv "$dir/model.part" "$dir/model.bin"; }
-npx reel doctor
+npm run -s reel -- doctor
 ```
 
 `ggml-base.bin` (148 MB) hears any language; for English only, `ggml-base.en.bin` is more accurate. If the build fails, read `$dir/build.log`. If you cannot install, cue on whole lines instead: start a new audio file where an element should appear and place the element by that line's clip.
@@ -205,7 +205,7 @@ export default function Video() {
 
 ## 7. Hear the mix
 
-With music or effects under the voice, run `npx reel audio` without a file. It reports, without rendering, each track's frames and loudness (a track that sounds like speech is marked `(voice)`), each scene's loudness with the voice's lead over everything else, where the limiter cuts and where the mix falls silent:
+With music or effects under the voice, run `npm run -s reel -- audio` without a file. It reports, without rendering, each track's frames and loudness (a track that sounds like speech is marked `(voice)`), each scene's loudness with the voice's lead over everything else, where the limiter cuts and where the mix falls silent:
 
 ```
 mix: 450 frames at 30 fps, -15.8 LUFS, peak -2.1 dBFS before the limiter at f212

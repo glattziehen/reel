@@ -216,8 +216,8 @@ const isGenerated = (text: string): boolean =>
 
 /**
  * The new project's `package.json`: reel by a path to the package that ran
- * init, so the CLI `npx reel` runs is this one, and the React and type
- * versions this reel is built against.
+ * init, the React and type versions this reel is built against, and a `reel`
+ * script, so `npm run reel` runs that reel and never one npx fetches.
  */
 async function manifest(name: string): Promise<string> {
   const own = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")) as Record<
@@ -234,6 +234,7 @@ async function manifest(name: string): Promise<string> {
       name: packageName(name),
       private: true,
       type: "module",
+      scripts: { reel: "reel" },
       dependencies: {
         react: version("peerDependencies", "react"),
         "react-dom": version("peerDependencies", "react-dom"),

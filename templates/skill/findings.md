@@ -10,7 +10,7 @@ note text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×20
   if not intended: raise the font size to at least 20 px as it shows on screen, after any scale or perspective on the text or its ancestors
 ```
 
-That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npx reel frames --at 30 --crop 400,610,120,20`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
+That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npm run -s reel -- frames --at 30 --crop 400,610,120,20`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
 
 - `error`: the video is wrong or broken, whatever you meant. Fix it; the command exits 1 while one is left. Its fix line starts with `fix:`.
 - `note`: advice on readability or taste from a rule that cannot know what you meant; the command still exits 0. If the note describes something you did not mean, change it; its fix, after `if not intended:`, is a suggestion. If the design is deliberate, such as text that runs off the frame on purpose or a panel that slides over a label, keep it as it is and tell the user why in one line. Never change a deliberate design, or add markup, only to make a note go away: the note shows again on every check, and that is fine.
@@ -66,7 +66,7 @@ Text below half opacity is not judged. A layout problem whose text moves on ever
 
 ## Sound
 
-`reel check` (not with `--at`) and `npx reel audio` without a file measure the mix as the render hears it, in 100 ms blocks. A track is a voice when it sounds like speech: its pitch glides and it pauses between words; nothing marks it.
+`reel check` (not with `--at`) and `npm run -s reel -- audio` without a file measure the mix as the render hears it, in 100 ms blocks. A track is a voice when it sounds like speech: its pitch glides and it pauses between words; nothing marks it.
 
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
@@ -82,4 +82,4 @@ Text below half opacity is not judged. A layout problem whose text moves on ever
 | `unexpected_change` | note | `reel diff`: pixels changed outside the clips your edit touched | Check that the change was meant |
 | `expected_change` | note | `reel diff`: pixels changed where your edit was | – |
 
-`npx reel diff` compares the video's frames with the last commit (`--base <rev>` for another revision) and writes the changed frames to `.reel/diff/`. Run it after an edit that should leave the other scenes as they were.
+`npm run -s reel -- diff` compares the video's frames with the last commit (`--base <rev>` for another revision) and writes the changed frames to `.reel/diff/`. Run it after an edit that should leave the other scenes as they were.
