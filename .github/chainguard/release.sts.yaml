@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/octo-sts/app/refs/heads/main/pkg/octosts/octosts.TrustPolicy.json
+# Lets the Release workflow on main push tags and open the release pull request as the octo-sts app.
+issuer: https://token.actions.githubusercontent.com
+subject: repo:glattziehen@332107433/reel@1474254416:ref:refs/heads/main
+claim_pattern:
+  event_name: ^(push|workflow_dispatch)$
+  job_workflow_ref: ^glattziehen/reel/\.github/workflows/release\.yml@refs/heads/main$
+
+permissions:
+  contents: write
+  pull_requests: write
