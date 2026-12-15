@@ -112,8 +112,9 @@ const OUTPUTS: Record<string, unknown> = {
 async function exampleProject(files: { path: string; code: string }[]): Promise<string> {
   const root = await project({});
   await linkModules(root);
-  // The icons topic has the agent install Lucide from npm.
-  for (const name of ["lucide", "lucide-react"]) {
+  // The icons and fonts topics have the agent install these from npm.
+  await mkdir(join(root, "node_modules/@fontsource-variable"));
+  for (const name of ["lucide", "lucide-react", "@fontsource-variable/inter"]) {
     const from = join(templatesDir, "..", "node_modules", name);
     await symlink(from, join(root, "node_modules", name), "dir");
   }

@@ -208,7 +208,7 @@ function lintDeclaration(
         finding("font_not_declared", {
           ...where,
           message: `font ${missing.map((name) => `"${name}"`).join(", ")} has no @font-face, so the machine's installed fonts decide what renders`,
-          fix: "add an @font-face with the font file (in src/, imported from CSS) to a stylesheet the video imports, or use a generic family such as sans-serif",
+          fix: "install and import its Fontsource package (npm install @fontsource-variable/<name>), or add an @font-face with a font file in src/, or use a generic family such as sans-serif",
         }),
       );
     }
