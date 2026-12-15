@@ -1,28 +1,11 @@
-@font-face {
-  font-family: "Fraunces";
-  src: url("./fonts/Fraunces.woff2") format("woff2");
-  font-weight: 100 900;
-}
-@font-face {
-  font-family: "Fraunces";
-  src: url("./fonts/Fraunces-Italic.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: italic;
-}
-@font-face {
-  font-family: "JetBrains Mono";
-  src: url("./fonts/JetBrainsMono.woff2") format("woff2");
-  font-weight: 100 800;
-}
-
 /* A gouache palette: opaque, slightly chalky colours on warm paper. */
 :root {
   --paper: #f6f2ea;
   --ink: #2a2a33;
   --terracotta: #c0583a;
   --teal: #2d6a68;
-  --serif: "Fraunces", serif;
-  --mono: "JetBrains Mono", monospace;
+  --serif: "Fraunces Variable", serif;
+  --mono: "JetBrains Mono Variable", monospace;
 }
 
 body {

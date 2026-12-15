@@ -16,4 +16,4 @@ GitHub plays a video in a README only from its own uploads, not from the reposit
 
 The painting is entirely procedural. `src/paint/landscape.tsx` draws the mountains and pines with a seeded Canvas brush. Each bristle leaves a different length of paint. `src/paint/sunrise.tsx` animates the sky, sun, birds and reflections. `src/paint/canvas.tsx` adds brush marks and linen weave in SVG.
 
-Fonts are Fraunces and JetBrains Mono, both under the SIL Open Font License (`src/fonts/`).
+Fonts are Fraunces and JetBrains Mono, both under the SIL Open Font License, installed from npm (Fontsource).
