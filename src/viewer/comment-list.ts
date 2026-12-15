@@ -16,8 +16,8 @@ export type ListHost = {
 export class CommentList {
   readonly element: HTMLElement;
   private readonly list = el("ol", "comment-list");
-  private readonly copy = el("button", "button comments-copy", "Copy all");
-  private readonly clear = el("button", "button");
+  private readonly copy = el("button", "button small comments-copy", "Copy all");
+  private readonly clear = el("button", "button small");
   private readonly toast = el("div", "comment-toast");
   /** Each comment's card, kept while its comment is unchanged but for the note. */
   private readonly cards = new Map<
