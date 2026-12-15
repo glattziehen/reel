@@ -35,9 +35,7 @@ export class CommentList {
   ) {
     this.element = el("section", "comments");
     const head = el("div", "comments-head");
-    const where = el("span", "comments-file", "The agent reads the open ones in ");
-    where.append(el("code", "", ".reel/comments.md"));
-    head.append(where, el("span", "spacer"), this.copy, this.clear);
+    head.append(el("span", "spacer"), this.copy, this.clear);
     this.copy.title = "Copy the open comments as a prompt to paste into an agent";
     this.copy.addEventListener("click", async () => {
       const open = this.store.open;

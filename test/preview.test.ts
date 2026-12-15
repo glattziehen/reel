@@ -967,7 +967,7 @@ describe("reel preview: review comments", () => {
     expect(reply.status).toBe(200);
     await page.waitForTimeout(200);
     expect(await other.inputValue()).toBe("Darker background");
-    await page.locator(".comments-file").click();
+    await page.locator(".comments-head").click({ position: { x: 5, y: 5 } });
     await expect.poll(() => other.inputValue()).toBe("Edited in another tab");
     // Its marks leave the stage: comment 3 had two targets.
     await page.waitForFunction(() => document.querySelectorAll(".comment-mark").length === 4);

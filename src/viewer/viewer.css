@@ -708,23 +708,12 @@ body {
     sans-serif;
 }
 
-/* Wraps: the file's name does not break, and at the sidebar's narrowest the buttons go below it. */
 .comments-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
-}
-
-.comments-file {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.comments-file code {
-  font: 11px var(--mono);
 }
 
 .comment-list {
