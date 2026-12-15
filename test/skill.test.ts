@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
@@ -112,6 +112,11 @@ const OUTPUTS: Record<string, unknown> = {
 async function exampleProject(files: { path: string; code: string }[]): Promise<string> {
   const root = await project({});
   await linkModules(root);
+  // The icons topic has the agent install Lucide from npm.
+  for (const name of ["lucide", "lucide-react"]) {
+    const from = join(templatesDir, "..", "node_modules", name);
+    await symlink(from, join(root, "node_modules", name), "dir");
+  }
   await mkdir(join(root, "src"), { recursive: true });
   await copyFile(join(templatesDir, "project/tsconfig.json"), join(root, "tsconfig.json"));
   await copyFile(join(templatesDir, "project/src/styles.css"), join(root, "src/styles.css"));
