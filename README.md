@@ -1,5 +1,8 @@
 # reel
 
+[![CI](https://img.shields.io/github/actions/workflow/status/glattziehen/reel/ci.yml?style=flat-square&branch=main)](https://github.com/glattziehen/reel/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/%40glattziehen%2Freel?logo=npm&logoColor=white&style=flat-square)](https://npmx.dev/package/@glattziehen/reel)
+
 **Put your agent in the director’s chair.**
 
 https://github.com/user-attachments/assets/ae6554f6-16ea-4b61-9f20-9b9df42279ee
