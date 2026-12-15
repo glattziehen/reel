@@ -91,6 +91,7 @@ describe("reel init scaffolds a project", () => {
       name: "my-video",
       private: true,
       type: "module",
+      scripts: { reel: "reel" },
       dependencies: {
         react: own.peerDependencies.react,
         "react-dom": own.peerDependencies["react-dom"],
@@ -440,7 +441,7 @@ describe("the .gitignore block", () => {
 });
 
 describe("reel init on the command line", () => {
-  test("the built CLI runs as an executable, as `npx reel` runs it in a linked project", async () => {
+  test("the built CLI runs as an executable, as npm runs it in a linked project", async () => {
     // npm sets the bit once, when it links the package; every build must keep it.
     const { stdout } = await run(cli, ["--help"]);
 
@@ -452,10 +453,13 @@ describe("reel init on the command line", () => {
 
     const first = await reel("init", dir);
     const tsc = await run(join(dir, "node_modules/.bin/tsc"), ["-p", dir]);
+    // As the generated docs run it: the pinned reel, with npm's banner kept out of the JSON.
     const rendered = await run(
-      join(dir, "node_modules/.bin/reel"),
-      withWorkers(["render", "--json"]),
-      { cwd: dir },
+      "npm",
+      ["run", "-s", "reel", "--", ...withWorkers(["render", "--json"])],
+      {
+        cwd: dir,
+      },
     );
     const json = await reel("init", dir, "--json");
     // As after a failed install: init installs again.

@@ -27,7 +27,7 @@ export function cue(line: Line, phrase: string, nth = 1): number {
   if (words === undefined || words.length === 0) {
     throw new TimelineError(
       `cue("${phrase}"): the line has no words to cue`,
-      "transcribe the line with `npx reel audio <file> --json` once `npx reel doctor` shows whisper-cli and whisper-model; until then start a new audio file where the cue falls and cue on its clip",
+      "transcribe the line with `npm run -s reel -- audio <file> --json` once `npm run -s reel -- doctor` shows whisper-cli and whisper-model; until then start a new audio file where the cue falls and cue on its clip",
       undefined,
     );
   }
@@ -54,7 +54,7 @@ export function cue(line: Line, phrase: string, nth = 1): number {
     found === 0
       ? `cue("${phrase}"): the line does not say it; it says "${quote}"`
       : `cue("${phrase}", ${nth}): the line says it ${found === 1 ? "once" : `${found} times`}`,
-    "cue a word as the transcript has it, which `npx reel audio <file>` prints; if whisper misheard it, correct its text in the JSON",
+    "cue a word as the transcript has it, which `npm run -s reel -- audio <file>` prints; if whisper misheard it, correct its text in the JSON",
     undefined,
   );
 }

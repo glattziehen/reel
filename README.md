@@ -55,7 +55,7 @@ npm pack github:glattziehen/reel
 npm install -g ./glattziehen-reel-*.tgz
 reel init my-video   # a project with an example video
 cd my-video
-npx reel doctor      # checks FFmpeg and Chromium
+npm run -s reel -- doctor      # checks FFmpeg and Chromium
 ```
 
 Then ask your agent for a video. It finds its instructions in `AGENTS.md`.

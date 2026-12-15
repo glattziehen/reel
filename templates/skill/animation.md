@@ -90,7 +90,7 @@ export function Queue() {
 
 ## Checking motion as text
 
-`npx reel inspect --range 0-30` prints, per element, where it shows and how its box, opacity and text change over those frames; add `--source src/scenes/stats.tsx` or `--clip stats` to see only those elements. Use it to check an entrance, a stagger or whether two elements collide, before looking at a sheet.
+`npm run -s reel -- inspect --range 0-30` prints, per element, where it shows and how its box, opacity and text change over those frames; add `--source src/scenes/stats.tsx` or `--clip stats` to see only those elements. Use it to check an entrance, a stagger or whether two elements collide, before looking at a sheet.
 
 ```
 f0-30 · 0.00-1.00s · 5 elements, 5 change

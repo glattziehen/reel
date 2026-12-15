@@ -1255,7 +1255,7 @@ describe("reel preview: sound over time", () => {
 });
 
 /** `.reel/comments.md` with the five comments the review tests write, for `test/fixtures/preview` at f45. */
-const MARKDOWN = `Review from reel preview: 5 comments open. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it. Once one is fixed, mark it done: \`npx reel comments --done <number>\`.
+const MARKDOWN = `Review from reel preview: 5 comments open. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it. Once one is fixed, mark it done: \`npm run -s reel -- comments --done <number>\`.
 
 ## 1 · f45 · label f5
 
