@@ -30,5 +30,5 @@ An agent video harness: a video is a React component whose output is a function 
 
 ## Pull requests
 
-- One PR per change, branched from `main`, titled by what it changes.
+- One PR per change, branched from `main`, titled by what it changes as a Conventional Commit (`feat: …`, `fix: …`, `docs: …`, `chore: …`; `feat!:` for a breaking change). PRs are squash-merged, so the title becomes the commit that `CHANGELOG.md` and the next version are made from.
 - The description states what the change must do and the output that shows it does.
