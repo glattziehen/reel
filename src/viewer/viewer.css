@@ -716,15 +716,6 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-.comments-file {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.comments-file code {
-  font: 11px var(--mono);
-}
-
 .comment-list {
   margin: 0;
   padding: 0;
