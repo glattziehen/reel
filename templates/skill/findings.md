@@ -30,7 +30,7 @@ That is: severity, code, then the JSX line that rendered the element, the frames
 | `media_playback_call` | error | `autoPlay` on `<video>` or `<audio>`, or `.play()`, `.pause()`, a `currentTime` write on one | Remove it; reel plays media by frame |
 | `external_url` | error | an `http(s):` or `//` URL in an import, `src`, `poster`, a loading `href`, `url()`, `@import` or `image-set()` | Download the file into the project and refer to it there |
 | `missing_file` | error | a referenced file does not exist (also when the page or the render cannot find an image, video or sound) | Fix the path: imports and stylesheet `url()`s are relative to their file; `src` and inline-style URLs are from the project root, where `/name` is `public/name` |
-| `font_not_declared` | note | a `font-family` that is neither generic nor declared by an `@font-face` or a `FontFace` a script adds to `document.fonts` | Add the font file and an `@font-face` ([fonts.md](fonts.md)), or use a generic family |
+| `font_not_declared` | note | a `font-family` that is neither generic nor declared by an `@font-face` or a `FontFace` a script adds to `document.fonts` | Install and import its Fontsource package, or add the font file with an `@font-face` ([fonts.md](fonts.md)); or use a generic family |
 
 ## Loading and playing the page
 

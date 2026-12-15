@@ -1,64 +1,57 @@
-Read this when the video needs a typeface other than the system default (the three default families, how to download one, declare it and credit it), or when text must fit a box whatever its length.
+Read this when the video needs a typeface other than the system default (the three default families, how to install one, use it and credit it), or when text must fit a box whatever its length.
 
 # Fonts
 
-A family without an `@font-face` (or a `FontFace` added with `document.fonts.add(face)` in a script) renders in whatever fonts the rendering machine has installed, so the same video looks different on another machine; `reel check` reports it as a `font_not_declared` note. Generic families (`sans-serif`, `serif`, `monospace`, `system-ui`) need no declaration. Put the font file in the project and declare it.
+A family without an `@font-face` renders in whatever fonts the rendering machine has installed, so the same video looks different on another machine; `reel check` reports it as a `font_not_declared` note. Generic families (`sans-serif`, `serif`, `monospace`, `system-ui`) need no declaration.
 
-Use a font file the user gives you first. Otherwise use one of these families, all under the SIL Open Font License 1.1; use any other font only when the user names it and gives you its file.
+Install fonts from npm: Fontsource packages carry the font files, their `@font-face` rules and the licence, so never download or copy a font file yourself. Use one of these families, all under the SIL Open Font License 1.1; use another Fontsource family only when the user names it.
 
-| Family | Role | Weights | File | Licence |
+| Family | Role | Weights | Package | `font-family` |
 |---|---|---|---|---|
-| Inter | sans, for titles and body | 100–900 | `https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2` | `https://raw.githubusercontent.com/rsms/inter/v4.1/LICENSE.txt` |
-| Source Serif 4 | serif | 200–900 | `https://raw.githubusercontent.com/adobe-fonts/source-serif/4.005R/WOFF2/VAR/SourceSerif4Variable-Roman.ttf.woff2` | `https://raw.githubusercontent.com/adobe-fonts/source-serif/4.005R/LICENSE.md` |
-| JetBrains Mono | monospace, for code | 100–800 | `https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/variable/JetBrainsMono%5Bwght%5D.ttf` | `https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/OFL.txt` |
+| Inter | sans, for titles and body | 100–900 | `@fontsource-variable/inter` | `"Inter Variable"` |
+| Source Serif 4 | serif | 200–900 | `@fontsource-variable/source-serif-4` | `"Source Serif 4 Variable"` |
+| JetBrains Mono | monospace, for code | 100–800 | `@fontsource-variable/jetbrains-mono` | `"JetBrains Mono Variable"` |
 
-Each file is a variable font: one file holds every weight in its range.
+Each is a variable font: one file holds every weight in its range. Fontsource names a variable family with ` Variable` at the end.
 
-## 1. Download the font and its licence into `src/fonts/`
+When the user gives you a font file, put it in `src/fonts/` and declare it yourself: `@font-face { font-family: "Brand"; src: url("./fonts/Brand.woff2") format("woff2"); }` in `src/styles.css`, with the `url()` relative to the stylesheet.
 
-```sh
-mkdir -p src/fonts
-curl -fsSL -o src/fonts/InterVariable.woff2 https://raw.githubusercontent.com/rsms/inter/v4.1/docs/font-files/InterVariable.woff2
-curl -fsSL -o src/fonts/Inter-LICENSE.txt https://raw.githubusercontent.com/rsms/inter/v4.1/LICENSE.txt
-```
+## 1. Install and import it
 
-Name the files with `-o`: `SourceSerif4.woff2` and `SourceSerif4-LICENSE.md`, `JetBrainsMono.ttf` and `JetBrainsMono-OFL.txt` for the others.
+Install the package (`npm install @fontsource-variable/inter`), then import it once, in the file that uses it or in `src/video.tsx`. A family imported anywhere can be used in every scene. Import only the families you use. reel waits for fonts to load before it captures a frame.
 
-## 2. Declare it in `src/styles.css`
+```tsx
+// src/scenes/headline.tsx
+import "@fontsource-variable/inter";
+import { appear, useFrame } from "reel";
 
-Add an `@font-face` for each file you downloaded to the existing `src/styles.css`, keeping what is there. For Inter and JetBrains Mono:
-
-```css
-@font-face {
-  font-family: "Inter";
-  src: url("./fonts/InterVariable.woff2") format("woff2");
-  font-weight: 100 900;
-}
-@font-face {
-  font-family: "JetBrains Mono";
-  src: url("./fonts/JetBrainsMono.ttf") format("truetype");
-  font-weight: 100 800;
-}
-body {
-  font-family: "Inter", sans-serif;
+export function Headline() {
+  const frame = useFrame();
+  return (
+    <div style={{ height: "100%", display: "grid", placeContent: "center", background: "#0f172a", color: "white" }}>
+      <h1 style={{ ...appear(frame), fontFamily: '"Inter Variable", sans-serif', fontSize: 140, fontWeight: 800, margin: 0 }}>
+        Made of frames
+      </h1>
+    </div>
+  );
 }
 ```
 
-The `url()` is relative to the stylesheet; one that names no file is `missing_file`. A family declared in any stylesheet the video imports can be used in every scene. Declare only the families you use. reel waits for fonts to load before it captures a frame.
+For the whole video, set it once in `src/styles.css`: `body { font-family: "Inter Variable", sans-serif; }`.
 
-## 3. Credit
+## 2. Credit
 
-Append one row per font file to `public/CREDITS.md`. If the file does not exist, create it with the header `| File | Title | Creator | Licence | Source |` and `|---|---|---|---|---|`.
+Append one row per family to `public/CREDITS.md`. If the file does not exist, create it with the header `| File | Title | Creator | Licence | Source |` and `|---|---|---|---|---|`.
 
 ```
-| src/fonts/InterVariable.woff2 | Inter (release v4.1) | The Inter Project Authors | SIL OFL 1.1 (src/fonts/Inter-LICENSE.txt) | https://github.com/rsms/inter |
-| src/fonts/SourceSerif4.woff2 | Source Serif 4 (release 4.005R) | Adobe | SIL OFL 1.1 (src/fonts/SourceSerif4-LICENSE.md) | https://github.com/adobe-fonts/source-serif |
-| src/fonts/JetBrainsMono.ttf | JetBrains Mono (release v2.304) | The JetBrains Mono Project Authors | SIL OFL 1.1 (src/fonts/JetBrainsMono-OFL.txt) | https://github.com/JetBrains/JetBrainsMono |
+| @fontsource-variable/inter | Inter | The Inter Project Authors | SIL OFL 1.1 | https://github.com/rsms/inter |
+| @fontsource-variable/source-serif-4 | Source Serif 4 | Adobe | SIL OFL 1.1 | https://github.com/adobe-fonts/source-serif |
+| @fontsource-variable/jetbrains-mono | JetBrains Mono | The JetBrains Mono Project Authors | SIL OFL 1.1 | https://github.com/JetBrains/JetBrainsMono |
 ```
 
 The OFL needs no credit in the video itself.
 
-## When a download fails
+## When the install fails
 
 Tell the user which font is missing and keep the generic family (`sans-serif`, `serif`, `monospace`) in its place. Do not take the font from another source.
 
