@@ -45,7 +45,7 @@ A `<video>` or `<audio>` plays from the first frame of its enclosing clip and st
 
 - Trim the source with a media fragment: `#t=4` starts 4 s into the file, `#t=4,9` also stops at 9 s. These are seconds in the file, not frames.
 - `data-volume="0.5"` scales a sound's level; it may exceed 1. To change it over time, give `frame:gain` points instead, frames counted from the clip's first frame (from frame 0 outside every clip): `data-volume="0:0 15:1"` fades in over 15 frames. The gain is linear between points and holds before the first and after the last ([Music](#music-fades-ducking-and-loops)).
-- `data-loudness={-16}` levels a sound to that integrated loudness in LUFS, measured over what it plays: lines recorded at different levels come out even, with no `ffmpeg loudnorm` step. `data-volume` then scales the levelled sound: `data-loudness={-28} data-volume="0:1 20:0.3"` ducks a bed levelled to −28 LUFS. `npx reel audio` shows the gain applied.
+- `data-loudness={-16}` levels a sound to that integrated loudness in LUFS, measured over what it plays: lines recorded at different levels come out even, with no `ffmpeg loudnorm` step. `data-volume` then scales the levelled sound: `data-loudness={-28} data-volume="0:1 20:0.3"` ducks a bed levelled to −28 LUFS. `npm run -s reel -- audio` shows the gain applied.
 - `loop` on an `<audio>` repeats it until its clip stops showing; with `#t=4,9` it repeats that stretch.
 - The mix reads only the clip, the `#t=` trim, `data-volume`, `data-loudness`, `data-speed`, `loop` on an `<audio>`, a `<video>`'s `data-hold` and its `muted`: `playbackRate`, styles and an opacity fade do not change what is heard, and `muted` on an `<audio>` does not silence it; use `data-volume="0"`. Footage does not loop: `loop` on a `<video>` is `timeline_invalid`.
 - A `<video>` is heard unless it has `muted`. Footage without a sound track must have `muted`, or `reel check` reports `media_unreadable`.
@@ -58,7 +58,7 @@ A `<video>` or `<audio>` plays from the first frame of its enclosing clip and st
 
 Times inside a file are seconds (`#t=`, `reel frames <file>`); times on the timeline are frames.
 
-- **Look first.** `npx reel frames signup.mp4` writes a sheet of the file with each frame's time and a grid in the file's own pixels, and lists the changes: `1.500–4.200s at x 300, y 96, 1100×260` means the picture changes there from 1.5 s and is still from 4.2 s on; each time names its frame exactly, so copy it into `#t=`. `--at 4.2` shows one time large; `--range 4-8` a spread. `--json` gives `changes` and `width`, `height`.
+- **Look first.** `npm run -s reel -- frames signup.mp4` writes a sheet of the file with each frame's time and a grid in the file's own pixels, and lists the changes: `1.500–4.200s at x 300, y 96, 1100×260` means the picture changes there from 1.5 s and is still from 4.2 s on; each time names its frame exactly, so copy it into `#t=`. `--at 4.2` shows one time large; `--range 4-8` a spread. `--json` gives `changes` and `width`, `height`.
 - **Hold:** `data-hold` keeps the picture at the video's end (its `#t=` end, else the file's last frame) until its clip ends; its sound stops there. To freeze mid-recording, end one clip's video at the freeze, `#t=0,4.2` with `data-hold`, and continue in the next clip from `#t=4.2`. While the picture holds, `dead_stretch` does not count it as a dead stretch.
 - **Cut** between two clips of one recording: give the second clip no `enter`. A `fade`, `slide` or `wipe` there shows two moments of the recording at once, a double image while it moves, and is `transition_same_footage`.
 - **Speed:** `data-speed="2"` plays a `<video>` or `<audio>` twice as fast, picture and sound, pitch kept. `data-speed="fit"` plays `#t=a,b` over exactly its clip's frames.
@@ -197,15 +197,15 @@ export default function Video() {
 
 ## Timing to audio
 
-`npx reel audio <file>` reports a sound's length in frames at the video's fps, its peak, loudness, tempo and beats, each beat as a frame. Use those numbers instead of guessing:
+`npm run -s reel -- audio <file>` reports a sound's length in frames at the video's fps, its peak, loudness, tempo and beats, each beat as a frame. Use those numbers instead of guessing:
 
 ```sh
-npx reel audio public/music.mp3 --json
+npm run -s reel -- audio public/music.mp3 --json
 ```
 
-The JSON holds `frames` (the frames that hold the whole sound), `peak.frame`, and `beatFrames`, the frames of the beats it detected, which may be empty; `tempo` is there when it can fit a rate to them. To cut on the beat, make each scene's clip span from one chosen beat to the next: with beats at frames 0, 15, 30, 45, …, scenes of 30 frames cut on every second beat. A transition `enter={fade(n)}` starts the incoming clip `n` frames before the previous one ends: to start the transition on a beat, add `n` to the previous clip's `frames`; to finish it on the beat, add `n` to the incoming clip's `frames`. With `whisper-cli` and a model installed, the JSON also has `words`, each with its first and last frame, for captions; `npx reel doctor` reports whether it is installed.
+The JSON holds `frames` (the frames that hold the whole sound), `peak.frame`, and `beatFrames`, the frames of the beats it detected, which may be empty; `tempo` is there when it can fit a rate to them. To cut on the beat, make each scene's clip span from one chosen beat to the next: with beats at frames 0, 15, 30, 45, …, scenes of 30 frames cut on every second beat. A transition `enter={fade(n)}` starts the incoming clip `n` frames before the previous one ends: to start the transition on a beat, add `n` to the previous clip's `frames`; to finish it on the beat, add `n` to the incoming clip's `frames`. With `whisper-cli` and a model installed, the JSON also has `words`, each with its first and last frame, for captions; `npm run -s reel -- doctor` reports whether it is installed.
 
-`npx reel audio` without a file measures the video's own mix instead: each track's loudness, each scene's level, a voice's lead over music, limiter cuts and silences ([voiceover.md](voiceover.md#7-hear-the-mix)).
+`npm run -s reel -- audio` without a file measures the video's own mix instead: each track's loudness, each scene's level, a voice's lead over music, limiter cuts and silences ([voiceover.md](voiceover.md#7-hear-the-mix)).
 
 ## Images
 
