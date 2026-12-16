@@ -33,8 +33,6 @@ type VideoState = View & {
 /** The pool rendering: the chunks it may draw, and those it is drawing, by key, with when each was taken. */
 type Job = {
   video: string;
-  /** The save it began after: a later save leaves its pages on old code. */
-  revision: number;
   chunks: Map<string, Keyed>;
   taken: Map<string, number>;
   workers: number;
@@ -61,6 +59,7 @@ export class Drafts {
   private speed = 1;
   /** Counts saves, so a plan that a save overtook is dropped. */
   private revision = 0;
+  private restart: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
 
   constructor(
@@ -89,6 +88,14 @@ export class Drafts {
   changed(): Promise<void> {
     this.revision++;
     this.failed.clear();
+    this.job?.abort.abort();
+    // Invalidate immediately, but let the live update paint before starting
+    // Chromium. A burst of saves needs only one new pool.
+    clearTimeout(this.restart);
+    this.restart = setTimeout(() => {
+      this.restart = undefined;
+      void this.plan([]);
+    }, 120);
     return this.plan([...this.videos.keys()]);
   }
 
@@ -100,6 +107,7 @@ export class Drafts {
 
   async close(): Promise<void> {
     this.closed = true;
+    clearTimeout(this.restart);
     this.job?.abort.abort();
     await this.ended;
   }
@@ -161,18 +169,17 @@ export class Drafts {
     if (running !== undefined) {
       const keys = new Set(wanted.map((one) => one.chunk.key));
       const drawing = [...running.taken.keys()];
-      if (running.revision !== this.revision || drawing.some((key) => !keys.has(key))) {
+      if (drawing.some((key) => !keys.has(key))) {
         running.abort.abort();
       }
       return;
     }
     const video = wanted[0]?.video;
-    if (video === undefined || this.closed) return;
+    if (video === undefined || this.closed || this.restart !== undefined) return;
     const chunks = wanted.filter((one) => one.video === video).map((one) => one.chunk);
     // Taken before the first await, so one pool runs at a time.
     const job: Job = {
       video,
-      revision: this.revision,
       chunks: new Map(chunks.map((chunk) => [chunk.key, chunk])),
       taken: new Map(),
       workers: Math.min(chunks.length, Math.max(1, Math.floor(availableParallelism() / 2))),
@@ -193,6 +200,7 @@ export class Drafts {
 
   /** The most wanted chunk of `job` that no worker draws yet. */
   private take(job: Job): Keyed | undefined {
+    if (job.abort.signal.aborted) return undefined;
     // The first take comes once the pool has booted.
     if (!job.booted) {
       job.booted = true;
