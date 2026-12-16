@@ -165,9 +165,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
       clip: undefined,
       frames: undefined,
     });
-    // A timer moves the box by wall-clock time, so two captures of a frame
-    // differ unless both happen on one tick: usually every sample, but under
-    // load a sample can fall on equal ticks and split the span.
+    // Only chunk heads are compared. Keep each finding inside its clip.
     const clips = { timer: [timer, 0, 9], hidden: [hidden, 10, 19] } as const;
     for (const found of frames) {
       expect(found.code).toBe("nondeterministic_frame");
