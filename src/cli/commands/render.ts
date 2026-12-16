@@ -1,3 +1,4 @@
+import { progressBar } from "../progress.ts";
 import { locateVideos, type Video } from "../../project/config.ts";
 import { MAX_FPS, renderVideo } from "../../render/encode.ts";
 import { FindingsError } from "../../checks/findings.ts";
@@ -29,7 +30,7 @@ export const render = defineCommand({
     preset: { type: "string" },
   },
   maxPositionals: 0,
-  async run({ values }) {
+  async run({ values }, json) {
     if (values.draft && (values.scale !== undefined || values.capture !== undefined)) {
       throw new UsageError("--draft cannot be combined with --scale or --capture");
     }
@@ -79,11 +80,19 @@ export const render = defineCommand({
 
     async function one(video: Video) {
       const started = performance.now();
-      const result = await renderVideo(root, {
-        ...options,
-        video: video.name,
-        output: values.output ?? video.render,
-      });
+      // On stderr, and only on a terminal: stdout keeps the command's result.
+      const bar = progressBar(video.name, json ? undefined : process.stderr);
+      let result;
+      try {
+        result = await renderVideo(root, {
+          ...options,
+          video: video.name,
+          output: values.output ?? video.render,
+          progress: bar.update,
+        });
+      } finally {
+        bar.clear();
+      }
       const wall = (performance.now() - started) / 1000;
       return {
         json: result,
