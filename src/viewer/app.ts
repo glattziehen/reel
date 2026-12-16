@@ -30,6 +30,7 @@ import { Player } from "./player.ts";
 import { DraftPicture } from "./drafts.ts";
 import {
   CHUNKS_PATH,
+  DRAFT_SCALES,
   RENDER_PATH,
   SOCKET_PATH,
   type ChunksRequest,
@@ -216,6 +217,19 @@ rate.append(
 rate.title = "Pictures per second for playback and draft renders; the video's timing stays";
 const rateLabel = el("label", "toggle");
 rateLabel.append(rate);
+// Background drafts' size: playback shows them where ready, the live page elsewhere.
+const draftSize = el("select", "draft-size");
+draftSize.title = "Size of the drafts playback shows where they are rendered";
+draftSize.append(
+  ...DRAFT_SCALES.map((scale) => {
+    const option = el("option");
+    option.value = String(scale);
+    return option;
+  }),
+);
+draftSize.value = localStorage.getItem("reel-draft-scale") ?? String(DRAFT_SCALES[0]);
+const draftSizeLabel = el("label", "toggle");
+draftSizeLabel.append(draftSize);
 const render = el("button", "button", "Draft render");
 render.title = "Render the video with reel render --draft and play the MP4";
 const controls = el("div", "controls");
@@ -246,7 +260,15 @@ header.append(
   annotator.multi,
   annotator.frameComment,
 );
-controls.append(transport, time, el("span", "spacer"), exactLabel, rateLabel, render);
+controls.append(
+  transport,
+  time,
+  el("span", "spacer"),
+  exactLabel,
+  rateLabel,
+  draftSizeLabel,
+  render,
+);
 const timeline = new Timeline((frame) => player.seek(frame));
 const footer = el("footer", "transport");
 footer.append(controls, timeline.element);
@@ -258,6 +280,12 @@ document.body.append(app, help);
 // Behaviour.
 play.addEventListener("click", () => player.toggle());
 exact.addEventListener("change", () => player.setExact(exact.checked));
+draftSize.addEventListener("change", () => {
+  localStorage.setItem("reel-draft-scale", draftSize.value);
+  // Drafts of the old size are not what was asked for; the server's next chunks are.
+  drafts.drop();
+  postLayout();
+});
 rate.addEventListener("change", () => {
   player.rate = rate.value === "" ? undefined : Number(rate.value);
 });
@@ -320,6 +348,8 @@ function connect(): void {
     } else {
       // A draft may show the file as it was; the server's next chunks say.
       drafts.drop();
+      // A sound file changed in place: decoded again, and replayed from where the transport is.
+      if (sound.forget(message.file) && page !== undefined) sound.set(page);
       if (failedBoot) {
         failedBoot = false;
         stage.reload();
@@ -395,6 +425,10 @@ function refresh(): void {
     player.fps = page.fps;
     // The video's own rate follows its fps through hot updates; 30 and 60 stay chosen.
     videoRate.textContent = `Video rate (${page.fps} fps)`;
+    for (const option of draftSize.options) {
+      const scale = Number(option.value);
+      option.textContent = `Drafts ${Math.round(page.width * scale)}×${Math.round(page.height * scale)}`;
+    }
     stage.resize(page.width, page.height);
     sound.set(page);
     postLayout();
@@ -638,8 +672,8 @@ function changed(): void {
   // rests, and, while playing, each chunk it enters.
   clearTimeout(layoutTimer);
   if (player.playing) {
-    if (chunkOf(frame) !== chunkOf(postedAt)) postLayout();
-  } else if (frame !== postedAt) layoutTimer = setTimeout(postLayout, 500);
+    if (!postedPlaying || chunkOf(frame) !== chunkOf(postedAt)) postLayout();
+  } else if (frame !== postedAt || postedPlaying) layoutTimer = setTimeout(postLayout, 500);
 }
 
 const chunkOf = (frame: number) =>
@@ -647,12 +681,14 @@ const chunkOf = (frame: number) =>
 
 let layoutTimer: ReturnType<typeof setTimeout> | undefined;
 let postedAt = -1;
+let postedPlaying = false;
 
 /** Tells the server how the page places its clips, and where the playhead is, for background drafts. */
 function postLayout(): void {
   if (page === undefined) return;
   const { width, height, fps, frames, clips, media } = page;
   postedAt = player.frame;
+  postedPlaying = player.playing;
   const body: ChunksRequest = {
     project: document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "",
     video,
@@ -665,6 +701,8 @@ function postLayout(): void {
       media: media.map(({ src, clip }) => ({ src, clip })),
     },
     at: postedAt,
+    playing: postedPlaying,
+    scale: Number(draftSize.value),
   };
   // A server that is down hears it again on reconnect.
   void fetch(CHUNKS_PATH, {

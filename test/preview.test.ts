@@ -1256,6 +1256,14 @@ describe("reel preview: media", () => {
   test("<video> plays natively while the viewer plays; sound plays on the viewer's clock", async () => {
     const page = await browser.newPage();
     await recordSound(page);
+    // Live playback is under test: drafts left by earlier tests would cover the page that
+    // plays the footage, so the viewer never hears of them.
+    await page.routeWebSocket(/__reel/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (!String(message).includes('"type":"chunks"')) socket.send(message);
+      });
+    });
     await page.goto(preview.url);
     await page.waitForFunction(() =>
       document.querySelector(".time")?.textContent?.includes("/ f89"),
@@ -1314,7 +1322,7 @@ describe("reel preview: sound over time", () => {
   async function withTones(
     name: string,
     files: Record<string, number>,
-    use: (page: Page) => Promise<void>,
+    use: (page: Page, root: string) => Promise<void>,
     route?: (page: Page) => Promise<void>,
   ): Promise<void> {
     const root = await fixtureProject(name);
@@ -1337,7 +1345,7 @@ describe("reel preview: sound over time", () => {
       await page.waitForFunction(() =>
         document.querySelector(".time")?.textContent?.includes("/ f119"),
       );
-      await use(page);
+      await use(page, root);
     } finally {
       await browser.close();
       await preview.stop();
@@ -1420,6 +1428,28 @@ describe("reel preview: sound over time", () => {
         });
       },
     );
+  });
+
+  test("a sound file replaced while playing plays as it is now", async () => {
+    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page, root) => {
+      await page.waitForTimeout(500);
+      await page.locator(".play").click();
+      await page.waitForFunction(() => window.__scheduled.length === 2);
+      await page.waitForTimeout(1000);
+      const tone = new Float32Array(Math.round(4.5 * RATE)).map(
+        (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / RATE),
+      );
+      await writeWav(join(root, "public", "music.wav"), tone);
+      await page.waitForFunction(() =>
+        window.__scheduled.some((one) => Math.abs(one.length - 4.5) < 0.01),
+      );
+      const scheduled = await page.evaluate(() => window.__scheduled);
+      const old = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
+      const now = scheduled.find((one) => Math.abs(one.length - 4.5) < 0.01)!;
+      // The old file stops; the new one picks up where the transport is, on the same clock.
+      expect(old.cut).toBeDefined();
+      expect(now.offset).toBeCloseTo(old.offset + (now.when - old.when), 1);
+    });
   });
 
   test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
@@ -1528,6 +1558,29 @@ describe("reel preview: background drafts", () => {
       // Drawn outside every clip, so over all of them.
       await edit("src/bar.tsx", replace("src/bar.tsx", "50%", "60%"), ["a", "b", "c"]);
       await edit("src/styles.css", replace("src/styles.css", "#333", "#444"), ["a", "b", "c"]);
+
+      // Drafts play at the size chosen: half the video's by default, its own on request.
+      const shownWidth = async () => {
+        await page.locator(".play").click();
+        const width = await page.waitForFunction(() => {
+          const shown = Array.from(
+            document.querySelectorAll<HTMLVideoElement>(".stage-draft"),
+          ).find((one) => !one.hidden && one.videoWidth > 0);
+          return shown?.videoWidth;
+        });
+        await page.locator(".play").click();
+        return width.jsonValue();
+      };
+      expect(await shownWidth()).toBe(160);
+      await page.keyboard.press("Home");
+      await page.locator("select[title^='Size of the drafts']").selectOption("1");
+      await page.waitForFunction(() =>
+        Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
+          (one) => one.dataset["state"] !== "ready",
+        ),
+      );
+      await allReady(page);
+      expect(await shownWidth()).toBe(320);
     } finally {
       await browser.close();
       await preview.stop();

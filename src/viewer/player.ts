@@ -10,6 +10,8 @@ import type { Soundtrack } from "./audio.ts";
 import type { DraftPicture } from "./drafts.ts";
 import type { Stage } from "./stage.ts";
 
+const LIVE_WHILE_RENDERING = 15;
+
 export class Player {
   /** Playback position in frames; fractional while playing in real time. */
   position = 0;
@@ -24,6 +26,8 @@ export class Player {
   private lastStep = 0;
   /** Whether the picture comes from a draft now, not the live page. */
   private drafted = false;
+  /** When the live page was last asked for a picture while playing. */
+  private lastLive = 0;
 
   constructor(
     private readonly stage: Stage,
@@ -166,7 +170,15 @@ export class Player {
           this.setPlaying(!draft);
         }
         // A display faster than the playback rate sees one sample several times.
-        if (!draft && (index !== shown || left)) this.stage.seek(sampleAt(samples, index));
+        // While drafts render, live pictures come at most LIVE_WHILE_RENDERING
+        // a second: a heavy page drawn every frame takes the CPU the renders need.
+        // Only where drafts can show: at another rate the live page is all there is.
+        const capped = this.drafts.rendering && this.playbackRate === this.fps;
+        const due = !capped || wall - this.lastLive >= 1000 / LIVE_WHILE_RENDERING;
+        if (!draft && (left || (index !== shown && due))) {
+          this.lastLive = wall;
+          this.stage.seek(sampleAt(samples, index));
+        }
       }
     }
     // The last sample shows for its whole duration, its sound included; paused, a whole frame.

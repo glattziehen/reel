@@ -27,8 +27,10 @@ export class Soundtrack {
   set(page: ReelPage): void {
     this.tracks = audioTracks(page, { first: 0, end: page.frames });
     for (const { src } of this.tracks) this.load(src);
-    const at = this.time();
-    if (at !== undefined) this.start(at);
+    // The transport runs on: restarting at the heard time would set it back by the output's delay.
+    if (this.anchor === undefined) return;
+    this.silence();
+    for (const track of this.tracks) this.schedule(track);
   }
 
   /** Plays the mix from transport second `t`, replacing what played. */
@@ -42,6 +44,10 @@ export class Soundtrack {
 
   stop(): void {
     this.anchor = undefined;
+    this.silence();
+  }
+
+  private silence(): void {
     for (const source of this.sources) {
       source.stop();
       source.disconnect();
@@ -65,6 +71,16 @@ export class Soundtrack {
     return anchor.at + Math.max(0, heard - anchor.when);
   }
 
+  /** Drops what was decoded from project `file`, or failed to load from it; whether there was any. */
+  forget(file: string): boolean {
+    const srcs = [...this.loading.keys()].filter((src) => file === src || file === `public/${src}`);
+    for (const src of srcs) {
+      this.loading.delete(src);
+      this.decoded.delete(src);
+    }
+    return srcs.length > 0;
+  }
+
   private load(src: string): void {
     if (this.loading.has(src)) return;
     // `src` is the URL path the page loads, without its leading `/`.
@@ -77,6 +93,8 @@ export class Soundtrack {
       .catch(() => undefined);
     this.loading.set(src, loading);
     void loading.then((buffer) => {
+      // Forgotten meanwhile: the file changed, and a fresh load is under way.
+      if (this.loading.get(src) !== loading) return;
       const tracks = this.tracks.filter((track) => track.src === src);
       if (buffer === undefined) {
         for (const track of tracks) this.failed(track);

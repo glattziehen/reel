@@ -12,6 +12,7 @@ import type { CommentReply, CommentRequest, CommentState } from "../viewer/comme
 import {
   CHUNKS_PATH,
   COMMENTS_PATH,
+  DRAFT_SCALES,
   DRAFT_PATH,
   RENDER_PATH,
   SOCKET_PATH,
@@ -48,7 +49,7 @@ export type Hub = {
   /** The modules that do not compile now; see `PreviewRoutes.errors`. */
   errors(findings: Finding[]): void;
   /** A file of the project changed; see `PreviewRoutes.changed`. */
-  changed(): void;
+  changed(file: string): void;
   close(): Promise<void>;
 };
 
@@ -198,12 +199,15 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       response.writeHead(400).end();
       return;
     }
-    const { video, layout, at, project } = body ?? {};
+    const { video, layout, at, playing, scale, project } = body ?? {};
     if (
       typeof video !== "string" ||
       !isVideoName(video) ||
       !isLayout(layout) ||
-      typeof at !== "number"
+      typeof at !== "number" ||
+      typeof playing !== "boolean" ||
+      typeof scale !== "number" ||
+      !DRAFT_SCALES.includes(scale)
     ) {
       response.writeHead(400).end();
       return;
@@ -214,7 +218,7 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       return;
     }
     response.writeHead(204).end();
-    await drafts.layout(video, layout, at);
+    await drafts.view(video, { layout, at, playing, scale });
   };
 
   const render = async (request: IncomingMessage, response: ServerResponse) => {
@@ -404,8 +408,8 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       for (const [client, video] of clients)
         client.send({ type: "build", findings: buildOf(video) });
     },
-    changed() {
-      broadcast({ type: "changed" });
+    changed(file) {
+      broadcast({ type: "changed", file });
       // A tab that connects before the next plan must not get the drafts from before the change.
       chunks.clear();
       void drafts.changed();

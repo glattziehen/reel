@@ -28,6 +28,9 @@ export const DRAFT_PATH = "/__reel/draft.mp4";
 /** Background drafts: `POST` a `ChunksRequest` whenever the page's layout or the playhead changes; `GET` `<key>.mp4` below it for a chunk's draft. */
 export const CHUNKS_PATH = "/__reel/chunks/";
 
+/** The background drafts' sizes the viewer offers: half the video's, the least that still reads, up to its own. */
+export const DRAFT_SCALES = [0.5, 0.75, 1];
+
 /** What the viewer tells the server of a video for its background drafts. */
 export type ChunksRequest = {
   /** The project the page was served for; another project's preview on the port ignores it. */
@@ -36,6 +39,9 @@ export type ChunksRequest = {
   layout: Layout;
   /** The playhead, a frame. */
   at: number;
+  playing: boolean;
+  /** Draft pixels per video pixel: one of `DRAFT_SCALES`. */
+  scale: number;
 };
 
 /**
@@ -66,7 +72,7 @@ export type ViewerMessage =
   /** The review comments, after any change. */
   | { type: "comments"; state: CommentState }
   /** A file of the project was added, changed or removed. */
-  | { type: "changed" }
+  | { type: "changed"; file: string }
   /** A video's chunks, whenever a save, a layout or a render changes them. */
   | { type: "chunks"; video: string; chunks: ChunkState[] };
 

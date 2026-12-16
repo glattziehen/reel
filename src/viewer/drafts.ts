@@ -45,6 +45,11 @@ export class DraftPicture {
     return this.chunks;
   }
 
+  /** Whether drafts are still to come. */
+  get rendering(): boolean {
+    return this.chunks.some((one) => one.state === "rendering" || one.state === "stale");
+  }
+
   /**
    * Shows `position` (in frames, fractional) from its chunk's draft; false
    * when no ready draft covers it, or it has no picture for it yet.
@@ -68,18 +73,20 @@ export class DraftPicture {
         return false;
       }
       this.hide();
-      video.currentTime = at;
+      // A draft preloaded for this boundary is at its start already.
+      if (Math.abs(video.currentTime - at) > 0.5 / fps) video.currentTime = at;
       video.hidden = false;
       this.shown = video;
       // Rejected only when the browser blocks playback; drift correction then seeks.
       video.play().catch(() => {});
-      const next = this.chunks[index + 1];
-      if (next?.state === "ready") this.load(next);
     } else if (!video.seeking) {
       const drift = video.currentTime - at;
       if (Math.abs(drift) > SEEK) video.currentTime = at;
       else video.playbackRate = 1 - Math.max(-MAX_LEAN, Math.min(MAX_LEAN, drift * LEAN));
     }
+    // The next draft loads while this one plays, even one that turned ready meanwhile.
+    const next = this.chunks[index + 1];
+    if (next?.state === "ready" && next.first === chunk.end) this.load(next);
     return true;
   }
 

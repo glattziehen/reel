@@ -1,6 +1,7 @@
 // Which project files each stretch of the video depends on, so a background
 // draft of it is stale exactly when one of them changes. A chunk runs from
-// one top-level clip's first frame to the next one's; it depends on every
+// one top-level clip's first frame to the next one's, a long scene cut in
+// equal pieces of at most `CHUNK_SECONDS`; it depends on every
 // clip that shows in it (a neighbour only where a transition overlaps), on
 // the files those clips show (`src/diff/edits.ts`: their modules, what those
 // import, the media they name), on the media the page placed in them, and
@@ -26,6 +27,13 @@ export type Layout = {
 
 /** Frames `[first, end)` and the project files they depend on, sorted. */
 export type PlannedChunk = { first: number; end: number; clips: ClipInfo[]; inputs: string[] };
+
+/**
+ * The longest chunk. A draft plays only once its whole chunk is written, so
+ * a short chunk is in soon after an edit; batches (`./drafts.ts`) keep a
+ * short one from costing a browser's boot.
+ */
+export const CHUNK_SECONDS = 1;
 
 /** Directories that hold no input: reel's output, packages, history. */
 const SKIP = new Set(["node_modules", ".reel", ".git"]);
@@ -65,9 +73,16 @@ export async function planChunks(
     .map((clip) => windows.get(clip.id)!)
     .filter((window) => window.end > window.first)
     .map((window) => window.first);
-  const bounds = [...new Set([0, ...starts])]
+  const scenes = [...new Set([0, ...starts])]
     .filter((frame) => frame < frames)
     .sort((a, b) => a - b);
+  // A long scene in equal pieces of at most CHUNK_SECONDS.
+  const most = Math.max(1, Math.round(CHUNK_SECONDS * layout.fps));
+  const bounds = scenes.flatMap((first, i) => {
+    const length = (scenes[i + 1] ?? frames) - first;
+    const size = Math.ceil(length / Math.ceil(length / most));
+    return Array.from({ length: Math.ceil(length / size) }, (_, k) => first + k * size);
+  });
   return bounds.map((first, i) => {
     const end = bounds[i + 1] ?? frames;
     const inside = clips.filter((clip) => {
