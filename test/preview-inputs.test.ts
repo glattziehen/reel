@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { planChunks, type Layout } from "../src/preview/inputs.ts";
@@ -48,6 +48,15 @@ test("a long scene plays from pieces of at most a second, each with the inputs o
       { src: "c.wav", clip: "2" },
     ],
   };
+  // A shared overlay and a wrapper start on the same line as the first clip.
+  const path = join(root, "src/video.tsx");
+  const source = await readFile(path, "utf8");
+  await writeFile(
+    path,
+    source
+      .replace("      <Bar />", "")
+      .replace("      <Montage>\n        <Clip", "\n      <Bar /><Montage><Clip"),
+  );
   const chunks = await planChunks(root, "src/video.tsx", layout);
   expect(chunks.map(({ first, end, clips }) => [first, end, clips.map((one) => one.name)])).toEqual(
     [

@@ -6,6 +6,14 @@ import { lineOf } from "../checks/lint/lines.ts";
 import type { Node } from "../checks/lint/scope.ts";
 import type { ParsedScript } from "../checks/lint/script.ts";
 
+// Wrappers and siblings can start on the same line as a clip. Keep
+// ambiguous tags (including aliases) in the shared dependencies.
+function isClip(node: Node): boolean {
+  if (node.type !== "JSXElement") return false;
+  const name = (node["openingElement"] as Node)["name"];
+  return isNode(name) && name.type === "JSXIdentifier" && name["name"] === "Clip";
+}
+
 /** What a `<Clip>` element reaches in its file. */
 export type ClipRefs = {
   /** Import specifiers, as written. */
@@ -34,7 +42,7 @@ export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefin
   walk(program, (node, parent) => {
     if (parent !== undefined) parents.set(node, parent);
     if (
-      node.type === "JSXElement" &&
+      isClip(node) &&
       lineOf(parsed.lines, node.start) === line &&
       !found.some((outer) => inside(node, outer))
     ) {
@@ -99,9 +107,7 @@ export function outsideRefs(parsed: ParsedScript, lines: number[]): ClipRefs | u
   walk(program, (node, parent) => {
     if (parent !== undefined) parents.set(node, parent);
     if (node.type === "ExportDefaultDeclaration") exported = node;
-    if (node.type === "JSXElement" && lines.includes(lineOf(parsed.lines, node.start))) {
-      clips.push(node);
-    }
+    if (isClip(node) && lines.includes(lineOf(parsed.lines, node.start))) clips.push(node);
   });
   if (exported === undefined) return undefined;
   const outside = (node: Node) => !clips.some((clip) => inside(node, clip));
