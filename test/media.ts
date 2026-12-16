@@ -90,18 +90,25 @@ export async function decodedFrames(
     "-select_streams",
     "v:0",
     "-show_entries",
-    "format=start_time:frame=best_effort_timestamp_time,duration_time",
+    "format=start_time:stream=start_time,duration:frame=best_effort_timestamp_time,duration_time",
     "-of",
     "json",
     path,
   ]);
   const parsed = JSON.parse(probe) as {
     format: { start_time: string };
-    frames: { best_effort_timestamp_time: string; duration_time: string }[];
+    streams: { start_time: string; duration: string }[];
+    frames: { best_effort_timestamp_time: string; duration_time?: string }[];
   };
   const start = Number(parsed.format.start_time);
   const times = parsed.frames.map((frame) => Number(frame.best_effort_timestamp_time) - start);
   const last = parsed.frames.at(-1)!;
+  // FFprobe can omit the last frame's duration on variable-rate MP4s.
+  const stream = parsed.streams[0]!;
+  const end =
+    last.duration_time === undefined
+      ? Number(stream.start_time) - start + Number(stream.duration)
+      : Number(last.best_effort_timestamp_time) - start + Number(last.duration_time);
   const { stdout } = await run(
     "ffmpeg",
     [
@@ -126,7 +133,7 @@ export async function decodedFrames(
   ]);
   return {
     times,
-    end: Number(last.best_effort_timestamp_time) - start + Number(last.duration_time),
+    end,
     colours,
   };
 }

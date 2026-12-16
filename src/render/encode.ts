@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { withPool } from "../browser/pool.ts";
 import type { ImageFormat, Session, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
@@ -40,11 +40,12 @@ export type RenderOptions = {
    */
   capture?: number;
   /**
-   * Frames per second of the MP4; default the video's fps. Another rate
+   * Frames per second of the output; default the video's fps. Another rate
    * samples the same timeline more or less densely: at twice the fps, video
    * frames 0, 0.5, 1, …
    */
   fps?: number;
+  codec?: "h264" | "av1";
   crf?: number;
   preset?: string;
   /**
@@ -58,8 +59,7 @@ export type RenderOptions = {
 /**
  * `full`: captured at `capture` and scaled down once by FFmpeg, so text
  * that moves or scales slowly lands nearer its exact position. `draft`:
- * captured at half resolution, preset `ultrafast`, CRF 28, unless `crf` or
- * `preset` say otherwise. The CSS viewport is the video's size in both.
+ * captured at half resolution. The CSS viewport is the video's size in both.
  */
 export type Quality = "draft" | "full";
 
@@ -90,9 +90,9 @@ function captureScale(options: RenderOptions): number {
 export type RenderResult = {
   path: string;
   quality: Quality;
-  /** Frames per second of the MP4. */
+  /** Frames per second of the output. */
   fps: number;
-  /** Frames in the MP4: the video's frames rendered, times `fps` over the video's fps. */
+  /** Frames in the output: the video's frames rendered, times `fps` over the video's fps. */
   frames: number;
   /** Length of the encoded video. */
   seconds: number;
@@ -107,16 +107,13 @@ const CAPTURE_FORMAT: Record<Quality, ImageFormat> = { full: "jpeg", draft: "jpe
 
 type Encoding = {
   format: ImageFormat;
-  /** Frames per second of the MP4. */
+  /** Frames per second of the output. */
   fps: number;
-  /** The video frame, possibly fractional, that MP4 frame `index` shows. */
+  /** The video frame, possibly fractional, that output frame `index` shows. */
   frameAt: (index: number) => number;
-  crf: number;
-  preset: string;
+  encoderArgs: string[];
   /** The output size, when frames are captured larger and must be scaled down to it. */
   downscale?: { width: number; height: number };
-  /** x264's threads; see `encoderThreads`. */
-  threads: number;
 };
 
 /**
@@ -130,7 +127,37 @@ export function encoderThreads(pixels: number): number {
   return Math.max(1, Math.ceil(pixels / (1920 * 1080)));
 }
 
-/** `chunk`: the MP4 frames `[first, end)` one worker encodes. */
+function encoderArgs({ codec, quality, crf, preset }: RenderOptions, pixels: number): string[] {
+  const draft = quality === "draft";
+  if (codec === "av1") {
+    // Limit parallelism inside each worker. FFmpeg treats -crf 0 as unset
+    // on some builds, so give the rate factor directly to SVT.
+    return [
+      "-c:v",
+      "libsvtav1",
+      "-pix_fmt",
+      "yuv420p10le",
+      "-preset",
+      preset ?? (draft ? "10" : "7"),
+      "-svtav1-params",
+      `lp=1:crf=${crf ?? (draft ? 40 : 32)}`,
+    ];
+  }
+  return [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-threads",
+    String(encoderThreads(pixels)),
+    "-preset",
+    preset ?? (draft ? "ultrafast" : "medium"),
+    "-crf",
+    String(crf ?? (draft ? 28 : 18)),
+  ];
+}
+
+/** `chunk`: the output frames `[first, end)` one worker encodes. */
 type Segment = { chunk: Window; path: string };
 
 /** The clip named `name`; throws, listing the names there are, when none is. */
@@ -198,7 +225,7 @@ export function chunks(span: Window, count: number): Window[] {
 }
 
 /**
- * Renders the project's video to an H.264 MP4. Each worker captures one
+ * Renders the project's video to an MP4 or MKV. Each worker captures one
  * contiguous chunk into its own segment; the segments are joined by stream
  * copy, which is exact because every segment starts with a fresh encoder and
  * so a keyframe.
@@ -217,7 +244,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       : Math.min(options.workers, rangeLength(options.range) ?? 1);
   let offset = 0;
   try {
-    // Every MP4 frame shows the video at its own time: frame `index / rate`
+    // Every output frame shows the video at its own time: frame `index / rate`
     // seconds in, so a rate other than the video's fps samples between frames.
     const samples = (info: VideoInfo): Samples => {
       const span = frameSpan(info, options.range, options.scene);
@@ -253,11 +280,9 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         format: CAPTURE_FORMAT[options.quality],
         fps: rate,
         frameAt: (index) => sampleAt(span, index),
-        crf: options.crf ?? (draft ? 28 : 18),
-        preset: options.preset ?? (draft ? "ultrafast" : "medium"),
         ...(draft || capture === options.scale ? {} : { downscale: { width, height } }),
         // A draft's output is half the video's width and height.
-        threads: encoderThreads(draft ? (width * height) / 4 : width * height),
+        encoderArgs: encoderArgs(options, draft ? (width * height) / 4 : width * height),
       };
       const segments = chunks(
         { first: 0, end: frames },
@@ -311,16 +336,7 @@ async function encodeChunk(
     "-vf",
     toRgb(encoding) +
       "pad=max(iw\\,2):max(ih\\,2),crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv",
-    "-c:v",
-    "libx264",
-    "-threads",
-    String(encoding.threads),
-    "-preset",
-    encoding.preset,
-    "-crf",
-    String(encoding.crf),
-    "-pix_fmt",
-    "yuv420p",
+    ...encoding.encoderArgs,
     "-colorspace",
     "bt709",
     "-color_primaries",
@@ -413,8 +429,7 @@ export async function concatSegments(
             "-b:a",
             "192k",
           ]),
-      "-movflags",
-      "+faststart",
+      ...(extname(output).toLowerCase() === ".mp4" ? ["-movflags", "+faststart"] : []),
       output,
     ]);
     await ffmpeg.finish();
@@ -454,7 +469,14 @@ function startFfmpeg(args: string[]): Ffmpeg {
     });
     child.once("close", (code, signal) => {
       if (code === 0 && finishing) resolveExit();
-      else fail(new Error(`ffmpeg exited with ${signal ?? `code ${code}`}: ${stderr.trim()}`));
+      else if (/Unknown encoder ['"](libsvtav1|libx264)['"]/.test(stderr)) {
+        const av1 = stderr.includes("libsvtav1");
+        fail(
+          new Error(
+            `Install an FFmpeg build with ${av1 ? "libsvtav1" : "libx264"} on PATH or try --codec ${av1 ? "h264" : "av1"}`,
+          ),
+        );
+      } else fail(new Error(`ffmpeg exited with ${signal ?? `code ${code}`}: ${stderr.trim()}`));
     });
   });
   // Callers see a failure through `signal`, `write` or `finish`.

@@ -850,6 +850,63 @@ describe("audio mix", () => {
     expect(b).toEqual(a);
   });
 
+  test.each(["mp4", "mkv"])(
+    "joins 10-bit AV1 segments at 60 fps with the same audio as H.264 in %s",
+    async (extension) => {
+      const { stdout: encoders } = await run("ffmpeg", ["-hide_banner", "-encoders"]);
+      const render = (codec: string, ...args: string[]) =>
+        reelIn(
+          root,
+          "render",
+          "--range",
+          "0-19",
+          "--workers",
+          "2",
+          "--codec",
+          codec,
+          "--output",
+          codec + "." + extension,
+          "--json",
+          ...args,
+        );
+      const av1 = await render("av1", "--fps", "60", "--crf", "40", "--preset", "7");
+      if (!encoders.includes("libsvtav1")) {
+        expect(av1.code).toBe(2);
+        expect(JSON.parse(av1.stdout).error).toContain("libsvtav1");
+        return;
+      }
+      expect(av1.code, av1.stdout + av1.stderr).toBe(0);
+      const h264 = await render("h264");
+      expect(h264.code, h264.stdout + h264.stderr).toBe(0);
+      const streams = async (name: string) => {
+        const { stdout } = await run("ffprobe", [
+          "-v",
+          "error",
+          "-count_frames",
+          "-show_entries",
+          "format=format_name:stream=codec_name,pix_fmt,nb_read_frames,avg_frame_rate",
+          "-of",
+          "json",
+          join(root, name),
+        ]);
+        const { format, streams } = JSON.parse(stdout);
+        expect(format.format_name.split(",")).toContain(extension === "mkv" ? "matroska" : "mp4");
+        return streams;
+      };
+      expect(await streams("av1." + extension)).toMatchObject([
+        { codec_name: "av1", pix_fmt: "yuv420p10le", nb_read_frames: "60", avg_frame_rate: "60/1" },
+        { codec_name: "aac" },
+      ]);
+      expect(await streams("h264." + extension)).toMatchObject([
+        { codec_name: "h264", pix_fmt: "yuv420p", nb_read_frames: "20", avg_frame_rate: "20/1" },
+        { codec_name: "aac" },
+      ]);
+      expect(await audioOf(join(root, "av1." + extension))).toEqual(
+        await audioOf(join(root, "h264." + extension)),
+      );
+    },
+  );
+
   test("--range starts the mix at its first frame", async () => {
     await reelIn(root, "render", "-o", "range.mp4", "--range", "24-59", ...withWorkers([]));
 

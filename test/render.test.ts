@@ -144,6 +144,19 @@ describe("reel render", () => {
   );
 
   test.each([
+    [["--output", "video.webm"], '--output must end in .mp4 or .mkv, got "video.webm"'],
+    [["-o", "video"], '--output must end in .mp4 or .mkv, got "video"'],
+    [["--codec", "vp9"], '--codec must be h264 or av1, got "vp9"'],
+    [["--crf", "52"], "--crf must be at most 51 for h264, got 52"],
+    [["--codec", "av1", "--crf", "64"], "--crf must be at most 63 for av1, got 64"],
+    [
+      ["--codec", "av1", "--preset", "medium"],
+      '--preset must be an integer from 0 to 13 for av1, got "medium"',
+    ],
+    [
+      ["--codec", "av1", "--preset", "14"],
+      '--preset must be an integer from 0 to 13 for av1, got "14"',
+    ],
     [["--draft", "--scale", "2"], "--draft cannot be combined with --scale or --capture"],
     [["--draft", "--capture", "4"], "--draft cannot be combined with --scale or --capture"],
     [["--scale", "2", "--capture", "1"], '--capture must be a number >= 2, got "1"'],
@@ -154,6 +167,13 @@ describe("reel render", () => {
 
     expect(run.code).toBe(2);
     expect(JSON.parse(run.stdout)).toEqual({ error });
+  });
+
+  test("rejects a numeric H.264 preset", async () => {
+    const root = await fixtureProject("two-clips");
+    const run = await reelIn(root, "render", "--codec", "h264", "--preset", "7", "--json");
+    expect(run.code).toBe(2);
+    expect(JSON.parse(run.stdout).error).toContain("--preset for h264");
   });
 
   test("--fps 60 renders a 30 fps video as long, with twice the frames, every other one the 30 fps frame", async () => {

@@ -63,6 +63,24 @@ npm run -s reel -- doctor      # checks FFmpeg and Chromium
 
 Then ask your agent for a video. It finds its instructions in `AGENTS.md`.
 
+## Render an MP4 or MKV
+
+`reel render` uses H.264 (`libx264`) at the video's frame rate. Set `--fps` to sample the same timeline at 1–240 fps.
+
+```sh
+reel render --codec av1 --fps 60 --crf 40 --preset 7 --output video.mkv
+reel render --codec h264 --crf 18 --preset medium
+```
+
+Use `--output` (or `-o`) with a `.mp4` or `.mkv` filename to select the container. The default is MP4.
+
+AV1 requires FFmpeg with `libsvtav1`. Each worker encodes captured frames directly to 10-bit 4:2:0 AV1. Reel joins the segments by stream copy and adds mixed audio as AAC for either codec.
+
+| Codec | CRF | Preset | Default CRF / preset | With `--draft` |
+| --- | --- | --- | --- | --- |
+| `h264` | 0–51 | x264 names from `ultrafast` to `placebo` | 18 / medium | 28 / ultrafast |
+| `av1` | 0–63 | 0–13, higher is faster | 32 / 7 | 40 / 10 |
+
 ## Refresh a project after upgrading reel
 
 From the project root, run `npm run -s reel -- init` with the upgraded version. This refreshes instructions only. Upgrade the package separately.
