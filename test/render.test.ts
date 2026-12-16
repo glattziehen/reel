@@ -21,6 +21,17 @@ import { tempDir } from "./temp.ts";
 const execFileAsync = promisify(execFile);
 
 describe("reel render", () => {
+  test("a draft mounts through an animation frame and paints each seek", async () => {
+    const root = await fixtureProject("draft-frames");
+    const run = await reelIn(root, "render", "--draft", "--workers", "1", "--json");
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const video = join(root, "render.mp4");
+    for (const frame of [0, 1, 2, 3]) {
+      const [red, , blue] = await pixel(await videoFrame(video, frame), 80, 45);
+      expect(red > blue).toBe(frame % 2 === 0);
+    }
+  });
+
   test("renders two clips with a transition at the derived length", async () => {
     const root = await fixtureProject("two-clips");
 

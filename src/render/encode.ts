@@ -254,7 +254,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       };
     };
     const captures = (info: VideoInfo) => [samples(info)];
-    const pooled = { workers, scale: capture, video: options.video, captures };
+    const pooled = { workers, draft, scale: capture, video: options.video, captures };
     return await withPool(root, pooled, async (pool) => {
       const { fps } = pool.info;
       const width = Math.round(pool.info.width * options.scale);

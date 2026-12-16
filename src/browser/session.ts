@@ -1,3 +1,4 @@
+import { draftArgs, withFrames } from "./draft.ts";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { launchChromium } from "./launch.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
@@ -96,6 +97,8 @@ export type Session = Renderer & {
 };
 
 export type SessionOptions = {
+  /** Full-frame JPEG captures for draft playback. */
+  draft?: boolean;
   /** Captured pixels per CSS pixel: 1 for full size, 0.5 for drafts. */
   scale: number;
   /** The name of the project's video the page mounts. */
@@ -143,9 +146,12 @@ export function chromiumArgs(server: Server, scale: number): string[] {
  */
 export async function openSession(server: Server, options: SessionOptions): Promise<Session> {
   const open = async (deviceScale: number, clipScale: number) => {
-    const browser = await launchChromium({ args: chromiumArgs(server, deviceScale) });
+    const args = chromiumArgs(server, deviceScale);
+    const draft = options.draft === true && process.platform === "linux" && clipScale === 1;
+    if (draft) args.push(...draftArgs);
+    const browser = await launchChromium({ args });
     try {
-      return await start(browser, server, options, clipScale);
+      return await start(browser, server, options, clipScale, draft);
     } catch (error) {
       await browser.close();
       throw error;
@@ -198,6 +204,7 @@ async function openPage(
   video: string,
   viewport: { width: number; height: number },
   shared: Finding[],
+  draft: boolean,
 ): Promise<Loaded> {
   const context = await browser.newContext({ ...networkContextOptions, viewport });
   // This page's own, so a failed seek takes the frame only for what this page saw meanwhile.
@@ -222,6 +229,8 @@ async function openPage(
       else report(runtimeError(error.message));
     });
     const cdp = await context.newCDPSession(page);
+    const drive = <T>(work: () => Promise<T>) => (draft ? withFrames(cdp, work) : work());
+    let direct = draft;
     /**
      * Seeks to each of `frames` in turn and, with `probe`, walks the tree
      * after each, all in one call: a run of frames costs one round trip, not
@@ -277,59 +286,71 @@ async function openPage(
     return {
       context,
       page,
-      async load() {
-        booting = true;
-        bootErrors = [];
-        await page.goto(`${server.pageUrl}?video=${video}`);
-        try {
-          await page.waitForFunction(
-            () =>
-              window.__reel !== undefined ||
-              window.__reelFindings !== undefined ||
-              window.__reelPageError === true,
-            null,
-            { timeout: BOOT_TIMEOUT_MS },
-          );
-        } catch {
-          bootErrors.push(
-            runtimeError(`the video did not finish mounting within ${BOOT_TIMEOUT_MS / 1000} s`),
-          );
-        }
-        const booted = await page.evaluate(() => {
-          const reel = window.__reel;
-          if (reel === undefined) return { failed: window.__reelFindings ?? [] };
-          const { width, height, fps, frames, clips, findings, media } = reel;
-          return { info: { width, height, fps, frames, clips, media }, findings };
-        });
-        if ("failed" in booted || bootErrors.length > 0) {
-          // A module Vite could not transform explains a failed import better
-          // than the page can; a blocked request may be why the page failed.
-          const transform = server.errors();
-          const failed = "failed" in booted ? booted.failed : [];
-          throw new FindingsError([
-            ...findings,
-            ...(transform.length > 0 ? transform : [...bootErrors, ...failed]),
-          ]);
-        }
-        booting = false;
-        return booted;
-      },
+      load: () =>
+        drive(async () => {
+          booting = true;
+          bootErrors = [];
+          await page.goto(`${server.pageUrl}?video=${video}`);
+          try {
+            await page.waitForFunction(
+              () =>
+                window.__reel !== undefined ||
+                window.__reelFindings !== undefined ||
+                window.__reelPageError === true,
+              null,
+              { timeout: BOOT_TIMEOUT_MS },
+            );
+          } catch {
+            bootErrors.push(
+              runtimeError(`the video did not finish mounting within ${BOOT_TIMEOUT_MS / 1000} s`),
+            );
+          }
+          const booted = await page.evaluate(() => {
+            const reel = window.__reel;
+            if (reel === undefined) return { failed: window.__reelFindings ?? [] };
+            const { width, height, fps, frames, clips, findings, media } = reel;
+            return { info: { width, height, fps, frames, clips, media }, findings };
+          });
+          if ("failed" in booted || bootErrors.length > 0) {
+            // A module Vite could not transform explains a failed import better
+            // than the page can; a blocked request may be why the page failed.
+            const transform = server.errors();
+            const failed = "failed" in booted ? booted.failed : [];
+            throw new FindingsError([
+              ...findings,
+              ...(transform.length > 0 ? transform : [...bootErrors, ...failed]),
+            ]);
+          }
+          booting = false;
+          return booted;
+        }),
       seek: async (target) => void (await seek(target, false)),
       seekAndProbe: async (target) => (await seek(target, true)).map((one) => JSON.parse(one)),
       async screenshot(info, scale, format, clip) {
+        if (direct && format === "jpeg" && clip === undefined && scale === 1) {
+          const result = await cdp
+            .send("HeadlessExperimental.beginFrame", {
+              screenshot: { format, quality: JPEG_QUALITY, optimizeForSpeed: true },
+            })
+            .catch(() => undefined);
+          if (result?.screenshotData) return Buffer.from(result.screenshotData, "base64");
+          direct = false;
+        }
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
         // faster zlib level; it measured fastest end to end.
-        const { data } = await cdp.send("Page.captureScreenshot", {
-          format,
-          ...(format === "jpeg" ? { quality: JPEG_QUALITY } : {}),
-          optimizeForSpeed: true,
-          ...(clip !== undefined
-            ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
-            : scale === 1
-              ? {}
-              : { clip: { x: 0, y: 0, width: info.width, height: info.height, scale } }),
-        });
+        const { data } = await drive(() =>
+          cdp.send("Page.captureScreenshot", {
+            format,
+            ...(format === "jpeg" ? { quality: JPEG_QUALITY } : {}),
+            optimizeForSpeed: true,
+            ...(clip !== undefined
+              ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
+              : scale === 1
+                ? {}
+                : { clip: { x: 0, y: 0, width: info.width, height: info.height, scale } }),
+          }),
+        );
         return Buffer.from(data, "base64");
       },
       // One JSON string: Playwright's value serializer took ten times longer
@@ -354,9 +375,10 @@ async function start(
   server: Server,
   options: SessionOptions,
   clipScale: number,
+  draft: boolean,
 ): Promise<Session> {
   const findings: Finding[] = [];
-  const main = await openPage(browser, server, options.video, GUESS, findings);
+  const main = await openPage(browser, server, options.video, GUESS, findings, draft);
   // Most videos are 1920×1080. Another size reloads at that size, so the
   // first render already sees the viewport it is captured at.
   let booted = await main.load();
@@ -385,7 +407,7 @@ async function start(
   let frames: [FrameSources, Samples[]] | undefined;
   /** A fresh page that has mounted the video and shows extracted frames. */
   const load = async (): Promise<Loaded> => {
-    const loaded = await openPage(browser, server, options.video, info, findings);
+    const loaded = await openPage(browser, server, options.video, info, findings, draft);
     try {
       await loaded.load();
       if (frames !== undefined) await loaded.useFrames(...frames);
