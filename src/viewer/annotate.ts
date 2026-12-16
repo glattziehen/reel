@@ -262,7 +262,7 @@ export class Annotator {
     );
   }
 
-  /** A numbered mark at each target of the open comments made at the frame shown, where it was. */
+  /** A numbered mark at each target of the comments made at the frame shown, where it was. */
   private drawMarks(): void {
     const frame = this.host.frame();
     const zoom = this.host.stage.zoom;
@@ -270,7 +270,7 @@ export class Annotator {
     if (this.host.playing()) return this.marksLayer.replaceChildren();
     /** Marks already at a corner: the next one there sits beside them. */
     const taken = new Map<string, number>();
-    for (const comment of this.store.open) {
+    for (const comment of this.store.comments) {
       if (comment.frame !== frame) continue;
       for (const target of comment.targets) {
         const corner = `${target.box.x},${target.box.y}`;

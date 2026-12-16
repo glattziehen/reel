@@ -29,8 +29,6 @@ export type Comment = {
   targets: Target[];
   quote?: string;
   note: string;
-  /** The agent marked it fixed (`reel comments --done`). */
-  done?: boolean;
 };
 
 /** What the Markdown's intro states; `name` only in a project of several videos. */
@@ -51,9 +49,8 @@ export type CommentState = {
 
 /** One change the viewer asks the server for. */
 export type CommentChange =
-  | { op: "add"; comment: Omit<Comment, "id" | "done"> }
+  | { op: "add"; comment: Omit<Comment, "id"> }
   | { op: "note"; id: number; note: string }
-  | { op: "done"; ids: number[]; done: boolean }
   | { op: "remove"; ids: number[] }
   /** Puts back comments a delete or Clear all removed, numbers kept. */
   | { op: "restore"; comments: Comment[] };
@@ -89,7 +86,7 @@ export class CommentStore {
       /** The name of the video shown, whose comments these are. */
       name: string;
       video(): VideoSize;
-      /** The comments changed, here or in another tab or by `reel comments --done`. */
+      /** The comments changed, here or in another tab. */
       changed(): void;
       failed(message: string): void;
     },
@@ -110,12 +107,8 @@ export class CommentStore {
     this.host.changed();
   }
 
-  get open(): Comment[] {
-    return openComments(this.comments);
-  }
-
   /** Whether the server stored it. */
-  async add(comment: Omit<Comment, "id" | "done">): Promise<boolean> {
+  async add(comment: Omit<Comment, "id">): Promise<boolean> {
     return (await this.send({ op: "add", comment })) !== undefined;
   }
 
@@ -186,7 +179,6 @@ export function isComment(value: unknown): value is Comment {
     comment!.id! >= 1 &&
     Number.isInteger(comment?.frame) &&
     typeof comment?.note === "string" &&
-    (comment.done === undefined || typeof comment.done === "boolean") &&
     (comment.quote === undefined || typeof comment.quote === "string") &&
     (comment.clip === undefined ||
       (typeof comment.clip?.name === "string" && Number.isInteger(comment.clip.frame))) &&
@@ -230,11 +222,8 @@ export const WHOLE_FRAME = "the whole frame";
 
 const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
 
-export const openComments = (comments: Comment[]): Comment[] =>
-  comments.filter((comment) => comment.done !== true);
-
 /**
- * The open comments as a prompt to paste into an agent, one block each:
+ * The comments as a prompt to paste into an agent, one block each:
  * where, the targets, the quote, the note, then a rule. Unlike the Markdown
  * it carries no intro, numbers or boxes, which only `.reel/comments.md`'s
  * reader can act on.
@@ -268,9 +257,9 @@ const quoted = (text: string) =>
     .map((line) => (line === "" ? ">" : `> ${line}`))
     .join("\n");
 
-/** `.reel/comments.md`: the open comments, for the agent. */
+/** `.reel/comments.md`: the comments, for the agent. */
 export function toMarkdown(comments: Comment[], video: VideoSize): string {
-  if (comments.length === 0) return "No open review comments from reel preview.\n";
+  if (comments.length === 0) return "No review comments from reel preview.\n";
   const frame = comments[0]?.frame ?? 0;
   const example = comments.find((comment) => comment.clip !== undefined)?.clip;
   const clip =
@@ -278,10 +267,9 @@ export function toMarkdown(comments: Comment[], video: VideoSize): string {
       ? ""
       : `; "${example.name} f${example.frame}" is frame ${example.frame} counted from the start of the named clip ${example.name}`;
   const intro =
-    `Review from reel preview: ${countLabel(comments.length)} open${video.name === undefined ? "" : ` on the video ${video.name} (--video ${video.name})`}. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
+    `Review from reel preview: ${countLabel(comments.length)}${video.name === undefined ? "" : ` on the video ${video.name} (--video ${video.name})`}. f${frame} is frame ${frame} of the video (${video.fps} fps, from 0)${clip}.` +
     ` Boxes are x,y width×height in video pixels (${video.width}×${video.height}, origin top left).` +
-    " Each target is the JSX line that drew it." +
-    " Once one is fixed, mark it done: `npm run -s reel -- comments --done <number>`.";
+    " Each target is the JSX line that drew it.";
   const entries = comments.map((comment) => {
     const targets = comment.targets.map((target) => {
       const { x, y, w, h } = target.box;

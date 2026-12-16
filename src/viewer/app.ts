@@ -449,7 +449,7 @@ function renderFindings(): void {
         ? []
         : [{ first: item.at[0], last: item.at[1], severity: item.finding.severity }],
     ),
-    ...store.open.map((comment) => ({
+    ...store.comments.map((comment) => ({
       first: comment.frame,
       last: comment.frame,
       severity: "comment",

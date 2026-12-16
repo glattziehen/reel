@@ -282,7 +282,7 @@ describe("reel preview: the server", () => {
     const project = await fixtureProject("preview");
     await mkdir(join(project, ".reel"));
     await writeFile(join(project, ".reel", "comments.json"), "{ not json");
-    const refused = await reelIn(project, "comments", "--done", "1");
+    const refused = await reelIn(project, "comments");
     expect(refused.code).toBe(2);
     expect(refused.stderr).toContain("is not reel's review comments");
     expect(await readFile(join(project, ".reel", "comments.json"), "utf8")).toBe("{ not json");
@@ -300,7 +300,7 @@ describe("reel preview: the server", () => {
       }),
     ]) {
       await writeFile(join(project, ".reel", "comments.json"), store);
-      expect((await reelIn(project, "comments", "--done", "1")).code, store).toBe(2);
+      expect((await reelIn(project, "comments")).code, store).toBe(2);
     }
 
     const linked = await fixtureProject("preview");
@@ -884,7 +884,7 @@ describe("reel preview: review comments", () => {
     await page.locator(".comment-pop").waitFor({ state: "hidden" });
   });
 
-  test("comment on frame names the whole frame; .reel/comments.md has every open comment", async () => {
+  test("comment on frame names the whole frame; .reel/comments.md has every comment", async () => {
     await page.locator(".frame-comment").click();
     expect(await page.locator(".comment-crumb").allTextContents()).toEqual(["video"]);
     await write("Too much empty space on the right");
@@ -900,7 +900,7 @@ describe("reel preview: review comments", () => {
     expect(printed.stdout).toBe(MARKDOWN);
   });
 
-  test("Copy all copies the open comments as a prompt", async () => {
+  test("Copy all copies the comments as a prompt", async () => {
     await page.locator(".comments-copy").click();
     await page.locator(".comment-toast", { hasText: "Copied 5 comments" }).waitFor();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT);
@@ -941,58 +941,34 @@ describe("reel preview: review comments", () => {
     );
   });
 
-  test("reel comments --done marks a comment fixed; the viewer shows it at once", async () => {
-    const marked = await reelIn(root, "comments", "--done", "3", "--json");
-    expect(marked.code).toBe(0);
-    const open = (JSON.parse(marked.stdout) as { comments: { id: number }[] }).comments;
-    expect(open.map((comment) => comment.id)).toEqual([1, 2, 4, 5]);
-    await page.locator('.comment-card.done[data-comment="3"]').waitFor();
-    expect(await page.locator(".comments-tab").textContent()).toBe("Comments 4");
-    // Marked done while the user types in it: the note keeps its focus and text.
+  test("note edits keep focus and sync across tabs", async () => {
     const note = page.locator('.comment-card[data-comment="4"] textarea');
     await note.click();
     await page.keyboard.press("End");
     await page.keyboard.type(" now");
-    expect((await reelIn(root, "comments", "--done", "4")).code).toBe(0);
-    await page.locator('.comment-card.done[data-comment="4"]').waitFor();
+    await expect.poll(agentFile).toContain("Say rose, not doubled now");
     expect(await note.evaluate((element) => element === document.activeElement)).toBe(true);
     await page.keyboard.type("!");
     expect(await note.inputValue()).toBe("Say rose, not doubled now!");
-    // What another tab or a later test would post; the viewer has no Reopen.
-    const change = async (body: object) => {
-      const reply = await fetch(`${preview.origin}/__reel/comments`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: preview.origin },
-        body: JSON.stringify({
-          change: body,
-          name: "video",
-          video: { width: 320, height: 180, fps: 30 },
-          project: await realpath(root),
-        }),
-      });
-      expect(reply.status).toBe(200);
-    };
-    await change({ op: "done", ids: [4], done: false });
-    await page.locator('.comment-card:not(.done)[data-comment="4"]').waitFor();
 
     // Another tab edits a note this one has focused, untouched: leaving it shows the edit.
     const other = page.locator('.comment-card[data-comment="2"] textarea');
     await other.click();
-    await change({ op: "note", id: 2, note: "Edited in another tab" });
+    const reply = await fetch(`${preview.origin}/__reel/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: preview.origin },
+      body: JSON.stringify({
+        change: { op: "note", id: 2, note: "Edited in another tab" },
+        name: "video",
+        video: { width: 320, height: 180, fps: 30 },
+        project: await realpath(root),
+      }),
+    });
+    expect(reply.status).toBe(200);
     await page.waitForTimeout(200);
     expect(await other.inputValue()).toBe("Darker background");
     await page.locator(".comments-head").click({ position: { x: 5, y: 5 } });
     await expect.poll(() => other.inputValue()).toBe("Edited in another tab");
-    // Its marks leave the stage: comment 3 had two targets.
-    await page.waitForFunction(() => document.querySelectorAll(".comment-mark").length === 4);
-    await expect.poll(agentFile).not.toContain("## 3 ");
-    expect(await agentFile()).toMatch(/^Review from reel preview: 4 comments open\./);
-    // A number that was never given is an error, not a silent no-op.
-    expect((await reelIn(root, "comments", "--done", "99")).code).toBe(2);
-
-    await change({ op: "done", ids: [3], done: false });
-    await page.locator('.comment-card:not(.done)[data-comment="3"]').waitFor();
-    await expect.poll(agentFile).toContain("## 3 · f45 · label f5");
   });
 
   test("a comment jumps to its frame; a click while playing only pauses", async () => {
@@ -1071,7 +1047,6 @@ describe("reel preview: review comments", () => {
     await page.locator(".frame-comment").click();
     await write("After a delete");
     await expect.poll(ids).toContain("8");
-    expect((await reelIn(root, "comments", "--done", "7")).code).toBe(2);
   });
 
   test("an open tab follows a restarted preview, and a comment that fails to save keeps its text", async () => {
@@ -1091,9 +1066,6 @@ describe("reel preview: review comments", () => {
     await page.locator(".comment-add").click();
     await page.locator(".comment-pop").waitFor({ state: "hidden" });
     await expect.poll(ids).toContain("9");
-    // A push from the new server reaches the tab, though its revisions count afresh.
-    expect((await reelIn(root, "comments", "--done", "1")).code).toBe(0);
-    await page.locator('.comment-card.done[data-comment="1"]').waitFor();
   });
 });
 
@@ -1396,7 +1368,7 @@ describe("reel preview: sound over time", () => {
 });
 
 /** `.reel/comments.md` with the five comments the review tests write, for `test/fixtures/preview` at f45. */
-const MARKDOWN = `Review from reel preview: 5 comments open. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it. Once one is fixed, mark it done: \`npm run -s reel -- comments --done <number>\`.
+const MARKDOWN = `Review from reel preview: 5 comments. f45 is frame 45 of the video (30 fps, from 0); "label f5" is frame 5 counted from the start of the named clip label. Boxes are x,y width×height in video pixels (320×180, origin top left). Each target is the JSX line that drew it.
 
 ## 1 · f45 · label f5
 

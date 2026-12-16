@@ -770,18 +770,6 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-/* Fixed by the agent: kept for the record, out of the way. */
-.comment-card.done {
-  opacity: 0.55;
-}
-
-.comment-done {
-  color: var(--info);
-  font:
-    600 11px/16px system-ui,
-    sans-serif;
-}
-
 .comment-head {
   display: flex;
   align-items: center;

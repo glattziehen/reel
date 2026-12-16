@@ -1,7 +1,3 @@
-// The Comments tab: every review comment with its number, frame and clip,
-// targets, quote and note, which edits in place; jump, Copy and Delete per
-// comment; Copy all and Clear all for the list. Deleting takes a second click
-// and offers Undo. The agent reads the open ones in `.reel/comments.md`.
 import { place, targetName, toPrompt, type Comment, type CommentStore } from "./comments.ts";
 import { Copy, icon, setLabel, Trash2 } from "./icons.ts";
 import { el } from "./stage.ts";
@@ -38,11 +34,9 @@ export class CommentList {
     const head = el("div", "comments-head");
     head.append(el("span", "spacer"), this.copy, this.clear);
     setLabel(this.copy, Copy, "Copy all");
-    this.copy.title = "Copy the open comments as a prompt to paste into an agent";
-    this.copy.addEventListener("click", () => {
-      const open = this.store.open;
-      void this.copyPrompt(open, `Copied ${countLabel(open.length)}`);
-    });
+    this.copy.addEventListener("click", () =>
+      this.copyPrompt(this.store.comments, `Copied ${countLabel(this.store.comments.length)}`),
+    );
     this.element.append(head, this.list);
     this.toast.hidden = true;
     toastParent.append(this.toast);
@@ -59,14 +53,13 @@ export class CommentList {
     this.render();
   }
 
-  /** The tab's label: the comments still open. */
   get title(): string {
-    return `Comments ${this.store.open.length}`;
+    return `Comments ${this.store.comments.length}`;
   }
 
   render(): void {
     const empty = this.store.comments.length === 0;
-    this.copy.disabled = this.store.open.length === 0;
+    this.copy.disabled = this.store.comments.length === 0;
     this.clear.disabled = empty;
     this.disarmClear();
     if (empty) {
@@ -83,8 +76,7 @@ export class CommentList {
     const shown = new Set<number>();
     const items = this.store.comments.map((comment) => {
       shown.add(comment.id);
-      // Without the note and done, which change in place: a card being typed in is not rebuilt.
-      const { note: _, done: __, ...fixed } = comment;
+      const { note: _, ...fixed } = comment;
       const key = JSON.stringify(fixed);
       let card = this.cards.get(comment.id);
       if (card?.key !== key) {
@@ -115,7 +107,7 @@ export class CommentList {
     note?.focus();
   }
 
-  /** A comment's card, and how to show a new note or done state on it in place. */
+  /** A comment's card, and how to show a new note on it in place. */
   private card(comment: Comment): { item: HTMLElement; update(comment: Comment): void } {
     const item = el("li", "comment-card");
     item.dataset["comment"] = String(comment.id);
@@ -123,8 +115,6 @@ export class CommentList {
     const jump = el("button", "comment-jump");
     jump.title = "Show this frame";
     jump.append(el("span", "comment-id", String(comment.id)), el("span", "", place(comment)));
-    const doneMark = el("span", "comment-done", "done");
-    jump.append(doneMark);
     jump.addEventListener("click", () => this.host.jump(comment));
     const copy = el("button", "button small comment-copy");
     setLabel(copy, Copy, "Copy");
@@ -171,9 +161,6 @@ export class CommentList {
       stored = changed.note;
       // The server's copy may lag the keys typed since.
       if (note !== document.activeElement) note.value = changed.note;
-      const done = changed.done === true;
-      item.classList.toggle("done", done);
-      doneMark.hidden = !done;
     };
     return { item, update };
   }
