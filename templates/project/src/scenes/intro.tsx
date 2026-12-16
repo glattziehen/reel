@@ -1,16 +1,23 @@
-import { appear, ease, progress, useFrame } from "reel";
+import { ease, progress, useFrame } from "reel";
 
 export function Intro() {
   const frame = useFrame();
-  // Each element enters in turn; a slow push-in keeps the picture moving after they settle.
   return (
-    <div className="intro" style={{ scale: 1 + frame * 0.0004 }}>
-      <h1 style={appear(frame)}>Hello, reel</h1>
-      <p style={appear(frame, 1)}>Every frame is a function of its number</p>
-      <div
-        className="line"
-        style={{ ...appear(frame, 2), scale: `${progress(frame, 12, 42, ease.out)} 1` }}
-      />
+    <div className="intro">
+      <h1>Time to ship</h1>
+      {["Before", "After"].map((label, i) => {
+        const days = i === 0 ? 8 : 2;
+        const p = progress(frame, i * 24, i * 24 + 36, ease.out);
+        return (
+          <div className="row" key={label}>
+            <span>{label}</span>
+            <div className="track">
+              <div className="bar" style={{ width: (100 * days * p) / 8 + "%" }} />
+            </div>
+            <strong style={{ opacity: p }}>{days} days</strong>
+          </div>
+        );
+      })}
     </div>
   );
 }

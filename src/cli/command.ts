@@ -186,6 +186,6 @@ export function perVideo(results: (CommandResult & { video: string })[]): Comman
       )
       .join("\n\n"),
     findings: [],
-    failed: results.some(({ findings }) => hasErrors(findings)),
+    failed: results.some(({ findings, failed }) => failed || hasErrors(findings)),
   };
 }

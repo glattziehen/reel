@@ -10,9 +10,9 @@ import { UsageError, type Command } from "./command.ts";
 enableCompileCache();
 
 // Each command's module is loaded only when it runs: most import Playwright
-// and Vite, which take hundreds of milliseconds to load, and `audio` and
+// and Vite, which take hundreds of milliseconds to load, and `audio` with --fps and
 // `doctor` never serve the project. In the order `--help` lists them.
-const commands: Record<string, () => Promise<Command>> = {
+const commands = {
   init: async () => (await import("./commands/init.ts")).init,
   check: async () => (await import("./commands/check.ts")).check,
   frames: async () => (await import("./commands/frames.ts")).frames,
@@ -23,7 +23,7 @@ const commands: Record<string, () => Promise<Command>> = {
   audio: async () => (await import("./commands/audio.ts")).audio,
   doctor: async () => (await import("./commands/doctor.ts")).doctor,
   diff: async () => (await import("./commands/diff.ts")).diff,
-};
+} satisfies Record<string, () => Promise<Command>>;
 
 const EXIT_OK = 0;
 /** At least one `error` finding. */
@@ -31,28 +31,41 @@ const EXIT_FINDINGS = 1;
 /** Bad input or a failure that is not a finding (missing FFmpeg, no project). */
 const EXIT_FAILURE = 2;
 
-async function help(): Promise<string> {
-  const width = Math.max(...Object.keys(commands).map((name) => name.length));
-  const lines = await Promise.all(
-    Object.entries(commands).map(
-      async ([name, load]) => `  ${name.padEnd(width)}  ${(await load()).summary}`,
-    ),
-  );
-  return ["usage: reel <command> [options] [--json]", "", "commands:", ...lines].join("\n");
+function help(): string {
+  const titles: Record<keyof typeof commands, string> = {
+    init: "Create or refresh a project.",
+    check: "Check types, timing and layout.",
+    frames: "Save contact sheets or individual frames.",
+    inspect: "Describe layout or movement as text.",
+    preview: "Start the live viewer.",
+    comments: "Read or resolve preview comments.",
+    render: "Encode an MP4.",
+    audio: "Analyse files or measure the mix.",
+    doctor: "Check installed tools and cache size.",
+    diff: "Compare frames with a git revision.",
+  };
+  const lines = Object.entries(titles).map(([name, title]) => "  " + name.padEnd(10) + title);
+  return [
+    "usage: reel <command> [options] [--json]",
+    "",
+    "commands:",
+    ...lines,
+    "",
+    "Use reel <command> --help for options.",
+  ].join("\n");
 }
 
 async function main(argv: string[]): Promise<number> {
   const json = argv.includes("--json");
   const [name, ...rest] = argv.filter((arg) => arg !== "--json");
-  if (name === undefined && json)
-    return fail(json, new UsageError(`missing command\n\n${await help()}`));
+  if (name === undefined && json) return fail(json, new UsageError(`missing command\n\n${help()}`));
   if (name === undefined || name === "--help" || name === "-h") {
-    console.log(await help());
+    console.log(help());
     return name === undefined ? EXIT_FAILURE : EXIT_OK;
   }
-  const load = Object.hasOwn(commands, name) ? commands[name] : undefined;
+  const load = Object.hasOwn(commands, name) ? commands[name as keyof typeof commands] : undefined;
   if (load === undefined) {
-    return fail(json, new UsageError(`unknown command "${name}"\n\n${await help()}`));
+    return fail(json, new UsageError(`unknown command "${name}"\n\n${help()}`));
   }
   const command = await load();
   if (rest.includes("--help") || rest.includes("-h")) {

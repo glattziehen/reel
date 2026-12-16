@@ -106,10 +106,8 @@ describe("reel doctor", () => {
 
     expect(text.code).toBe(1);
     expect(text.stdout).toMatch(/^ffmpeg +missing: install FFmpeg/m);
-    expect(text.stdout).toMatch(
-      /^whisper-cli +missing: .*"Word timings" in the reel skill's voiceover\.md/m,
-    );
-    expect(text.stdout).toMatch(/^whisper-model +missing: .*ggml-base\.bin for any language/m);
+    expect(text.stdout).toMatch(/^whisper-cli +missing: .*install whisper-cli on PATH/m);
+    expect(text.stdout).toMatch(/^whisper-model +missing: .*ggml model at .*model\.bin/m);
     expect(text.stdout).toMatch(/^cache +0\.0 MB in .*\.reel; delete .*\.reel\/cache to free/m);
   });
 });

@@ -14,7 +14,7 @@ export const render = defineCommand({
   usage:
     "reel render [--video <name>] [-o <file>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --scale <n> --capture <n>] [--crf <n>] [--preset <name>] [--json]",
   summary:
-    "Encode the video to an MP4, or every video without --video: render.mp4, or render-<name>.mp4 for src/videos/<name>.tsx.",
+    "Encode the video to an MP4, or every video without --video: render.mp4, or render-<name>.mp4 for src/videos/<name>.tsx. --draft halves resolution for review. --fps changes output rate without changing duration. --scale multiplies output dimensions. --capture controls supersampling (default 2).",
   options: {
     video: { type: "string" },
     output: { type: "string", short: "o" },

@@ -1,89 +1,55 @@
-Read this when a finding's message and fix do not tell you what to change: every code with its rule, threshold and usual fix.
+Read this when interpreting checks, fitting text or allowing deliberate exceptions.
 
 # Findings
 
-Every reel command reports problems as findings of one shape. In text, one line each, then its fix; `reel check` starts with a line that counts them:
+`check` samples twice per second plus the first, middle and last frames of the video and each clip. Use `--at` for specific states. Text output shows three findings per code per clip. `--json` includes all. Run the printed crop command to inspect a region.
 
-```
-0 errors · 1 note (change what you did not mean; add data-allow="<code>" to a deliberate design) · 42 frames sampled
-note text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×20 px at 400,610): font size 16 px on screen, minimum 19.4 px (0.018 × the frame's short side) for "Teams"
-  if not intended: raise the font size to at least 20 px as it shows on screen, after any scale or perspective on the text or its ancestors
-```
+## Text
 
-That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npm run -s reel -- frames --at 30 --crop 400,610,120,20`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
+`data-fit` shrinks HTML text within a fixed box after fonts load. Set the largest allowed font size. The minimum is 1.8% of the frame's short side. A box that grows with its contents gives no constraint. Changing text can resize on every frame.
 
-- `error`: the video is wrong or broken, whatever you meant. Fix it; the command exits 1 while one is left. Its fix line starts with `fix:`.
-- `note`: advice on readability or taste from a rule that cannot know what you meant; the command still exits 0. If the note describes something you did not mean, change it; its fix, after `if not intended:`, is a suggestion.
+Text below half opacity escapes layout checks. Moving text needs 1.5 seconds of continuous motion before a persistent layout issue counts. During transitions, reel skips overlaps between the two clips.
 
-When a finding describes a deliberate design, such as a packed calendar whose labels overlap, add `data-allow="<code> …"` to the element or to a wrapper around the scene. `reel check` then skips those codes for that element and everything inside it, errors included. An overlap with text outside it is still reported. It covers the codes measured on an element: `nondeterministic_frame`, `text_overflow`, `text_overlap`, `out_of_canvas`, `text_too_small` and `line_too_brief`.
+## Exceptions
 
-In text, `reel check` shows three findings of one code per clip and counts the rest in one line; `--json` lists them all.
+For a deliberate exception, set `data-allow` to space-separated codes on the narrowest applicable element. It covers descendants, including errors. Overlaps with outside elements still count. Only these measured findings support it.
 
-`reel check` samples 2 frames per second plus the first, middle and last frame of the video and of every clip. A sampled finding is reported only when it lasts at least its minimum span (below), so a brief state during an entrance is not reported. Elements rendered from one line of a `map` share the line and differ in `rect`.
+| Code | Trigger |
+|---|---|
+| `text_overflow` | Ink spills horizontally or by over 0.3 em vertically for 0.2 s |
+| `text_overlap` | Ink overlaps by a third of the smaller height for 0.5 s |
+| `out_of_canvas` | Text crosses the frame edge for 0.5 s after clipping |
+| `text_too_small` | Transformed font size falls below the minimum |
+| `line_too_brief` | Three or more words show for less than 75% of 0.5 s plus 0.3 s per word, excluding code |
+| `nondeterministic_frame` | Different seek paths produce different pixels |
 
-*S* is the frame's short side in pixels: 1080 at 1920×1080, also at 1080×1920.
+## Other findings
 
-## Source and setup
-
-| Code | Severity | Reported when | Fix |
-|---|---|---|---|
-| `type_error` | error | TypeScript reports a diagnostic | Fix the code at the line; a wrong prop name or import shows here |
-| `nondeterministic_api` | error | `Date.now()`, `new Date()` without arguments, any `Date(…)` call without `new`, `performance.now()`, `Math.random()` | Use frames and `random(seed)` |
-| `timer_or_raf` | error | `setTimeout`, `setInterval`, `requestAnimationFrame` | Compute the value from `useFrame()` |
-| `css_transition` | error | a CSS transition with a duration or delay, in a stylesheet, a `style` prop or an `el.style` write | Compute the value from the frame, or use `@keyframes` |
-| `media_playback_call` | error | `autoPlay` on `<video>` or `<audio>`, or `.play()`, `.pause()`, a `currentTime` write on one | Remove it; reel plays media by frame |
-| `external_url` | error | an `http(s):` or `//` URL in an import, `src`, `poster`, a loading `href`, `url()`, `@import` or `image-set()` | Download the file into the project and refer to it there |
-| `missing_file` | error | a referenced file does not exist (also when the page or the render cannot find an image, video or sound) | Fix the path: imports and stylesheet `url()`s are relative to their file; `src` and inline-style URLs are from the project root, where `/name` is `public/name` |
-| `font_not_declared` | note | a `font-family` that is neither generic nor declared by an `@font-face` or a `FontFace` a script adds to `document.fonts` | Install and import its Fontsource package, or add the font file with an `@font-face` ([fonts.md](fonts.md)); or use a generic family |
-
-## Loading and playing the page
-
-| Code | Severity | Reported when | Fix |
-|---|---|---|---|
-| `runtime_error` | error | an exception or rejected promise in the page | Fix the component that threw; the message has the error |
-| `timeline_invalid` | error | a `Reel`, `Clip` or `Montage` placement reel cannot use, or a `<video>`/`<audio>` with `<source>` children instead of `src`, a `#t=` that is not a time range, a `data-volume` that is neither a gain from 0 to 1000 nor `frame:gain` points with rising frames, a `data-loudness` that is not a number above −70 and at most 0, `loop` on a `<video>`, or a `data-speed` that is not a number from 0.001 to 1000 or `fit` (`fit` needs a `#t=` end) ([timeline.md](timeline.md)); or a `cue()` of a word its line does not say ([voiceover.md](voiceover.md#6-time-scenes-by-their-lines)) | As the message says; the video does not mount until it is fixed |
-| `timeline_cut` | note | a clip, or a `<Reel>` with explicit `frames`, ends before a clip or montage inside it does | Lengthen the outer clip, or drop its `frames` to derive it |
-| `media_added_late` | error | a `<video>` or `<audio>` that was not rendered when the video loaded, whose `src`, `muted`, `data-volume`, `data-loudness`, `data-speed`, `loop` or a `<video>`'s `data-hold` changed, or that left the tree | Render it on every frame and place it with a `Clip` ([media.md](media.md)) |
-| `media_ends_early` | note | a `<video>`'s picture runs out by the start of its clip's last frame, without `data-hold` | Add `data-hold` to hold its last picture, `data-speed="fit"` to stretch `#t=a,b`, or shorten the clip ([media.md](media.md)) |
-| `transition_same_footage` | note | a clip enters with `fade`, `slide` or `wipe` while it and the clip before it show the same video file: two moments of one recording at once | Cut: remove `enter` from the entering clip ([media.md](media.md)) |
-| `media_unreadable` | error | an image, video or sound file does not decode, or a sound has no samples; a `<video>` or `<audio>` whose `src` is a `data:` or `blob:` URL; a `<video>` without `muted` has no sound | Replace the file, or add `muted` to silent footage |
-| `animated_image` | error | an animated SVG, or an animated GIF, APNG, WebP or AVIF used in CSS or an SVG `<image>` | Show the GIF, APNG, WebP or AVIF with `<img>`; animate the SVG's markup in JSX ([media.md](media.md)) |
-| `image_external_resource` | error | an SVG shown as an image refers to another file, which browsers never load | Inline the SVG as JSX |
-| `network_request_blocked` | error | the page asked for something on another host | Download the file into the project |
-
-## Frames
-
-Measured on the sampled frames by `reel check`.
-
-| Code | Severity | Reported when | Minimum span | Fix |
-|---|---|---|---|---|
-| `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
-| `text_overflow` | note | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
-| `text_overlap` | note | ink of two text blocks, or of two lines of one block, overlaps by a third of the smaller height | 0.5 s | Move one block, or raise `line-height` |
-| `out_of_canvas` | note | text partly outside the frame, after any `overflow` or `clip-path` that cuts it; images may bleed | 0.5 s | Move it inside the frame |
-| `text_too_small` | note | font size on screen, after transforms, below 0.018 *S* (19.4 px at 1080) | – | Raise the font size |
-| `line_too_brief` | note | a text block of three or more words (all its lines together) is readable for less than 0.75 × (0.5 s + 0.3 s per word), even at the longest the samples allow; a block holding `<pre>` or `<code>` is not judged | – | Show it longer, or cut words |
-| `dead_stretch` | note | nothing on screen changes for more than 5 s, except while a `<video>` or animated `<img>` holds its last picture with `data-hold` | – | Shorten the stretch or bring in the next element sooner |
-| `silent_film` | note | the video is over 15 s long with no `<audio>` and no unmuted `<video>` (not judged with `--scene`) | – | – |
-
-Text below half opacity is not judged. A layout problem whose text moves on every sampled frame is reported only when the motion lasts 1.5 s; once the text rests, the usual minimum span applies. While an `enter` transition shows, text of the two clips is not compared for `text_overlap`.
-
-## Sound
-
-`reel check` (not with `--at`) and `npm run -s reel -- audio` without a file measure the mix as the render hears it, in 100 ms blocks. A track is a voice when it sounds like speech: its pitch glides and it pauses between words; nothing marks it.
-
-| Code | Severity | Reported when | Fix |
-|---|---|---|---|
-| `voice_buried` | note | a voice leads the other sound playing with it by under 6 dB of loudness, over at least 0.5 s of its speech | Set the other tracks' `data-volume` to the values the fix names, which bring the voice's median lead over them to 10 dB, or raise the voice |
-| `mix_overload` | note | the tracks playing together peak over 3 dB above what the limiter lets through, so it flattens them | Lower the named tracks' `data-volume` to the values the fix names |
-
-## Other commands
-
-| Code | Severity | Reported when | Fix |
-|---|---|---|---|
-| `word_timestamps_unavailable` | note | `reel audio` cannot give word times: no `whisper-cli` on `PATH` or in `~/.cache/whisper.cpp`, or no model | Install both as "Word timings" in [voiceover.md](voiceover.md#word-timings) shows |
-| `diff_needs_git` | error | `reel diff` outside a git repository | Run it in a repository, or skip it |
-| `unexpected_change` | note | `reel diff`: pixels changed outside the clips your edit touched | Check that the change was meant |
-| `expected_change` | note | `reel diff`: pixels changed where your edit was | – |
-
-`npm run -s reel -- diff` compares the video's frames with the last commit (`--base <rev>` for another revision) and writes the changed frames to `.reel/diff/`. Run it after an edit that should leave the other scenes as they were.
+| Code | What to check |
+|---|---|
+| `type_error` | TypeScript diagnostic |
+| `runtime_error` | Page exception or rejected promise |
+| `nondeterministic_api` | Clock or unseeded randomness |
+| `timer_or_raf` | Animation loop outside reel |
+| `css_transition` | CSS duration or delay |
+| `media_playback_call` | Manual playback or seeking |
+| `external_url` | Remote asset in source |
+| `network_request_blocked` | Remote request at runtime |
+| `missing_file` | Asset path relative to the importing file or public root |
+| `font_not_declared` | Missing local font declaration |
+| `timeline_invalid` | Clip structure, media properties or missing cue |
+| `timeline_cut` | Parent ends before child |
+| `media_added_late` | Media added, removed or changed after mount |
+| `media_ends_early` | Picture runs out before the clip ends |
+| `transition_same_footage` | Overlapping trims of one file |
+| `media_unreadable` | Decode failure, inline media or unmuted silent footage |
+| `animated_image` | Animation outside a seekable image element |
+| `image_external_resource` | SVG image references another file |
+| `dead_stretch` | Over 5 s unchanged, excluding held media |
+| `silent_film` | Over 15 s without an audio source |
+| `voice_buried` | Voice leads other tracks by under 6 dB for at least 0.5 s |
+| `mix_overload` | Peak exceeds limiter threshold by over 3 dB |
+| `word_timestamps_unavailable` | Missing transcriber or model |
+| `diff_needs_git` | No Git repository |
+| `unexpected_change` | Pixels changed outside edited clips |
+| `expected_change` | Pixels changed within edited clips |
