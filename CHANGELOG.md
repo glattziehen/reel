@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.2](https://github.com/glattziehen/reel/compare/v0.1.1...v0.1.2) - 2026-12-16
+
+### Features
+
+- _(viewer)_ Open on comments, add icons to buttons ([#87](https://github.com/glattziehen/reel/pull/87))
+- Data-allow to skip findings on a deliberate design; group repeated findings in text output ([#89](https://github.com/glattziehen/reel/pull/89))
+- Simplify video authoring and batch audio analysis ([#90](https://github.com/glattziehen/reel/pull/90))
+
 ## [0.1.1](https://github.com/glattziehen/reel/compare/v0.1.0...v0.1.1) - 2026-12-16
 
 ### Features
