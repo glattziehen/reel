@@ -44,8 +44,8 @@ export type PreviewRoutes = {
   upgrade(request: IncomingMessage, socket: Socket, path: string): boolean;
   /** Called whenever the modules Vite could not transform change: a save broke one or fixed it. */
   errors(findings: Finding[]): void;
-  /** Called on every file the project's watcher sees added, changed or removed. */
-  changed(): void;
+  /** Called on every file the project's watcher sees added, changed or removed, project-relative. */
+  changed(file: string): void;
 };
 
 /**
@@ -98,7 +98,9 @@ export async function startServer(
   );
   if (preview !== undefined) {
     for (const event of ["add", "change", "unlink"]) {
-      vite.watcher.on(event, () => preview.changed());
+      vite.watcher.on(event, (path: string) =>
+        preview.changed(relative(root, path).split(sep).join("/")),
+      );
     }
     // A video's entry says whether its file exists; Vite keeps the answer
     // until told, so a video added or removed meanwhile needs a fresh one.

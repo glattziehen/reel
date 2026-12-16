@@ -1256,6 +1256,14 @@ describe("reel preview: media", () => {
   test("<video> plays natively while the viewer plays; sound plays on the viewer's clock", async () => {
     const page = await browser.newPage();
     await recordSound(page);
+    // Live playback is under test: drafts left by earlier tests would cover the page that
+    // plays the footage, so the viewer never hears of them.
+    await page.routeWebSocket(/__reel/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (!String(message).includes('"type":"chunks"')) socket.send(message);
+      });
+    });
     await page.goto(preview.url);
     await page.waitForFunction(() =>
       document.querySelector(".time")?.textContent?.includes("/ f89"),
@@ -1314,7 +1322,7 @@ describe("reel preview: sound over time", () => {
   async function withTones(
     name: string,
     files: Record<string, number>,
-    use: (page: Page) => Promise<void>,
+    use: (page: Page, root: string) => Promise<void>,
     route?: (page: Page) => Promise<void>,
   ): Promise<void> {
     const root = await fixtureProject(name);
@@ -1337,7 +1345,7 @@ describe("reel preview: sound over time", () => {
       await page.waitForFunction(() =>
         document.querySelector(".time")?.textContent?.includes("/ f119"),
       );
-      await use(page);
+      await use(page, root);
     } finally {
       await browser.close();
       await preview.stop();
@@ -1422,6 +1430,31 @@ describe("reel preview: sound over time", () => {
     );
   });
 
+  test("a sound file replaced while playing plays as it is now", async () => {
+    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page, root) => {
+      await page.waitForTimeout(500);
+      await page.locator(".play").click();
+      await page.waitForFunction(() => window.__scheduled.length === 2);
+      await page.waitForTimeout(1000);
+      const tone = new Float32Array(Math.round(4.5 * RATE)).map(
+        (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / RATE),
+      );
+      await writeWav(join(root, "public", "music.wav"), tone);
+      await page.waitForFunction(() =>
+        window.__scheduled.some((one) => Math.abs(one.length - 4.5) < 0.01),
+      );
+      const scheduled = await page.evaluate(() => window.__scheduled);
+      const old = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
+      const now = scheduled.find((one) => Math.abs(one.length - 4.5) < 0.01)!;
+      // The old file stops; the new one picks up where the transport is, on the same clock.
+      const effects = scheduled.filter((one) => Math.abs(one.length - 3) < 0.01);
+      expect(effects).toHaveLength(1);
+      expect(effects[0]!.cut).toBeUndefined();
+      expect(old.cut).toBeDefined();
+      expect(now.offset).toBeCloseTo(old.offset + (now.when - old.when), 1);
+    });
+  });
+
   test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
     const root = await fixtureProject("preview-sound");
     await mkdir(join(root, "public"));
@@ -1453,6 +1486,178 @@ describe("reel preview: sound over time", () => {
         { method: "linearRampToValueAtTime", value: expect.closeTo(0.1, 6), time: source.when + 3 },
       ]);
       await page.close();
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+});
+
+describe("reel preview: background drafts", () => {
+  /** Each chunk's state on the viewer's timeline, by the clip it starts with. */
+  const states = (page: Page) =>
+    page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(".timeline-chunk"),
+        (one) => one.dataset["state"],
+      ),
+    );
+  const allReady = (page: Page) =>
+    page.waitForFunction(
+      () => {
+        const chunks = Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk"));
+        return chunks.length === 3 && chunks.every((one) => one.dataset["state"] === "ready");
+      },
+      null,
+      { timeout: 60_000 },
+    );
+
+  test("an edit makes exactly the chunks that show it stale, and they render again", async () => {
+    const root = await fixtureProject("preview-drafts");
+    await mkdir(join(root, "public"));
+    const tone = (seconds: number) =>
+      new Float32Array(Math.round(seconds * RATE)).map(
+        (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+      );
+    await writeWav(join(root, "public", "b.wav"), tone(1));
+    await writeWav(join(root, "public", "c.wav"), tone(1));
+    const preview = await startPreview(root);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(preview.url);
+      await allReady(page);
+      const edit = async (file: string, change: () => Promise<void>, stale: string[]) => {
+        await change();
+        // The first plan after the save: what went stale, one of them perhaps rendering already.
+        await page.waitForFunction(
+          () =>
+            Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
+              (one) => one.dataset["state"] !== "ready",
+            ),
+          null,
+          { polling: 10 },
+        );
+        const now = await states(page);
+        expect(
+          ["a", "b", "c"].filter((_, i) => now[i] !== "ready"),
+          file,
+        ).toEqual(stale);
+        await allReady(page);
+      };
+      const replace = (file: string, from: string, to: string) => async () => {
+        const path = join(root, file);
+        await writeFile(path, (await readFile(path, "utf8")).replace(from, to));
+      };
+      await edit("src/a.tsx", replace("src/a.tsx", "title", "title big"), ["a"]);
+      await edit("src/shared.ts", replace("src/shared.ts", "scene", "Scene"), ["a", "c"]);
+      // b shows in c's chunk too, under c's fade.
+      await edit("public/b.wav", () => writeWav(join(root, "public", "b.wav"), tone(0.5)), [
+        "b",
+        "c",
+      ]);
+      // Named by no source, placed by the page in c.
+      await edit("public/c.wav", () => writeWav(join(root, "public", "c.wav"), tone(0.5)), ["c"]);
+      // Drawn outside every clip, so over all of them.
+      await edit("src/bar.tsx", replace("src/bar.tsx", "50%", "60%"), ["a", "b", "c"]);
+      await edit("src/styles.css", replace("src/styles.css", "#333", "#444"), ["a", "b", "c"]);
+
+      // Drafts play at the size chosen: half the video's by default, its own on request.
+      const shownWidth = async () => {
+        await page.locator(".play").click();
+        const width = await page.waitForFunction(() => {
+          const shown = Array.from(
+            document.querySelectorAll<HTMLVideoElement>(".stage-draft"),
+          ).find((one) => !one.hidden && one.videoWidth > 0);
+          return shown?.videoWidth;
+        });
+        await page.locator(".play").click();
+        return width.jsonValue();
+      };
+      expect(await shownWidth()).toBe(160);
+      await page.keyboard.press("Home");
+      await page.locator("select[title^='Size of the drafts']").selectOption("1");
+      await page.waitForFunction(() =>
+        Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
+          (one) => one.dataset["state"] !== "ready",
+        ),
+      );
+      await allReady(page);
+      expect(await shownWidth()).toBe(320);
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+
+  test("playback shows a ready draft in step with the sound, and the exact live frame when paused", async () => {
+    const root = await fixtureProject("preview-drafts");
+    await mkdir(join(root, "public"));
+    const tone = new Float32Array(RATE).map(
+      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    await writeWav(join(root, "public", "b.wav"), tone);
+    await writeWav(join(root, "public", "c.wav"), tone);
+    const preview = await startPreview(root);
+    const browser = await chromium.launch({
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
+    try {
+      const page = await browser.newPage();
+      await recordSound(page);
+      await page.goto(preview.url);
+      await allReady(page);
+      await page.locator(".play").click();
+      await page.waitForFunction(() => window.__scheduled.length === 2);
+      // b's tone starts at frame 30: on the sound's clock, the draft's frame and the transport's agree.
+      const seen = await page.evaluate(
+        () =>
+          new Promise<{ draft: number; heard: number }[]>((resolve) => {
+            const [tone] = window.__scheduled;
+            const seen: { draft: number; heard: number }[] = [];
+            const read = () => {
+              const shown = Array.from(document.querySelectorAll("video")).find(
+                (one) => one.classList.contains("stage-draft") && !one.hidden,
+              );
+              const heard = window.__heard();
+              if (shown !== undefined && heard !== undefined && heard >= tone!.when) {
+                const first = Number(shown.dataset["first"]);
+                seen.push({
+                  draft: first + shown.currentTime * 30,
+                  heard: 30 + (heard - tone!.when) * 30,
+                });
+              }
+              if (heard === undefined || heard < tone!.when + 0.6) requestAnimationFrame(read);
+              else resolve(seen);
+            };
+            requestAnimationFrame(read);
+          }),
+      );
+      expect(seen.length).toBeGreaterThan(10);
+      for (const { draft, heard } of seen) expect(Math.abs(draft - heard)).toBeLessThan(2);
+      // A seek while playing: c's draft takes over at the new position, not where it was.
+      const box = (await page.locator(".timeline").boundingBox())!;
+      await page.mouse.click(box.x + box.width * (65 / 80), box.y + box.height / 2);
+      const apart = await page.waitForFunction(() => {
+        const shown = Array.from(document.querySelectorAll<HTMLVideoElement>(".stage-draft")).find(
+          (one) => !one.hidden && one.dataset["first"] === "50" && !one.seeking,
+        );
+        if (shown === undefined) return false;
+        const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+        return { draft: 50 + shown.currentTime * 30, frame };
+      });
+      const { draft, frame } = (await apart.jsonValue()) as { draft: number; frame: number };
+      expect(frame).toBeGreaterThanOrEqual(65);
+      expect(Math.abs(draft - frame)).toBeLessThan(3);
+      await page.locator(".play").click();
+      await page.waitForFunction(() =>
+        Array.from(document.querySelectorAll<HTMLVideoElement>(".stage-draft")).every(
+          (one) => one.hidden && one.paused,
+        ),
+      );
+      // A stopped server hears no saves: the viewer drops every draft.
+      await preview.stop();
+      await page.waitForFunction(() => document.querySelectorAll(".timeline-chunk").length === 0);
     } finally {
       await browser.close();
       await preview.stop();

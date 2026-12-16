@@ -2,6 +2,7 @@
 // and one block per named clip, a row per nesting depth. Dragging anywhere on
 // it scrubs; the playhead's knob shows where to grab.
 import type { NamedClip } from "./clips.ts";
+import type { ChunkState } from "./protocol.ts";
 import { el } from "./stage.ts";
 
 /** A finding's span: frames `first` to `last` inclusive. */
@@ -10,6 +11,7 @@ export type Mark = { first: number; last: number; severity: string };
 export class Timeline {
   readonly element: HTMLElement;
   private readonly marks: HTMLElement;
+  private readonly chunks: HTMLElement;
   private readonly rows: HTMLElement;
   private readonly head: HTMLElement;
   private frames = 1;
@@ -18,7 +20,8 @@ export class Timeline {
     this.element = el("div", "timeline");
     const ruler = el("div", "timeline-ruler");
     this.marks = el("div", "timeline-marks");
-    ruler.append(this.marks);
+    this.chunks = el("div", "timeline-chunks");
+    ruler.append(this.chunks, this.marks);
     this.rows = el("div", "timeline-rows");
     this.head = el("div", "timeline-head");
     this.element.append(ruler, this.rows, this.head);
@@ -66,6 +69,20 @@ export class Timeline {
         const element = el("div", `timeline-mark ${mark.severity}`);
         element.style.left = this.left(mark.first);
         element.style.width = `max(2px, ${this.left(mark.last + 1 - mark.first)})`;
+        return element;
+      }),
+    );
+  }
+
+  /** Background drafts: a faint fill where one is ready; elsewhere playback is live. */
+  setChunks(chunks: readonly ChunkState[]): void {
+    this.chunks.replaceChildren(
+      ...chunks.map(({ first, end, state }) => {
+        const element = el("div", `timeline-chunk ${state}`);
+        element.dataset["state"] = state;
+        element.style.left = this.left(first);
+        element.style.width = this.left(end - first);
+        element.title = `f${first}–f${end - 1}: draft ${state}`;
         return element;
       }),
     );

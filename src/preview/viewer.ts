@@ -10,12 +10,16 @@ import type { Server } from "../browser/server.ts";
 import { formatFindings, type Finding } from "../checks/findings.ts";
 import type { CommentReply, CommentRequest, CommentState } from "../viewer/comments.ts";
 import {
+  CHUNKS_PATH,
   COMMENTS_PATH,
+  DRAFT_SCALES,
   DRAFT_PATH,
   RENDER_PATH,
   SOCKET_PATH,
   VIEWER_PATH,
   VIEWER_SCRIPT,
+  type ChunkState,
+  type ChunksRequest,
   type FindingsReport,
   type RenderReply,
   type ViewerMessage,
@@ -29,6 +33,9 @@ import {
 } from "../project/config.ts";
 import { MAX_FPS } from "../render/encode.ts";
 import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
+import { Drafts } from "./drafts.ts";
+import type { ClipInfo } from "../runtime/index.ts";
+import type { Layout } from "./inputs.ts";
 import { accept, type Client } from "./socket.ts";
 
 /** The draft render in progress: its child once spawned, and its end, cleanup included. */
@@ -42,7 +49,7 @@ export type Hub = {
   /** The modules that do not compile now; see `PreviewRoutes.errors`. */
   errors(findings: Finding[]): void;
   /** A file of the project changed; see `PreviewRoutes.changed`. */
-  changed(): void;
+  changed(file: string): void;
   close(): Promise<void>;
 };
 
@@ -166,6 +173,52 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
     commenting = done.catch(() => {});
     const { removed, state } = await done;
     reply(200, { state, ...(removed === undefined ? {} : { removed }) });
+  };
+
+  /** Each video's chunks as last sent. */
+  const chunks = new Map<string, ChunkState[]>();
+  const drafts = new Drafts(root, (video, states) => {
+    chunks.set(video, states);
+    for (const [client, shows] of clients) {
+      if (shows === video) client.send({ type: "chunks", video, chunks: states });
+    }
+  });
+  const layout = async (request: IncomingMessage, response: ServerResponse) => {
+    if (
+      request.method !== "POST" ||
+      !server!.isOwnOrigin(request.headers.origin) ||
+      request.headers["content-type"] !== "application/json"
+    ) {
+      response.writeHead(403).end();
+      return;
+    }
+    let body: Partial<ChunksRequest> | null;
+    try {
+      body = JSON.parse(await readBody(request)) as Partial<ChunksRequest> | null;
+    } catch {
+      response.writeHead(400).end();
+      return;
+    }
+    const { video, layout, at, playing, scale, project } = body ?? {};
+    if (
+      typeof video !== "string" ||
+      !isVideoName(video) ||
+      !isLayout(layout) ||
+      typeof at !== "number" ||
+      typeof playing !== "boolean" ||
+      typeof scale !== "number" ||
+      !DRAFT_SCALES.includes(scale)
+    ) {
+      response.writeHead(400).end();
+      return;
+    }
+    // A tab left open on another project whose preview used this port.
+    if (project !== root) {
+      response.writeHead(409).end();
+      return;
+    }
+    response.writeHead(204).end();
+    await drafts.view(video, { layout, at, playing, scale });
   };
 
   const render = async (request: IncomingMessage, response: ServerResponse) => {
@@ -307,6 +360,16 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
         });
         return true;
       }
+      if (path === CHUNKS_PATH) {
+        layout(request, response).catch(() => {
+          if (!response.headersSent) response.writeHead(500).end();
+        });
+        return true;
+      }
+      if (path.startsWith(CHUNKS_PATH)) {
+        void sendMp4(drafts.file(path.slice(CHUNKS_PATH.length)), request, response);
+        return true;
+      }
       if (path === COMMENTS_PATH) {
         comment(request, response).catch((error: unknown) => {
           if (response.headersSent) return;
@@ -318,7 +381,8 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
         return true;
       }
       if (path === DRAFT_PATH) {
-        void sendDraft(root, request, response);
+        const drafts = realDirectory(root, DRAFTS).then((dir) => join(dir, "draft.mp4"));
+        void sendMp4(drafts, request, response);
         return true;
       }
       return false;
@@ -332,6 +396,8 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       for (const one of messages()) client.send(one);
       client.send({ type: "build", findings: buildOf(video) });
       for (const state of comments.values()) client.send({ type: "comments", state });
+      const states = chunks.get(video);
+      if (states !== undefined) client.send({ type: "chunks", video, chunks: states });
       return true;
     },
     attach(attached) {
@@ -342,11 +408,15 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       for (const [client, video] of clients)
         client.send({ type: "build", findings: buildOf(video) });
     },
-    changed() {
-      broadcast({ type: "changed" });
+    changed(file) {
+      broadcast({ type: "changed", file });
+      // A tab that connects before the next plan must not get the drafts from before the change.
+      chunks.clear();
+      void drafts.changed();
     },
     async close() {
       closed = true;
+      await drafts.close();
       watcher.close();
       for (const client of clients.keys()) client.close();
       const slot = rendering;
@@ -385,22 +455,20 @@ async function readReport(path: string): Promise<FindingsReport | null> {
 }
 
 /**
- * Sends the latest draft, or the one byte range a `Range` header asks for:
- * the draft player seeks by range requests. Its directory must be a real
- * one inside the project, and the file is not followed if it is a link.
+ * Sends an MP4, or the one byte range a `Range` header asks for: a video
+ * element seeks by range requests. Its directory must be a real one inside
+ * the project, and the file is not followed if it is a link.
  */
-async function sendDraft(
-  root: string,
+async function sendMp4(
+  path: Promise<string | undefined>,
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
-  const drafts = await realDirectory(root, DRAFTS).catch(() => undefined);
+  const file = await path.catch(() => undefined);
   const handle =
-    drafts === undefined
+    file === undefined
       ? undefined
-      : await open(join(drafts, "draft.mp4"), constants.O_RDONLY | constants.O_NOFOLLOW).catch(
-          () => undefined,
-        );
+      : await open(file, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
   if (handle === undefined) {
     response.writeHead(404).end();
     return;
@@ -484,4 +552,30 @@ function requestedFps(request: IncomingMessage): number | undefined | null {
   if (value === null) return undefined;
   const fps = Number(value);
   return /^\d+$/.test(value) && fps >= 1 && fps <= MAX_FPS ? fps : null;
+}
+
+/** Whether `value` has the shape of a page's layout: clips with their parents first, media in them. */
+function isLayout(value: unknown): value is Layout {
+  if (typeof value !== "object" || value === null) return false;
+  const { width, height, fps, frames, clips, media } = value as Partial<Layout>;
+  const count = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  if (![width, height, fps, frames].every((n) => count(n) && n! > 0)) return false;
+  if (!Array.isArray(clips) || !Array.isArray(media)) return false;
+  const ids = new Set<string>();
+  for (const clip of clips as unknown[]) {
+    if (typeof clip !== "object" || clip === null) return false;
+    const { id, parentId, name, start, frames, overlap, source } = clip as Partial<ClipInfo>;
+    if (typeof id !== "string" || ids.has(id)) return false;
+    if (parentId !== null && (typeof parentId !== "string" || !ids.has(parentId))) return false;
+    if (![start, frames, overlap].every(count)) return false;
+    if (![name, source].every((one) => one === undefined || typeof one === "string")) return false;
+    ids.add(id);
+  }
+  return (media as unknown[]).every((one) => {
+    if (typeof one !== "object" || one === null) return false;
+    const { src, clip } = one as Partial<Layout["media"][number]>;
+    return (
+      typeof src === "string" && (clip === null || (typeof clip === "string" && ids.has(clip)))
+    );
+  });
 }

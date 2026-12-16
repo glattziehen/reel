@@ -179,6 +179,20 @@ select:hover,
   pointer-events: auto;
 }
 
+.stage-drafts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.stage-draft {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
 .stage-marks {
   position: absolute;
   inset: 0;
@@ -503,6 +517,22 @@ select:hover,
 .timeline-marks {
   position: absolute;
   inset: 0;
+}
+
+/* Background drafts, as a player shows what it has buffered: a faint fill where a draft is ready. */
+.timeline-chunks {
+  position: absolute;
+  inset: 0;
+}
+
+.timeline-chunk {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.timeline-chunk.ready {
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
 }
 
 .timeline-mark {

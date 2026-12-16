@@ -105,7 +105,7 @@ export type RenderResult = {
  */
 const CAPTURE_FORMAT: Record<Quality, ImageFormat> = { full: "jpeg", draft: "jpeg" };
 
-type Encoding = {
+export type Encoding = {
   format: ImageFormat;
   /** Frames per second of the output. */
   fps: number;
@@ -127,7 +127,10 @@ export function encoderThreads(pixels: number): number {
   return Math.max(1, Math.ceil(pixels / (1920 * 1080)));
 }
 
-function encoderArgs({ codec, quality, crf, preset }: RenderOptions, pixels: number): string[] {
+export function encoderArgs(
+  { codec, quality, crf, preset }: Pick<RenderOptions, "codec" | "quality" | "crf" | "preset">,
+  pixels: number,
+): string[] {
   const draft = quality === "draft";
   if (codec === "av1") {
     // Limit parallelism inside each worker. FFmpeg treats -crf 0 as unset
@@ -158,7 +161,7 @@ function encoderArgs({ codec, quality, crf, preset }: RenderOptions, pixels: num
 }
 
 /** `chunk`: the output frames `[first, end)` one worker encodes. */
-type Segment = { chunk: Window; path: string };
+export type Segment = { chunk: Window; path: string };
 
 /** The clip named `name`; throws, listing the names there are, when none is. */
 export function clipNamed(clips: ClipInfo[], name: string): ClipInfo {
@@ -315,7 +318,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
   }
 }
 
-async function encodeChunk(
+export async function encodeChunk(
   session: Session,
   segment: Segment,
   encoding: Encoding,

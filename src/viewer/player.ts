@@ -1,11 +1,16 @@
-// The transport: real-time playback on the soundtrack's clock that drops
-// frames a slow seek cannot keep up with, or, frame-exact, every sample in
-// turn at most at the playback rate. Positions are in the video's frames; at a rate above the
+// The transport: real-time playback on the soundtrack's clock, its picture
+// from a chunk's background draft where one is ready and from the live page
+// elsewhere, dropping frames a slow seek cannot keep up with; or,
+// frame-exact, every sample of the live page in turn at most at the
+// playback rate. Paused, the live page shows the exact frame. Positions are in the video's frames; at a rate above the
 // video's fps, playback shows the frames between them, as a render at that
 // rate does.
 import { sampleAt, sampleIndices, type Samples } from "../runtime/frames.ts";
 import type { Soundtrack } from "./audio.ts";
+import type { DraftPicture } from "./drafts.ts";
 import type { Stage } from "./stage.ts";
+
+const LIVE_WHILE_RENDERING = 15;
 
 export class Player {
   /** Playback position in frames; fractional while playing in real time. */
@@ -19,10 +24,15 @@ export class Player {
   /** Shows every frame in turn instead of the frame for the wall clock. */
   exact = false;
   private lastStep = 0;
+  /** Whether the picture comes from a draft now, not the live page. */
+  private drafted = false;
+  /** When the live page was last asked for a picture while playing. */
+  private lastLive = 0;
 
   constructor(
     private readonly stage: Stage,
     private readonly sound: Soundtrack,
+    private readonly drafts: DraftPicture,
     /** Native `<video>` playback in the page follows real-time playback. */
     private readonly setPlaying: (playing: boolean) => void,
     /** After every change of position or play state. */
@@ -73,6 +83,7 @@ export class Player {
     this.playing = false;
     this.setPlaying(false);
     this.sound.stop();
+    this.leaveDraft();
     this.seek(this.frame);
   }
 
@@ -83,11 +94,13 @@ export class Player {
 
   /** Shows `frame`, clamped to the video; while playing, playback continues from there. */
   seek(frame: number): void {
-    if (this.playing && !this.exact) {
+    if (this.playing && !this.exact && !this.drafted) {
       // Restart native playback even for a one-frame scrub.
       this.setPlaying(false);
       this.setPlaying(true);
     }
+    // A draft takes over again on the next tick, seeked exactly to the new position.
+    this.leaveDraft();
     this.position = Math.min(Math.max(0, Math.round(frame)), this.end);
     this.lastStep = performance.now();
     if (this.playing && !this.exact) this.sound.start(this.position / this.fps);
@@ -100,16 +113,26 @@ export class Player {
     this.playing = false;
     this.setPlaying(false);
     this.sound.stop();
+    this.leaveDraft();
     this.seek(this.frame + frames);
   }
 
   setExact(exact: boolean): void {
     this.exact = exact;
     if (!this.playing) return;
+    this.leaveDraft();
     this.setPlaying(!exact);
     if (exact) this.sound.stop();
     else this.sound.start(this.position / this.fps);
     this.lastStep = performance.now();
+  }
+
+  /** The live page shows again; the next seek or tick draws it. */
+  private leaveDraft(): void {
+    this.drafts.hide();
+    // The live page's footage rested under the draft; playing live, it plays again.
+    if (this.drafted && this.playing && !this.exact) this.setPlaying(true);
+    this.drafted = false;
   }
 
   private readonly tick = (now: number) => {
@@ -134,9 +157,29 @@ export class Player {
       if (heard === undefined) this.position += ((wall - this.lastStep) / 1000) * this.fps;
       else this.position = Math.max(this.position, heard * this.fps);
       this.lastStep = wall;
-      // A display faster than the playback rate sees one sample several times.
       const index = this.sample;
-      if (index < count && index !== shown) this.stage.seek(sampleAt(samples, index));
+      if (index < count) {
+        // Drafts hold the video's own frames only.
+        const draft =
+          this.playbackRate === this.fps ? this.drafts.show(this.position, this.fps) : false;
+        if (!draft) this.drafts.hide();
+        const left = this.drafted && !draft;
+        if (draft !== this.drafted) {
+          this.drafted = draft;
+          // The live page's footage rests while a draft shows.
+          this.setPlaying(!draft);
+        }
+        // A display faster than the playback rate sees one sample several times.
+        // While drafts render, live pictures come at most LIVE_WHILE_RENDERING
+        // a second: a heavy page drawn every frame takes the CPU the renders need.
+        // Only where drafts can show: at another rate the live page is all there is.
+        const capped = this.drafts.rendering && this.playbackRate === this.fps;
+        const due = !capped || wall - this.lastLive >= 1000 / LIVE_WHILE_RENDERING;
+        if (!draft && (left || (index !== shown && due))) {
+          this.lastLive = wall;
+          this.stage.seek(sampleAt(samples, index));
+        }
+      }
     }
     // The last sample shows for its whole duration, its sound included; paused, a whole frame.
     if (this.sample >= count) {

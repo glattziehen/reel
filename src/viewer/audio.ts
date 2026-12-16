@@ -27,8 +27,11 @@ export class Soundtrack {
   set(page: ReelPage): void {
     this.tracks = audioTracks(page, { first: 0, end: page.frames });
     for (const { src } of this.tracks) this.load(src);
-    const at = this.time();
-    if (at !== undefined) this.start(at);
+    // The transport runs on: restarting at the heard time would set it back by the output's delay.
+    if (this.anchor === undefined) return;
+    this.silence();
+    const begin = Math.max(this.anchor.when, this.context.currentTime + LEAD);
+    for (const track of this.tracks) this.schedule(track, begin);
   }
 
   /** Plays the mix from transport second `t`, replacing what played. */
@@ -42,11 +45,16 @@ export class Soundtrack {
 
   stop(): void {
     this.anchor = undefined;
-    for (const source of this.sources) {
+    this.silence();
+  }
+
+  private silence(buffer?: AudioBuffer): void {
+    this.sources = this.sources.filter((source) => {
+      if (buffer !== undefined && source.buffer !== buffer) return true;
       source.stop();
       source.disconnect();
-    }
-    this.sources = [];
+      return false;
+    });
   }
 
   /**
@@ -65,6 +73,20 @@ export class Soundtrack {
     return anchor.at + Math.max(0, heard - anchor.when);
   }
 
+  /** Replace only the changed sound. Other tracks keep playing on the same clock. */
+  reload(file: string): void {
+    const changed = [...this.loading.keys()].filter(
+      (src) => file === src || file === `public/${src}`,
+    );
+    for (const src of changed) {
+      const buffer = this.decoded.get(src);
+      if (buffer !== undefined) this.silence(buffer);
+      this.loading.delete(src);
+      this.decoded.delete(src);
+      if (this.tracks.some((track) => track.src === src)) this.load(src);
+    }
+  }
+
   private load(src: string): void {
     if (this.loading.has(src)) return;
     // `src` is the URL path the page loads, without its leading `/`.
@@ -77,6 +99,8 @@ export class Soundtrack {
       .catch(() => undefined);
     this.loading.set(src, loading);
     void loading.then((buffer) => {
+      // Forgotten meanwhile: the file changed, and a fresh load is under way.
+      if (this.loading.get(src) !== loading) return;
       const tracks = this.tracks.filter((track) => track.src === src);
       if (buffer === undefined) {
         for (const track of tracks) this.failed(track);
