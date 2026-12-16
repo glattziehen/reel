@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0](https://github.com/glattziehen/reel/compare/v0.1.2...v0.2.0) - 2026-12-16
+
+### Features
+
+- Show a progress bar while reel render captures frames ([#95](https://github.com/glattziehen/reel/pull/95))
+- [**breaking**] Simplify video review and keep comments until deleted ([#98](https://github.com/glattziehen/reel/pull/98))
+- Support AV1 encoding and MKV output in reel render ([#96](https://github.com/glattziehen/reel/pull/96))
+- Play preview from background drafts that re-render on save ([#102](https://github.com/glattziehen/reel/pull/102))
+
+### Bug fixes
+
+- Stop audio crackling during review playback ([#97](https://github.com/glattziehen/reel/pull/97))
+- _(preview)_ Print failed draft renders in the terminal and restore the button ([#93](https://github.com/glattziehen/reel/pull/93))
+- Name the install command when Playwright's Chromium is missing ([#92](https://github.com/glattziehen/reel/pull/92))
+- Play preview sound on one audio clock the picture follows ([#99](https://github.com/glattziehen/reel/pull/99))
+
+### Performance
+
+- Capture draft frames on demand in Linux Chromium ([#103](https://github.com/glattziehen/reel/pull/103))
+- Uncap draft capture on macOS ([#104](https://github.com/glattziehen/reel/pull/104))
+
+### Documentation
+
+- Serve the review UI by default after video changes ([#100](https://github.com/glattziehen/reel/pull/100))
+
+### Build and CI
+
+- Install Node and FFmpeg with pixi instead of apt ([#101](https://github.com/glattziehen/reel/pull/101))
+
+### Other
+
+- Open the release pull request as a draft ([#91](https://github.com/glattziehen/reel/pull/91))
+
 ## [0.1.2](https://github.com/glattziehen/reel/compare/v0.1.1...v0.1.2) - 2026-12-16
 
 ### Features
