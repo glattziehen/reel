@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { cliPath, viewerDir } from "../assets.ts";
 import type { Server } from "../browser/server.ts";
-import type { Finding } from "../checks/findings.ts";
+import { formatFinding, type Finding } from "../checks/findings.ts";
 import type { CommentReply, CommentRequest, CommentState } from "../viewer/comments.ts";
 import {
   COMMENTS_PATH,
@@ -53,9 +53,10 @@ const DRAFTS = ".reel/cache/drafts";
  * that pushes each video's findings file whenever a `reel check` rewrites
  * it, each video's review comments (`.reel/comments.json`, or
  * `comments-<name>.json`), and draft renders. `root` is the project,
- * symlinks resolved.
+ * symlinks resolved. `warn` gets each line about a draft render that
+ * failed: the viewer shows its error only briefly.
  */
-export async function createHub(root: string): Promise<Hub> {
+export async function createHub(root: string, warn: (line: string) => void): Promise<Hub> {
   /** Each open viewer, and the video it shows. */
   const clients = new Map<Client, string>();
   let server: Server | undefined;
@@ -240,11 +241,16 @@ export async function createHub(root: string): Promise<Hub> {
         parsed = { error: `reel render exited with ${result.code}` };
       }
       if (result.code === 2 || parsed.error !== undefined) {
-        reply(500, { error: parsed.error ?? "the render failed" });
+        const error = parsed.error ?? "the render failed";
+        warn(`draft render of ${video} failed: ${error}`);
+        reply(500, { error });
         return;
       }
       if (parsed.path === undefined) {
-        reply(500, { error: "the video does not render", findings: parsed.findings ?? [] });
+        const findings = parsed.findings ?? [];
+        warn(`draft render of ${video} failed: the video does not render`);
+        for (const finding of findings) warn(formatFinding(finding));
+        reply(500, { error: "the video does not render", findings });
         return;
       }
       await rename(output, join(drafts, "draft.mp4"));
@@ -294,8 +300,9 @@ export async function createHub(root: string): Promise<Hub> {
       }
       if (path === RENDER_PATH) {
         render(request, response).catch((error: unknown) => {
-          if (response.headersSent) return;
           const message = error instanceof Error ? error.message : String(error);
+          warn(`draft render failed: ${message}`);
+          if (response.headersSent) return;
           response
             .writeHead(500, { "content-type": "application/json" })
             .end(JSON.stringify({ error: message } satisfies RenderReply));

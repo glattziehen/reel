@@ -11,6 +11,7 @@ import { projectPort } from "../src/cli/commands/preview.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
 import { cli, fixtureProject, pixel, probe, reelIn, withWorkers } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 /** A running `reel preview --json` in `root`. */
 type Preview = {
@@ -22,9 +23,19 @@ type Preview = {
   stop(): Promise<number | null>;
 };
 
-async function startPreview(root: string, ...args: string[]): Promise<Preview> {
+function startPreview(root: string, ...args: string[]): Promise<Preview> {
+  return startPreviewWith(process.env, root, ...args);
+}
+
+/** `startPreview` with the environment `env`, which the draft renders it starts inherit. */
+async function startPreviewWith(
+  env: NodeJS.ProcessEnv,
+  root: string,
+  ...args: string[]
+): Promise<Preview> {
   const child = spawn(process.execPath, [cli, "preview", "--json", ...args], {
     cwd: root,
+    env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let errors = "";
@@ -778,6 +789,38 @@ describe("reel preview: the live viewer", () => {
 });
 
 // Their own preview of an untouched fixture: the live viewer's tests edit its text.
+describe("reel preview: a draft render that fails", () => {
+  test("says why in the terminal, and the button is ready to render again", async () => {
+    const root = await fixtureProject("preview");
+    // No Chromium for the render the preview starts; the test's own browser is unaffected.
+    const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: await tempDir("browsers") };
+    const preview = await startPreviewWith(env, root);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(preview.url);
+      await page.locator(".time", { hasText: "f0 / f79" }).waitFor();
+      const render = page.getByTitle("Render the video with reel render --draft and play the MP4");
+
+      await render.click();
+
+      await preview.stderr("draft render of video failed: ");
+      // The error flashes on the button, then its label comes back.
+      await page.waitForFunction(
+        (title) => {
+          const button = document.querySelector<HTMLButtonElement>(`button[title="${title}"]`)!;
+          return button.textContent === "Draft render" && !button.disabled;
+        },
+        await render.getAttribute("title"),
+        { timeout: 60_000 },
+      );
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+});
+
 describe("reel preview: review comments", () => {
   let root: string;
   let preview: Preview;
