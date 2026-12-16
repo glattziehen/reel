@@ -62,7 +62,9 @@ export class DraftPicture {
     const video = this.load(chunk);
     if (video !== this.shown) {
       if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.seeking) {
-        if (Math.abs(video.currentTime - at) > SEEK) video.currentTime = at;
+        // The live page shows until it can: never the chunk before, frozen over it.
+        this.hide();
+        if (video.error === null && Math.abs(video.currentTime - at) > SEEK) video.currentTime = at;
         return false;
       }
       this.hide();

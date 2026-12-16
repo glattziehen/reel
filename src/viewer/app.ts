@@ -330,6 +330,9 @@ function connect(): void {
   // would miss every push after a restart: it tries again each second.
   socket.addEventListener("close", () => {
     setStatus(false);
+    // Saves go unheard until the server is back, so no draft can be trusted.
+    drafts.drop();
+    timeline.setChunks([]);
     setTimeout(connect, 1000);
   });
 }
@@ -631,10 +634,16 @@ function changed(): void {
   if (page !== undefined) resume = frame;
   clearTimeout(hashTimer);
   hashTimer = setTimeout(writeHash, 250);
-  // Background drafts render from the playhead on; the server hears where it rests.
+  // Background drafts render from the playhead on: the server hears where it
+  // rests, and, while playing, each chunk it enters.
   clearTimeout(layoutTimer);
-  if (!player.playing && frame !== postedAt) layoutTimer = setTimeout(postLayout, 500);
+  if (player.playing) {
+    if (chunkOf(frame) !== chunkOf(postedAt)) postLayout();
+  } else if (frame !== postedAt) layoutTimer = setTimeout(postLayout, 500);
 }
+
+const chunkOf = (frame: number) =>
+  drafts.states.findIndex((one) => one.first <= frame && frame < one.end);
 
 let layoutTimer: ReturnType<typeof setTimeout> | undefined;
 let postedAt = -1;
@@ -645,6 +654,7 @@ function postLayout(): void {
   const { width, height, fps, frames, clips, media } = page;
   postedAt = player.frame;
   const body: ChunksRequest = {
+    project: document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "",
     video,
     layout: {
       width,

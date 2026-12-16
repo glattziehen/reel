@@ -30,6 +30,8 @@ export const CHUNKS_PATH = "/__reel/chunks/";
 
 /** What the viewer tells the server of a video for its background drafts. */
 export type ChunksRequest = {
+  /** The project the page was served for; another project's preview on the port ignores it. */
+  project: string;
   video: string;
   layout: Layout;
   /** The playhead, a frame. */

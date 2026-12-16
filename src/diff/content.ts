@@ -85,6 +85,51 @@ export function clipRefs(parsed: ParsedScript, line: number): ClipRefs | undefin
   return { imports: [...specifiers].sort(), strings: [...strings].sort(), root };
 }
 
+/**
+ * What the file's default export shows outside the `<Clip>` elements
+ * written at `lines`: what draws over every clip, such as a bar or a frame
+ * around a montage. `undefined` when the file has no default export.
+ */
+export function outsideRefs(parsed: ParsedScript, lines: number[]): ClipRefs | undefined {
+  const program = parsed.program;
+  if (program === undefined) return undefined;
+  const parents = new Map<Node, Node>();
+  const clips: Node[] = [];
+  let exported: Node | undefined;
+  walk(program, (node, parent) => {
+    if (parent !== undefined) parents.set(node, parent);
+    if (node.type === "ExportDefaultDeclaration") exported = node;
+    if (node.type === "JSXElement" && lines.includes(lineOf(parsed.lines, node.start))) {
+      clips.push(node);
+    }
+  });
+  if (exported === undefined) return undefined;
+  const outside = (node: Node) => !clips.some((clip) => inside(node, clip));
+  const specifiers = new Set<string>();
+  const strings = new Set<string>();
+  const done = new Set<Node>();
+  const queue = [exported];
+  while (queue.length > 0) {
+    const node = queue.pop()!;
+    if (done.has(node)) continue;
+    done.add(node);
+    walk(node, (one) => {
+      if (!outside(one)) return;
+      if (one.type === "Literal" && typeof one["value"] === "string") strings.add(one["value"]);
+      if (one.type === "TemplateElement") {
+        strings.add(((one["value"] as { cooked?: string } | null)?.cooked ?? "") as string);
+      }
+    });
+    for (const reference of references(node).filter(outside)) {
+      const binding = resolve(reference, parents);
+      if (binding === undefined || inside(binding.node, node)) continue;
+      if (binding.kind === "import") specifiers.add(binding.specifier);
+      else if (binding.kind === "declaration") queue.push(binding.node);
+    }
+  }
+  return { imports: [...specifiers].sort(), strings: [...strings].sort(), root: true };
+}
+
 /** Where an element is kept for later rather than rendered in place. */
 const STORED = new Set([
   "VariableDeclarator",

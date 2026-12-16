@@ -1487,6 +1487,7 @@ describe("reel preview: background drafts", () => {
         (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
       );
     await writeWav(join(root, "public", "b.wav"), tone(1));
+    await writeWav(join(root, "public", "c.wav"), tone(1));
     const preview = await startPreview(root);
     const browser = await chromium.launch();
     try {
@@ -1522,6 +1523,10 @@ describe("reel preview: background drafts", () => {
         "b",
         "c",
       ]);
+      // Named by no source, placed by the page in c.
+      await edit("public/c.wav", () => writeWav(join(root, "public", "c.wav"), tone(0.5)), ["c"]);
+      // Drawn outside every clip, so over all of them.
+      await edit("src/bar.tsx", replace("src/bar.tsx", "50%", "60%"), ["a", "b", "c"]);
       await edit("src/styles.css", replace("src/styles.css", "#333", "#444"), ["a", "b", "c"]);
     } finally {
       await browser.close();
@@ -1536,6 +1541,7 @@ describe("reel preview: background drafts", () => {
       (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
     );
     await writeWav(join(root, "public", "b.wav"), tone);
+    await writeWav(join(root, "public", "c.wav"), tone);
     const preview = await startPreview(root);
     const browser = await chromium.launch({
       args: ["--autoplay-policy=no-user-gesture-required"],
@@ -1546,7 +1552,7 @@ describe("reel preview: background drafts", () => {
       await page.goto(preview.url);
       await allReady(page);
       await page.locator(".play").click();
-      await page.waitForFunction(() => window.__scheduled.length === 1);
+      await page.waitForFunction(() => window.__scheduled.length === 2);
       // b's tone starts at frame 30: on the sound's clock, the draft's frame and the transport's agree.
       const seen = await page.evaluate(
         () =>
@@ -1573,12 +1579,29 @@ describe("reel preview: background drafts", () => {
       );
       expect(seen.length).toBeGreaterThan(10);
       for (const { draft, heard } of seen) expect(Math.abs(draft - heard)).toBeLessThan(2);
+      // A seek while playing: c's draft takes over at the new position, not where it was.
+      const box = (await page.locator(".timeline").boundingBox())!;
+      await page.mouse.click(box.x + box.width * (65 / 80), box.y + box.height / 2);
+      const apart = await page.waitForFunction(() => {
+        const shown = Array.from(document.querySelectorAll<HTMLVideoElement>(".stage-draft")).find(
+          (one) => !one.hidden && one.dataset["first"] === "50" && !one.seeking,
+        );
+        if (shown === undefined) return false;
+        const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+        return { draft: 50 + shown.currentTime * 30, frame };
+      });
+      const { draft, frame } = (await apart.jsonValue()) as { draft: number; frame: number };
+      expect(frame).toBeGreaterThanOrEqual(65);
+      expect(Math.abs(draft - frame)).toBeLessThan(3);
       await page.locator(".play").click();
       await page.waitForFunction(() =>
         Array.from(document.querySelectorAll<HTMLVideoElement>(".stage-draft")).every(
           (one) => one.hidden && one.paused,
         ),
       );
+      // A stopped server hears no saves: the viewer drops every draft.
+      await preview.stop();
+      await page.waitForFunction(() => document.querySelectorAll(".timeline-chunk").length === 0);
     } finally {
       await browser.close();
       await preview.stop();

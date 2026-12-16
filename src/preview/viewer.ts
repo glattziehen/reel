@@ -33,6 +33,7 @@ import {
 import { MAX_FPS } from "../render/encode.ts";
 import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
 import { Drafts } from "./drafts.ts";
+import type { ClipInfo } from "../runtime/index.ts";
 import type { Layout } from "./inputs.ts";
 import { accept, type Client } from "./socket.ts";
 
@@ -190,8 +191,14 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       response.writeHead(403).end();
       return;
     }
-    const body = JSON.parse(await readBody(request)) as Partial<ChunksRequest> | null;
-    const { video, layout, at } = body ?? {};
+    let body: Partial<ChunksRequest> | null;
+    try {
+      body = JSON.parse(await readBody(request)) as Partial<ChunksRequest> | null;
+    } catch {
+      response.writeHead(400).end();
+      return;
+    }
+    const { video, layout, at, project } = body ?? {};
     if (
       typeof video !== "string" ||
       !isVideoName(video) ||
@@ -199,6 +206,11 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       typeof at !== "number"
     ) {
       response.writeHead(400).end();
+      return;
+    }
+    // A tab left open on another project whose preview used this port.
+    if (project !== root) {
+      response.writeHead(409).end();
       return;
     }
     response.writeHead(204).end();
@@ -394,6 +406,8 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
     },
     changed() {
       broadcast({ type: "changed" });
+      // A tab that connects before the next plan must not get the drafts from before the change.
+      chunks.clear();
       void drafts.changed();
     },
     async close() {
@@ -536,15 +550,28 @@ function requestedFps(request: IncomingMessage): number | undefined | null {
   return /^\d+$/.test(value) && fps >= 1 && fps <= MAX_FPS ? fps : null;
 }
 
-/** Whether `value` has the shape of a page's layout; its clips and media are the page's own. */
+/** Whether `value` has the shape of a page's layout: clips with their parents first, media in them. */
 function isLayout(value: unknown): value is Layout {
   if (typeof value !== "object" || value === null) return false;
   const { width, height, fps, frames, clips, media } = value as Partial<Layout>;
-  return (
-    [width, height, fps, frames].every(
-      (n) => typeof n === "number" && Number.isFinite(n) && n > 0,
-    ) &&
-    Array.isArray(clips) &&
-    Array.isArray(media)
-  );
+  const count = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  if (![width, height, fps, frames].every((n) => count(n) && n! > 0)) return false;
+  if (!Array.isArray(clips) || !Array.isArray(media)) return false;
+  const ids = new Set<string>();
+  for (const clip of clips as unknown[]) {
+    if (typeof clip !== "object" || clip === null) return false;
+    const { id, parentId, name, start, frames, overlap, source } = clip as Partial<ClipInfo>;
+    if (typeof id !== "string" || ids.has(id)) return false;
+    if (parentId !== null && (typeof parentId !== "string" || !ids.has(parentId))) return false;
+    if (![start, frames, overlap].every(count)) return false;
+    if (![name, source].every((one) => one === undefined || typeof one === "string")) return false;
+    ids.add(id);
+  }
+  return (media as unknown[]).every((one) => {
+    if (typeof one !== "object" || one === null) return false;
+    const { src, clip } = one as Partial<Layout["media"][number]>;
+    return (
+      typeof src === "string" && (clip === null || (typeof clip === "string" && ids.has(clip)))
+    );
+  });
 }

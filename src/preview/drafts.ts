@@ -42,6 +42,8 @@ export class Drafts {
   /** Settles once the last render has ended and cleaned up. */
   private ended: Promise<void> = Promise.resolve();
   private planning = Promise.resolve();
+  /** Counts saves, so a plan that a save overtook is dropped. */
+  private revision = 0;
   private closed = false;
 
   constructor(
@@ -63,8 +65,14 @@ export class Drafts {
     return this.plan([video]);
   }
 
-  /** A project file changed: every video is planned again. */
+  /**
+   * A project file changed: every video is planned again. A plan already
+   * running read the files before the change, so it publishes nothing; and
+   * a render that failed may succeed now.
+   */
   changed(): Promise<void> {
+    this.revision++;
+    this.failed.clear();
     return this.plan([...this.videos.keys()]);
   }
 
@@ -83,12 +91,19 @@ export class Drafts {
   /** Plans `names` again, one plan at a time, then publishes and renders. */
   private plan(names: string[]): Promise<void> {
     const planned = this.planning.then(async () => {
+      const revision = this.revision;
       for (const name of names) {
         const state = this.videos.get(name);
         if (state === undefined) continue;
-        const chunks = await keyed(this.root, name, state.layout);
+        // A layout the files cannot be planned from shows live.
+        const chunks = await keyed(this.root, name, state.layout).catch(() => []);
+        const keys = new Set(chunks.map((one) => one.key));
         const before = new Set(state.chunks.map((chunk) => chunk.key));
-        state.fresh = new Set(chunks.map((one) => one.key).filter((key) => !before.has(key)));
+        // An edit's chunks keep their place in the queue until rendered.
+        state.fresh = new Set([
+          ...[...state.fresh].filter((key) => keys.has(key)),
+          ...[...keys].filter((key) => !before.has(key)),
+        ]);
         state.chunks = chunks;
       }
       const dir = await realDirectory(this.root, CHUNKS_DIR);
@@ -97,6 +112,7 @@ export class Drafts {
           .filter((name) => name.endsWith(".mp4"))
           .map((name) => name.slice(0, -4)),
       );
+      if (revision !== this.revision) return;
       this.publish();
       this.next();
     });

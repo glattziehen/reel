@@ -11,7 +11,7 @@ import { parseScript, lintScript, type ParsedScript } from "../checks/lint/scrip
 import { parseSheet, sheetRefs } from "../checks/lint/style.ts";
 import { isVideoFile } from "../project/config.ts";
 import type { ClipInfo } from "../runtime/index.ts";
-import { clipRefs } from "./content.ts";
+import { clipRefs, outsideRefs, type ClipRefs } from "./content.ts";
 
 export type Side = "work" | "base";
 
@@ -26,6 +26,12 @@ export type Edits = {
    * (a wrapper's style, a context's value) reaches the clips inside.
    */
   byClip(side: Side, clips: ClipInfo[]): Map<string, string[]>;
+  /**
+   * The changed files the working tree's video shows outside `clips` (the
+   * ones written in its file): what draws over every clip. Every changed
+   * file when its source cannot tell.
+   */
+  outside(clips: ClipInfo[]): string[];
 };
 
 const SOURCE_DIR = "src";
@@ -124,6 +130,18 @@ export async function editsOf(
       }
       return edited;
     },
+    outside(clips) {
+      const parsed = trees.work?.scripts.get(video);
+      const lines = clips.flatMap((clip) => {
+        const match = clip.source === undefined ? null : /^(.*):(\d+)$/.exec(clip.source);
+        return match?.[1] === video ? [Number(match[2])] : [];
+      });
+      const refs = parsed === undefined ? undefined : outsideRefs(parsed, lines);
+      if (refs === undefined) return relevant;
+      const files = reach(namedBy(video, refs, exists));
+      files.add(video);
+      return relevant.filter((one) => files.has(one));
+    },
   };
 }
 
@@ -145,7 +163,15 @@ function shows(
     return changed;
   }
   const file = match![1]!;
-  const named = [
+  // The clip's own file, but not all it imports: only what the clip names.
+  const files = reach(namedBy(file, refs, exists));
+  files.add(file);
+  return changed.filter((one) => files.has(one));
+}
+
+/** The project files `refs`, read in `file`, name. */
+function namedBy(file: string, refs: ClipRefs, exists: (path: string) => boolean): string[] {
+  return [
     ...refs.imports.map((url) => target(file, { url, from: "file" }, exists)),
     // A string may be a URL the page loads, or a path the bundler resolves.
     ...refs.strings.flatMap((url) => [
@@ -153,10 +179,6 @@ function shows(
       target(file, { url, from: "file" }, exists),
     ]),
   ].filter((one) => one !== undefined);
-  // The clip's own file, but not all it imports: only what the clip names.
-  const files = reach(named);
-  files.add(file);
-  return changed.filter((one) => files.has(one));
 }
 
 /**

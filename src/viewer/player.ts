@@ -95,6 +95,8 @@ export class Player {
       this.setPlaying(false);
       this.setPlaying(true);
     }
+    // A draft takes over again on the next tick, seeked exactly to the new position.
+    this.leaveDraft();
     this.position = Math.min(Math.max(0, Math.round(frame)), this.end);
     this.lastStep = performance.now();
     if (this.playing && !this.exact) this.sound.start(this.position / this.fps);
@@ -124,6 +126,8 @@ export class Player {
   /** The live page shows again; the next seek or tick draws it. */
   private leaveDraft(): void {
     this.drafts.hide();
+    // The live page's footage rested under the draft; playing live, it plays again.
+    if (this.drafted && this.playing && !this.exact) this.setPlaying(true);
     this.drafted = false;
   }
 
@@ -152,7 +156,9 @@ export class Player {
       const index = this.sample;
       if (index < count) {
         // Drafts hold the video's own frames only.
-        const draft = this.playbackRate === this.fps && this.drafts.show(this.position, this.fps);
+        const draft =
+          this.playbackRate === this.fps ? this.drafts.show(this.position, this.fps) : false;
+        if (!draft) this.drafts.hide();
         const left = this.drafted && !draft;
         if (draft !== this.drafted) {
           this.drafted = draft;

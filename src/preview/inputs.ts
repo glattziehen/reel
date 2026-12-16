@@ -4,7 +4,8 @@
 // clip that shows in it (a neighbour only where a transition overlaps), on
 // the files those clips show (`src/diff/edits.ts`: their modules, what those
 // import, the media they name), on the media the page placed in them, and
-// on what touches every clip (stylesheets, the manifest, the video's file).
+// on what touches every clip (stylesheets, the manifest, the video's file
+// and what it draws outside its clips).
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,7 +51,13 @@ export async function planChunks(
     placed.set(clip, [...(placed.get(clip) ?? []), file]);
     owned.add(file);
   }
-  const everywhere = [videoFile, ...edits.everywhere.filter((file) => !owned.has(file))];
+  // `byClip` lists what touches every clip in each clip too; it is added once, here.
+  const global = new Set(edits.everywhere);
+  const everywhere = [
+    videoFile,
+    ...edits.everywhere.filter((file) => !owned.has(file)),
+    ...edits.outside(clips),
+  ];
 
   const windows = clipWindows(clips, frames);
   const starts = clips
@@ -69,9 +76,8 @@ export async function planChunks(
     });
     const inputs = new Set(everywhere);
     for (const clip of inside) {
-      for (const file of [...(shown.get(clip.id) ?? []), ...(placed.get(clip.id) ?? [])]) {
-        inputs.add(file);
-      }
+      for (const file of shown.get(clip.id) ?? []) if (!global.has(file)) inputs.add(file);
+      for (const file of placed.get(clip.id) ?? []) inputs.add(file);
     }
     return { first, end, clips: inside, inputs: [...inputs].sort() };
   });
