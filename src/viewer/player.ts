@@ -18,8 +18,8 @@ export class Player {
   playing = false;
   /** Shows every frame in turn instead of the frame for the wall clock. */
   exact = false;
-  private anchor = { wall: 0, position: 0 };
   private lastStep = 0;
+  private lag = 0;
 
   constructor(
     private readonly stage: Stage,
@@ -64,8 +64,9 @@ export class Player {
     this.playing = true;
     this.setPlaying(!this.exact);
     this.sound.mute(this.exact);
-    this.anchor = { wall: performance.now(), position: this.position };
+    this.lag = 0;
     this.lastStep = performance.now();
+    this.sound.sync(this.position / this.fps, true);
     requestAnimationFrame(this.tick);
     this.changed();
   }
@@ -86,16 +87,16 @@ export class Player {
   /** Shows `frame`, clamped to the video; while playing, playback continues from there. */
   seek(frame: number): void {
     if (this.playing && !this.exact) {
-      // A jump smaller than the drift media tolerate would leave them where
-      // they were; stopped, they start again from the new frame.
+      // Restart native playback even for a one-frame scrub.
       this.sound.stop();
       this.setPlaying(false);
       this.setPlaying(true);
     }
     this.position = Math.min(Math.max(0, Math.round(frame)), this.end);
-    this.anchor = { wall: performance.now(), position: this.position };
-    this.stage.seek(this.position);
+    this.lag = 0;
+    this.lastStep = performance.now();
     this.sound.sync(this.position / this.fps, this.playing);
+    this.stage.seek(this.position);
     this.changed();
   }
 
@@ -112,7 +113,8 @@ export class Player {
     if (!this.playing) return;
     this.setPlaying(!exact);
     this.sound.mute(exact);
-    this.anchor = { wall: performance.now(), position: this.position };
+    this.lag = 0;
+    this.lastStep = performance.now();
   }
 
   private readonly tick = (now: number) => {
@@ -129,10 +131,21 @@ export class Player {
       }
     } else {
       const shown = this.sample;
-      this.position = this.anchor.position + ((now - this.anchor.wall) / 1000) * this.fps;
+      // Ease toward the primary track without rewinding the picture or
+      // interrupting the audio, even when output latency exceeds 200 ms.
+      const wall = performance.now();
+      const elapsed = (wall - this.lastStep) / 1000;
+      const limit = Math.min(elapsed * 0.5, Math.abs(this.lag));
+      const correction = Math.max(-limit, Math.min(limit, this.lag * elapsed * 2));
+      this.position += (elapsed - correction) * this.fps;
+      this.lastStep = wall;
       // A display faster than the playback rate sees one sample several times.
       const index = this.sample;
-      if (index < count && index !== shown) this.stage.seek(sampleAt(samples, index));
+      if (index < count) {
+        // Start new tracks before a slow frame can delay them.
+        this.lag = this.sound.sync(this.position / this.fps, true);
+        if (index !== shown) this.stage.seek(sampleAt(samples, index));
+      }
     }
     // The last sample shows for its whole duration, its sound included; paused, a whole frame.
     if (this.sample >= count) {
@@ -140,7 +153,6 @@ export class Player {
       this.pause();
       return;
     }
-    this.sound.sync(this.position / this.fps, true);
     this.changed();
     requestAnimationFrame(this.tick);
   };

@@ -6,11 +6,15 @@ import { audioTracks, gainAt, sourceAt, type AudioTrack } from "../media/clips.t
 import type { ReelPage } from "../runtime/index.ts";
 import { nativeRate } from "../runtime/frames.ts";
 
-// The element's clock and the transport's drift apart slowly; a jump this
-// large is a scrub or a stall, which a seek corrects.
-const DRIFT = 0.08;
+const DRIFT = 0.06;
+const SECONDARY_DRIFT = 0.2;
+const PERSISTENCE = 0.5;
 
-type Playing = { track: AudioTrack; element: HTMLAudioElement };
+type Playing = {
+  track: AudioTrack;
+  element: HTMLAudioElement;
+  drift: { since: number; direction: number } | undefined;
+};
 
 export class Soundtrack {
   private playing: Playing[] = [];
@@ -44,7 +48,7 @@ export class Soundtrack {
       // A fragment that runs to the file's end stops there, and sync restarts it at its start.
       element.loop = track.loop?.start === 0 && track.loop.end === undefined;
       element.playbackRate = nativeRate(track.speed);
-      return { track, element };
+      return { track, element, drift: undefined };
     });
     this.container.replaceChildren(...this.playing.map((one) => one.element));
   }
@@ -54,30 +58,59 @@ export class Soundtrack {
     if (muted) this.stop();
   }
 
-  /** Plays every track that sounds at second `t` from the matching point, and stops the rest. */
-  sync(t: number, playing: boolean): void {
-    for (const { track, element } of this.playing) {
+  /** Sync the mix and return the first active track’s sustained lag in seconds. */
+  sync(t: number, playing: boolean): number {
+    let primary: number | undefined;
+    let lag = 0;
+    for (const one of this.playing) {
+      const { track, element } = one;
       const local = t - track.start;
       if (!playing || this.muted || local < 0 || local >= track.duration) {
         if (!element.paused) element.pause();
         continue;
       }
-      element.volume = Math.min(1, gainAt(track, local));
+      const volume = Math.min(1, gainAt(track, local));
+      if (element.volume !== volume) element.volume = volume;
       const want = sourceAt(track, local, element.duration);
       if (want === undefined || want >= element.duration) {
         if (!element.paused) element.pause();
       } else if (element.paused) {
-        element.currentTime = want;
+        one.drift = undefined;
+        if (element.currentTime !== want) element.currentTime = want;
         // Rejected until the user has interacted with the page; the next sync retries.
         element.play().catch(() => {});
-      } else if (
-        Math.abs(element.currentTime - want) > DRIFT * track.speed ||
-        // Past a fragment's end, which the element does not know: wrap now, not at the drift.
-        element.currentTime >= (track.loop?.end ?? Infinity)
-      ) {
+      } else if (track.loop?.end !== undefined && element.currentTime >= track.loop.end) {
+        // The browser does not know where a fragment ends.
+        one.drift = undefined;
         element.currentTime = want;
+      } else {
+        // A busy frame can leave currentTime stale. Only correct a sustained
+        // error in the same direction, including time lost to buffering.
+        const offset = (want - element.currentTime) / track.speed;
+        const first = primary === undefined;
+        // A shared output delay is not drift between tracks. Only seek a
+        // secondary track if it falls out of step with the primary one.
+        const error = offset - (primary ?? 0);
+        primary ??= offset;
+        if (
+          element.seeking ||
+          element.readyState < HTMLMediaElement.HAVE_FUTURE_DATA ||
+          Math.abs(error) <= (first ? DRIFT : SECONDARY_DRIFT)
+        ) {
+          one.drift = undefined;
+        } else if (one.drift?.direction !== Math.sign(error)) {
+          one.drift = { since: t, direction: Math.sign(error) };
+        } else if (t - one.drift.since >= PERSISTENCE) {
+          if (first) lag = error;
+          else {
+            one.drift = undefined;
+            const target = sourceAt(track, Math.max(0, local - primary), element.duration);
+            if (target !== undefined && target < element.duration) element.currentTime = target;
+          }
+        }
       }
     }
+    return lag;
   }
 
   stop(): void {

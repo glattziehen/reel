@@ -1213,6 +1213,69 @@ describe("reel preview: media", () => {
 });
 
 describe("reel preview: sound over time", () => {
+  test.each([
+    { scenario: "slow frames", expected: 1 },
+    { scenario: "small lead", expected: 2 },
+    { scenario: "sustained drift", expected: 1 },
+  ])("audio stays in sync through $scenario", async ({ scenario, expected }) => {
+    const root = await fixtureProject("preview-sound");
+    await mkdir(join(root, "public"));
+    const tone = new Float32Array(4 * RATE).map(
+      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    await writeWav(join(root, "public", "tone.wav"), tone);
+    const preview = await startPreview(root);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(preview.url);
+      await page.waitForFunction(() => document.querySelector("audio")?.readyState === 4);
+      const { seeks, time, rates } = await page.evaluate(async (scenario) => {
+        const audio = document.querySelector("audio")!;
+        let count = 0;
+        audio.addEventListener("seeking", () => count++);
+        const rates: number[] = [];
+        audio.addEventListener("ratechange", () => rates.push(audio.playbackRate));
+        // Work before the player's animation callback makes its timestamp stale.
+        const start = performance.now();
+        const slowFrame = () => {
+          if (performance.now() - start > 300 && performance.now() - start < 1500) {
+            const until = performance.now() + 150;
+            while (performance.now() < until) {
+              /* busy frame */
+            }
+          }
+          if (performance.now() - start < 1500) requestAnimationFrame(slowFrame);
+        };
+        if (scenario === "slow frames") requestAnimationFrame(slowFrame);
+        else if (scenario === "small lead") {
+          // Advance the tone once. The picture should catch up at the original pitch and speed.
+          setTimeout(() => {
+            const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+            audio.currentTime = 0.05 + frame / 30 + 0.18;
+          }, 300);
+        } else {
+          // Lose 250 ms without seeking or triggering a buffering event.
+          setTimeout(() => {
+            audio.playbackRate = 0.5;
+          }, 300);
+          setTimeout(() => {
+            audio.playbackRate = 1;
+          }, 800);
+        }
+        document.querySelector<HTMLButtonElement>(".play")!.click();
+        await new Promise((resolve) => audio.addEventListener("pause", resolve, { once: true }));
+        return { seeks: count, time: audio.currentTime, rates };
+      }, scenario);
+      expect(rates).toEqual(scenario === "sustained drift" ? [0.5, 1] : []);
+      expect(seeks).toBe(expected);
+      expect(Math.abs(time - 3.05)).toBeLessThan(0.15);
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+
   test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
     const root = await fixtureProject("preview-sound");
     await mkdir(join(root, "public"));
