@@ -60,6 +60,7 @@ export function readTimeCheck(context: CheckContext): FrameCheck<ReadData> {
         (/^(pre|code)$/.test(elements[index]!.tag) || inCode(elements[index]!.parent));
       const texts = textBlocks(elements, canvas)
         .filter((block) => block.words.length > 0 && block.text !== "")
+        .filter((block) => !block.allow.includes("line_too_brief"))
         .filter((block) => !block.words.some((word) => inCode(word.element)))
         .map((block) => ({
           place: block.place,

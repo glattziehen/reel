@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { enableCompileCache } from "node:module";
 import { constants } from "node:os";
-import { FindingsError, formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
+import { FindingsError, formatFindings, hasErrors, type Finding } from "../checks/findings.ts";
 import { UsageError, type Command } from "./command.ts";
 
 // Node keeps the compiled code of the modules loaded after this in its
@@ -90,7 +90,7 @@ async function main(argv: string[]): Promise<number> {
 }
 
 function withFindings(text: string, findings: Finding[]): string {
-  return [text, ...findings.map(formatFinding)].filter((line) => line !== "").join("\n");
+  return [text, ...formatFindings(findings)].filter((line) => line !== "").join("\n");
 }
 
 function fail(json: boolean, error: unknown): number {

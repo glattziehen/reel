@@ -81,7 +81,7 @@ Make it move like a video, not a slideshow. These are defaults; when the user as
 ## The loop
 
 1. Write or edit the components.
-2. Run `npm run -s reel -- check` until it reports no error. Then read each note: if it describes something you did not mean, change it; if the design is deliberate, keep it as it is and tell the user why in one line. Never change a deliberate design, or add markup, only to make a note go away.
+2. Run `npm run -s reel -- check` until it reports no findings: fix what you did not mean, and mark a deliberate design with `data-allow` ([findings.md](findings.md)).
 3. Run `npm run -s reel -- frames` and look at the sheets whose paths it prints. In a project of several videos, add `--video <name>` (see [videos.md](videos.md)).
    The default sheets show each scene about 0.5 s in, at its middle and 0.5 s before its end, which can miss an entrance or the moment everything has settled. To see chosen moments of one scene, pass its frames as your code counts them, from 0 at the clip's start: `npm run -s reel -- frames --scene <name> --at 0,36,110` writes one labelled sheet of those frames.
    A sheet's tiles are small. To read a caption, a label or the area of a finding, crop to it: `npm run -s reel -- frames --at 45 --crop 200,100,1000,800` writes only that region of frame 45 (x, y, width, height in video pixels), enlarged up to 4 times. A finding's `rect` is in the same pixels, so pass its `x,y,w,h` as they are.

@@ -5,7 +5,7 @@ Read this when a finding's message and fix do not tell you what to change: every
 Every reel command reports problems as findings of one shape. In text, one line each, then its fix; `reel check` starts with a line that counts them:
 
 ```
-0 errors · 1 note (optional: change what you did not intend, keep the rest) · 42 frames sampled
+0 errors · 1 note (change what you did not mean; add data-allow="<code>" to a deliberate design) · 42 frames sampled
 note text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×20 px at 400,610): font size 16 px on screen, minimum 19.4 px (0.018 × the frame's short side) for "Teams"
   if not intended: raise the font size to at least 20 px as it shows on screen, after any scale or perspective on the text or its ancestors
 ```
@@ -13,7 +13,11 @@ note text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×20
 That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npm run -s reel -- frames --at 30 --crop 400,610,120,20`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
 
 - `error`: the video is wrong or broken, whatever you meant. Fix it; the command exits 1 while one is left. Its fix line starts with `fix:`.
-- `note`: advice on readability or taste from a rule that cannot know what you meant; the command still exits 0. If the note describes something you did not mean, change it; its fix, after `if not intended:`, is a suggestion. If the design is deliberate, such as text that runs off the frame on purpose or a panel that slides over a label, keep it as it is and tell the user why in one line. Never change a deliberate design, or add markup, only to make a note go away: the note shows again on every check, and that is fine.
+- `note`: advice on readability or taste from a rule that cannot know what you meant; the command still exits 0. If the note describes something you did not mean, change it; its fix, after `if not intended:`, is a suggestion.
+
+When a finding describes a deliberate design, such as a packed calendar whose labels overlap, add `data-allow="<code> …"` to the element or to a wrapper around the scene. `reel check` then skips those codes for that element and everything inside it, errors included. An overlap with text outside it is still reported. It covers the codes measured on an element: `nondeterministic_frame`, `text_overflow`, `text_overlap`, `out_of_canvas`, `text_too_small` and `line_too_brief`.
+
+In text, `reel check` shows three findings of one code per clip and counts the rest in one line; `--json` lists them all.
 
 `reel check` samples 2 frames per second plus the first, middle and last frame of the video and of every clip. A sampled finding is reported only when it lasts at least its minimum span (below), so a brief state during an entrance is not reported. Elements rendered from one line of a `map` share the line and differ in `rect`.
 
