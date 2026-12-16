@@ -27,9 +27,12 @@ import { CommentStore, type Comment } from "./comments.ts";
 import { FindingsPanel, seconds, type Listed } from "./findings.ts";
 import { Pause, Play, setLabel } from "./icons.ts";
 import { Player } from "./player.ts";
+import { DraftPicture } from "./drafts.ts";
 import {
+  CHUNKS_PATH,
   RENDER_PATH,
   SOCKET_PATH,
+  type ChunksRequest,
   type FindingsReport,
   type RenderReply,
   type ViewerMessage,
@@ -122,9 +125,11 @@ const stage = new Stage(
     refresh();
   },
 );
+const drafts = new DraftPicture(stage.overlay("stage-drafts", () => {}));
 const player = new Player(
   stage,
   sound,
+  drafts,
   (playing) => page?.setPlaying(playing),
   () => changed(),
 );
@@ -294,6 +299,8 @@ function connect(): void {
   socket.addEventListener("open", () => {
     setStatus(true);
     store.connected();
+    // A restarted server knows nothing of the page yet.
+    postLayout();
   });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data)) as ViewerMessage;
@@ -303,12 +310,20 @@ function connect(): void {
       renderFindings();
     } else if (message.type === "comments") {
       store.receive(message.state);
+    } else if (message.type === "chunks") {
+      if (message.video !== video) return;
+      drafts.set(message.chunks);
+      timeline.setChunks(message.chunks);
     } else if (message.type === "build") {
       build = message.findings;
       refresh();
-    } else if (failedBoot) {
-      failedBoot = false;
-      stage.reload();
+    } else {
+      // A draft may show the file as it was; the server's next chunks say.
+      drafts.drop();
+      if (failedBoot) {
+        failedBoot = false;
+        stage.reload();
+      }
     }
   });
   // The video's page reloads itself once the server is back, but this page
@@ -379,6 +394,7 @@ function refresh(): void {
     videoRate.textContent = `Video rate (${page.fps} fps)`;
     stage.resize(page.width, page.height);
     sound.set(page);
+    postLayout();
   }
   timeline.setClips(page === undefined ? [] : namedClips(page.clips, page.frames), player.frames);
   const errors = stageErrors();
@@ -615,6 +631,37 @@ function changed(): void {
   if (page !== undefined) resume = frame;
   clearTimeout(hashTimer);
   hashTimer = setTimeout(writeHash, 250);
+  // Background drafts render from the playhead on; the server hears where it rests.
+  clearTimeout(layoutTimer);
+  if (!player.playing && frame !== postedAt) layoutTimer = setTimeout(postLayout, 500);
+}
+
+let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+let postedAt = -1;
+
+/** Tells the server how the page places its clips, and where the playhead is, for background drafts. */
+function postLayout(): void {
+  if (page === undefined) return;
+  const { width, height, fps, frames, clips, media } = page;
+  postedAt = player.frame;
+  const body: ChunksRequest = {
+    video,
+    layout: {
+      width,
+      height,
+      fps,
+      frames,
+      clips,
+      media: media.map(({ src, clip }) => ({ src, clip })),
+    },
+    at: postedAt,
+  };
+  // A server that is down hears it again on reconnect.
+  void fetch(CHUNKS_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => {});
 }
 
 function writeHash(): void {

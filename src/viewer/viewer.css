@@ -179,6 +179,20 @@ select:hover,
   pointer-events: auto;
 }
 
+.stage-drafts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.stage-draft {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
 .stage-marks {
   position: absolute;
   inset: 0;
@@ -503,6 +517,34 @@ select:hover,
 .timeline-marks {
   position: absolute;
   inset: 0;
+}
+
+/* Background drafts along the ruler's foot: what plays from a draft, and what plays live. */
+.timeline-chunks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+}
+
+.timeline-chunk {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--muted);
+}
+
+.timeline-chunk.ready {
+  background: var(--info);
+}
+
+.timeline-chunk.rendering {
+  background: var(--note);
+}
+
+.timeline-chunk.stale {
+  background: var(--error);
 }
 
 .timeline-mark {
