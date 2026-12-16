@@ -828,6 +828,31 @@ describe("reel preview: review comments", () => {
     await preview?.stop();
   });
 
+  test("shortcut help is modal and playback buttons match the keys", async () => {
+    await page.keyboard.press("?");
+    const dialog = page.getByRole("dialog");
+    expect(await dialog.innerText()).toContain("N / J");
+    await page.keyboard.press("Home");
+    await showsTime("f45 /");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Next frame" }).click();
+    await showsTime("f46 /");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("l");
+    await showsTime("f60 /");
+    await page.keyboard.press("h");
+    await showsTime("f0 /");
+    await page.getByRole("button", { name: "Forward two seconds" }).click();
+    await showsTime("f60 /");
+    await page.getByRole("button", { name: "Back two seconds" }).click();
+    await showsTime("f0 /");
+    await page.goto(`${preview.url}#f=45`);
+    await page.reload();
+    await showsTime("f45 /");
+  });
+
   test("hover outlines the element; a click comments on it; the breadcrumb retargets an ancestor", async () => {
     const headline = await box(".headline");
     await page.mouse.move(headline.x + 20, headline.y + 10);
@@ -856,15 +881,28 @@ describe("reel preview: review comments", () => {
     );
   });
 
-  test("shift+click adds elements to one comment", async () => {
+  test("select multiple targets with the mouse", async () => {
+    await page.getByRole("button", { name: "Select multiple targets" }).click();
+    for (const selector of [".headline", ".label"]) {
+      const area = await box(selector);
+      await page.mouse.click(area.x + 20, area.y + 10);
+    }
+    await page.getByRole("button", { name: "Comment on selection" }).click();
+    expect(await outlines("picked")).toHaveLength(2);
+    await page.getByRole("button", { name: "Close and keep draft" }).click();
+  });
+
+  test("Shift-click selects several elements and C comments on them", async () => {
     const headline = await box(".headline");
     const label = await box(".label");
     await page.keyboard.down("Shift");
-    await page.mouse.click(headline.x + 20, headline.y + 10);
     await page.mouse.click(label.x + 10, label.y + 10);
+    await page.mouse.click(headline.x + 20, headline.y + 10);
     await page.keyboard.up("Shift");
     expect(await outlines("picked")).toHaveLength(2);
-    await page.mouse.click(label.x + 10, label.y + 10);
+    await page.keyboard.press("c");
+    await page.locator(".comment-input:focus").waitFor();
+    expect(await page.locator(".comment-input").inputValue()).toBe("");
     await write("Align these two on the left edge");
   });
 
@@ -891,6 +929,7 @@ describe("reel preview: review comments", () => {
     await page.locator(".comments-tab").click();
     // The viewer shows a comment once the server has stored it.
     await expect.poll(() => page.locator(".comments-tab").textContent()).toBe("Comments 5");
+    expect(await page.locator('.comment-card[data-comment="5"] .comment-targets').count()).toBe(0);
     // One numbered mark per target at this frame.
     expect(await page.locator(".comment-mark").count()).toBe(6);
     await expect.poll(agentFile).toBe(MARKDOWN);
@@ -933,6 +972,9 @@ describe("reel preview: review comments", () => {
     // Typed after the old note: the comment's text is the two run together.
     const edited = "Too much empty space on the rightLess empty space on the right";
     await expect.poll(agentFile).toContain(edited);
+    await page.getByRole("button", { name: "Copy comment 5" }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toBe(`(frame 45, frame 5 of clip label)\nthe whole frame\n\n${edited}\n\n---\n`);
     await page.reload();
     await showsTime("f45 / f79");
     await page.locator(".comments-tab").click();
@@ -967,7 +1009,7 @@ describe("reel preview: review comments", () => {
     expect(reply.status).toBe(200);
     await page.waitForTimeout(200);
     expect(await other.inputValue()).toBe("Darker background");
-    await page.locator(".comments-head").click({ position: { x: 5, y: 5 } });
+    await page.locator(".comments-actions").click({ position: { x: 5, y: 5 } });
     await expect.poll(() => other.inputValue()).toBe("Edited in another tab");
   });
 
@@ -1049,6 +1091,36 @@ describe("reel preview: review comments", () => {
     await expect.poll(ids).toContain("8");
   });
 
+  test("N and P follow frame order, including ties, and wrap without editing notes", async () => {
+    await page.keyboard.press("Home");
+    await showsTime("f0 /");
+    await page.keyboard.press("c");
+    await write("np");
+    await page.getByRole("button", { name: /^Findings/ }).click();
+    for (const [key, id] of [
+      ["n", 9],
+      ["n", 1],
+      ["j", 2],
+      ["k", 1],
+      ["p", 9],
+      ["p", 8],
+    ] as const) {
+      await page.keyboard.press(key);
+      expect(await page.locator(".comment-card:focus-within").getAttribute("data-comment")).toBe(
+        String(id),
+      );
+      await showsTime(id === 9 ? "f0 /" : "f45 /");
+    }
+    await page.getByRole("button", { name: "Next comment" }).click();
+    await showsTime("f0 /");
+    await page.getByRole("button", { name: "Next comment" }).click();
+    await showsTime("f45 /");
+    await page.getByRole("button", { name: "Next comment" }).click();
+    expect(await page.locator(".comment-card:focus-within .comment-id").textContent()).toBe("#2");
+    await page.locator('[data-comment="9"] .comment-delete').dblclick();
+    await expect.poll(ids).not.toContain("9");
+  });
+
   test("an open tab follows a restarted preview, and a comment that fails to save keeps its text", async () => {
     const port = new URL(preview.origin).port;
     await preview.stop();
@@ -1065,7 +1137,7 @@ describe("reel preview: review comments", () => {
     await page.waitForFunction(() => document.querySelector(".status")?.textContent === "live");
     await page.locator(".comment-add").click();
     await page.locator(".comment-pop").waitFor({ state: "hidden" });
-    await expect.poll(ids).toContain("9");
+    await expect.poll(ids).toContain("10");
   });
 });
 

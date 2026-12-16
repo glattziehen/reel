@@ -205,7 +205,7 @@ export function sortComments(comments: Comment[]): Comment[] {
 }
 
 /** `f45 · label f5`: the frame, and where it falls in the clip showing. */
-export function place(comment: Comment): string {
+function place(comment: Comment): string {
   const clip = comment.clip === undefined ? "" : ` · ${comment.clip.name} f${comment.clip.frame}`;
   return `f${comment.frame}${clip}`;
 }
