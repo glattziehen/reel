@@ -1,126 +1,55 @@
-Read this before animating anything beyond `appear` and a transition: how motion is computed, what reel cannot render, and how motion meets the checks.
+Read this when timing motion, looping, following a path, simulating state or drawing on canvas.
 
-# Animation
+# Motion math
 
-Every animated value is a function of the frame. reel seeks frames in any order, renders some twice to compare them, and splits the video across several browsers, so a component may never see the frame before the current one. Compute each value from `useFrame()` with `progress`, `lerp` and `ease`; keep nothing between renders.
+Use the enclosing clip's `frame = useFrame()` and the project's `{ fps } = useReel()`. Both hooks belong inside Reel. Derive related properties from the same clock so they stay aligned when timing changes.
 
-```tsx
-// src/scenes/stats.tsx
-import { appear, ease, lerp, progress, useFrame } from "reel";
+## Time and interpolation
 
-const rows = [
-  { label: "Users", value: 12400 },
-  { label: "Teams", value: 830 },
-  { label: "Countries", value: 41 },
-];
+- Convert seconds to timeline frames with `Math.round(seconds * fps)`. For a constant rate per second, use `value = initial + rate * (frame - start) / fps`.
+- A clip of N frames shows frames 0 through N−1 at project FPS. To reach a target on the last frame, end at N−1. `useReel().frames` is the whole video's length.
+- Higher output FPS gives fractional frames. Keep fractions for motion. Round only discrete outputs such as counters. Use `frame >= start` for a change that should persist.
 
-export function Stats() {
-  const frame = useFrame();
-  return (
-    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 40, background: "#0f172a", scale: 1 + frame * 0.0004 }}>
-      <h2 style={{ ...appear(frame), color: "#94a3b8", fontSize: 64, margin: 0 }}>This year</h2>
-      {rows.map((row, i) => {
-        // The rows enter after the heading, and their counts run while they do.
-        const count = Math.round(lerp(0, row.value, progress(frame, 10, 60, ease.inOut)));
-        return (
-          <div key={row.label} style={{ ...appear(frame, i + 1), color: "white", fontSize: 88 }}>
-            {row.label}: {count.toLocaleString("en-US")}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+```ts
+const p = progress(frame, start, end, ease.inOut);
+const value = lerp(from, to, p);
 ```
 
-- `appear(frame, order)` fades an element in and raises it into place over 0.8 s; each `order` starts 0.2 s after the one before, so `appear(frame, i)` in a `map` staggers a list. To enter later in the scene, shift the frame: `appear(frame - 60)` starts about 2 s in at 30 fps. Order 0 starts one step early and shows at about 40% on its first frame, so the video's first frame is not blank. It sets `opacity` and `translate`: spread it before the element's own style, and give the element a colour rather than its own opacity. `translate` does not move inline text, so give a `<span>` `display: inline-block`. Call it in a component rendered inside `<Reel>`, not in the one that returns it: before `<Reel>` renders, the fps is not known.
-- `progress(frame, from, to, ease)` is 0 up to `from` and 1 from `to`, so a value holds still before and after its window without any condition.
-- `lerp(a, b, p)` does not clamp `p`: `ease.back` and `ease.spring` overshoot 1 before settling, and the value overshoots with them.
-- A repeating motion is a function of the frame too: `Math.sin((frame / fps) * 2 * Math.PI)` swings once per second, with `fps` from `useReel()`.
-- A typewriter shows `text.slice(0, Math.floor(lerp(0, text.length, p)))`. A counter formats `Math.round(lerp(0, total, p))`. The read-time check follows a line while it grows, so it counts as one line.
-- Scatter and jitter come from `random(seed)`, with a seed per particle (`random(i)`, `random(`x${i}`)`). The same seed gives the same number on every frame and in every browser.
-- `useFrame()` returns a fraction, such as 12.5, when the video is rendered at a higher rate than its `fps` (`reel render --fps 60` of a 30 fps video). Motion from `progress`, `lerp`, `appear` and transitions only gets smoother. Code that needs a whole frame takes `Math.floor(frame)` first: an index (`items[Math.floor(frame)]`), a test for one frame (`Math.floor(frame) === 30`, or better `frame >= 30`), a seed that should change once per frame (`random(Math.floor(frame))`).
+`progress` holds at 0 before start and 1 from end. Equal endpoints give a step. Omit the easing argument for constant speed. Use `ease.in` to accelerate, `ease.out` to decelerate and `ease.inOut` for both. `ease.back` and `ease.spring` can overshoot. `lerp` preserves that motion. For bounded values such as opacity, clamp with `Math.max(0, Math.min(1, p))`.
 
-## State that builds up
+## Stagger, hold and exit
 
-When each frame's state follows from the frame before (a queue that fills and drains, a running total, particles that bump), first look for a formula of the frame: one person served every 30 frames is `Math.floor(frame / 30)` served. Otherwise step through the whole clip once at module scope and keep every frame's state in an array; each frame reads its own entry, in whatever order reel renders them, and the steps run once per browser rather than once per frame.
+- Offset item i by using `local = frame - start - i * gap`. For n items, the last finishes at `start + (n - 1) * gap + duration`.
+- `appear(frame, i)` returns opacity and translate styles. Entrances last 0.8 seconds and start 0.2 seconds apart. Order 0 starts early, so use `appear(frame - start, 1)` to begin exactly at start.
+- For an entrance, hold and exit, use `progress(frame, a, b) * (1 - progress(frame, c, d))` with `a < b <= c < d`. The result holds at 1 from b through c.
 
-```tsx
-// src/scenes/queue.tsx
-import { random, useFrame } from "reel";
+## Loops
 
-type Person = { id: number; x: number };
-type State = { line: Person[]; served: number; arrived: number };
+For a positive period in frames, wrap time into a fraction of a cycle. Subtracting the floor also handles negative offsets.
 
-const FRAMES = 240; // the clip's length
-const DESK = 1440;
-
-// Frame f's state from frame f − 1's, as a new object: changing the old one would change every entry.
-function step({ line, served, arrived }: State, f: number): State {
-  if (random(`arrive ${f}`) < 0.06) line = [...line, { id: arrived++, x: 0 }];
-  if (f % 30 === 0 && line.length > 0) {
-    line = line.slice(1);
-    served++;
-  }
-  // Each person moves a quarter of the way to their place in line every frame.
-  line = line.map((person, i) => ({ ...person, x: person.x + (DESK - i * 130 - person.x) * 0.25 }));
-  return { line, served, arrived };
-}
-
-const states: State[] = [{ line: [], served: 0, arrived: 0 }];
-for (let f = 1; f < FRAMES; f++) states.push(step(states[f - 1]!, f));
-
-export function Queue() {
-  const state = states[Math.min(Math.floor(useFrame()), FRAMES - 1)]!;
-  return (
-    <div style={{ position: "relative", height: "100%", background: "#0f172a", color: "white" }}>
-      <h2 style={{ position: "absolute", left: 240, top: 160, margin: 0, fontSize: 100 }}>Served: {state.served}</h2>
-      <div style={{ position: "absolute", left: DESK + 120, top: 420, width: 40, height: 240, background: "#38bdf8" }} />
-      {state.line.map((person) => (
-        <div key={person.id} style={{ position: "absolute", left: person.x, top: 480, width: 100, height: 120, borderRadius: 50, background: "#f472b6" }} />
-      ))}
-    </div>
-  );
-}
+```ts
+const cycles = (frame - start) / period + i / n;
+const phase = cycles - Math.floor(cycles);
 ```
 
-- Draw chance from `random(seed)` with the step's frame in the seed, never `Math.random()`.
-- Index with `Math.floor(frame)`, clamped to the last entry: a render above the video's fps asks for frames such as 12.5.
-- Easing inside the step, as `x` does here, makes motion smooth without `progress`: the state holds where each thing is drawn, not only where it belongs.
+Use indices 0 through n−1 for n evenly spaced items. For one item use i = 0 and n = 1. Hide items before start if needed. A seamless loop of N frames uses a period of N for one cycle. The next frame would repeat frame 0, so leave it out.
 
-## Checking motion as text
+- Smooth round trip from 0 to 1 and back: `(1 - Math.cos(2 * Math.PI * phase)) / 2`.
+- Constant-speed round trip with instant turns: `1 - Math.abs(2 * phase - 1)`.
+- Shortest distance between phases p and q: `d = Math.abs(p - q)`, then `Math.min(d, 1 - d)`. This works across the seam.
 
-`npm run -s reel -- inspect --range 0-30` prints, per element, where it shows and how its box, opacity and text change over those frames; add `--source src/scenes/stats.tsx` or `--clip stats` to see only those elements. Use it to check an entrance, a stagger or whether two elements collide, before looking at a sheet.
+## Paths
 
-```
-f0-30 · 0.00-1.00s · 5 elements, 5 change
-…
-src/scenes/stats.tsx:18#2 div · stats · "Teams: 0"
-  f7      x 743 y 572 w 434 h 102 opacity 0.08
-  f7-30   x 743→742→719  y 572→552→547  w 434→436→482  opacity 0.08→0.79→1  text "Teams: 0" … f30 "Teams: 212" (18 changes)
-```
+For constant speed on a curve, advance by distance along it. Create an SVG path once per geometry and cache `length = path.getTotalLength()`. Use linear progress for an open path or phase for a closed one.
 
-- A block per element: its JSX line (`#2`: the second element that line draws), tag, clip and text. Elements from one line that change alike share a block (`#1-6 … ×6`), with the values they differ in as a span (`x 62…512`).
-- A line with every value is where the element shows: at the range's start, where it appears, or where it comes back; its frames are those it holds them. A move line gives only the values that change, at its first, middle and last frame. The middle shows how much of the change falls in each half: most in the first reads as an ease-out. An overshoot is two moves that meet at the turn. A text that changes during a move is listed with the frame each starts on (`text "A", f35 "B"`), or, past four, as its first and last and the count. `gone` is where it stops showing; an element removed from a list is `gone`, and the others keep their names. Frames between lines hold still.
-- `--json` gives every element's runs of equal values frame by frame, rounded as the text view rounds them, for exact comparisons.
+- Position with `path.getPointAtLength(p * length)`. Use the same point for attached labels. Rotate only the parts that should turn. Keep overlays in the path's coordinate system.
+- For proximity to a point at fraction q, multiply the fractional distance by length. Use `1 - progress(distance, 0, radius)` for a response that peaks at the point and fades to zero at radius.
+- Draw the path with `pathLength={1}`, `strokeDasharray="1 1"` and `strokeDashoffset={1 - p}`.
 
-## CSS animations
+## State and drawing
 
-A `@keyframes` animation in a CSS file works, infinite ones included: on every frame reel pauses it and sets its time to the enclosing clip's local frame, so its 0 s is the clip's first frame.
+reel seeks CSS keyframes to clip time. CSS transitions, timers and independent animation loops depend on playback history.
 
-## What cannot be rendered, and the finding that says so
+For simulations, precompute states once per browser. Seed `random` by item and step. At fractional frames, interpolate adjacent states and clamp the final index.
 
-Each of these runs on the browser's clock, not the frame, so two renders of one frame would differ:
-
-- `setTimeout`, `setInterval`, `requestAnimationFrame`: `timer_or_raf`. Compute the value from the frame.
-- `Date.now()`, `new Date()` without arguments, any `Date(…)` call without `new`, `performance.now()`, `Math.random()`: `nondeterministic_api`. Use frames and `random(seed)`; a fixed date such as `new Date(2025, 0, 1)` is fine.
-- A CSS `transition` with a duration or delay: `css_transition`. Compute the value from the frame, or use `@keyframes`.
-- What is shown depending on earlier frames (a counter in `useRef`, `useState` set in an effect, a module variable changed in render): `nondeterministic_frame`, which `reel check` reports when a sampled frame gives different pixels when reached along two seek paths. Derive the value from the frame instead, or step it through the clip once ([State that builds up](#state-that-builds-up)). A cache that always yields the same result for the same input is fine.
-
-Libraries that animate on their own clock fail the same way. Drive any library from the frame (see [canvas-3d.md](canvas-3d.md)).
-
-## Motion and the checks
-
-- Text below half opacity is not judged for layout. A layout problem is ignored while the text moves on every sampled frame, unless that motion lasts 1.5 s, so a short entrance or exit is not reported; once the text rests, the problem is reported as usual. A ticker half off the edge for 2 s is reported.
-- `line_too_brief` is a note when a text block of three or more words, all its lines counted together, is on screen for less than 0.75 × (0.5 s + 0.3 s per word); if that was not meant, lengthen the clip or cut words. One or two words flashed in kinetic type, and text holding `<pre>` or `<code>`, are not judged.
-- `dead_stretch` is a note when the whole frame stays unchanged for more than 5 s. One moving element anywhere is enough. A still you mean, such as a slide held while the voice reads it, can stay as it is.
+Draw the full canvas in `useLayoutEffect` before capture. Reuse the renderer and set pixel dimensions from `useReel()`. Suspend while textures load. A local Suspense fallback can appear in the capture.

@@ -78,6 +78,12 @@ export async function compareFrames(
   const moved = suspects.length > 0;
   if (!moved && difference.share <= RASTER_NOISE_SHARE) return [];
   if (!moved) suspects = painters(forward, rect);
+  if (
+    suspects.length > 0 &&
+    suspects.every((element) => element.allow.includes("nondeterministic_frame"))
+  ) {
+    return [];
+  }
   const lines = [...new Set(suspects.map((element) => element.source))];
   const clips = [...new Set(suspects.map((element) => element.clip))];
   const where =

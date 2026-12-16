@@ -1,8 +1,9 @@
 // The Comments tab: every review comment with its number, frame and clip,
-// targets, quote and note, which edits in place; jump, Done or Reopen, and
-// Delete per comment; Copy all and Clear all for the list. Deleting takes a second click
+// targets, quote and note, which edits in place; jump, Copy and Delete per
+// comment; Copy all and Clear all for the list. Deleting takes a second click
 // and offers Undo. The agent reads the open ones in `.reel/comments.md`.
 import { place, targetName, toPrompt, type Comment, type CommentStore } from "./comments.ts";
+import { Copy, icon, setLabel, Trash2 } from "./icons.ts";
 import { el } from "./stage.ts";
 
 const ARMED_MS = 3000;
@@ -16,7 +17,7 @@ export type ListHost = {
 export class CommentList {
   readonly element: HTMLElement;
   private readonly list = el("ol", "comment-list");
-  private readonly copy = el("button", "button small comments-copy", "Copy all");
+  private readonly copy = el("button", "button small comments-copy");
   private readonly clear = el("button", "button small");
   private readonly toast = el("div", "comment-toast");
   /** Each comment's card, kept while its comment is unchanged but for the note. */
@@ -36,16 +37,11 @@ export class CommentList {
     this.element = el("section", "comments");
     const head = el("div", "comments-head");
     head.append(el("span", "spacer"), this.copy, this.clear);
+    setLabel(this.copy, Copy, "Copy all");
     this.copy.title = "Copy the open comments as a prompt to paste into an agent";
-    this.copy.addEventListener("click", async () => {
+    this.copy.addEventListener("click", () => {
       const open = this.store.open;
-      try {
-        await navigator.clipboard.writeText(toPrompt(open));
-        this.notify(`Copied ${countLabel(open.length)}`);
-      } catch (error) {
-        // Otherwise the clipboard keeps what it had, and that is what gets pasted.
-        this.notify(`Not copied: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      void this.copyPrompt(open, `Copied ${countLabel(open.length)}`);
     });
     this.element.append(head, this.list);
     this.toast.hidden = true;
@@ -130,9 +126,14 @@ export class CommentList {
     const doneMark = el("span", "comment-done", "done");
     jump.append(doneMark);
     jump.addEventListener("click", () => this.host.jump(comment));
-    const toggle = el("button", "button small comment-toggle");
-    let done = false;
-    toggle.addEventListener("click", () => this.store.setDone(comment.id, !done));
+    const copy = el("button", "button small comment-copy");
+    setLabel(copy, Copy, "Copy");
+    copy.title = "Copy this comment as a prompt to paste into an agent";
+    copy.ariaLabel = `Copy comment ${comment.id}`;
+    let latest = comment;
+    copy.addEventListener("click", () => {
+      void this.copyPrompt([latest], `Copied comment ${latest.id}`);
+    });
     const remove = el("button", "button small comment-delete");
     remove.ariaLabel = `Delete comment ${comment.id}`;
     guard(
@@ -145,7 +146,7 @@ export class CommentList {
         this.notify(`Deleted comment ${comment.id}`, () => this.store.restore(removed));
       },
     );
-    top.append(jump, el("span", "spacer"), toggle, remove);
+    top.append(jump, el("span", "spacer"), copy, remove);
     const targets = el("ul", "comment-targets");
     for (const target of comment.targets) {
       targets.append(el("li", "", targetName(target).replaceAll("`", "")));
@@ -165,17 +166,26 @@ export class CommentList {
       if (!this.store.typing(comment.id)) note.value = stored;
     });
     item.append(note);
-    const update = (latest: Comment) => {
-      stored = latest.note;
+    const update = (changed: Comment) => {
+      latest = changed;
+      stored = changed.note;
       // The server's copy may lag the keys typed since.
-      if (note !== document.activeElement) note.value = latest.note;
-      done = latest.done === true;
+      if (note !== document.activeElement) note.value = changed.note;
+      const done = changed.done === true;
       item.classList.toggle("done", done);
       doneMark.hidden = !done;
-      toggle.textContent = done ? "Reopen" : "Done";
-      toggle.ariaLabel = `${done ? "Reopen" : "Mark done"} comment ${latest.id}`;
     };
     return { item, update };
+  }
+
+  private async copyPrompt(comments: Comment[], copied: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(toPrompt(comments));
+      this.notify(copied);
+    } catch (error) {
+      // Otherwise the clipboard keeps what it had, and that is what gets pasted.
+      this.notify(`Not copied: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /** A short notice under the stage, with Undo when `undo` is given. */
@@ -210,7 +220,7 @@ function guard(
   const text = el("span", "", label);
   button.classList.add("arm");
   button.style.setProperty("--armed-ms", `${ARMED_MS}ms`);
-  button.append(el("span", "arm-bar"), text);
+  button.append(el("span", "arm-bar"), icon(Trash2), text);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const disarm = () => {
     clearTimeout(timer);

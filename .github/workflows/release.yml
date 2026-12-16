@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Tags the commit that set package.json's version, unless that version is already tagged.
+  # Releases and tags the commit that set package.json's version, unless that version is already tagged.
   # It finds that commit rather than using HEAD, since a later push may have superseded the release commit's run.
   tag:
     runs-on: ubuntu-latest
@@ -51,14 +51,22 @@ jobs:
         with:
           scope: ${{ github.repository }}
           identity: release
-      - name: Push the tag
+      # Creating the release creates the tag, so a failure never leaves a tag without a release.
+      # Its notes are the version's section of CHANGELOG.md, which the release pull request wrote.
+      - name: Create the release and its tag
         if: steps.version.outputs.tag
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           REPOSITORY: ${{ github.repository }}
           TAG: ${{ steps.version.outputs.tag }}
           SHA: ${{ steps.version.outputs.sha }}
-        run: gh api "repos/$REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
+        run: |
+          git show "$SHA:CHANGELOG.md" | awk -v v="${TAG#v}" '/^## \[/ { p = index($0, "## [" v "]") == 1; next } p' > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no section for $TAG"
+            exit 1
+          fi
+          gh release create "$TAG" --repo "$REPOSITORY" --target "$SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
 
   pull-request:
     needs: tag
@@ -110,6 +118,7 @@ jobs:
           token: ${{ steps.octo-sts.outputs.token }}
           branch: release
           base: main
+          draft: true
           title: "chore: release ${{ steps.version.outputs.next }}"
           commit-message: "chore: release ${{ steps.version.outputs.next }}"
           body-path: ${{ runner.temp }}/notes.md

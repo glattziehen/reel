@@ -86,6 +86,8 @@ export type ProbedElement = {
   filter: string;
   /** A `<video>` or stepped animated `<img>` with `data-hold` showing its held last picture. */
   held: boolean;
+  /** Finding codes its own and its ancestors' `data-allow` list: what the author made on purpose. */
+  allow: string[];
 };
 
 /** A run of non-space characters of an element's text on one line. */
@@ -213,7 +215,7 @@ export function probe(
           })
         : clipping;
     // Every element `visit` reaches, the walk of the whole subtree reached too.
-    const { source, nth } = labels.get(element)!;
+    const { source, nth, allow } = labels.get(element)!;
     const clip = element.hasAttribute("data-reel-clip")
       ? (element.getAttribute("data-reel-name") ?? context.clip)
       : context.clip;
@@ -258,6 +260,7 @@ export function probe(
           )),
       contents: style.display === "contents",
       held: element.hasAttribute("data-reel-held"),
+      allow,
     };
     list.push(entry);
     keys.push(key);
@@ -325,25 +328,30 @@ function idOf(element: Element): number {
   return nextId++;
 }
 
+type Label = { source: string; nth: number; allow: string[] };
+
 /**
- * Each element's `source` and `nth`: a walk of the whole subtree, hidden
- * parts included, that reads no style, so it costs little beside `visit`.
- * An element without a `data-reel-src` takes its nearest ancestor's.
+ * Each element's `source`, `nth` and `allow`: a walk of the whole subtree,
+ * hidden parts included, that reads no style, so it costs little beside
+ * `visit`. An element without a `data-reel-src` takes its nearest
+ * ancestor's; `data-allow` adds to its ancestors' codes.
  */
-function sourcesOf(stage: Element): Map<Element, { source: string; nth: number }> {
+function sourcesOf(stage: Element): Map<Element, Label> {
   const counts = new Map<string, number>();
-  const labels = new Map<Element, { source: string; nth: number }>();
-  const walk = (element: Element, inherited: string) => {
+  const labels = new Map<Element, Label>();
+  const walk = (element: Element, inherited: string, allowed: string[]) => {
     const source = element.getAttribute("data-reel-src") ?? inherited;
     const nth = counts.get(source) ?? 0;
     counts.set(source, nth + 1);
-    labels.set(element, { source, nth });
+    const own = element.getAttribute("data-allow")?.split(/\s+/).filter(Boolean) ?? [];
+    const allow = own.length === 0 ? allowed : [...allowed, ...own];
+    labels.set(element, { source, nth, allow });
     // `visit` stops at an <svg> too: its parts paint as the svg.
     if (element.localName === "svg") return;
-    for (const child of element.children) walk(child, source);
+    for (const child of element.children) walk(child, source, allow);
   };
   const top = stage.getAttribute("data-reel-src") ?? "";
-  for (const child of stage.children) walk(child, top);
+  for (const child of stage.children) walk(child, top, []);
   return labels;
 }
 

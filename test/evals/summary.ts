@@ -38,6 +38,7 @@ type Manifest = {
   tokens: { input: number; cacheCreation: number; cacheRead: number; output: number };
   costUsd: number | null;
   toolCalls: number;
+  sheetsOpened?: number;
   failedToolCalls: unknown[];
   reelCommands: { args: string[]; exitCode: number }[];
   reelExit1: number;
@@ -73,6 +74,9 @@ for (const pass of passes) {
         all[name] = (all[name] ?? 0) + 1;
         return all;
       }, {});
+    const checks = m.reelCommands.filter(
+      (c) => c.args[0] === "check" && !c.args.includes("--help"),
+    );
     const codes = [...new Set(m.final.check.findings.map((f) => f.code))].join(", ");
     const source = await authored(join(runs, pass, prompt));
     rows.push([
@@ -83,6 +87,8 @@ for (const pass of passes) {
       `${(m.tokens.output / 1000).toFixed(1)}k`,
       m.costUsd === null ? "–" : `$${m.costUsd.toFixed(2)}`,
       String(m.toolCalls),
+      checks.length ? (checks[0]!.exitCode === 0 ? "pass" : "fail") : "none",
+      String(m.sheetsOpened ?? "?"),
       `${m.failedToolCalls.length}`,
       Object.entries(commands)
         .map(([name, n]) => `${name} ${n}`)
@@ -106,6 +112,8 @@ const header = [
   "output tok",
   "cost",
   "tool calls",
+  "first check",
+  "sheet reads",
   "failed calls",
   "reel commands",
   "reel exit 1/2",

@@ -191,6 +191,7 @@ function transcriptStats(events: Record<string, unknown>[]) {
   const init = events.find((e) => e["type"] === "system" && e["subtype"] === "init");
   const result = events.find((e) => e["type"] === "result");
   const calls = new Map<string, Block>();
+  let sheetsOpened = 0;
   const failed: { tool: string; input: string; error: string }[] = [];
   const byMessage = new Map<string, Usage>();
   for (const event of events) {
@@ -202,6 +203,14 @@ function transcriptStats(events: Record<string, unknown>[]) {
     }
     for (const block of message?.content ?? []) {
       if (block.type === "tool_use" && block.id !== undefined) calls.set(block.id, block);
+      if (block.type === "tool_result" && !block.is_error) {
+        const call = calls.get(block.tool_use_id ?? "");
+        if (
+          call?.name === "Read" &&
+          /(?:sheet|cuts)-[^/]*\.png$/.test(String(call.input?.["file_path"]))
+        )
+          sheetsOpened++;
+      }
       if (block.type === "tool_result" && block.is_error === true) {
         const call = calls.get(block.tool_use_id ?? "");
         const error =
@@ -239,6 +248,7 @@ function transcriptStats(events: Record<string, unknown>[]) {
     turns: (result?.["num_turns"] as number | undefined) ?? null,
     finalMessage: (result?.["result"] as string | undefined) ?? null,
     toolCalls: calls.size,
+    sheetsOpened,
     toolCallsByName: byName,
     failedToolCalls: failed,
     skillFilesRead: skillFiles,

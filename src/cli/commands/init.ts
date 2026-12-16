@@ -6,7 +6,7 @@ import { defineCommand } from "../command.ts";
 export const init = defineCommand({
   usage: "reel init [dir] [--bare] [--json]",
   summary:
-    "Scaffold a project and install its dependencies, or refresh one after upgrading reel: rewrites what reel owns, keeps your files. --bare: a new project's video has no example scenes.",
+    "Create a project and install dependencies. Use --bare to skip example scenes. After upgrading reel, rerun init to replace generated guides and refresh the marked blocks in AGENTS.md and .gitignore. Your video stays untouched.",
   options: { bare: { type: "boolean" } },
   maxPositionals: 1,
   async run({ positionals, values }) {
