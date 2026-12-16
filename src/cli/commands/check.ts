@@ -57,8 +57,7 @@ export const check = defineCommand({
         const summary = `${countFindings(result.findings)} · ${result.sampled.length} frames sampled`;
         const scene = values.scene;
         const lines = formatFindings(result.findings, (f) => {
-          if (!f.frames || !f.rect || (scene !== undefined && !/^[\w.-]+$/.test(scene)))
-            return "";
+          if (!f.frames || !f.rect || (scene !== undefined && !/^[\w.-]+$/.test(scene))) return "";
           const { x, y, w, h } = f.rect;
           if (w < 1 || h < 1 || x + w <= 0 || y + h <= 0) return "";
           const scope =

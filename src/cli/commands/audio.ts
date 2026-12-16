@@ -195,7 +195,7 @@ async function wordsOf(file: string, flag: string | undefined): Promise<Word[] |
     code: "word_timestamps_unavailable",
     severity: "note",
     message,
-    fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows',
+    fix: "run `reel doctor` to check the transcriber and model paths",
   });
   const [whisper, model] = await Promise.all([findWhisper(), findModel(flag)]);
   const home = whisperHome() ?? "~/.cache/whisper.cpp";

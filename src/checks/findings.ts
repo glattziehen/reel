@@ -253,7 +253,10 @@ const SHOWN_PER_GROUP = 3;
  * line per group counting the rest: a crowded scene's hundred overlaps fill
  * no context. `--json` lists every finding.
  */
-export function formatFindings(findings: Finding[], suffix?: (finding: Finding) => string): string[] {
+export function formatFindings(
+  findings: Finding[],
+  suffix?: (finding: Finding) => string,
+): string[] {
   const counts = new Map<string, number>();
   const lines: string[] = [];
   for (const one of findings) {

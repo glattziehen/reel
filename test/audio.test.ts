@@ -786,7 +786,7 @@ describe("reel audio words", () => {
         severity: "note",
         message:
           "word timestamps need whisper.cpp's whisper-cli, on PATH or in ~/.cache/whisper.cpp",
-        fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows',
+        fix: "run `reel doctor` to check the transcriber and model paths",
       },
     ]);
   });

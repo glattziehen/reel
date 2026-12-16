@@ -1,25 +1,15 @@
-Read this when the user requests a visual review. For preview feedback use [comments.md](comments.md).
+Read this when inspecting motion, reviewing cuts or resolving preview comments.
 
-# Visual review
+# Review
 
-Run `check` and fix errors. Run `frames --cuts` for each requested video. Review the overview sheets and cut strips against the brief below. If an independent reviewer is available and permitted, give them only the brief and image paths.
+`frames --cuts` outlines each boundary. A transition has two boundaries. Check the settled shot before judging a partial entrance. Stills cannot establish timing or sound.
 
-For a review alone, report the findings. When asked to improve the video, fix P0 and P1 issues. Repeat `check` and inspect the affected frames and cuts again. Report any issues left open.
+`inspect --at <frame>` gives exact boxes and JSX locations. `inspect --range <a-b>` reports changes in position, size, opacity and text. Moves show first, middle and last values. Use `--source` or `--clip` to narrow the report and `--json` to expand grouped elements.
 
-## Reviewer brief
+For edits intended to stay within a scene, `diff` compares frames against HEAD and flags changes elsewhere.
 
-Judge only the images. Each tile names its video frame, time and visible clips. Cut strips outline the boundary. Transitions have two boundaries. Check the settled shot before flagging a faint entrance. Stills cannot establish motion quality, timing or sound.
+## Preview comments
 
-Look for a clear point in each shot, readable text, consistent type and spacing, complete content and clean cuts. Check seams for blank frames, jumps and overlapping text.
+Read open notes with `comments` each round. Each target includes a source location and frame coordinates. Use the text and box to distinguish elements drawn by the same line.
 
-Rank issues by impact, then frame number.
-
-- P0 breaks the video. Flag unreadable or wrong content, missing assets and broken frames.
-- P1 weakens the message. Flag poor contrast, cramped layouts, inconsistent styling or unclear focus.
-- P2 covers polish such as uneven spacing.
-
-Return one line per issue. Name the visible element and a concrete fix in full-size pixels. Use the outlined frame for a cut. If everything passes, return `no problems found`.
-
-```
-P0 f126 problem | "Costs rise" clips at the right edge. Move it 120 px left.
-```
+Inspect the commented video frames with `frames --at <frames>` without `--scene`. If timing shifted, inspect the new positions too. Mark verified fixes with `comments --done <ids>`. Leave unresolved notes open.

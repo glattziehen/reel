@@ -271,6 +271,7 @@ export default function Video() {
 
     const lines = run.stdout.split("\n");
     expect(lines.filter((line) => line.startsWith("note text_overlap"))).toHaveLength(3);
+    expect(lines.filter((line) => line.includes(" --crop "))).toHaveLength(3);
     expect(lines).toContain("… 6 more text_overlap in calendar (--json lists all)");
   });
 });
