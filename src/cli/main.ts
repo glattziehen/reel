@@ -39,7 +39,7 @@ function help(): string {
     inspect: "Describe layout or movement as text.",
     preview: "Start the live viewer.",
     comments: "Read or resolve preview comments.",
-    render: "Encode an MP4.",
+    render: "Encode an MP4 or MKV.",
     audio: "Analyse files or measure the mix.",
     doctor: "Check installed tools and cache size.",
     diff: "Compare frames with a git revision.",
