@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.1](https://github.com/glattziehen/reel/compare/v0.1.0...v0.1.1) - 2026-12-16
+
+### Features
+
+- _(viewer)_ Replace a comment's `Done` toggle with `Copy` ([#86](https://github.com/glattziehen/reel/pull/86))
+
+### Documentation
+
+- Add CI and npm badges to the README ([#85](https://github.com/glattziehen/reel/pull/85))
+
+### Build and CI
+
+- Create a GitHub release with the changelog section when tagging ([#82](https://github.com/glattziehen/reel/pull/82))
+
 ## [0.1.0](https://github.com/glattziehen/reel/releases/tag/v0.1.0) - 2026-12-15
 
 ### Features
