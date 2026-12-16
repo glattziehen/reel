@@ -95,9 +95,7 @@ draft.append(draftVideo, draftClose);
 draft.hidden = true;
 errorCard.hidden = true;
 
-const sounds = el("div");
-sounds.hidden = true;
-const sound = new Soundtrack(sounds, (track) => {
+const sound = new Soundtrack((track) => {
   seen.push(unreadable(track.src, track.at));
   renderFindings();
 });
@@ -250,7 +248,7 @@ footer.append(controls, timeline.element);
 
 const app = el("div", "app");
 app.append(header, main, footer);
-document.body.append(app, sounds, help);
+document.body.append(app, help);
 
 // Behaviour.
 play.addEventListener("click", () => player.toggle());

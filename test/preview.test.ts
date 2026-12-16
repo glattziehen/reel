@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startServer } from "../src/browser/server.ts";
 import { projectPort } from "../src/cli/commands/preview.ts";
 import { RATE, writeWav } from "./audio.ts";
+import { fileSecond, recordSound, watchPlayback, type Scheduled } from "./sound.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
 import { cli, fixtureProject, pixel, probe, reelIn, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
@@ -1252,8 +1253,9 @@ describe("reel preview: media", () => {
     await page.close();
   });
 
-  test("<video> plays natively while the viewer plays; sound plays from the viewer's own track", async () => {
+  test("<video> plays natively while the viewer plays; sound plays on the viewer's clock", async () => {
     const page = await browser.newPage();
+    await recordSound(page);
     await page.goto(preview.url);
     await page.waitForFunction(() =>
       document.querySelector(".time")?.textContent?.includes("/ f89"),
@@ -1266,27 +1268,26 @@ describe("reel preview: media", () => {
       });
     // Loaded, unlike capture's, and silent: the viewer plays the mix itself.
     expect(await footage()).toEqual({ paused: true, preload: "auto", volume: 0 });
-    // Only the tone is in the mix: the footage is muted.
-    const track = page.locator("audio");
-    expect(await track.evaluate((element: HTMLAudioElement) => new URL(element.src).pathname)).toBe(
-      "/tone.wav",
-    );
     expect(await video.evaluate(() => document.querySelector("audio")!.preload)).toBe("none");
 
     await page.locator(".play").click();
     await video.waitForFunction(() => !document.querySelector("video")!.paused);
-    // The tone starts at frame 15, half a second into its file.
-    await page.waitForFunction(() => !document.querySelector<HTMLAudioElement>("audio")!.paused);
-    const offset = await page.evaluate(() => {
-      const element = document.querySelector<HTMLAudioElement>("audio")!;
-      const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
-      return element.currentTime - (0.5 + (frame - 15) / 30);
-    });
-    expect(Math.abs(offset)).toBeLessThan(0.25);
+    const seen = await watchPlayback(page, 1200);
+    // Only the tone is in the mix (the footage is muted): from frame 15, half a second
+    // into its file, for its clip's 60 frames.
+    const scheduled = await page.evaluate(() => window.__scheduled);
+    expect(scheduled).toHaveLength(1);
+    const [tone] = scheduled as [Scheduled];
+    expect(tone.length).toBeCloseTo(3, 3);
+    expect(tone.offset).toBeCloseTo(0.5, 6);
+    expect(tone.stop! - tone.when).toBeCloseTo(2, 6);
+    // The picture shows frame 15 as the tone's first sample is heard.
+    const first = seen.find((one) => one.heard !== undefined && one.heard >= tone.when)!;
+    expect(Math.abs(first.frame - 15)).toBeLessThanOrEqual(1);
 
     await page.locator(".play").click();
     await video.waitForFunction(() => document.querySelector("video")!.paused);
-    expect(await track.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true);
+    expect(await page.evaluate(() => window.__scheduled[0]!.cut)).toBeDefined();
     // Paused, the footage shows the frame's own picture.
     const frame = Number(/f(\d+)/.exec((await page.locator(".time").textContent())!)![1]);
     const current = await video.evaluate(() => document.querySelector("video")!.currentTime);
@@ -1309,130 +1310,116 @@ describe("reel preview: media", () => {
 });
 
 describe("reel preview: sound over time", () => {
-  test.each([
-    { scenario: "slow frames", expected: 1 },
-    { scenario: "small lead", expected: 2 },
-    { scenario: "sustained drift", expected: 1 },
-  ])("audio stays in sync through $scenario", async ({ scenario, expected }) => {
-    const root = await fixtureProject("preview-sound");
+  /** A preview of fixture `name` with each of `files` a 440 Hz tone of that many seconds. */
+  async function withTones(
+    name: string,
+    files: Record<string, number>,
+    use: (page: Page) => Promise<void>,
+    route?: (page: Page) => Promise<void>,
+  ): Promise<void> {
+    const root = await fixtureProject(name);
     await mkdir(join(root, "public"));
-    const tone = new Float32Array(4 * RATE).map(
-      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
-    );
-    await writeWav(join(root, "public", "tone.wav"), tone);
+    for (const [file, seconds] of Object.entries(files)) {
+      const tone = new Float32Array(Math.round(seconds * RATE)).map(
+        (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+      );
+      await writeWav(join(root, "public", file), tone);
+    }
     const preview = await startPreview(root);
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
     try {
       const page = await browser.newPage();
-      await page.goto(preview.url);
-      await page.waitForFunction(() => document.querySelector("audio")?.readyState === 4);
-      const { seeks, time, rates } = await page.evaluate(async (scenario) => {
-        const audio = document.querySelector("audio")!;
-        let count = 0;
-        audio.addEventListener("seeking", () => count++);
-        const rates: number[] = [];
-        audio.addEventListener("ratechange", () => rates.push(audio.playbackRate));
-        // Work before the player's animation callback makes its timestamp stale.
-        const start = performance.now();
-        const slowFrame = () => {
-          if (performance.now() - start > 300 && performance.now() - start < 1500) {
-            const until = performance.now() + 150;
-            while (performance.now() < until) {
-              /* busy frame */
-            }
-          }
-          if (performance.now() - start < 1500) requestAnimationFrame(slowFrame);
-        };
-        if (scenario === "slow frames") requestAnimationFrame(slowFrame);
-        else if (scenario === "small lead") {
-          // Advance the tone once. The picture should catch up at the original pitch and speed.
-          setTimeout(() => {
-            const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
-            audio.currentTime = 0.05 + frame / 30 + 0.18;
-          }, 300);
-        } else {
-          // Lose 250 ms without seeking or triggering a buffering event.
-          setTimeout(() => {
-            audio.playbackRate = 0.5;
-          }, 300);
-          setTimeout(() => {
-            audio.playbackRate = 1;
-          }, 800);
-        }
-        document.querySelector<HTMLButtonElement>(".play")!.click();
-        await new Promise((resolve) => audio.addEventListener("pause", resolve, { once: true }));
-        return { seeks: count, time: audio.currentTime, rates };
-      }, scenario);
-      expect(rates).toEqual(scenario === "sustained drift" ? [0.5, 1] : []);
-      expect(seeks).toBe(expected);
-      expect(Math.abs(time - 3.05)).toBeLessThan(0.15);
+      await recordSound(page);
+      await route?.(page);
+      await page.goto(preview.url, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() =>
+        document.querySelector(".time")?.textContent?.includes("/ f119"),
+      );
+      await use(page);
     } finally {
       await browser.close();
       await preview.stop();
     }
+  }
+
+  test("through slow frames every track plays whole, in place, and the picture follows it", async () => {
+    // The effect's file ends on its clip's last frame, as a voice-over take does.
+    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
+      // Decoded before playing, so both start with the transport.
+      await page.waitForTimeout(500);
+      await page.locator(".play").click();
+      const seen = await watchPlayback(page, 4300, { from: 300, to: 3000, ms: 150 });
+      const scheduled = await page.evaluate(() => window.__scheduled);
+      const effect = scheduled.find((one) => Math.abs(one.length - 3) < 0.01)!;
+      const music = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
+      // Each started once, half a second apart on one clock, and the effect ran to its file's end.
+      expect(scheduled).toHaveLength(2);
+      expect(music.offset).toBe(0);
+      expect(effect.when - music.when).toBeCloseTo(0.5, 6);
+      expect(effect.offset).toBe(0);
+      expect(effect.stop! - effect.when).toBeCloseTo(3, 6);
+      expect(effect.cut).toBeUndefined();
+      expect(effect.ended).toBeDefined();
+      // The video ends with the music's fourth second: the transport ran on the sound's clock.
+      expect((music.cut ?? music.ended)! - music.when).toBeGreaterThan(3.9);
+      // Every picture is the frame heard, or one a slow frame has not yet replaced.
+      const apart = seen
+        .filter((one) => one.heard !== undefined && one.heard >= music.when && one.frame < 119)
+        .map((one) => one.frame / 30 - fileSecond(music, one.heard!)!);
+      expect(Math.max(...apart.map(Math.abs))).toBeLessThan(0.2);
+      expect(apart.reduce((sum, one) => sum + one, 0) / apart.length).toBeLessThan(0.1);
+    });
   });
 
-  test.each(["buffering", "late"])("a %s effect cannot pull the music back", async (scenario) => {
-    const root = await fixtureProject("preview-mix");
-    await mkdir(join(root, "public"));
-    const tone = new Float32Array(5 * RATE).map(
-      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
-    );
-    for (const name of ["music", "effect"])
-      await writeWav(join(root, "public", name + ".wav"), tone);
-    const preview = await startPreview(root);
-    const browser = await chromium.launch();
-    try {
-      const page = await browser.newPage();
-      if (scenario === "buffering") {
+  test("a seek while playing sounds from the new position at once", async () => {
+    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
+      await page.waitForTimeout(500);
+      await page.locator(".play").click();
+      await page.waitForTimeout(1000);
+      await page.keyboard.press("Home");
+      await watchPlayback(page, 300);
+      const scheduled = await page.evaluate(() => window.__scheduled);
+      // Both are cut and scheduled again from their starts, on the transport's new position.
+      const [before, after] = [scheduled.slice(0, 2), scheduled.slice(2)];
+      expect(before.map((one) => one.cut !== undefined)).toEqual([true, true]);
+      expect(after.map((one) => [one.offset, one.cut])).toEqual([
+        [0, undefined],
+        [0, undefined],
+      ]);
+      const music = after.find((one) => Math.abs(one.length - 5) < 0.01)!;
+      const effect = after.find((one) => Math.abs(one.length - 3) < 0.01)!;
+      expect(effect.when - music.when).toBeCloseTo(0.5, 6);
+    });
+  });
+
+  test("an effect decoded late joins the music where the transport is", async () => {
+    await withTones(
+      "preview-mix",
+      { "music.wav": 5, "effect.wav": 5 },
+      async (page) => {
+        await page.waitForTimeout(300);
+        await page.locator(".play").click();
+        await page.waitForFunction(() => window.__scheduled.length === 2, null, {
+          timeout: 5000,
+        });
+        const [music, effect] = (await page.evaluate(() => window.__scheduled)) as [
+          Scheduled,
+          Scheduled,
+        ];
+        expect(music.cut).toBeUndefined();
+        expect(effect.offset).toBeGreaterThan(1);
+        // On the music's clock: the effect's second is the music's less its half-second start.
+        expect(effect.offset).toBeCloseTo(music.offset + (effect.when - music.when) - 0.5, 6);
+      },
+      async (page) => {
         await page.route("**/effect.wav", async (route) => {
-          // Deliver the effect only after the music has played for two seconds.
-          await page.waitForFunction(
-            () => (document.querySelectorAll("audio")[1]?.currentTime ?? 0) >= 2,
-          );
+          await new Promise((resolve) => setTimeout(resolve, 2000));
           await route.continue();
         });
-      }
-      await page.goto(preview.url, { waitUntil: "domcontentloaded" });
-      await page.waitForFunction((stall) => {
-        const [effect, music] = document.querySelectorAll("audio");
-        return music?.readyState === 4 && (stall || effect?.readyState === 4);
-      }, scenario === "buffering");
-      const result = await page.evaluate(async (stall) => {
-        const [effect, music] = Array.from(document.querySelectorAll("audio")) as [
-          HTMLAudioElement,
-          HTMLAudioElement,
-        ];
-        let jumps = 0;
-        music.addEventListener("seeking", () => jumps++);
-        if (!stall) {
-          effect.playbackRate = 0.5;
-          effect.addEventListener(
-            "playing",
-            () =>
-              setTimeout(() => {
-                effect.playbackRate = 1;
-              }, 800),
-            { once: true },
-          );
-        }
-        document.querySelector<HTMLButtonElement>(".play")!.click();
-        await new Promise((resolve) => setTimeout(resolve, 2900));
-        return {
-          jumps,
-          paused: effect.paused,
-          ready: effect.readyState,
-          gap: music.currentTime - 0.5 - effect.currentTime,
-        };
-      }, scenario === "buffering");
-      expect(result.paused).toBe(false);
-      expect(result.jumps).toBe(0);
-      expect(result.ready).toBe(4);
-      expect(Math.abs(result.gap)).toBeLessThan(0.15);
-    } finally {
-      await browser.close();
-      await preview.stop();
-    }
+      },
+    );
   });
 
   test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
@@ -1448,41 +1435,23 @@ describe("reel preview: sound over time", () => {
     });
     try {
       const page = await browser.newPage();
+      await recordSound(page);
       await page.goto(preview.url);
       await page.waitForFunction(() =>
         document.querySelector(".time")?.textContent?.includes("/ f89"),
       );
+      await page.waitForTimeout(300);
       await page.locator(".play").click();
-      await page.waitForFunction(() => !document.querySelector<HTMLAudioElement>("audio")!.paused);
-      // A fragment's element never wraps itself: at the file's end it would wrap to 0.
-      expect(
-        await page.locator("audio").evaluate((element: HTMLAudioElement) => element.loop),
-      ).toBe(false);
-      // The element's time and the transport's frame on every animation frame for 1.2 s, over a wrap.
-      const heard = await page.evaluate(
-        () =>
-          new Promise<{ frame: number; time: number; volume: number }[]>((resolve) => {
-            const element = document.querySelector<HTMLAudioElement>("audio")!;
-            const seen: { frame: number; time: number; volume: number }[] = [];
-            const started = performance.now();
-            const read = (now: number) => {
-              const text = document.querySelector(".time")!.textContent!;
-              const frame = Number(/f(\d+)/.exec(text)![1]);
-              seen.push({ frame, time: element.currentTime, volume: element.volume });
-              if (now - started < 1200) requestAnimationFrame(read);
-              else resolve(seen);
-            };
-            requestAnimationFrame(read);
-          }),
-      );
-      // Never before the fragment's start: at the file's end it starts again from 0.05 s, not
-      // from 0, which is closer than the drift the viewer tolerates.
-      expect(Math.min(...heard.map((one) => one.time))).toBeGreaterThanOrEqual(0.05);
-      const last = heard.at(-1)!;
-      const want = 0.05 + ((last.frame / 30) % 0.95);
-      const apart = Math.abs(last.time - want);
-      expect(Math.min(apart, 0.95 - apart)).toBeLessThan(0.15);
-      expect(last.volume).toBeCloseTo(1 - (0.9 * last.frame) / 90, 1);
+      await page.waitForFunction(() => window.__scheduled.length === 1);
+      const [source] = (await page.evaluate(() => window.__scheduled)) as [Scheduled];
+      // From 0.05 s to the file's end, again and again; never from 0, where the file starts.
+      expect(source).toMatchObject({ offset: 0.05, loop: true, loopEnd: 1 });
+      expect(source.loopStart).toBeCloseTo(0.05, 6);
+      // Its gain falls from 1 to 0.1 over the video's 90 frames.
+      expect(source.gain).toEqual([
+        { method: "setValueAtTime", value: 1, time: source.when },
+        { method: "linearRampToValueAtTime", value: expect.closeTo(0.1, 6), time: source.when + 3 },
+      ]);
       await page.close();
     } finally {
       await browser.close();
