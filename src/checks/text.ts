@@ -34,6 +34,8 @@ export type TextBlock = {
   at: Located;
   /** `ClipInfo.id` of the innermost clip holding the root. */
   clipId: string | undefined;
+  /** The root's `data-allow` codes, its ancestors' included: findings about the block not to report. */
+  allow: string[];
   /** The root and its folded inline-level descendants. */
   members: Set<number>;
   /** Readable words: visible, opacity at least `READABLE_OPACITY`, some ink shown. */
@@ -122,6 +124,7 @@ export function textBlocks(elements: ProbedElement[], canvas: Rect): TextBlock[]
         place: where[root]!,
         at: located(owner),
         clipId: owner.clipId,
+        allow: owner.allow,
         members: new Set(),
         words: [],
         opaque: [],

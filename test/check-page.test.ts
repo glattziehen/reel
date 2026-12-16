@@ -24,8 +24,9 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
     const [noted, broken] = await Promise.all([run("checks/text_too_small"), run("type-error")]);
 
     expect(noted.code).toBe(0);
+    expect(noted.stdout).toMatch(/npm run -s reel -- frames --at \d+ --crop -?\d+,-?\d+,\d+,\d+/);
     expect(noted.stdout).toMatch(
-      /^0 errors · 1 note \(optional: change what you did not intend, keep the rest\) · \d+ frames sampled\nnote text_too_small \(.*\n  if not intended: raise the font size/,
+      /^0 errors · 1 note \(change what you did not mean; add data-allow="<code>" to a deliberate design\) · \d+ frames sampled\nnote text_too_small \(.*\n  if not intended: raise the font size/,
     );
     expect(broken.code).toBe(1);
     expect(broken.stdout).toMatch(/^1 error · \d+ frames sampled\nerror type_error \(.*\n  fix: /);

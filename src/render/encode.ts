@@ -47,6 +47,12 @@ export type RenderOptions = {
   fps?: number;
   crf?: number;
   preset?: string;
+  /**
+   * Called with the MP4 frames captured and handed to FFmpeg so far, across all
+   * workers, and how many there are: first with 0 once the browsers have
+   * booted, then after each frame.
+   */
+  progress?: (done: number, total: number) => void;
 };
 
 /**
@@ -258,8 +264,10 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         Math.min(options.workers, options.range === undefined ? frames : span.end - span.first),
       ).map((chunk, index) => ({ chunk, path: join(work, `segment-${index}.mp4`) }));
       pool.grow(segments.length);
+      let done = 0;
+      options.progress?.(done, frames);
       await pool.map(segments, (session, segment, signal) =>
-        encodeChunk(session, segment, encoding, signal),
+        encodeChunk(session, segment, encoding, signal, () => options.progress?.(++done, frames)),
       );
       const { plan, findings } = await mix;
       await mkdir(dirname(output), { recursive: true });
@@ -287,6 +295,7 @@ async function encodeChunk(
   segment: Segment,
   encoding: Encoding,
   poolSignal: AbortSignal,
+  encoded: () => void,
 ): Promise<void> {
   const ffmpeg = startFfmpeg([
     "-f",
@@ -334,6 +343,7 @@ async function encodeChunk(
         format: encoding.format,
       });
       await ffmpeg.write(image, signal);
+      encoded();
     }
     await ffmpeg.finish();
   } catch (error) {

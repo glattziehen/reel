@@ -1,5 +1,24 @@
 import { describe, expect, test } from "vitest";
 import { check, checkFiles, expectedLines, located, type Checked } from "./check.ts";
+import { linkModules, project, reelIn, withWorkers } from "./reel.ts";
+
+/** A clip of five stacked labels that overlap each other, inside `wrapper`, and a title over the first. */
+const packed = (wrapper: string) => ({
+  "src/video.tsx": `import { Clip, Reel } from "reel";
+const text = { position: "absolute", margin: 0, font: "16px sans-serif", color: "#fff" } as const;
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={2}>
+      <Clip name="calendar" frames={4} style={{ background: "#000" }}>
+        <div ${wrapper}>
+          {[0, 1, 2, 3, 4].map((i) => <p key={i} style={{ ...text, left: 60, top: 60 + i * 4 }}>Meeting {i}</p>)}
+        </div>
+        <h1 style={{ ...text, left: 60, top: 56 }}>Title</h1>
+      </Clip>
+    </Reel>
+  );
+}`,
+});
 
 describe.concurrent("reel check: cases that once went wrong", () => {
   test("text_overlap names the text that paints on top, by z-index, not document order", async () => {
@@ -233,5 +252,26 @@ export default function Video() {
         message: "the page threw: frame 1",
       }),
     );
+  });
+
+  test("data-allow hides the codes it names inside its element; an overlap with text outside it stays", async () => {
+    const result = await checkFiles(packed('data-allow="text_overlap"'));
+
+    expect(result.findings.map((one) => one.message.replace(/ \(.*$/, ""))).toEqual([
+      '"Title" overlaps "Meeting 0"',
+      '"Title" overlaps "Meeting 1"',
+    ]);
+  });
+
+  test("text output shows three findings of a code per clip and counts the rest", async () => {
+    const root = await project(packed(""));
+    await linkModules(root);
+
+    const run = await reelIn(root, "check", ...withWorkers([]));
+
+    const lines = run.stdout.split("\n");
+    expect(lines.filter((line) => line.startsWith("note text_overlap"))).toHaveLength(3);
+    expect(lines.filter((line) => line.includes(" --crop "))).toHaveLength(3);
+    expect(lines).toContain("… 6 more text_overlap in calendar (--json lists all)");
   });
 });

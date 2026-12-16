@@ -3,6 +3,7 @@
   "ignorePatterns": [
     "**/*.md",
     "package-lock.json",
+    "pixi.lock",
     "test/fixtures/whisper/**",
     "test/fixtures/syntax-error/src/scenes/broken.tsx"
   ]

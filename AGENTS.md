@@ -8,6 +8,7 @@ An agent video harness: a video is a React component whose output is a function 
 - Vite bundles the CLI, the library (`src/lib`), the in-page runtime (`src/runtime`) and the viewer (`src/viewer`).
 - Vitest for tests, Oxlint for linting, Oxfmt for formatting, `tsc --noEmit` for types.
 - Playwright (Chromium) and FFmpeg from `PATH`. No Python, no second runtime.
+- Pixi provides Node and FFmpeg for development and CI (`pixi.toml`): run commands with `pixi run`, e.g. `pixi run npm run check`, or in `pixi shell`.
 - Use current stable versions of every dependency. Check the registry; do not rely on remembered version numbers.
 - Add a dependency only when writing the code yourself would be clearly worse. Prefer Node built-ins (`node:util` `parseArgs`, `node:fs/promises`, `node:child_process`).
 

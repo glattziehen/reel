@@ -172,6 +172,7 @@ describe("a project of several videos", () => {
         join(root, ".reel/findings-tall.json"),
         JSON.stringify({ findings: [{ code: "runtime_error", severity: "error", message: "x" }] }),
       );
+      await page.locator(".findings-tab").click();
       await page.locator(".finding").first().waitFor();
       // A comment on the tall video is its own: its file, its list, `reel comments --video tall`.
       const posted = await page.evaluate(async () => {
@@ -192,7 +193,7 @@ describe("a project of several videos", () => {
       await expect.poll(() => tab.textContent()).toBe("Comments 1");
       expect(existsSync(join(root, ".reel/comments-tall.json"))).toBe(true);
       const listed = await reelIn(root, "comments", "--video", "tall");
-      expect(listed.stdout).toContain("1 comment open on the video tall (--video tall)");
+      expect(listed.stdout).toContain("1 comment on the video tall (--video tall)");
       expect(listed.stdout).toContain("Bigger title");
       expect((await reelIn(root, "comments")).code).toBe(2);
       // A compile error in the tall video's own file shows over it.

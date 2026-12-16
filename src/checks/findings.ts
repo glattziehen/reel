@@ -220,7 +220,7 @@ export function withClipFrames(
   });
 }
 
-export function formatFinding(finding: Finding): string {
+function formatFinding(finding: Finding): string {
   const span = (frames: [number, number], label: (frame: number) => string) =>
     frames[0] === frames[1] ? label(frames[0]) : `${label(frames[0])}–${label(frames[1])}`;
   const where = [
@@ -245,9 +245,37 @@ export function formatFinding(finding: Finding): string {
   return `${head}\n  ${finding.severity === "error" ? "fix" : "if not intended"}: ${line(finding.fix)}`;
 }
 
+/** Findings of one code in one clip printed before the rest of them are counted in one line. */
+const SHOWN_PER_GROUP = 3;
+
 /**
- * The line that counts a check's findings, with a reminder that notes are
- * optional, so an agent reads them as advice, not as orders.
+ * The findings as text lines, `SHOWN_PER_GROUP` per code and clip, then one
+ * line per group counting the rest: a crowded scene's hundred overlaps fill
+ * no context. `--json` lists every finding.
+ */
+export function formatFindings(
+  findings: Finding[],
+  suffix?: (finding: Finding) => string,
+): string[] {
+  const counts = new Map<string, number>();
+  const lines: string[] = [];
+  for (const one of findings) {
+    const key = `${one.code}${one.clip === undefined ? "" : ` in ${one.clip}`}`;
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    if (count <= SHOWN_PER_GROUP) lines.push(formatFinding(one) + (suffix?.(one) ?? ""));
+  }
+  for (const [key, count] of counts) {
+    if (count > SHOWN_PER_GROUP) {
+      lines.push(`… ${count - SHOWN_PER_GROUP} more ${key} (--json lists all)`);
+    }
+  }
+  return lines;
+}
+
+/**
+ * The line that counts a check's findings, with a reminder that a note may
+ * describe a deliberate design, and how to say so.
  */
 export function countFindings(findings: Finding[]): string {
   if (findings.length === 0) return "no findings";
@@ -258,7 +286,7 @@ export function countFindings(findings: Finding[]): string {
     plural(errors, "error"),
     notes === 0
       ? undefined
-      : `${plural(notes, "note")} (optional: change what you did not intend, keep the rest)`,
+      : `${plural(notes, "note")} (change what you did not mean; add data-allow="<code>" to a deliberate design)`,
   ]
     .filter((part) => part !== undefined)
     .join(" · ");

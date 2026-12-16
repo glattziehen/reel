@@ -29,16 +29,25 @@ body {
   font-size: 140px;
 }
 
-.intro p {
-  margin: 0;
+.row {
+  display: grid;
+  grid-template-columns: 220px 900px 220px;
+  align-items: center;
+  gap: 48px;
   font-size: 56px;
 }
 
-.intro .line {
-  width: 640px;
-  height: 12px;
+.track {
+  background: #e6ded2;
+}
+
+.bar {
+  height: 72px;
+  background: var(--ink);
+}
+
+.row:last-child .bar {
   background: var(--accent);
-  transform-origin: left;
 }
 
 .end {

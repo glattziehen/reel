@@ -84,8 +84,11 @@ export function layoutCheck(context: CheckContext): FrameCheck<LayoutData> {
       const elements = await frame.probe();
       const blocks = textBlocks(elements, canvas);
       const candidates: Candidate[] = [];
-      const add: Add = (code, subjects, place, fields) =>
+      const allow = new Map(blocks.map((block) => [block.place, block.allow]));
+      const add: Add = (code, subjects, place, fields) => {
+        if (subjects.every((subject) => allow.get(subject)?.includes(code))) return;
         candidates.push({ ...finding(code, fields), frame: frame.frame, place, subjects });
+      };
       const readable = blocks.filter((block) => block.words.length > 0);
       for (const block of readable) {
         overflow(block, elements, add);

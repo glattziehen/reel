@@ -44,7 +44,8 @@ export const preview = defineCommand({
     const onSignal = () => stop.abort();
     for (const signal of signals) process.on(signal, onSignal);
     try {
-      const hub = await createHub(root);
+      // On stderr, so `--json` stays one line of JSON.
+      const hub = await createHub(root, (line) => console.error(line));
       const server = await startServer(root, {
         ...(port === undefined ? { preferPort: projectPort(root) } : { port }),
         handle: hub.handle,

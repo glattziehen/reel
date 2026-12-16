@@ -1,7 +1,3 @@
-// A video's review comments on disk: `.reel/comments.json`, which the
-// viewer and `reel comments --done` change, and `.reel/comments.md`, the open
-// ones as the agent reads them (`comments-<name>.*` for `src/videos/<name>.tsx`). Both are replaced by rename, so a reader
-// never sees half a file.
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, rm, writeFile } from "node:fs/promises";
@@ -10,7 +6,6 @@ import { withLock } from "../media/lock.ts";
 import { realDirectory } from "../project/config.ts";
 import {
   isComment,
-  openComments,
   sortComments,
   toMarkdown,
   type Comment,
@@ -76,20 +71,19 @@ export async function readComments(dir: string, stem: string): Promise<CommentFi
 }
 
 /**
- * Applies `change` to what is stored now and writes the result, under a
- * lock: the viewers of several previews and `reel comments --done` may
- * change one project's comments at once. `removed` is for Undo.
+ * Several previews can edit the same file. Hold the lock from read to rename.
+ * Return removed comments for Undo.
  */
 export function changeComments(
   dir: string,
   stem: string,
   change: CommentChange,
-  video?: VideoSize,
+  video: VideoSize,
 ): Promise<{ file: CommentFile; removed?: Comment[] }> {
   const lock = { timeoutMs: 5000, holder: "another reel changing the review comments" };
   return withLock(join(dir, `${stem}.lock`), lock, async () => {
     const stored = await readComments(dir, stem);
-    const applied = applyChange(video === undefined ? stored : { ...stored, video }, change);
+    const applied = applyChange({ ...stored, video }, change);
     await writeComments(dir, stem, applied.file);
     return applied;
   });
@@ -103,9 +97,7 @@ export function changeComments(
  */
 async function writeComments(dir: string, stem: string, file: CommentFile): Promise<void> {
   await replace(dir, `${stem}.json`, `${JSON.stringify(file, null, 2)}\n`);
-  await replace(dir, `${stem}.md`, toMarkdown(openComments(file.comments), file.video)).catch(
-    () => {},
-  );
+  await replace(dir, `${stem}.md`, toMarkdown(file.comments, file.video)).catch(() => {});
 }
 
 /** Writes a new file (`wx`: never through a link placed there), then renames it over `name`. */
@@ -120,7 +112,7 @@ async function replace(dir: string, name: string, text: string): Promise<void> {
   }
 }
 
-/** `file` with `change` applied; throws for a number that is not a comment. */
+/** `file` with `change` applied. */
 function applyChange(
   file: CommentFile,
   change: CommentChange,
@@ -137,19 +129,6 @@ function applyChange(
       const edited = comments.map((comment) =>
         comment.id === change.id ? { ...comment, note: change.note } : comment,
       );
-      return { file: { ...file, comments: edited } };
-    }
-    case "done": {
-      // Each found is crossed off; one left over is not a comment, and nothing is marked.
-      const missing = new Set(change.ids);
-      const edited = comments.map((comment) => {
-        if (!missing.delete(comment.id)) return comment;
-        // Absent rather than false, so a reopened comment reads as one never done.
-        const { done: _, ...open } = comment;
-        return change.done ? { ...open, done: true } : open;
-      });
-      const [unknown] = missing;
-      if (unknown !== undefined) throw new Error(`there is no comment ${unknown}`);
       return { file: { ...file, comments: edited } };
     }
     case "remove": {
@@ -176,16 +155,13 @@ function applyChange(
 /** Whether a posted change is well formed; the server takes nothing else. */
 export function isChange(value: unknown): value is CommentChange {
   const change = value as Record<string, unknown> | null;
-  const ids = () => Array.isArray(change?.["ids"]) && change["ids"].every(Number.isInteger);
   switch (change?.["op"]) {
     case "add":
       return isComment({ ...(change["comment"] as object), id: 1 });
     case "note":
       return Number.isInteger(change["id"]) && typeof change["note"] === "string";
-    case "done":
-      return ids() && typeof change["done"] === "boolean";
     case "remove":
-      return ids();
+      return Array.isArray(change["ids"]) && change["ids"].every(Number.isInteger);
     case "restore":
       return Array.isArray(change["comments"]) && change["comments"].every(isComment);
     default:
