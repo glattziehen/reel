@@ -561,6 +561,8 @@ function overlap(element: Element, rect: Box): number {
 async function draftRender(): Promise<void> {
   render.disabled = true;
   render.textContent = "Rendering…";
+  // Flashed once the label is back: `flash` restores the text it replaces.
+  let failure: string | undefined;
   try {
     const query = `?video=${encodeURIComponent(video)}${player.rate === undefined ? "" : `&fps=${player.rate}`}`;
     const response = await fetch(`${RENDER_PATH}${query}`, {
@@ -581,13 +583,14 @@ async function draftRender(): Promise<void> {
     } else {
       seen.push(...(reply.findings ?? []));
       renderFindings();
-      flash(render, reply.error);
+      failure = reply.error;
     }
   } catch (error) {
-    flash(render, `Render failed: ${findingOf(error).message}`);
+    failure = `Render failed: ${findingOf(error).message}`;
   } finally {
     render.disabled = false;
-    if (render.textContent === "Rendering…") render.textContent = "Draft render";
+    render.textContent = "Draft render";
+    if (failure !== undefined) flash(render, failure);
   }
 }
 
