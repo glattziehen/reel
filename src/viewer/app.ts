@@ -10,6 +10,7 @@ import { namedClips } from "./clips.ts";
 import { CommentList } from "./comment-list.ts";
 import { CommentStore, type Comment } from "./comments.ts";
 import { FindingsPanel, seconds, type Listed } from "./findings.ts";
+import { MessageSquarePlus, Pause, Play, setLabel } from "./icons.ts";
 import { Player } from "./player.ts";
 import {
   RENDER_PATH,
@@ -47,7 +48,8 @@ let resume = Number(new URLSearchParams(location.hash.slice(1)).get("f") ?? 0) |
 
 // Layout.
 const status = el("span", "status", "connecting…");
-const frameComment = el("button", "button frame-comment", "Comment on frame");
+const frameComment = el("button", "button frame-comment");
+setLabel(frameComment, MessageSquarePlus, "Comment on frame");
 frameComment.title = "Comment on the whole frame shown; or pause and click an element";
 const header = el("header", "bar");
 header.append(el("span", "brand", "reel"));
@@ -154,17 +156,18 @@ const comments = new CommentList(
   },
   stageArea,
 );
-const findingsTab = el("button", "side-tab", "Findings");
+const findingsTab = el("button", "side-tab findings-tab", "Findings");
 const commentsTab = el("button", "side-tab comments-tab");
 const tabs = el("div", "side-tabs");
-tabs.append(findingsTab, commentsTab);
+tabs.append(commentsTab, findingsTab);
 const side = el("aside", "side");
-side.append(tabs, panel.element, comments.element);
+side.append(tabs, comments.element, panel.element);
 const main = el("main", "main");
 main.append(stageArea, side);
-showTab("findings");
+showTab("comments");
 
-const play = el("button", "button play", "Play");
+const play = el("button", "button play");
+setLabel(play, Play, "Play");
 play.title = "Play or pause (space)";
 const time = el("span", "time");
 const exact = el("input");
@@ -551,8 +554,11 @@ function changed(): void {
   const { frame, fps, end } = player;
   time.textContent = `f${frame} / f${end} · ${clock(frame / fps)} / ${clock((end + 1) / fps)}`;
   timeline.setPosition(player.playing ? player.position : frame);
-  play.textContent = player.playing ? "Pause" : "Play";
-  play.classList.toggle("playing", player.playing);
+  // Runs every played frame; the label changes only with the state.
+  if (play.classList.contains("playing") !== player.playing) {
+    play.classList.toggle("playing", player.playing);
+    setLabel(play, player.playing ? Pause : Play, player.playing ? "Pause" : "Play");
+  }
   if (player.playing) annotator.reset();
   if (page !== undefined) resume = frame;
   clearTimeout(hashTimer);

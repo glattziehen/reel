@@ -582,7 +582,9 @@ describe("reel preview: the live viewer", () => {
     await showsTime("/ f79");
   });
 
-  test("a reel check fills the panel; a finding seeks to its first frame and outlines its element", async () => {
+  test("comments show first; a reel check fills the Findings tab; a finding seeks to its first frame and outlines its element", async () => {
+    expect(await page.locator(".side-tab.current").textContent()).toMatch(/^Comments/);
+    await page.locator(".findings-tab").click();
     const finding = page.locator('.finding[data-code="out_of_canvas"]');
     expect(await finding.count()).toBe(0);
     const checked = await reelIn(root, "check", ...withWorkers([]));
@@ -1202,6 +1204,7 @@ describe("reel preview: media", () => {
         '"/gone.webm"',
       ),
     );
+    await page.locator(".findings-tab").click();
     const finding = page.locator('.finding[data-code="media_unreadable"]');
     await finding.waitFor();
     expect(await finding.textContent()).toContain("src/video.tsx:10");
