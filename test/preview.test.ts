@@ -904,6 +904,14 @@ describe("reel preview: review comments", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT);
   });
 
+  test("a comment's Copy copies only that comment as a prompt", async () => {
+    await page.locator('.comment-card[data-comment="1"] .comment-copy').click();
+    await page.locator(".comment-toast", { hasText: "Copied comment 1" }).waitFor();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      PROMPT.slice(0, PROMPT.indexOf("---\n") + 4),
+    );
+  });
+
   test("comments persist across a reload; delete keeps the numbers and undo restores", async () => {
     await page.reload();
     await showsTime("f45 / f79");
@@ -931,7 +939,7 @@ describe("reel preview: review comments", () => {
     );
   });
 
-  test("reel comments --done marks a comment fixed; the viewer shows it at once and Reopen undoes it", async () => {
+  test("reel comments --done marks a comment fixed; the viewer shows it at once", async () => {
     const marked = await reelIn(root, "comments", "--done", "3", "--json");
     expect(marked.code).toBe(0);
     const open = (JSON.parse(marked.stdout) as { comments: { id: number }[] }).comments;
@@ -948,23 +956,27 @@ describe("reel preview: review comments", () => {
     expect(await note.evaluate((element) => element === document.activeElement)).toBe(true);
     await page.keyboard.type("!");
     expect(await note.inputValue()).toBe("Say rose, not doubled now!");
-    await page.locator('.comment-card[data-comment="4"] .comment-toggle').click();
+    // What another tab or a later test would post; the viewer has no Reopen.
+    const change = async (body: object) => {
+      const reply = await fetch(`${preview.origin}/__reel/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: preview.origin },
+        body: JSON.stringify({
+          change: body,
+          name: "video",
+          video: { width: 320, height: 180, fps: 30 },
+          project: await realpath(root),
+        }),
+      });
+      expect(reply.status).toBe(200);
+    };
+    await change({ op: "done", ids: [4], done: false });
     await page.locator('.comment-card:not(.done)[data-comment="4"]').waitFor();
 
     // Another tab edits a note this one has focused, untouched: leaving it shows the edit.
     const other = page.locator('.comment-card[data-comment="2"] textarea');
     await other.click();
-    const reply = await fetch(`${preview.origin}/__reel/comments`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: preview.origin },
-      body: JSON.stringify({
-        change: { op: "note", id: 2, note: "Edited in another tab" },
-        name: "video",
-        video: { width: 320, height: 180, fps: 30 },
-        project: await realpath(root),
-      }),
-    });
-    expect(reply.status).toBe(200);
+    await change({ op: "note", id: 2, note: "Edited in another tab" });
     await page.waitForTimeout(200);
     expect(await other.inputValue()).toBe("Darker background");
     await page.locator(".comments-head").click({ position: { x: 5, y: 5 } });
@@ -976,7 +988,7 @@ describe("reel preview: review comments", () => {
     // A number that was never given is an error, not a silent no-op.
     expect((await reelIn(root, "comments", "--done", "99")).code).toBe(2);
 
-    await page.locator('.comment-card[data-comment="3"] .comment-toggle').click();
+    await change({ op: "done", ids: [3], done: false });
     await page.locator('.comment-card:not(.done)[data-comment="3"]').waitFor();
     await expect.poll(agentFile).toContain("## 3 · f45 · label f5");
   });
