@@ -1,0 +1,9 @@
+[workspace]
+name = "reel"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
+
+[dependencies]
+nodejs = "24.*"
+# The GPL build carries libx264, which renders encode with.
+ffmpeg = { version = "*", build = "gpl*" }

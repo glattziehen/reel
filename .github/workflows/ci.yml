@@ -15,10 +15,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
-          node-version: 24
-          cache: npm
+          pixi-version: v0.87.0
+          cache: true
+          activate-environment: true
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
@@ -37,13 +38,15 @@ jobs:
     name: test (${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # Node and FFmpeg come from conda-forge through pixi rather than apt, whose
+      # runner-image sources fail apt-get update now and then (a 403 from
+      # packages.microsoft.com).
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
-          node-version: 24
-          cache: npm
+          pixi-version: v0.87.0
+          cache: true
+          activate-environment: true
       - run: npm ci
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Read the Playwright version
         id: playwright
         run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
@@ -53,10 +56,9 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # No --with-deps: that runs apt too, and the runner image already has the
+      # libraries the headless shell needs.
       - name: Install Chromium
         if: steps.chromium.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps --only-shell chromium
-      - name: Install Chromium system dependencies
-        if: steps.chromium.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium
+        run: npx playwright install --only-shell chromium
       - run: npm test -- --shard ${{ matrix.shard }}/4
