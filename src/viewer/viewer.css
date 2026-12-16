@@ -759,7 +759,7 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-/* Fixed by the agent or the user: kept for the record, out of the way. */
+/* Fixed by the agent: kept for the record, out of the way. */
 .comment-card.done {
   opacity: 0.55;
 }

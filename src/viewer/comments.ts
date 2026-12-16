@@ -29,7 +29,7 @@ export type Comment = {
   targets: Target[];
   quote?: string;
   note: string;
-  /** The agent marked it fixed (`reel comments --done`), or the user did. */
+  /** The agent marked it fixed (`reel comments --done`). */
   done?: boolean;
 };
 
@@ -132,10 +132,6 @@ export class CommentStore {
       this.notes.delete(id);
       return { op: "note", id, note: latest };
     });
-  }
-
-  setDone(id: number, done: boolean): void {
-    void this.send({ op: "done", ids: [id], done });
   }
 
   /** Whether keys typed in comment `id`'s note wait to be posted. */
