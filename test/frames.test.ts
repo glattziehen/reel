@@ -756,7 +756,7 @@ describe("decodePng", () => {
       "-f",
       "lavfi",
       "-i",
-      "color=red:s=1x1",
+      "color=red:s=1x1,format=rgba",
       "-frames:v",
       "1",
       "-pix_fmt",
