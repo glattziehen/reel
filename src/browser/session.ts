@@ -1,4 +1,4 @@
-import { draftArgs, withFrames } from "./draft.ts";
+import { frameControlArgs, macDraftArgs, withFrames } from "./draft.ts";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { launchChromium } from "./launch.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
@@ -147,11 +147,12 @@ export function chromiumArgs(server: Server, scale: number): string[] {
 export async function openSession(server: Server, options: SessionOptions): Promise<Session> {
   const open = async (deviceScale: number, clipScale: number) => {
     const args = chromiumArgs(server, deviceScale);
-    const draft = options.draft === true && process.platform === "linux" && clipScale === 1;
-    if (draft) args.push(...draftArgs);
+    const frameControl = options.draft === true && process.platform === "linux" && clipScale === 1;
+    if (frameControl) args.push(...frameControlArgs);
+    if (options.draft && process.platform === "darwin") args.push(...macDraftArgs);
     const browser = await launchChromium({ args });
     try {
-      return await start(browser, server, options, clipScale, draft);
+      return await start(browser, server, options, clipScale, frameControl);
     } catch (error) {
       await browser.close();
       throw error;
@@ -204,7 +205,7 @@ async function openPage(
   video: string,
   viewport: { width: number; height: number },
   shared: Finding[],
-  draft: boolean,
+  frameControl: boolean,
 ): Promise<Loaded> {
   const context = await browser.newContext({ ...networkContextOptions, viewport });
   // This page's own, so a failed seek takes the frame only for what this page saw meanwhile.
@@ -229,8 +230,8 @@ async function openPage(
       else report(runtimeError(error.message));
     });
     const cdp = await context.newCDPSession(page);
-    const drive = <T>(work: () => Promise<T>) => (draft ? withFrames(cdp, work) : work());
-    let direct = draft;
+    const drive = <T>(work: () => Promise<T>) => (frameControl ? withFrames(cdp, work) : work());
+    let direct = frameControl;
     /**
      * Seeks to each of `frames` in turn and, with `probe`, walks the tree
      * after each, all in one call: a run of frames costs one round trip, not
@@ -375,10 +376,10 @@ async function start(
   server: Server,
   options: SessionOptions,
   clipScale: number,
-  draft: boolean,
+  frameControl: boolean,
 ): Promise<Session> {
   const findings: Finding[] = [];
-  const main = await openPage(browser, server, options.video, GUESS, findings, draft);
+  const main = await openPage(browser, server, options.video, GUESS, findings, frameControl);
   // Most videos are 1920×1080. Another size reloads at that size, so the
   // first render already sees the viewport it is captured at.
   let booted = await main.load();
@@ -407,7 +408,7 @@ async function start(
   let frames: [FrameSources, Samples[]] | undefined;
   /** A fresh page that has mounted the video and shows extracted frames. */
   const load = async (): Promise<Loaded> => {
-    const loaded = await openPage(browser, server, options.video, info, findings, draft);
+    const loaded = await openPage(browser, server, options.video, info, findings, frameControl);
     try {
       await loaded.load();
       if (frames !== undefined) await loaded.useFrames(...frames);
