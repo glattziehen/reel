@@ -115,7 +115,7 @@ export class Annotator {
     doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
     doc.addEventListener("keydown", (event) => this.host.key(event));
     doc.addEventListener("pointermove", (event) => {
-      this.hover(this.host.playing() || !this.pop.hidden ? null : this.inStage(event.target));
+      this.hover(this.host.playing() || !this.pop.hidden ? null : this.hit(event));
     });
     doc.documentElement.addEventListener("mouseleave", () => this.hover(null));
     // A click while playing only pauses. A click outside an open box only
@@ -148,7 +148,7 @@ export class Annotator {
       (event) => {
         // A link in the video never navigates the stage.
         event.preventDefault();
-        const target = this.inStage(event.target);
+        const target = this.hit(event);
         if (swallowed || event.button !== 0 || target === null) return;
         if (event.shiftKey || this.multi.ariaPressed === "true") {
           this.picks = this.picks.includes(target)
@@ -219,6 +219,22 @@ export class Annotator {
 
   private root(): Element | null {
     return this.doc?.querySelector("[data-reel-stage]") ?? null;
+  }
+
+  /** A full-frame decorative layer can paint over the entire scene, including its text. */
+  private hit(event: MouseEvent): Element | null {
+    const target = this.inStage(event.target);
+    const decorative = 'img[alt=""], [aria-hidden="true"]';
+    if (!target?.matches(decorative)) return target;
+    const root = this.root()!;
+    const frame = root.getBoundingClientRect();
+    for (const layer of root.ownerDocument.elementsFromPoint(event.clientX, event.clientY)) {
+      if (!root.contains(layer) || layer === root) break;
+      if (!layer.matches(decorative)) return layer;
+      const box = layer.getBoundingClientRect();
+      if (box.width < frame.width || box.height < frame.height) return layer;
+    }
+    return target;
   }
 
   /** `node` if it is an element of the video. */

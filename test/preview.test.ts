@@ -892,7 +892,13 @@ describe("reel preview: review comments", () => {
     await page.getByRole("button", { name: "Close and keep draft" }).click();
   });
 
-  test("Shift-click selects several elements and C comments on them", async () => {
+  test("Shift-click through an overlay, then C comments on the selection", async () => {
+    await video().evaluate(() => {
+      const overlay = document.createElement("img");
+      overlay.alt = "";
+      overlay.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+      document.querySelector("[data-reel-stage]")!.append(overlay);
+    });
     const headline = await box(".headline");
     const label = await box(".label");
     await page.keyboard.down("Shift");
@@ -904,6 +910,9 @@ describe("reel preview: review comments", () => {
     await page.locator(".comment-input:focus").waitFor();
     expect(await page.locator(".comment-input").inputValue()).toBe("");
     await write("Align these two on the left edge");
+    await video()
+      .locator('img[alt=""]')
+      .evaluate((overlay) => overlay.remove());
   });
 
   test("a double click or a drag over text comments on the selection, with the quote", async () => {
