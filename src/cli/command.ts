@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import { formatFinding, hasErrors, type Finding } from "../checks/findings.ts";
+import { formatFindings, hasErrors, type Finding } from "../checks/findings.ts";
 import { rangeLength } from "../runtime/frames.ts";
 
 export type CommandResult = {
@@ -180,7 +180,7 @@ export function perVideo(results: (CommandResult & { video: string })[]): Comman
     },
     text: results
       .map((result) =>
-        [`video ${result.video}:`, result.text, ...result.findings.map(formatFinding)]
+        [`video ${result.video}:`, result.text, ...formatFindings(result.findings)]
           .filter((line) => line !== "")
           .join("\n"),
       )
