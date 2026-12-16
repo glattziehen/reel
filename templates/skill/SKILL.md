@@ -22,7 +22,7 @@ Run `npm run -s reel -- <command>` from the project.
 
 Each `frames` run replaces previous sheets in its output directory. Use separate `-o <dir>` paths to keep several sets.
 
-On request, start `preview` in the background and share its URL, or run `render` for an MP4.
+After changes, start `preview` in the background and share its URL unless the user declined it. Run `render` for an MP4 on request.
 
 # Read as needed
 
