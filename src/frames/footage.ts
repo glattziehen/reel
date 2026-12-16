@@ -5,7 +5,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
-import { chromium } from "playwright";
+import { launchChromium } from "../browser/launch.ts";
 import type { Finding } from "../checks/findings.ts";
 import { sourceFrameAt } from "../runtime/frames.ts";
 import { limiter, probeFile, SourceError, type Probe } from "../media/video.ts";
@@ -98,7 +98,7 @@ export async function footageFrames(file: string, options: FootageOptions): Prom
         name: `footage-${i + 1}.png`,
         sheet,
       }));
-  const browser = await chromium.launch();
+  const browser = await launchChromium();
   let pngs: Buffer[];
   try {
     const page = await browser.newPage();
