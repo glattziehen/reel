@@ -1213,6 +1213,132 @@ describe("reel preview: media", () => {
 });
 
 describe("reel preview: sound over time", () => {
+  test.each([
+    { scenario: "slow frames", expected: 1 },
+    { scenario: "small lead", expected: 2 },
+    { scenario: "sustained drift", expected: 1 },
+  ])("audio stays in sync through $scenario", async ({ scenario, expected }) => {
+    const root = await fixtureProject("preview-sound");
+    await mkdir(join(root, "public"));
+    const tone = new Float32Array(4 * RATE).map(
+      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    await writeWav(join(root, "public", "tone.wav"), tone);
+    const preview = await startPreview(root);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(preview.url);
+      await page.waitForFunction(() => document.querySelector("audio")?.readyState === 4);
+      const { seeks, time, rates } = await page.evaluate(async (scenario) => {
+        const audio = document.querySelector("audio")!;
+        let count = 0;
+        audio.addEventListener("seeking", () => count++);
+        const rates: number[] = [];
+        audio.addEventListener("ratechange", () => rates.push(audio.playbackRate));
+        // Work before the player's animation callback makes its timestamp stale.
+        const start = performance.now();
+        const slowFrame = () => {
+          if (performance.now() - start > 300 && performance.now() - start < 1500) {
+            const until = performance.now() + 150;
+            while (performance.now() < until) {
+              /* busy frame */
+            }
+          }
+          if (performance.now() - start < 1500) requestAnimationFrame(slowFrame);
+        };
+        if (scenario === "slow frames") requestAnimationFrame(slowFrame);
+        else if (scenario === "small lead") {
+          // Advance the tone once. The picture should catch up at the original pitch and speed.
+          setTimeout(() => {
+            const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+            audio.currentTime = 0.05 + frame / 30 + 0.18;
+          }, 300);
+        } else {
+          // Lose 250 ms without seeking or triggering a buffering event.
+          setTimeout(() => {
+            audio.playbackRate = 0.5;
+          }, 300);
+          setTimeout(() => {
+            audio.playbackRate = 1;
+          }, 800);
+        }
+        document.querySelector<HTMLButtonElement>(".play")!.click();
+        await new Promise((resolve) => audio.addEventListener("pause", resolve, { once: true }));
+        return { seeks: count, time: audio.currentTime, rates };
+      }, scenario);
+      expect(rates).toEqual(scenario === "sustained drift" ? [0.5, 1] : []);
+      expect(seeks).toBe(expected);
+      expect(Math.abs(time - 3.05)).toBeLessThan(0.15);
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+
+  test.each(["buffering", "late"])("a %s effect cannot pull the music back", async (scenario) => {
+    const root = await fixtureProject("preview-mix");
+    await mkdir(join(root, "public"));
+    const tone = new Float32Array(5 * RATE).map(
+      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
+    );
+    for (const name of ["music", "effect"])
+      await writeWav(join(root, "public", name + ".wav"), tone);
+    const preview = await startPreview(root);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      if (scenario === "buffering") {
+        await page.route("**/effect.wav", async (route) => {
+          // Deliver the effect only after the music has played for two seconds.
+          await page.waitForFunction(
+            () => (document.querySelectorAll("audio")[1]?.currentTime ?? 0) >= 2,
+          );
+          await route.continue();
+        });
+      }
+      await page.goto(preview.url, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction((stall) => {
+        const [effect, music] = document.querySelectorAll("audio");
+        return music?.readyState === 4 && (stall || effect?.readyState === 4);
+      }, scenario === "buffering");
+      const result = await page.evaluate(async (stall) => {
+        const [effect, music] = Array.from(document.querySelectorAll("audio")) as [
+          HTMLAudioElement,
+          HTMLAudioElement,
+        ];
+        let jumps = 0;
+        music.addEventListener("seeking", () => jumps++);
+        if (!stall) {
+          effect.playbackRate = 0.5;
+          effect.addEventListener(
+            "playing",
+            () =>
+              setTimeout(() => {
+                effect.playbackRate = 1;
+              }, 800),
+            { once: true },
+          );
+        }
+        document.querySelector<HTMLButtonElement>(".play")!.click();
+        await new Promise((resolve) => setTimeout(resolve, 2900));
+        return {
+          jumps,
+          paused: effect.paused,
+          ready: effect.readyState,
+          gap: music.currentTime - 0.5 - effect.currentTime,
+        };
+      }, scenario === "buffering");
+      expect(result.paused).toBe(false);
+      expect(result.jumps).toBe(0);
+      expect(result.ready).toBe(4);
+      expect(Math.abs(result.gap)).toBeLessThan(0.15);
+    } finally {
+      await browser.close();
+      await preview.stop();
+    }
+  });
+
   test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
     const root = await fixtureProject("preview-sound");
     await mkdir(join(root, "public"));
