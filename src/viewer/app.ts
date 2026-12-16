@@ -349,7 +349,7 @@ function connect(): void {
       // A draft may show the file as it was; the server's next chunks say.
       drafts.drop();
       // A sound file changed in place: decoded again, and replayed from where the transport is.
-      if (sound.forget(message.file) && page !== undefined) sound.set(page);
+      sound.reload(message.file);
       if (failedBoot) {
         failedBoot = false;
         stage.reload();

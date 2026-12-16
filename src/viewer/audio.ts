@@ -30,7 +30,8 @@ export class Soundtrack {
     // The transport runs on: restarting at the heard time would set it back by the output's delay.
     if (this.anchor === undefined) return;
     this.silence();
-    for (const track of this.tracks) this.schedule(track);
+    const begin = Math.max(this.anchor.when, this.context.currentTime + LEAD);
+    for (const track of this.tracks) this.schedule(track, begin);
   }
 
   /** Plays the mix from transport second `t`, replacing what played. */
@@ -47,12 +48,13 @@ export class Soundtrack {
     this.silence();
   }
 
-  private silence(): void {
-    for (const source of this.sources) {
+  private silence(buffer?: AudioBuffer): void {
+    this.sources = this.sources.filter((source) => {
+      if (buffer !== undefined && source.buffer !== buffer) return true;
       source.stop();
       source.disconnect();
-    }
-    this.sources = [];
+      return false;
+    });
   }
 
   /**
@@ -71,14 +73,18 @@ export class Soundtrack {
     return anchor.at + Math.max(0, heard - anchor.when);
   }
 
-  /** Drops what was decoded from project `file`, or failed to load from it; whether there was any. */
-  forget(file: string): boolean {
-    const srcs = [...this.loading.keys()].filter((src) => file === src || file === `public/${src}`);
-    for (const src of srcs) {
+  /** Replace only the changed sound. Other tracks keep playing on the same clock. */
+  reload(file: string): void {
+    const changed = [...this.loading.keys()].filter(
+      (src) => file === src || file === `public/${src}`,
+    );
+    for (const src of changed) {
+      const buffer = this.decoded.get(src);
+      if (buffer !== undefined) this.silence(buffer);
       this.loading.delete(src);
       this.decoded.delete(src);
+      if (this.tracks.some((track) => track.src === src)) this.load(src);
     }
-    return srcs.length > 0;
   }
 
   private load(src: string): void {

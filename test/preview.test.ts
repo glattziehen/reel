@@ -1447,6 +1447,9 @@ describe("reel preview: sound over time", () => {
       const old = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
       const now = scheduled.find((one) => Math.abs(one.length - 4.5) < 0.01)!;
       // The old file stops; the new one picks up where the transport is, on the same clock.
+      const effects = scheduled.filter((one) => Math.abs(one.length - 3) < 0.01);
+      expect(effects).toHaveLength(1);
+      expect(effects[0]!.cut).toBeUndefined();
       expect(old.cut).toBeDefined();
       expect(now.offset).toBeCloseTo(old.offset + (now.when - old.when), 1);
     });
