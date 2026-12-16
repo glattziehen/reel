@@ -45,18 +45,12 @@ export class FindingsPanel {
     const notes = items.length - errors;
     this.count.textContent =
       items.length === 0
-        ? checked
-          ? "none"
-          : ""
-        : `${errors} error${errors === 1 ? "" : "s"} · ${notes} note${notes === 1 ? "" : "s"}`;
+        ? ""
+        : `${errors} error${errors === 1 ? "" : "s"}, ${notes} note${notes === 1 ? "" : "s"}`;
     this.count.classList.toggle("bad", errors > 0);
     if (sorted.length === 0) {
       this.list.replaceChildren(
-        el(
-          "li",
-          "findings-empty",
-          checked ? "No findings." : "No check yet. Findings show here after reel check runs.",
-        ),
+        el("li", "findings-empty", checked ? "No findings" : "Run reel check"),
       );
       return;
     }
@@ -79,8 +73,8 @@ export class FindingsPanel {
       finding.clip,
     ].filter((part) => part !== undefined);
     row.append(head, el("p", "finding-message", finding.message));
-    if (finding.fix !== undefined) row.append(el("p", "finding-fix", `→ ${finding.fix}`));
-    row.append(el("p", "finding-where", [...where, item.source].join(" · ")));
+    if (finding.fix !== undefined) row.append(el("p", "finding-fix", finding.fix));
+    row.append(el("p", "finding-where", [...where, item.source].join(" / ")));
     const choose = () => {
       this.selected = item.key;
       for (const other of this.list.querySelectorAll(".selected"))
@@ -97,7 +91,7 @@ export class FindingsPanel {
 
   private span([first, last]: [number, number]): string {
     const at = `${seconds(first / this.fps())}s`;
-    return first === last ? `f${first} · ${at}` : `f${first}–f${last} · ${at}`;
+    return first === last ? `f${first} (${at})` : `f${first}–f${last} (${at})`;
   }
 }
 

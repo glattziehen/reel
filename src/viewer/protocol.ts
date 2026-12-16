@@ -37,7 +37,7 @@ export type ViewerMessage =
   | { type: "findings"; video: string; report: FindingsReport | null }
   /** Modules that do not compile now, as `runtime_error`s at their file and line. */
   | { type: "build"; findings: Finding[] }
-  /** The review comments, after any change: a tab's, another's, or `reel comments --done`. */
+  /** The review comments, after any change. */
   | { type: "comments"; state: CommentState }
   /** A file of the project was added, changed or removed. */
   | { type: "changed" };

@@ -4,6 +4,9 @@
 // is kept as a quote; Shift+click adds elements. The listeners sit on the
 // video's document, which the viewer loads afresh on each reload; every
 // outline and mark is drawn in the viewer's own layers over the stage.
+import { MousePointer2, X } from "lucide";
+import { MessageSquarePlus, setLabel } from "./icons.ts";
+import { iconButton } from "./shortcuts.ts";
 import type { ReelPage } from "../runtime/index.ts";
 import { clipAt } from "./clips.ts";
 import {
@@ -34,6 +37,12 @@ export type AnnotateHost = {
 type Draft = { note: string; primary: Element; picks: Element[] };
 
 export class Annotator {
+  readonly frameComment = el("button", "button primary frame-comment");
+  readonly multi = iconButton(MousePointer2, "Select multiple targets", () => {
+    if (this.escape()) return;
+    this.host.pause();
+    this.multi.ariaPressed = "true";
+  });
   private readonly pop = el("div", "comment-pop");
   private readonly crumbs = el("div", "comment-crumbs");
   private readonly quoteView = el("blockquote", "comment-quote");
@@ -65,16 +74,16 @@ export class Annotator {
     private readonly store: CommentStore,
   ) {
     const { stage } = host;
+    this.frameComment.addEventListener("click", () => void this.commentOnSelection());
     this.hoverLayer = stage.overlay("comment-layer", () => this.drawHover());
     this.picksLayer = stage.overlay("comment-layer", () => this.drawPicks());
     this.marksLayer = stage.overlay("comment-layer", () => this.drawMarks());
     this.input.placeholder = "Add a comment";
     this.input.rows = 3;
     const footer = el("div", "comment-footer");
-    const hints = el("span", "comment-hints");
-    hints.append(el("kbd", "", "⌘↵"), " save ", el("kbd", "", "Esc"), " close");
+    const close = iconButton(X, "Close and keep draft", () => this.close());
     const cancel = el("button", "button", "Cancel");
-    footer.append(hints, cancel, this.add);
+    footer.append(close, el("span", "spacer"), cancel, this.add);
     this.pop.append(this.crumbs, this.quoteView, this.input, footer);
     this.pop.hidden = true;
     document.body.append(this.pop);
@@ -106,8 +115,7 @@ export class Annotator {
     doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
     doc.addEventListener("keydown", (event) => this.host.key(event));
     doc.addEventListener("pointermove", (event) => {
-      const target = this.inStage(event.target);
-      this.hover(this.host.playing() || !this.pop.hidden ? null : target);
+      this.hover(this.host.playing() || !this.pop.hidden ? null : this.hit(event));
     });
     doc.documentElement.addEventListener("mouseleave", () => this.hover(null));
     // A click while playing only pauses. A click outside an open box only
@@ -127,7 +135,8 @@ export class Annotator {
           this.host.pause();
           return;
         }
-        if (event.shiftKey && this.inStage(event.target)) return event.preventDefault();
+        if ((event.shiftKey || this.multi.ariaPressed === "true") && this.inStage(event.target))
+          return event.preventDefault();
         if (this.pop.hidden || event.detail > 1) return;
         swallowed = true;
         this.close();
@@ -139,12 +148,13 @@ export class Annotator {
       (event) => {
         // A link in the video never navigates the stage.
         event.preventDefault();
-        const target = this.inStage(event.target);
+        const target = this.hit(event);
         if (swallowed || event.button !== 0 || target === null) return;
-        if (event.shiftKey) {
+        if (event.shiftKey || this.multi.ariaPressed === "true") {
           this.picks = this.picks.includes(target)
             ? this.picks.filter((pick) => pick !== target)
             : [...this.picks, target];
+          this.openFrame = this.host.frame();
           this.drawPicks();
           return;
         }
@@ -172,14 +182,13 @@ export class Annotator {
     this.host.stage.interactive = false;
   }
 
-  /** Opens the box on the whole video, for a note about the frame. */
-  async commentOnFrame(): Promise<void> {
+  private async commentOnSelection(): Promise<void> {
     if (this.root() === null || this.host.page() === undefined) return;
     // Pausing seeks the frame under the playhead; the box opens on that one.
     this.host.pause();
     await this.host.stage.idle();
-    const root = this.root();
-    if (root !== null) this.open(root, undefined);
+    const target = this.picks[0] ?? this.root();
+    if (target !== null) this.open(target, undefined);
   }
 
   /** After every seek: a box or picks belong to the frame they were made at. */
@@ -192,12 +201,13 @@ export class Annotator {
     this.hover(null);
     // Marks would take clicks meant to pause.
     if (this.host.playing() && this.marksLayer.childElementCount > 0) this.drawMarks();
-    if (!this.pop.hidden || this.picks.length > 0) this.close();
+    this.escape();
   }
 
   /** Esc: closes the box, keeping its draft, or drops picks; whether it did. */
   escape(): boolean {
-    if (this.pop.hidden && this.picks.length === 0) return false;
+    if (this.pop.hidden && this.picks.length === 0 && this.multi.ariaPressed !== "true")
+      return false;
     this.close();
     return true;
   }
@@ -209,6 +219,22 @@ export class Annotator {
 
   private root(): Element | null {
     return this.doc?.querySelector("[data-reel-stage]") ?? null;
+  }
+
+  /** A full-frame decorative layer can paint over the entire scene, including its text. */
+  private hit(event: MouseEvent): Element | null {
+    const target = this.inStage(event.target);
+    const decorative = 'img[alt=""], [aria-hidden="true"]';
+    if (!target?.matches(decorative)) return target;
+    const root = this.root()!;
+    const frame = root.getBoundingClientRect();
+    for (const layer of root.ownerDocument.elementsFromPoint(event.clientX, event.clientY)) {
+      if (!root.contains(layer) || layer === root) break;
+      if (!layer.matches(decorative)) return layer;
+      const box = layer.getBoundingClientRect();
+      if (box.width < frame.width || box.height < frame.height) return layer;
+    }
+    return target;
   }
 
   /** `node` if it is an element of the video. */
@@ -255,6 +281,11 @@ export class Annotator {
   }
 
   private drawPicks(): void {
+    setLabel(
+      this.frameComment,
+      MessageSquarePlus,
+      this.picks.length ? "Comment on selection" : "Comment on frame",
+    );
     this.picksLayer.replaceChildren(
       ...this.selected()
         .filter((target) => target.isConnected)
@@ -262,7 +293,7 @@ export class Annotator {
     );
   }
 
-  /** A numbered mark at each target of the open comments made at the frame shown, where it was. */
+  /** A numbered mark at each target of the comments made at the frame shown, where it was. */
   private drawMarks(): void {
     const frame = this.host.frame();
     const zoom = this.host.stage.zoom;
@@ -270,7 +301,7 @@ export class Annotator {
     if (this.host.playing()) return this.marksLayer.replaceChildren();
     /** Marks already at a corner: the next one there sits beside them. */
     const taken = new Map<string, number>();
-    for (const comment of this.store.open) {
+    for (const comment of this.store.comments) {
       if (comment.frame !== frame) continue;
       for (const target of comment.targets) {
         const corner = `${target.box.x},${target.box.y}`;
@@ -312,6 +343,7 @@ export class Annotator {
     }
     this.anchor = null;
     this.primary = null;
+    this.multi.ariaPressed = "false";
     this.picks = [];
     this.quote = undefined;
     this.pop.hidden = true;
@@ -346,6 +378,7 @@ export class Annotator {
     const picks = this.picks;
     if (!this.pop.hidden) this.close();
     this.picks = picks;
+    this.multi.ariaPressed = "false";
     this.anchor = target;
     this.quote = quote;
     this.openFrame = this.host.frame();

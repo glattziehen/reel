@@ -1,6 +1,21 @@
 // The live viewer `reel preview` serves: the video running in the user's
 // browser, a transport and timeline, the latest check's findings, and draft
 // renders, and review comments. No framework: a handful of elements updated by hand loads at once.
+import {
+  createElement,
+  Film,
+  ChevronUp,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Rewind,
+  FastForward,
+  SkipBack,
+  SkipForward,
+  Keyboard,
+} from "lucide";
 import css from "./viewer.css?inline";
 import type { Finding } from "../checks/findings.ts";
 import type { PageFinding, ReelPage } from "../runtime/index.ts";
@@ -10,7 +25,7 @@ import { namedClips } from "./clips.ts";
 import { CommentList } from "./comment-list.ts";
 import { CommentStore, type Comment } from "./comments.ts";
 import { FindingsPanel, seconds, type Listed } from "./findings.ts";
-import { MessageSquarePlus, Pause, Play, setLabel } from "./icons.ts";
+import { Pause, Play, setLabel } from "./icons.ts";
 import { Player } from "./player.ts";
 import {
   RENDER_PATH,
@@ -20,6 +35,7 @@ import {
   type ViewerMessage,
 } from "./protocol.ts";
 import { el, Stage, type Booted, type Box } from "./stage.ts";
+import { bind, bindIcon, describe, help, iconButton, shortcut } from "./shortcuts.ts";
 import { Timeline } from "./timeline.ts";
 
 const style = document.createElement("style");
@@ -48,11 +64,10 @@ let resume = Number(new URLSearchParams(location.hash.slice(1)).get("f") ?? 0) |
 
 // Layout.
 const status = el("span", "status", "connecting…");
-const frameComment = el("button", "button frame-comment");
-setLabel(frameComment, MessageSquarePlus, "Comment on frame");
-frameComment.title = "Comment on the whole frame shown; or pause and click an element";
 const header = el("header", "bar");
-header.append(el("span", "brand", "reel"));
+const brand = el("span", "brand", "reel");
+brand.prepend(createElement(Film, { "aria-hidden": "true" }));
+header.append(brand);
 if (videos.length > 1) {
   // Each video loads in a page of its own: its frames, findings and comments are its own.
   const picker = el("select", "video-picker");
@@ -68,7 +83,7 @@ if (videos.length > 1) {
   });
   header.append(picker);
 }
-header.append(status, el("span", "spacer"), frameComment);
+header.append(status, el("span", "spacer"));
 
 const stageArea = el("div", "stage-area");
 const errorCard = el("div", "stage-error");
@@ -159,16 +174,23 @@ const comments = new CommentList(
 const findingsTab = el("button", "side-tab findings-tab", "Findings");
 const commentsTab = el("button", "side-tab comments-tab");
 const tabs = el("div", "side-tabs");
-tabs.append(commentsTab, findingsTab);
+function navigate(forward: boolean): void {
+  showTab("comments");
+  comments.navigate(player.frame, forward);
+}
+const previous = iconButton(ChevronUp, "Previous comment", () => navigate(false));
+const next = iconButton(ChevronDown, "Next comment", () => navigate(true));
+tabs.append(commentsTab, findingsTab, el("span", "spacer"), previous, next);
 const side = el("aside", "side");
 side.append(tabs, comments.element, panel.element);
 const main = el("main", "main");
 main.append(stageArea, side);
 showTab("comments");
+updateNavigation();
 
 const play = el("button", "button play");
 setLabel(play, Play, "Play");
-play.title = "Play or pause (space)";
+play.title = "Play or pause";
 const time = el("span", "time");
 const exact = el("input");
 exact.type = "checkbox";
@@ -194,14 +216,41 @@ rateLabel.append(rate);
 const render = el("button", "button", "Draft render");
 render.title = "Render the video with reel render --draft and play the MP4";
 const controls = el("div", "controls");
-controls.append(play, time, exactLabel, rateLabel, el("span", "spacer"), render);
+const transport = el("div", "transport-buttons");
+transport.append(
+  bindIcon("Home", SkipBack, "First frame", () => player.seek(0)),
+  bindIcon("h", Rewind, "Back two seconds", () => player.step(-2 * player.fps)),
+  bindIcon("Shift + ArrowLeft", ChevronsLeft, "Back one second", () => player.step(-player.fps)),
+  bindIcon("ArrowLeft", ChevronLeft, "Previous frame", () => player.step(-1)),
+  bind(" ", play),
+  bindIcon("ArrowRight", ChevronRight, "Next frame", () => player.step(1)),
+  bindIcon("Shift + ArrowRight", ChevronsRight, "Forward one second", () =>
+    player.step(player.fps),
+  ),
+  bindIcon("l", FastForward, "Forward two seconds", () => player.step(2 * player.fps)),
+  bindIcon("End", SkipForward, "Last frame", () => player.seek(player.end)),
+);
+bind("p", previous, "k");
+bind("n", next, "j");
+annotator.frameComment.title = "Comment on selection or frame";
+bind("c", annotator.frameComment);
+describe("Shift + click", "Toggle target");
+describe("Ctrl / Cmd + Enter", "Save comment");
+describe("Enter", "Open focused finding");
+describe("Esc", "Close or clear selection");
+header.append(
+  bindIcon("?", Keyboard, "Keyboard shortcuts", () => help.showModal()),
+  annotator.multi,
+  annotator.frameComment,
+);
+controls.append(transport, time, el("span", "spacer"), exactLabel, rateLabel, render);
 const timeline = new Timeline((frame) => player.seek(frame));
 const footer = el("footer", "transport");
 footer.append(controls, timeline.element);
 
 const app = el("div", "app");
 app.append(header, main, footer);
-document.body.append(app, sounds);
+document.body.append(app, sounds, help);
 
 // Behaviour.
 play.addEventListener("click", () => player.toggle());
@@ -209,7 +258,6 @@ exact.addEventListener("change", () => player.setExact(exact.checked));
 rate.addEventListener("change", () => {
   player.rate = rate.value === "" ? undefined : Number(rate.value);
 });
-frameComment.addEventListener("click", () => void annotator.commentOnFrame());
 findingsTab.addEventListener("click", () => showTab("findings"));
 commentsTab.addEventListener("click", () => showTab("comments"));
 render.addEventListener("click", () => void draftRender());
@@ -218,22 +266,18 @@ document.addEventListener("keydown", onKey);
 
 /** The viewer's keys, pressed in its document or the video's. */
 function onKey(event: KeyboardEvent): void {
+  if (help.open) return;
   const target = event.target as Element;
   // Esc closes a comment box from its own text field too.
-  if (event.key === "Escape" && annotator.escape()) return event.preventDefault();
+  if (event.key === "Escape") {
+    if (!annotator.escape() && !draft.hidden) closeDraft();
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (target.closest?.("input, select, textarea, video")) return;
+  if (target.closest?.("input, select, textarea, video, [contenteditable]")) return;
   // Space activates a focused comment mark, which would vanish once playing.
   if (event.key === " " && target.closest?.(".comment-mark")) return;
-  const fps = player.fps;
-  if (event.key === " ") player.toggle();
-  else if (event.key === "ArrowLeft") player.step(event.shiftKey ? -fps : -1);
-  else if (event.key === "ArrowRight") player.step(event.shiftKey ? fps : 1);
-  else if (event.key === "Home") player.seek(0);
-  else if (event.key === "End") player.seek(player.end);
-  else if (event.key === "Escape") closeDraft();
-  else return;
-  event.preventDefault();
+  shortcut(event);
 }
 // A background tab gets no animation frames, so the picture would stop while
 // the sound played on past its cuts; the transport pauses instead.
@@ -346,16 +390,15 @@ function refresh(): void {
       "h3",
       "",
       page !== undefined && broken.length === 0
-        ? "A file does not compile; the video shows its last version"
-        : "The video does not show",
+        ? "File does not compile. Showing last build."
+        : "Preview unavailable",
     ),
     ...errors.map((finding) => {
       const item = el("div", "stage-error-item");
-      const where = finding.file === undefined ? "" : ` · ${finding.file}:${finding.line ?? ""}`;
+      const where = finding.file === undefined ? "" : `  ${finding.file}:${finding.line ?? ""}`;
       item.append(el("code", "", `${finding.code}${where}`), el("p", "", finding.message));
       return item;
     }),
-    el("p", "hint", "Save a fix; the viewer updates on its own."),
   );
   renderFindings();
   changed();
@@ -442,6 +485,7 @@ function same(finding: Finding): string {
 
 function renderFindings(): void {
   const items = listed();
+  findingsTab.textContent = `Findings ${items.length}`;
   panel.render(items, report !== null);
   timeline.setMarks([
     ...items.flatMap((item) =>
@@ -449,7 +493,7 @@ function renderFindings(): void {
         ? []
         : [{ first: item.at[0], last: item.at[1], severity: item.finding.severity }],
     ),
-    ...store.open.map((comment) => ({
+    ...store.comments.map((comment) => ({
       first: comment.frame,
       last: comment.frame,
       severity: "comment",
@@ -460,9 +504,14 @@ function renderFindings(): void {
 /** After any change to the comments, here or elsewhere: the tab, the marks, the timeline. */
 function commentsChanged(): void {
   comments.render();
+  updateNavigation();
   commentsTab.textContent = comments.title;
   annotator.redraw();
   renderFindings();
+}
+
+function updateNavigation(): void {
+  previous.disabled = next.disabled = !store.comments.length || !draft.hidden;
 }
 
 function showTab(tab: "findings" | "comments"): void {
@@ -525,7 +574,8 @@ async function draftRender(): Promise<void> {
       draftVideo.src = reply.url;
       draft.hidden = false;
       // The draft covers the live frame a comment would name; an open box keeps its text as a draft.
-      frameComment.disabled = true;
+      annotator.multi.disabled = annotator.frameComment.disabled = true;
+      updateNavigation();
       annotator.reset();
       void draftVideo.play().catch(() => {});
     } else {
@@ -545,14 +595,15 @@ function closeDraft(): void {
   draftVideo.pause();
   draftVideo.removeAttribute("src");
   draft.hidden = true;
-  frameComment.disabled = false;
+  annotator.multi.disabled = annotator.frameComment.disabled = false;
+  updateNavigation();
 }
 
 let hashTimer: ReturnType<typeof setTimeout> | undefined;
 
 function changed(): void {
   const { frame, fps, end } = player;
-  time.textContent = `f${frame} / f${end} · ${clock(frame / fps)} / ${clock((end + 1) / fps)}`;
+  time.textContent = `f${frame} / f${end}   ${clock(frame / fps)} / ${clock((end + 1) / fps)}`;
   timeline.setPosition(player.playing ? player.position : frame);
   // Runs every played frame; the label changes only with the state.
   if (play.classList.contains("playing") !== player.playing) {

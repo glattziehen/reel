@@ -1,4 +1,4 @@
-Read this when inspecting motion, reviewing cuts or resolving preview comments.
+Read this when inspecting motion, reviewing cuts or addressing preview comments.
 
 # Review
 
@@ -10,6 +10,6 @@ For edits intended to stay within a scene, `diff` compares frames against HEAD a
 
 ## Preview comments
 
-Read open notes with `comments` each round. Each target includes a source location and frame coordinates. Use the text and box to distinguish elements drawn by the same line.
+Read notes with `comments` each round. Each target includes a source location and frame coordinates. Use the text and box to distinguish elements drawn by the same line.
 
-Inspect the commented video frames with `frames --at <frames>` without `--scene`. If timing shifted, inspect the new positions too. Mark verified fixes with `comments --done <ids>`. Leave unresolved notes open.
+Inspect the commented video frames with `frames --at <frames>` without `--scene`. If timing shifted, inspect the new positions too. Report fixes and remaining work by comment number. Leave the notes for the reviewer to verify and delete.

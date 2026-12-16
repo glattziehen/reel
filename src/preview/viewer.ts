@@ -99,9 +99,7 @@ export async function createHub(root: string): Promise<Hub> {
       reports = next;
     });
   };
-  // Comments change from the viewer, here, and from `reel comments --done`
-  // and other previews, which write the file. One at a time here, so the
-  // revisions this server pushes follow the order of its writes.
+  // Serialize changes here so revisions follow the order of writes across tabs.
   let commenting: Promise<unknown> = Promise.resolve();
   const publish = (video: string, next: CommentState["comments"]) => {
     const last = comments.get(video) ?? { project: root, video, rev: 0, comments: [] };
