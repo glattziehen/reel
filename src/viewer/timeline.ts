@@ -21,7 +21,7 @@ export class Timeline {
     const ruler = el("div", "timeline-ruler");
     this.marks = el("div", "timeline-marks");
     this.chunks = el("div", "timeline-chunks");
-    ruler.append(this.marks, this.chunks);
+    ruler.append(this.chunks, this.marks);
     this.rows = el("div", "timeline-rows");
     this.head = el("div", "timeline-head");
     this.element.append(ruler, this.rows, this.head);
@@ -74,7 +74,7 @@ export class Timeline {
     );
   }
 
-  /** Background drafts: a bar per chunk, coloured by its state. */
+  /** Background drafts: a faint fill where one is ready; elsewhere playback is live. */
   setChunks(chunks: readonly ChunkState[]): void {
     this.chunks.replaceChildren(
       ...chunks.map(({ first, end, state }) => {

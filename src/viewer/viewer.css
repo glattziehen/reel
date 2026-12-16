@@ -519,32 +519,20 @@ select:hover,
   inset: 0;
 }
 
-/* Background drafts along the ruler's foot: what plays from a draft, and what plays live. */
+/* Background drafts, as a player shows what it has buffered: a faint fill where a draft is ready. */
 .timeline-chunks {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 3px;
+  inset: 0;
 }
 
 .timeline-chunk {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: var(--muted);
 }
 
 .timeline-chunk.ready {
-  background: var(--info);
-}
-
-.timeline-chunk.rendering {
-  background: var(--note);
-}
-
-.timeline-chunk.stale {
-  background: var(--error);
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
 }
 
 .timeline-mark {
