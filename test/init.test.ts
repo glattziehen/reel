@@ -498,6 +498,30 @@ describe("reel init on the command line", () => {
     const first = await reel("init", dir, "--bare", "--json");
     const tsc = await run(join(dir, "node_modules/.bin/tsc"), ["-p", dir]);
     const checked = await reelIn(dir, ...withWorkers(["check", "--json"]));
+    await run("ffmpeg", [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=duration=1",
+      join(dir, "public/test.wav"),
+    ]);
+    const measured = await reelIn(
+      dir,
+      "audio",
+      "public/test.wav",
+      "--fps",
+      "30",
+      "--write",
+      "src/voice",
+      "--json",
+    );
+    expect(measured.code, measured.stdout).toBe(0);
+    expect(JSON.parse(await readFile(join(dir, "src/voice/test.json"), "utf8"))).toMatchObject({
+      fps: 30,
+      frames: 30,
+    });
     const second = await reel("init", dir, "--bare", "--json");
 
     expect(JSON.parse(first.stdout)).toEqual({

@@ -2,7 +2,7 @@ Read this before adding a sound effect (whoosh, click, pop, typing, riser, impac
 
 # Sound effects
 
-Get each effect from Openverse's audio search, anonymously, licensed CC0 or CC BY. Openverse is the only source: when it fails, go without (see the last section). Do not generate an effect, and use no file under any other licence (NonCommercial, ShareAlike, NoDerivatives, sampling+): those limit where the user may publish the video.
+Use supplied effects first. For additional effects, get each one from Openverse's audio search, anonymously, licensed CC0 or CC BY. If Openverse fails, skip the missing cue and explain why.
 
 ## 1. Search, one request per cue
 
@@ -19,8 +19,8 @@ jq -r '.results[] | select(.license == "cc0" or .license == "by")
 - `format=json` is required: without it the API may answer with an HTML page.
 - `length=shortest` keeps clips under 30 s and drops music. Anonymous requests may ask for at most 20 results.
 - Send the generic User-Agent above, and never the user's name, email or project.
-- Anonymous limits are 100 requests a minute and 1,000 a day. Search once per distinct cue and reuse its file for every occurrence.
-- Openverse does not verify licences, so the `select` re-checks each result's licence; keep it.
+- Reuse the file for repeated cues.
+- Check the licence on the source page before using the file.
 
 ## 2. Shortlist by duration, fetch two or three
 
@@ -35,17 +35,14 @@ curl -fsS -A "reel-asset-guide/1.0" -o "public/sfx/shutter-1.${url##*.}" "$url"
 ## 3. Measure
 
 ```sh
-npm run -s reel -- audio public/sfx/shutter-1.mp3
+npm run -s reel -- audio public/sfx/shutter-1.mp3 --fps 30
 ```
 
-It prints the length in frames, the peak's frame and level, and the loudness in LUFS. The peak is where the effect hits: before it is lead-in, after it decay. Reject a candidate that is not one clean event: a peak late in a long clip, or a title or tags naming a place or ambience (a field recording). A quiet but clean clip is fine: the mix levels it (step 5).
+Use the downloaded extension and project FPS. This prints the length in frames, the peak's frame and level, and the loudness in LUFS. The peak is where the effect hits: before it is lead-in, after it decay. Reject a candidate that is not one clean event: a peak late in a long clip, or a title or tags naming a place or ambience (a field recording). A quiet but clean clip is fine: the mix levels it (step 5).
 
 ## 4. Choose
 
-- If the user asked for this effect and two or more candidates pass, show them as a table (file, length, peak frame, licence, creator, page URL) and let the user pick.
-- If you added the effect yourself, or one passes, pick the best fit, CC0 first.
-
-Delete the candidates you did not use.
+Choose the best fit, preferring CC0 for a tie. Offer a shortlist only if requested. Remove unused downloads.
 
 ## 5. Place
 

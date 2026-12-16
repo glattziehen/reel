@@ -20,7 +20,7 @@ function install(): Record<string, string> {
     // reel's own Playwright: `npx playwright` in a project can fetch another
     // version, which installs a Chromium revision reel does not launch.
     chromium: `run \`node ${JSON.stringify(join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js"))} install chromium\``,
-    "whisper-cli": `optional, for word timestamps in \`reel audio\`: "Word timings" in the reel skill's voiceover.md builds it into ${home} in about a minute; or brew install whisper-cpp`,
+    "whisper-cli": `optional, for word timestamps in \`reel audio\`: "Word timings" in the reel skill's voiceover.md builds it into ${home} or brew install whisper-cpp`,
     "whisper-model": `optional, for word timestamps in \`reel audio\`: a ggml model from huggingface.co/ggerganov/whisper.cpp (ggml-base.bin for any language, ggml-base.en.bin for English only) at ${home}/model.bin, or named by ${MODEL_ENV}`,
   };
 }

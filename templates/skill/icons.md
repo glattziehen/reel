@@ -2,7 +2,7 @@ Read this before adding an icon: find it in Lucide, import it from npm, animate 
 
 # Icons
 
-Every icon comes from Lucide (lucide.dev, ISC licence), so the icons in a video match in style and their licence is known. Import icons from Lucide's npm packages; never paste or draw SVG paths. Lucide has no brand logos: use a logo only when the user provides the file. If Lucide has no fitting icon, go without and say so; do not take one from elsewhere.
+Use supplied icons and logos first. For additional icons, import Lucide from npm and credit it. If no icon fits, omit it and tell the user. Use only supplied brand logos.
 
 ## 1. Find it
 

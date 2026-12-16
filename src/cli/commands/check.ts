@@ -1,5 +1,5 @@
 import { checkProject } from "../../checks/check.ts";
-import { countFindings, writeFindings } from "../../checks/findings.ts";
+import { countFindings, formatFindings, hasErrors, writeFindings } from "../../checks/findings.ts";
 import { locateVideos } from "../../project/config.ts";
 import {
   defineCommand,
@@ -55,7 +55,31 @@ export const check = defineCommand({
           values.scene === undefined ? result : { ...result, scene: values.scene },
         );
         const summary = `${countFindings(result.findings)} · ${result.sampled.length} frames sampled`;
-        return { video: video.name, json: result, text: summary, findings: result.findings };
+        const scene = values.scene;
+        const lines = formatFindings(result.findings, (f) => {
+          if (!f.frames || !f.rect || (scene !== undefined && !/^[\w.-]+$/.test(scene)))
+            return "";
+          const { x, y, w, h } = f.rect;
+          if (w < 1 || h < 1 || x + w <= 0 || y + h <= 0) return "";
+          const scope =
+            (videos.length > 1 || values.video !== undefined ? " --video " + video.name : "") +
+            (scene === undefined ? "" : " --scene " + scene);
+          return (
+            "\n  npm run -s reel -- frames" +
+            scope +
+            " --at " +
+            f.frames[0] +
+            " --crop " +
+            [x, y, w, h].join(",")
+          );
+        });
+        return {
+          video: video.name,
+          json: result,
+          text: [summary, ...lines].join("\n"),
+          findings: [],
+          failed: hasErrors(result.findings),
+        };
       }),
     );
     return each.length === 1 ? each[0]! : perVideo(each);

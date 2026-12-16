@@ -177,6 +177,24 @@ describe("the skill", () => {
     }
   });
 
+  test("topic links point to existing files and sections", async () => {
+    for (const name of ["SKILL.md", ...topics]) {
+      for (const [, file, section] of (await read(name)).matchAll(
+        /\]\(([\w-]+\.md)?(?:#([\w-]+))?\)/g,
+      )) {
+        const target = await read(file ?? name);
+        if (!section) continue;
+        const headings = [...target.matchAll(/^#+ (.+)$/gm)].map((m) =>
+          m[1]!
+            .toLowerCase()
+            .replace(/[^\w -]/g, "")
+            .replaceAll(" ", "-"),
+        );
+        expect(headings, name).toContain(section);
+      }
+    }
+  });
+
   // The examples are what an agent copies: each must pass `reel check` as written.
   // Each is a whole 1920×1080 video, media.md's with footage to extract: on a
   // 4-vCPU CI runner media.md ran past the suite's 60 s beside the others.

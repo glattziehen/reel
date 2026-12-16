@@ -2,22 +2,9 @@ Read this when a finding's message and fix do not tell you what to change: every
 
 # Findings
 
-Every reel command reports problems as findings of one shape. In text, one line each, then its fix; `reel check` starts with a line that counts them:
+Text output shows three findings per code per clip. Use `--json` for all. `data-allow` accepts space-separated codes and applies to the element and its descendants. Overlaps with outside elements still count.
 
-```
-0 errors · 1 note (change what you did not mean; add data-allow="<code>" to a deliberate design) · 42 frames sampled
-note text_too_small (src/scenes/stats.tsx:21, f30–f89, stats +0–+59, 120×20 px at 400,610): font size 16 px on screen, minimum 19.4 px (0.018 × the frame's short side) for "Teams"
-  if not intended: raise the font size to at least 20 px as it shows on screen, after any scale or perspective on the text or its ancestors
-```
-
-That is: severity, code, then the JSX line that rendered the element, the frames it spans in the video, the innermost named clip with the same frames counted from its first (`+0` is its first frame, as `useFrame()` counts in it), and the area in video pixels, each when it applies. With `--json`, these are `file`, `line`, `frames`, `clip`, `clipFrames` and `rect`. To look at a finding up close, pass its first frame and its `rect` to `reel frames`: the line above gives `npm run -s reel -- frames --at 30 --crop 400,610,120,20`, that area alone, enlarged. `reel check` also writes the findings to `.reel/findings.json` (`.reel/findings-<name>.json` for `src/videos/<name>.tsx`; see [videos.md](videos.md)). With `--scene <name>`, frame numbers count from that clip's first frame.
-
-- `error`: the video is wrong or broken, whatever you meant. Fix it; the command exits 1 while one is left. Its fix line starts with `fix:`.
-- `note`: advice on readability or taste from a rule that cannot know what you meant; the command still exits 0. If the note describes something you did not mean, change it; its fix, after `if not intended:`, is a suggestion.
-
-When a finding describes a deliberate design, such as a packed calendar whose labels overlap, add `data-allow="<code> …"` to the element or to a wrapper around the scene. `reel check` then skips those codes for that element and everything inside it, errors included. An overlap with text outside it is still reported. It covers the codes measured on an element: `nondeterministic_frame`, `text_overflow`, `text_overlap`, `out_of_canvas`, `text_too_small` and `line_too_brief`.
-
-In text, `reel check` shows three findings of one code per clip and counts the rest in one line; `--json` lists them all.
+Run the crop command under a visual finding to see the affected region. Frame numbers are relative to `--scene` when supplied. A clip's `+0` means its first frame. Use `--json` for exact fields.
 
 `reel check` samples 2 frames per second plus the first, middle and last frame of the video and of every clip. A sampled finding is reported only when it lasts at least its minimum span (below), so a brief state during an entrance is not reported. Elements rendered from one line of a `map` share the line and differ in `rect`.
 
@@ -41,7 +28,7 @@ In text, `reel check` shows three findings of one code per clip and counts the r
 | Code | Severity | Reported when | Fix |
 |---|---|---|---|
 | `runtime_error` | error | an exception or rejected promise in the page | Fix the component that threw; the message has the error |
-| `timeline_invalid` | error | a `Reel`, `Clip` or `Montage` placement reel cannot use, or a `<video>`/`<audio>` with `<source>` children instead of `src`, a `#t=` that is not a time range, a `data-volume` that is neither a gain from 0 to 1000 nor `frame:gain` points with rising frames, a `data-loudness` that is not a number above −70 and at most 0, `loop` on a `<video>`, or a `data-speed` that is not a number from 0.001 to 1000 or `fit` (`fit` needs a `#t=` end) ([timeline.md](timeline.md)); or a `cue()` of a word its line does not say ([voiceover.md](voiceover.md#6-time-scenes-by-their-lines)) | As the message says; the video does not mount until it is fixed |
+| `timeline_invalid` | error | a `Reel`, `Clip` or `Montage` placement reel cannot use, or a `<video>`/`<audio>` with `<source>` children instead of `src`, a `#t=` that is not a time range, a `data-volume` that is neither a gain from 0 to 1000 nor `frame:gain` points with rising frames, a `data-loudness` that is not a number above −70 and at most 0, `loop` on a `<video>`, or a `data-speed` that is not a number from 0.001 to 1000 or `fit` (`fit` needs a `#t=` end) ([timeline.md](timeline.md)); or a `cue()` of a word its line does not say ([voiceover.md](voiceover.md#scene-timing)) | As the message says; the video does not mount until it is fixed |
 | `timeline_cut` | note | a clip, or a `<Reel>` with explicit `frames`, ends before a clip or montage inside it does | Lengthen the outer clip, or drop its `frames` to derive it |
 | `media_added_late` | error | a `<video>` or `<audio>` that was not rendered when the video loaded, whose `src`, `muted`, `data-volume`, `data-loudness`, `data-speed`, `loop` or a `<video>`'s `data-hold` changed, or that left the tree | Render it on every frame and place it with a `Clip` ([media.md](media.md)) |
 | `media_ends_early` | note | a `<video>`'s picture runs out by the start of its clip's last frame, without `data-hold` | Add `data-hold` to hold its last picture, `data-speed="fit"` to stretch `#t=a,b`, or shorten the clip ([media.md](media.md)) |
@@ -58,7 +45,7 @@ Measured on the sampled frames by `reel check`.
 | Code | Severity | Reported when | Minimum span | Fix |
 |---|---|---|---|---|
 | `nondeterministic_frame` | error | one frame gives different pixels when reached by two different seek paths | – | Compute everything from the frame: no timers, clocks, `Math.random`, or state kept between renders ([animation.md](animation.md)). When the message says no element's box, opacity or text differs: inside an image, give it one `src` on every load; elsewhere, round a fractional scale or translate so edges land on whole pixels |
-| `text_overflow` | note | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fonts.md](fonts.md)); or widen the box or shorten the text |
+| `text_overflow` | note | a text block's letters run past its own padding box sideways, or its ink more than 0.3 em above or below; text that an `overflow` or an `inset()` clip path cuts is not judged | 0.2 s | Add `data-fit` to shrink the text until it fits ([fit.md](fit.md)); or widen the box or shorten the text |
 | `text_overlap` | note | ink of two text blocks, or of two lines of one block, overlaps by a third of the smaller height | 0.5 s | Move one block, or raise `line-height` |
 | `out_of_canvas` | note | text partly outside the frame, after any `overflow` or `clip-path` that cuts it; images may bleed | 0.5 s | Move it inside the frame |
 | `text_too_small` | note | font size on screen, after transforms, below 0.018 *S* (19.4 px at 1080) | – | Raise the font size |

@@ -1,4 +1,4 @@
-Read this when placing content in time: scenes back to back, layers that start later, transitions, and how long the video is.
+Read this when nesting clips, layering content, overlapping scenes or deriving durations.
 
 # Timeline
 
@@ -9,11 +9,10 @@ Two components place content in time. A `Clip` shows its children on a window of
 import { appear, Clip, Reel, Montage, fade, slide, useFrame, wipe } from "reel";
 import "./styles.css";
 
-// One idea per scene: a heading that enters over a slow push-in.
 function Scene({ title, background }: { title: string; background: string }) {
   const frame = useFrame();
   return (
-    <div style={{ height: "100%", display: "grid", placeItems: "center", background, scale: 1 + frame * 0.0004 }}>
+    <div style={{ height: "100%", display: "grid", placeItems: "center", background }}>
       <h1 style={{ ...appear(frame), color: "white", fontSize: 120 }}>{title}</h1>
     </div>
   );
@@ -71,11 +70,7 @@ export default function Video() {
 - `<Reel>` without `frames` ends where the latest-ending of its direct child clips and montages ends.
 - A `Clip` without `frames` lasts until the latest end among its direct child clips and montages, as `result` does above. A clip whose content is a component (`<Clip><Scene /></Clip>`) needs `frames`: reel cannot look inside a component before it renders.
 - A montage lasts the sum of its clips' frames minus each transition's length. The example lasts 90 + 90 + 120 + 60 − 3 × 18 = 306 frames.
-- A scene that lasts as long as its narration takes its `frames` from the line's `reel audio --json`: see [voiceover.md](voiceover.md#6-time-scenes-by-their-lines).
+- A scene that lasts as long as its narration takes its `frames` from the line's `reel audio --json`: see [voiceover.md](voiceover.md#scene-timing).
 
-## Findings
 
-- `timeline_invalid` (error): a placement reel cannot use, such as a number that is not a whole number (`width`, `height`, `fps`, `frames` and a transition's `n` must be at least 1; `start` may be 0), a non-clip child of a montage, `start` in a montage, `enter` on a first clip or outside a montage, a transition longer than a neighbour, a length that cannot be derived, a duplicate name, or a `cue()` of a word its line does not say. The video does not mount until it is fixed; the message names the line, or for a `cue()` the word.
-- `timeline_cut` (note): a clip, or the `<Reel>` with explicit `frames`, ends before a clip or montage inside it does, so the inner one is cut short. Lengthen the outer one or drop its `frames` to derive it.
-
-The MP4 needs even dimensions: `reel render` crops an odd `width` or `height` by one pixel.
+Use even dimensions. MP4 output crops an odd dimension by one pixel.

@@ -159,6 +159,10 @@ describe("reel audio in a project", () => {
     expect(result.beatFrames).toEqual(result.beats.map((t) => Math.round(t * 10)));
     expect(result.beatFrames!.slice(0, 3)).toEqual([3, 8, 13]);
     expect(text.stdout).toContain("duration: 4.04 s (41 frames at 10 fps)");
+    expect(text.stdout).toContain("--details for all");
+    const full = await reelWith(env, "audio", "clicks.wav", "--details");
+    expect(full.stdout).not.toContain("--details for all");
+    expect(full.stdout.length).toBeGreaterThan(text.stdout.length);
     expect(text.stdout).toMatch(/beats \(\d+\): f3 · 0\.2\ds, f8 · 0\.7\ds/);
   });
 
@@ -732,6 +736,45 @@ describe("reel audio words", () => {
     return { path, args };
   }
 
+  test("writes timed transcripts without mounting the video and preserves them on failure", async () => {
+    const root = await fixtureProject("two-clips");
+    await writeFile(join(root, "src/video.tsx"), "unfinished");
+    const other = join(root, "other.wav");
+    await copyFile(speech, other);
+    const whisper = await fakeWhisper();
+    const args = [
+      "audio",
+      speech,
+      other,
+      "--write",
+      "src/voice",
+      "--fps",
+      "25",
+      "--require-words",
+      "--model",
+      model,
+      "--json",
+    ];
+    const env = { cwd: root, env: { PATH: whisper.path } };
+    const result = await reelWith(env, ...args);
+    expect(result.code, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).paths).toEqual([
+      "src/voice/speech.json",
+      "src/voice/other.json",
+    ]);
+    const path = join(root, "src/voice/speech.json");
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.fps).toBe(25);
+    expect(saved.words[0].f0).toBe(8);
+    expect((await reelWith(env, ...args)).code).toBe(0);
+    await writeFile(path, "previous");
+    await writeFile(other, "broken");
+    expect((await reelWith(env, ...args)).code).not.toBe(0);
+    expect(await readFile(path, "utf8")).toBe("previous");
+    expect((await reelWith({ cwd: root, env: { PATH: plainPath } }, ...args)).code).not.toBe(0);
+    expect(await readFile(path, "utf8")).toBe("previous");
+  });
+
   test("without whisper-cli on PATH, words are absent and a note says why", async () => {
     const { code, json } = await analyse(speech, "--model", model);
 
@@ -743,7 +786,7 @@ describe("reel audio words", () => {
         severity: "note",
         message:
           "word timestamps need whisper.cpp's whisper-cli, on PATH or in ~/.cache/whisper.cpp",
-        fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows, in about a minute',
+        fix: 'install both as "Word timings" in .agents/skills/reel/voiceover.md shows',
       },
     ]);
   });

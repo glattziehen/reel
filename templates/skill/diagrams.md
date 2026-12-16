@@ -65,4 +65,4 @@ export function Flow() {
 - Loop: `(frame / lap + i / n) % 1` spaces `n` things evenly round a closed path (`d` ending in `Z`) and sends each round once every `lap` frames. A clip of whole laps ends where it began.
 - Draw a line in with `pathLength={1}`, `strokeDasharray="1 1"` and `strokeDashoffset={1 - p}`: none of it at `p = 0`, all of it at 1. For dashes marching along a line, drop `pathLength` and use `strokeDasharray="24 16"` and `strokeDashoffset={-frame * 2}`.
 - For a point in code, such as a label that follows a packet without turning, make one SVG path element at module scope with the same `d`: `path.getPointAtLength(p * path.getTotalLength())` is `{ x, y }` in that box's pixels.
-- A diagram whose state builds up, such as a queue that fills and drains: see [State that builds up](animation.md#state-that-builds-up).
+- A diagram whose state builds up, such as a queue that fills and drains: see [State that builds up](simulation.md).

@@ -4,25 +4,9 @@ Read this before captioning speech word by word: a voiceover or a recording, tim
 
 `caption(line, frame)` groups a line's words into captions and returns the one showing at `frame`, with the word being spoken. Style it with plain JSX.
 
-## 1. Get the words into a file
+[Transcribe the recording](voiceover.md) with `--require-words`. Put captions in the same clip as the audio so their clocks agree. If word timings are unavailable, show one caption per recorded line.
 
-Transcribe each audio file into a JSON file beside your code; import it, do not paste its words. Transcribe before you write the code that imports the file, and write to a temporary file first: `reel audio` mounts the video to read its fps, and a video that imports a missing or half-written file does not mount. Move the file into place only when it holds words, so a failed transcription keeps the last good one:
-
-```sh
-mkdir -p src/voice
-tmp=$(mktemp src/voice/.01.XXXXXX)
-if npm run -s reel -- audio public/voice/01.wav --json > "$tmp" &&
-  node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).words?.length ? 0 : 1)' "$tmp"
-then mv "$tmp" src/voice/01.json
-else rm "$tmp"; echo "no words"
-fi
-```
-
-It needs whisper.cpp and a model, which [voiceover.md](voiceover.md#word-timings) installs. Without them, or when the file holds no speech, it prints `no words`: caption per line instead (see [voiceover.md](voiceover.md#6-time-scenes-by-their-lines)). Check the transcript in the text output of `npm run -s reel -- audio public/voice/01.wav`, not by reading the JSON. To fix a misheard word, edit its `text` in the JSON.
-
-The words' frames count from the start of the audio file, at the video's fps when you transcribed: put the captions in the clip that plays the file, and transcribe again after changing `<Reel fps>`.
-
-## 2. Show them
+## Show captions
 
 ```tsx
 // src/captions.tsx

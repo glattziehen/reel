@@ -16,7 +16,7 @@ export function Card({ heading, line }: { heading: string; line: string }) {
   // Sizes follow the shorter side, so one layout fits 16:9 and 9:16.
   const unit = Math.min(width, height) / 100;
   return (
-    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 3 * unit, padding: 8 * unit, textAlign: "center", background: "#0f172a", color: "white", scale: 1 + frame * 0.0004 }}>
+    <div style={{ height: "100%", display: "grid", placeContent: "center", gap: 3 * unit, padding: 8 * unit, textAlign: "center", background: "#0f172a", color: "white" }}>
       <h1 style={{ ...appear(frame), fontSize: 11 * unit, margin: 0 }}>{heading}</h1>
       <p style={{ ...appear(frame, 1), fontSize: 5.5 * unit, margin: 0 }}>{line}</p>
     </div>
@@ -60,8 +60,8 @@ export default function Tall() {
 
 ## Commands
 
-- `--video <name>` picks one video for every command that opens one (all but `init`, `doctor` and `frames <file>`). With only one video, it may be left out and every command works as on a single video.
+- `--video <name>` picks one video for every command that opens one (except `init`, `doctor`, `frames <file>` and file analysis with `audio --fps`). With only one video, it may be left out and every command works as on a single video.
 - With several videos and no `--video`, `reel check` checks every video and `reel render` renders every video, each to `render-<name>.mp4` (`src/video.tsx` to `render.mp4`); text output heads each video's part `video <name>:`, and `--json` gives `{ videos: [{ video, … }] }`. After editing a shared component, run `reel check` without `--video`: the edit reaches every video that imports it.
 - With several videos, `reel frames`, `inspect`, `diff` and `audio` need `--video`, since they look at one video's frames; without it they exit 2 naming the videos. So do `--scene`, `--range`, `--at` and `-o`, which name clips, frames or a file of one video.
 - Each video's findings go to `.reel/findings-<name>.json` and its sheets to `.reel/frames-<name>/`; `src/video.tsx` keeps `.reel/findings.json`, `.reel/frames/` and `render.mp4`.
-- `reel preview` shows one video at a time and has a menu to switch; `--video` opens it on that one. Each video's review comments are in `.reel/comments-<name>.md` and name the video; `reel comments --video <name>` prints and marks them.
+- `reel preview` shows one video at a time and has a menu to switch; `--video` opens it on that one. Read open comments with `reel comments --video <name>`.
