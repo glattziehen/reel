@@ -37,7 +37,7 @@ export class Soundtrack {
     // Allowed once the user has interacted with the page; until then `time` is undefined.
     void this.context.resume();
     this.anchor = { at: t, when: this.context.currentTime + LEAD };
-    for (const track of this.tracks) this.schedule(track);
+    for (const track of this.tracks) this.schedule(track, this.anchor.when);
   }
 
   stop(): void {
@@ -84,16 +84,17 @@ export class Soundtrack {
       }
       this.decoded.set(src, buffer);
       // A file decoded while playing joins at the transport's position.
-      for (const track of tracks) this.schedule(track);
+      if (this.anchor === undefined) return;
+      const begin = Math.max(this.anchor.when, this.context.currentTime + LEAD);
+      for (const track of tracks) this.schedule(track, begin);
     });
   }
 
   /** Schedules what is left of `track` after the anchor, or after now if later. */
-  private schedule(track: AudioTrack): void {
+  private schedule(track: AudioTrack, begin: number): void {
     const { anchor, context } = this;
     const buffer = this.decoded.get(track.src);
     if (anchor === undefined || buffer === undefined) return;
-    const begin = Math.max(anchor.when, context.currentTime + LEAD);
     const local = anchor.at + (begin - anchor.when) - track.start;
     const when = begin + Math.max(0, -local);
     const from = Math.max(0, local);

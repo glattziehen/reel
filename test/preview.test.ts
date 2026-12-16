@@ -1356,6 +1356,7 @@ describe("reel preview: sound over time", () => {
       const music = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
       // Each started once, half a second apart on one clock, and the effect ran to its file's end.
       expect(scheduled).toHaveLength(2);
+      expect(music.offset).toBe(0);
       expect(effect.when - music.when).toBeCloseTo(0.5, 6);
       expect(effect.offset).toBe(0);
       expect(effect.stop! - effect.when).toBeCloseTo(3, 6);
