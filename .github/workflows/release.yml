@@ -118,6 +118,7 @@ jobs:
           token: ${{ steps.octo-sts.outputs.token }}
           branch: release
           base: main
+          draft: true
           title: "chore: release ${{ steps.version.outputs.next }}"
           commit-message: "chore: release ${{ steps.version.outputs.next }}"
           body-path: ${{ runner.temp }}/notes.md
