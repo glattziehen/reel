@@ -1,7 +1,6 @@
 import { lstat, readdir, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { chromium } from "playwright";
+import { join } from "node:path";
+import { installChromium, launchChromium } from "../../browser/launch.ts";
 import { findModel, findWhisper, MODEL_ENV, whisperHome } from "../../audio/words.ts";
 import { locateProject } from "../../project/config.ts";
 import { firstLine } from "../../tools.ts";
@@ -17,9 +16,7 @@ function install(): Record<string, string> {
   const home = whisperHome() ?? "~/.cache/whisper.cpp";
   return {
     ffmpeg: "install FFmpeg with your package manager (apt install ffmpeg, brew install ffmpeg)",
-    // reel's own Playwright: `npx playwright` in a project can fetch another
-    // version, which installs a Chromium revision reel does not launch.
-    chromium: `run \`node ${JSON.stringify(join(dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js"))} install chromium\``,
+    chromium: `run \`${installChromium()}\``,
     "whisper-cli": `optional, for word timestamps in \`reel audio\`: install whisper-cli on PATH or at ${home}/whisper-cli`,
     "whisper-model": `optional, for word timestamps in \`reel audio\`: put a ggml model at ${home}/model.bin or set ${MODEL_ENV} to its path`,
   };
@@ -73,7 +70,7 @@ async function whisper(): Promise<Tool> {
 /** The build `reel` launches: Playwright's default headless Chromium. */
 async function browser(): Promise<Tool> {
   try {
-    const instance = await chromium.launch();
+    const instance = await launchChromium();
     const version = instance.version();
     await instance.close();
     return { name: "chromium", found: true, version, required: true };

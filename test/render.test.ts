@@ -11,10 +11,12 @@ import {
   probe,
   project,
   reelIn,
+  reelWith,
   scaffoldProject,
   videoFrame,
   withWorkers,
 } from "./reel.ts";
+import { tempDir } from "./temp.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -305,6 +307,24 @@ export default function Video() {
 
     expect(run.code).toBe(2);
     expect(JSON.parse(run.stdout).error).toContain("no package.json that depends on reel");
+  });
+
+  test("fails with exit 2 naming the install command when Chromium is not installed", async () => {
+    const root = await fixtureProject("two-clips");
+    const browsers = await tempDir("browsers");
+    const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers };
+
+    const json = await reelWith({ cwd: root, env }, "render", ...withWorkers(["--json"]));
+    const text = await reelWith({ cwd: root, env }, "render", ...withWorkers([]));
+
+    const { error } = JSON.parse(json.stdout) as { error: string };
+    expect(json.code).toBe(2);
+    expect(error).toMatch(
+      /^Chromium is not installed at \S+; run `node "\S+\/cli\.js" install chromium`$/,
+    );
+    expect(error).toContain(browsers);
+    expect(text.code).toBe(2);
+    expect(text.stderr.trim().split("\n")).toEqual([`reel: ${error}`]);
   });
 });
 

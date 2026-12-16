@@ -1,4 +1,5 @@
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
+import { launchChromium } from "./launch.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import type { Samples } from "../runtime/frames.ts";
 import type { ClipInfo, FrameSources, MediaInfo, PageFinding } from "../runtime/index.ts";
@@ -142,7 +143,7 @@ export function chromiumArgs(server: Server, scale: number): string[] {
  */
 export async function openSession(server: Server, options: SessionOptions): Promise<Session> {
   const open = async (deviceScale: number, clipScale: number) => {
-    const browser = await chromium.launch({ args: chromiumArgs(server, deviceScale) });
+    const browser = await launchChromium({ args: chromiumArgs(server, deviceScale) });
     try {
       return await start(browser, server, options, clipScale);
     } catch (error) {
