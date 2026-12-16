@@ -172,6 +172,7 @@ describe("a project of several videos", () => {
         join(root, ".reel/findings-tall.json"),
         JSON.stringify({ findings: [{ code: "runtime_error", severity: "error", message: "x" }] }),
       );
+      await page.locator(".findings-tab").click();
       await page.locator(".finding").first().waitFor();
       // A comment on the tall video is its own: its file, its list, `reel comments --video tall`.
       const posted = await page.evaluate(async () => {

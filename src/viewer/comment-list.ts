@@ -3,6 +3,7 @@
 // comment; Copy all and Clear all for the list. Deleting takes a second click
 // and offers Undo. The agent reads the open ones in `.reel/comments.md`.
 import { place, targetName, toPrompt, type Comment, type CommentStore } from "./comments.ts";
+import { Copy, icon, setLabel, Trash2 } from "./icons.ts";
 import { el } from "./stage.ts";
 
 const ARMED_MS = 3000;
@@ -16,7 +17,7 @@ export type ListHost = {
 export class CommentList {
   readonly element: HTMLElement;
   private readonly list = el("ol", "comment-list");
-  private readonly copy = el("button", "button small comments-copy", "Copy all");
+  private readonly copy = el("button", "button small comments-copy");
   private readonly clear = el("button", "button small");
   private readonly toast = el("div", "comment-toast");
   /** Each comment's card, kept while its comment is unchanged but for the note. */
@@ -36,6 +37,7 @@ export class CommentList {
     this.element = el("section", "comments");
     const head = el("div", "comments-head");
     head.append(el("span", "spacer"), this.copy, this.clear);
+    setLabel(this.copy, Copy, "Copy all");
     this.copy.title = "Copy the open comments as a prompt to paste into an agent";
     this.copy.addEventListener("click", () => {
       const open = this.store.open;
@@ -124,7 +126,8 @@ export class CommentList {
     const doneMark = el("span", "comment-done", "done");
     jump.append(doneMark);
     jump.addEventListener("click", () => this.host.jump(comment));
-    const copy = el("button", "button small comment-copy", "Copy");
+    const copy = el("button", "button small comment-copy");
+    setLabel(copy, Copy, "Copy");
     copy.title = "Copy this comment as a prompt to paste into an agent";
     copy.ariaLabel = `Copy comment ${comment.id}`;
     let latest = comment;
@@ -217,7 +220,7 @@ function guard(
   const text = el("span", "", label);
   button.classList.add("arm");
   button.style.setProperty("--armed-ms", `${ARMED_MS}ms`);
-  button.append(el("span", "arm-bar"), text);
+  button.append(el("span", "arm-bar"), icon(Trash2), text);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const disarm = () => {
     clearTimeout(timer);
