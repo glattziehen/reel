@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { cliPath, viewerDir } from "../assets.ts";
 import type { Server } from "../browser/server.ts";
-import { formatFinding, type Finding } from "../checks/findings.ts";
+import { formatFindings, type Finding } from "../checks/findings.ts";
 import type { CommentReply, CommentRequest, CommentState } from "../viewer/comments.ts";
 import {
   COMMENTS_PATH,
@@ -249,7 +249,7 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       if (parsed.path === undefined) {
         const findings = parsed.findings ?? [];
         warn(`draft render of ${video} failed: the video does not render`);
-        for (const finding of findings) warn(formatFinding(finding));
+        for (const line of formatFindings(findings)) warn(line);
         reply(500, { error: "the video does not render", findings });
         return;
       }
