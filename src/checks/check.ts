@@ -36,8 +36,7 @@ export type Frame = {
  * How the sweep captures a frame to compare it with another view's: as
  * `render` hands frames to the encoder, a JPEG at quality 90. A difference
  * this capture does not keep does not reach a rendered video. It is a third
- * of a fast PNG's encode time and a twentieth of its bytes, taken once a
- * sample.
+ * of a fast PNG's encode time and a twentieth of its bytes.
  */
 const FINGERPRINT = { format: "jpeg" } as const;
 
@@ -401,10 +400,11 @@ async function sweepChunk(
       const second = alternate;
       const secondShot = second && alternateFingerprint(second, at, context, signal);
       secondShot?.catch(() => {});
-      let fingerprint: Buffer;
+      let fingerprint: Buffer | undefined;
       try {
         await forward.seek(at, signal);
-        fingerprint = await forward.screenshot(signal, FINGERPRINT);
+        // Only a sample with an alternate view to compare with is captured.
+        if (secondShot !== undefined) fingerprint = await forward.screenshot(signal, FINGERPRINT);
       } catch (error) {
         observations.push(...failedAt(at, error, signal, context.scope.first));
         await forward.close();
@@ -428,7 +428,7 @@ async function sweepChunk(
         }
       }
       records.push(record);
-      if (second === undefined || secondShot === undefined) continue;
+      if (second === undefined || secondShot === undefined || fingerprint === undefined) continue;
       try {
         let other = await secondShot;
         if (!other.equals(fingerprint)) {
