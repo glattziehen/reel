@@ -898,15 +898,6 @@ kbd {
   font-weight: 500;
 }
 
-.comment-targets {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--muted);
-  font: 12px/1.5 var(--sans);
-  overflow-wrap: anywhere;
-}
-
 .comment-toast {
   left: 50%;
   bottom: 16px;

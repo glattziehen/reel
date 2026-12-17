@@ -251,6 +251,7 @@ bind("p", previous, "k");
 bind("n", next, "j");
 annotator.frameComment.title = "Comment on selection or frame";
 bind("c", annotator.frameComment);
+bind("yy", comments.copyAll);
 describe("Shift + click", "Toggle target");
 describe("Ctrl / Cmd + Enter", "Save comment");
 describe("Enter", "Open focused finding");

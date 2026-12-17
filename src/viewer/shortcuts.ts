@@ -46,10 +46,20 @@ export function bindIcon(
   return bind(key, iconButton(icon, label, run));
 }
 
+/** How long the first key of a two-key binding such as `yy` waits for the second. */
+const SEQUENCE_MS = 1000;
+let last = { key: "", at: 0 };
+
 export function shortcut(event: KeyboardEvent): void {
   const key = event.shiftKey && event.key.startsWith("Arrow") ? `Shift + ${event.key}` : event.key;
-  const button = bindings.get(key);
-  if (!button) return;
+  // Not `event.timeStamp`: keys come from the viewer's and the video's documents, each with its own clock.
+  const now = Date.now();
+  const sequence = now - last.at < SEQUENCE_MS ? bindings.get(last.key + key) : undefined;
+  // A finished sequence starts no new one: `yyy` copies once.
+  last = sequence ? { key: "", at: 0 } : { key, at: now };
+  const button = sequence ?? bindings.get(key);
+  // A hidden button has nothing to act on, such as Copy all with no comments.
+  if (!button || button.hidden) return;
   event.preventDefault();
   button.click();
 }

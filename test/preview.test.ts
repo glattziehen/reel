@@ -982,7 +982,6 @@ describe("reel preview: review comments", () => {
     await page.locator(".comments-tab").click();
     // The viewer shows a comment once the server has stored it.
     await expect.poll(() => page.locator(".comments-tab").textContent()).toBe("Comments 5");
-    expect(await page.locator('.comment-card[data-comment="5"] .comment-targets').count()).toBe(0);
     // One numbered mark per target at this frame.
     expect(await page.locator(".comment-mark").count()).toBe(6);
     await expect.poll(agentFile).toBe(MARKDOWN);
@@ -996,6 +995,14 @@ describe("reel preview: review comments", () => {
     await page.locator(".comments-copy").click();
     await page.locator(".comment-toast", { hasText: "Copied 5 comments" }).waitFor();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT);
+  });
+
+  test("yy copies all comments too", async () => {
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await page.keyboard.press("y");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("");
+    await page.keyboard.press("y");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT);
   });
 
   test("a comment's Copy copies only that comment as a prompt", async () => {

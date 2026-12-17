@@ -1,5 +1,5 @@
 import { Copy, icon, setLabel, Trash2 } from "./icons.ts";
-import { WHOLE_FRAME, targetName, toPrompt, type Comment, type CommentStore } from "./comments.ts";
+import { toPrompt, type Comment, type CommentStore } from "./comments.ts";
 import { el } from "./stage.ts";
 
 const ARMED_MS = 3000;
@@ -13,7 +13,7 @@ export type ListHost = {
 export class CommentList {
   readonly element: HTMLElement;
   private readonly list = el("ol", "comment-list");
-  private readonly copy = el("button", "button small comments-copy");
+  readonly copyAll = el("button", "button small comments-copy");
   private readonly clear = el("button", "button small");
   private readonly toast = el("div", "comment-toast");
   /** Each comment's card, kept while its comment is unchanged but for the note. */
@@ -33,9 +33,10 @@ export class CommentList {
   ) {
     this.element = el("section", "comments");
     const actions = el("div", "comments-actions");
-    actions.append(this.copy, this.clear);
-    setLabel(this.copy, Copy, "Copy all");
-    this.copy.addEventListener("click", () =>
+    actions.append(this.copyAll, this.clear);
+    setLabel(this.copyAll, Copy, "Copy all");
+    this.copyAll.title = "Copy all comments";
+    this.copyAll.addEventListener("click", () =>
       this.copyPrompt(this.store.comments, `Copied ${countLabel(this.store.comments.length)}`),
     );
     this.element.append(this.list, actions);
@@ -60,7 +61,7 @@ export class CommentList {
 
   render(): void {
     const empty = this.store.comments.length === 0;
-    this.copy.hidden = this.clear.hidden = empty;
+    this.copyAll.hidden = this.clear.hidden = empty;
     this.disarmClear();
     if (empty) {
       this.cards.clear();
@@ -146,11 +147,6 @@ export class CommentList {
     setLabel(copy, Copy, "Copy");
     copy.ariaLabel = `Copy comment ${comment.id}`;
     top.append(jump, el("span", "spacer"), copy, remove);
-    const targets = el("ul", "comment-targets");
-    for (const target of comment.targets) {
-      if (target.label === WHOLE_FRAME) continue;
-      targets.append(el("li", "", targetName(target).replaceAll("`", "")));
-    }
     item.append(top);
     if (comment.quote !== undefined) item.append(el("blockquote", "comment-quote", comment.quote));
     const note = el("textarea", "comment-note");
@@ -170,7 +166,6 @@ export class CommentList {
       if (!this.store.typing(comment.id)) note.value = stored;
     });
     item.append(note);
-    if (targets.childElementCount) item.append(targets);
     const update = (latest: Comment) => {
       stored = latest.note;
       // The server's copy may lag the keys typed since.
