@@ -3,7 +3,7 @@ import { constants, watch, type FSWatcher } from "node:fs";
 import { mkdtemp, open, readFile, rename, rm } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { cliPath, viewerDir } from "../assets.ts";
 import type { Server } from "../browser/server.ts";
@@ -518,14 +518,17 @@ const viewerHtml = (root: string, videos: Video[]) => `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="reel-project" content="${root.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">
+<meta name="reel-project" content="${escapeHtml(root)}">
 <meta name="reel-videos" content="${videos.map((video) => video.name).join(" ")}">
-<title>reel preview</title>
+<title>reel: ${escapeHtml(basename(root))}</title>
 <script type="module" src="${VIEWER_SCRIPT}"></script>
 </head>
 <body></body>
 </html>
 `;
+
+const escapeHtml = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
 /** A request's body as text, up to a megabyte: far more than a review's comments. */
 async function readBody(request: IncomingMessage): Promise<string> {
