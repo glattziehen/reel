@@ -541,24 +541,8 @@ class VideoSwap {
       : sourceFrameAt(this.source.pts, this.source.end, s, trim.hold);
   }
 
-  /** Whether video frame `frame` shows the held picture: past the fragment's or the file's end. */
-  private heldAt(frame: number): boolean {
-    const { start, window, trim } = this.placement;
-    if (!trim.hold || this.source === null) return false;
-    const s = sourceTime(frame, start, window, trim, this.fps);
-    // `sourceTime` gives a held medium exactly its fragment's end.
-    return s !== undefined && (s === trim.end || s + 1e-6 >= this.source.end);
-  }
-
   async show(frame: number): Promise<void> {
-    // Marks a held picture, so dead_stretch skips the hold but not still
-    // footage that plays (src/runtime/probe.ts).
     const index = this.indexAt(frame);
-    // Only a picture that shows holds: a fragment before the stream starts shows none.
-    const held = index >= 0 && this.heldAt(frame);
-    if (this.element.hasAttribute("data-reel-held") !== held) {
-      this.element.toggleAttribute("data-reel-held", held);
-    }
     if (index === this.shown) return;
     this.shown = index;
     const url = index < 0 ? this.placeholder : this.frameUrl(index);

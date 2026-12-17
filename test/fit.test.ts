@@ -27,11 +27,9 @@ describe.concurrent("data-fit", () => {
     const run = await reelIn(root, "check", ...withWorkers(["--json"]));
 
     const findings: Finding[] = JSON.parse(run.stdout).findings;
-    // The fixture's clips are short and still on purpose.
-    const layout = findings.filter((finding) => finding.code !== "line_too_brief");
     const key = (f: { code: string; clip?: string | undefined }) => `${f.clip} ${f.code}`;
     expect(
-      layout
+      findings
         .map(({ code, line, clip }) => ({ code, line, clip }))
         .toSorted((a, b) => key(a).localeCompare(key(b))),
     ).toEqual([

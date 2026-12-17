@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Video } from "../project/config.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
@@ -23,7 +22,6 @@ import {
 import { layoutCheck, type CheckContext } from "./layout.ts";
 import { lintProject } from "./lint/index.ts";
 import { sampleFrames, type SampleOptions } from "./sample.ts";
-import { readTimeCheck, silentFilm, stillnessCheck } from "./timing.ts";
 import { typeCheck } from "./types.ts";
 
 /** One sampled frame, as a check sees it on the worker that captured it. */
@@ -35,44 +33,31 @@ export type Frame = {
 };
 
 /**
- * How the sweep captures a frame to compare it with others: as `render`
- * hands frames to the encoder, a JPEG at quality 90. A difference this
- * capture does not keep does not reach a rendered video. It is a third of a
- * fast PNG's encode time and a twentieth of its bytes, which Node parsed
- * twice a sample.
+ * How the sweep captures a frame to compare it with another view's: as
+ * `render` hands frames to the encoder, a JPEG at quality 90. A difference
+ * this capture does not keep does not reach a rendered video. It is a third
+ * of a fast PNG's encode time and a twentieth of its bytes.
  */
 const FINGERPRINT = { format: "jpeg" } as const;
 
 /** A sampled frame, after the sweep, in frame order. */
 export type FrameRecord<D> = {
   frame: number;
-  /** SHA-1 of the forward view's `FINGERPRINT`: equal hashes are equal pictures. */
-  hash: string;
   /** What this check's `frame` returned as `data`; absent when the frame failed. */
   data?: D;
-};
-
-/** A frame captured after the sweep at a check's request, by its hash. */
-export type ExtraFrame = {
-  frame: number;
-  /** `undefined` when its capture failed: what it showed is unknown. */
-  hash: string | undefined;
 };
 
 /**
  * A check over the sampled frames. `frame` runs on the worker for every
  * sampled frame, while its view shows it; `sequence` runs once after the
- * sweep over every frame in order, for rules that span samples (dead
- * stretches, read time). `refine` may name more frames to capture before
- * `sequence` runs, which gets their hashes: a rule that equal samples cannot
- * settle looks between them. A check that throws is reported as a
- * `runtime_error` at that frame and does not stop the others.
+ * sweep over every frame in order, for rules that span samples (whether
+ * text moved). A check that throws is reported as a `runtime_error` at that
+ * frame and does not stop the others.
  */
 export type FrameCheck<D = unknown> = {
   name: string;
   frame?(frame: Frame): Promise<{ observations?: Observation[]; data?: D }>;
-  refine?(frames: FrameRecord<D>[]): number[];
-  sequence?(frames: FrameRecord<D>[], extra: ExtraFrame[]): Observation[];
+  sequence?(frames: FrameRecord<D>[]): Observation[];
 };
 
 type CheckOptions = SampleOptions & {
@@ -225,19 +210,9 @@ async function sweepProject(
           width: info.width,
           height: info.height,
           fps: info.fps,
-          first: scope.first,
-          end: scope.end,
-          frames: info.frames,
           clips: info.clips,
-          video: options.scene === undefined,
-          exact: options.at !== undefined,
-          audio: info.media.some((one) => one.audio),
         };
-        const checks = [
-          layoutCheck(context),
-          readTimeCheck(context),
-          stillnessCheck(context),
-        ] as FrameCheck[];
+        const checks = [layoutCheck(context)] as FrameCheck[];
         pool.grow(Math.min(options.workers, chunks.length));
         // The sound files are checked as render checks them, and the mix is
         // measured, while frames are captured. `--at` checks frames, not
@@ -262,10 +237,7 @@ async function sweepProject(
         return {
           findings: withClipFrames(
             [
-              ...shift(
-                [...sortFindings([...pages, ...silentFilm(context)]), ...spans, ...failures],
-                offset,
-              ),
+              ...shift([...sortFindings(pages), ...spans, ...failures], offset),
               // In frames from the checked frames' first.
               ...shift(sound?.report.findings ?? [], scope.first - checked.first),
             ],
@@ -286,28 +258,20 @@ async function sweepProject(
 /**
  * What the sweep seeks: the scope, the clips' windows, the sampled frames
  * and their chunks, the frames it captures and the frames it only visits.
- * Captures are every frame from the first sample to the last (the frames
- * `dead_stretch` looks at between samples lie there); visits are the other
- * frames the alternate paths of the chunks' first samples seek. A `--at 0`
- * check of a long video extracts a few frames, not all of them, and footage
- * only a visit shows is not read.
+ * Captures are the sampled frames; visits are the other frames the alternate
+ * paths of the chunks' first samples seek. Footage is extracted for the
+ * samples only, and footage only a visit shows is not read.
  */
 function plan(info: VideoInfo, options: CheckOptions) {
   const scope = scopeOf(info, options.scene);
   const windows = [...shownWindows(info).values()];
   const sampled = sampleFrames(scope, info.fps, windows, options);
   const chunks = chunksOf(sampled);
-  // With --at, exactly those frames: nothing looks between them.
-  const captures: Window[] =
-    options.at === undefined
-      ? [{ first: sampled[0]!, end: sampled.at(-1)! + 1 }]
-      : sampled.map((frame) => ({ first: frame, end: frame + 1 }));
-  const captured = (frame: number) =>
-    captures.some((span) => frame >= span.first && frame < span.end);
+  const single = (frame: number): Window => ({ first: frame, end: frame + 1 });
+  const captures = sampled.map(single);
+  const isSampled = new Set(sampled);
   const paths = new Set(chunks.flatMap(([head]) => alternatePath(head!, info.frames, windows)));
-  const visits = [...paths]
-    .filter((frame) => !captured(frame))
-    .map((frame): Window => ({ first: frame, end: frame + 1 }));
+  const visits = [...paths].filter((frame) => !isSampled.has(frame)).map(single);
   return { scope, windows, sampled, chunks, captures, visits };
 }
 
@@ -360,45 +324,13 @@ async function sweep(
   const framesOfCheck = (check: FrameCheck) =>
     records.map((record) => ({
       frame: record.frame,
-      hash: record.hash,
       ...(record.data.has(check) ? { data: record.data.get(check) } : {}),
     }));
-  // Extra frames are captured on the sessions' own pages, all checks' at once.
-  const wanted = new Map<FrameCheck, number[]>();
-  for (const check of checks) {
-    if (check.refine === undefined) continue;
-    try {
-      wanted.set(check, check.refine(framesOfCheck(check)));
-    } catch (error) {
-      observations.push(checkFailed(check, sampled[0]!, error));
-    }
-  }
-  const extraFrames = [...new Set([...wanted.values()].flat())].sort((a, b) => a - b);
-  const hashes = new Map<number, string | undefined>();
   const failures: Finding[] = done.flatMap((chunk) => chunk.excursions);
-  if (extraFrames.length > 0) {
-    // A frame that fails here is no sample: the sweep's findings stand, the
-    // check that asked treats the frame as unknown, and the failure is
-    // reported at its own frame.
-    const captured = await pool.map(extraFrames, async (session, frame, signal) => {
-      try {
-        return createHash("sha1")
-          .update(await session.capture(frame, signal, FINGERPRINT))
-          .digest("hex");
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!(error instanceof FindingsError)) throw error;
-        failures.push(...error.findings.filter((one) => one.frames?.[0] === frame));
-        return undefined;
-      }
-    });
-    extraFrames.forEach((frame, i) => hashes.set(frame, captured[i]));
-  }
   for (const check of checks) {
     if (check.sequence === undefined) continue;
-    const extra = (wanted.get(check) ?? []).map((frame) => ({ frame, hash: hashes.get(frame) }));
     try {
-      observations.push(...check.sequence(framesOfCheck(check), extra));
+      observations.push(...check.sequence(framesOfCheck(check)));
     } catch (error) {
       observations.push(checkFailed(check, sampled[0]!, error));
     }
@@ -413,7 +345,7 @@ async function sweep(
   return { observations, failures: [...first.values()] };
 }
 
-type Sampled = { frame: number; hash: string; data: Map<FrameCheck, unknown> };
+type Sampled = { frame: number; data: Map<FrameCheck, unknown> };
 
 async function sweepChunk(
   session: Session,
@@ -461,10 +393,11 @@ async function sweepChunk(
       const second = alternate;
       const secondShot = second && alternateFingerprint(second, at, context, signal);
       secondShot?.catch(() => {});
-      let fingerprint: Buffer;
+      let fingerprint: Buffer | undefined;
       try {
         await forward.seek(at, signal);
-        fingerprint = await forward.screenshot(signal, FINGERPRINT);
+        // Only a sample with an alternate view to compare with is captured.
+        if (secondShot !== undefined) fingerprint = await forward.screenshot(signal, FINGERPRINT);
       } catch (error) {
         observations.push(...failedAt(at, error, signal, context.scope.first));
         await forward.close();
@@ -475,11 +408,7 @@ async function sweepChunk(
       const view = forward;
       let probed: Promise<ProbedElement[]> | undefined;
       const frame: Frame = { frame: at, probe: () => (probed ??= view.probe(signal)) };
-      const record: Sampled = {
-        frame: at,
-        hash: createHash("sha1").update(fingerprint).digest("hex"),
-        data: new Map(),
-      };
+      const record: Sampled = { frame: at, data: new Map() };
       for (const check of context.checks) {
         if (check.frame === undefined) continue;
         try {
@@ -492,7 +421,7 @@ async function sweepChunk(
         }
       }
       records.push(record);
-      if (second === undefined || secondShot === undefined) continue;
+      if (second === undefined || secondShot === undefined || fingerprint === undefined) continue;
       try {
         let other = await secondShot;
         if (!other.equals(fingerprint)) {

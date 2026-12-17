@@ -24,18 +24,7 @@ export type CheckContext = {
   width: number;
   height: number;
   fps: number;
-  /** The checked frames `[first, end)` of the video: all of it, or the `--scene` clip's. */
-  first: number;
-  end: number;
-  /** The video's length in frames. */
-  frames: number;
   clips: ClipInfo[];
-  /** The whole video is checked, not one clip with `--scene`. */
-  video: boolean;
-  /** The frames were given with `--at`: hand-picked, they say nothing of the frames between. */
-  exact: boolean;
-  /** Something in the tree is in the mix: an `<audio>`, or a `<video>` without `muted`. */
-  audio: boolean;
 };
 
 /**

@@ -65,27 +65,6 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(lines!.fix).toMatch(/line-height/);
   });
 
-  test("line_too_brief: three words seen on frames 25–27, bounded by the samples around them", async () => {
-    const result = await check("checks/line_too_brief");
-
-    // Only the sample at frame 25 sees it; those at 20 and 30 miss it: at most frames 21–29, 0.9 s, under the 1.05 s three words need.
-    const [line] = await expectedLines("checks/line_too_brief");
-    expect(result.findings.map(located)).toEqual([
-      { code: "line_too_brief", file: "src/video.tsx", line, clip: "bad", frames: [25, 25] },
-    ]);
-    expect(result.findings[0]!.message).toMatch(/at most 0\.90 s .* 3 words need 1\.05 s/);
-  });
-
-  test("dead_stretch: 6 s without a change; a moving clip passes", async () => {
-    const result = await check("checks/dead_stretch");
-
-    expect(result.findings.map(located)).toEqual([
-      { code: "dead_stretch", file: undefined, line: undefined, clip: undefined, frames: [0, 59] },
-    ]);
-    expect(result.findings[0]!.message).toMatch(/nothing on screen changes for 5\.\d s/);
-    expect(result.findings[0]!.fix).toMatch(/shorten the stretch/);
-  });
-
   test("voice_buried: a voice line over music at full volume, and over music 12 dB down", async () => {
     const [buried, clear] = await Promise.all([
       check("checks/voice_buried"),
@@ -132,24 +111,6 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
       },
     ]);
     expect(mixed(fine)).toEqual([]);
-  });
-
-  test("silent_film: a 16 s video without sound, and one with an <audio>", async () => {
-    const [silent, sound] = await Promise.all([
-      check("checks/silent_film", "--at", "0"),
-      check("checks/silent_film_clean", "--at", "0"),
-    ]);
-
-    expect(silent.code).toBe(0);
-    expect(silent.findings).toEqual([
-      {
-        code: "silent_film",
-        severity: "note",
-        message:
-          "the video is 16 s long and has no audio: no <audio>, and no <video> without muted",
-      },
-    ]);
-    expect(sound.findings).toEqual([]);
   });
 
   test("nondeterministic_frame: a timer lint sees and one it cannot; the same motion from the frame passes", async () => {

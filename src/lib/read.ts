@@ -1,5 +1,4 @@
-// Read time, shared by `line_too_brief` and `caption()`, so a caption grouped
-// for the page is judged by the same count of words.
+// Read time, for `caption()` grouping words into captions a viewer can read.
 
 /** Seconds a reader needs for a line of `words` words. */
 export function readSeconds(words: number): number {

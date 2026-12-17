@@ -84,8 +84,6 @@ export type ProbedElement = {
   fontSize: number;
   /** The `filter`s on it and its ancestors, outermost first; `""` when none. */
   filter: string;
-  /** A `<video>` or stepped animated `<img>` with `data-hold` showing its held last picture. */
-  held: boolean;
   /** Finding codes its own and its ancestors' `data-allow` list: what the author made on purpose. */
   allow: string[];
 };
@@ -259,7 +257,6 @@ export function probe(
             (value) => value !== "auto" && value !== "0px",
           )),
       contents: style.display === "contents",
-      held: element.hasAttribute("data-reel-held"),
       allow,
     };
     list.push(entry);

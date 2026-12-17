@@ -38,7 +38,7 @@ const groupsOf = new WeakMap<readonly Word[], Map<string, Group[]>>();
  * timed in, at the line's fps), or `null` between captions. Each caption
  * starts on its first word and ends on the next caption's first word, or half
  * a second after its last word when a silence follows, but not before the
- * full read time `line_too_brief` allows 0.75 of. Once a caption is long
+ * full read time (`readSeconds`). Once a caption is long
  * enough to read, it ends at a clause's end or a pause; before that, only
  * `chars` ends it, so a small `chars` can make it brief, as can a clip that
  * ends before it does. A word longer than `chars`, or words starting on the
