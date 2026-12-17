@@ -71,6 +71,16 @@ const status = el("span", "status", "connecting…");
 const header = el("header", "bar");
 const brand = el("span", "brand", "reel");
 brand.prepend(createElement(Film, { "aria-hidden": "true" }));
+// The tab shows the wordmark's icon. A favicon ignores the page's CSS, so the
+// icon carries its own colours for light and dark tabs.
+const favicon = createElement(Film, { xmlns: "http://www.w3.org/2000/svg" });
+const colours = document.createElementNS("http://www.w3.org/2000/svg", "style");
+colours.textContent = "svg{color:#1c1c1a}@media(prefers-color-scheme:dark){svg{color:#e8e7e2}}";
+favicon.prepend(colours);
+const icon = el("link");
+icon.rel = "icon";
+icon.href = `data:image/svg+xml,${encodeURIComponent(favicon.outerHTML)}`;
+document.head.append(icon);
 header.append(brand);
 if (videos.length > 1) {
   // Each video loads in a page of its own: its frames, findings and comments are its own.
