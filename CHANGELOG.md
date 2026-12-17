@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.1](https://github.com/glattziehen/reel/compare/v0.2.0...v0.2.1) - 2026-12-17
+
+### Features
+
+- Copy all comments with yy and hide comment targets in the review UI ([#105](https://github.com/glattziehen/reel/pull/105))
+
 ## [0.2.0](https://github.com/glattziehen/reel/compare/v0.1.2...v0.2.0) - 2026-12-16
 
 ### Features

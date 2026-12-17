@@ -1,6 +1,6 @@
 {
   "name": "@glattziehen/reel",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "An agent video harness: a video is a React component whose output is a function of the frame, checked and rendered by a CLI.",
   "homepage": "https://github.com/glattziehen/reel#readme",
   "bugs": {
