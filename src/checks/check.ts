@@ -258,27 +258,20 @@ async function sweepProject(
 /**
  * What the sweep seeks: the scope, the clips' windows, the sampled frames
  * and their chunks, the frames it captures and the frames it only visits.
- * Captures are every frame from the first sample to the last; visits are the
- * other frames the alternate paths of the chunks' first samples seek. A
- * `--at 0` check of a long video extracts a few frames, not all of them, and
- * footage only a visit shows is not read.
+ * Captures are the sampled frames; visits are the other frames the alternate
+ * paths of the chunks' first samples seek. Footage is extracted for the
+ * samples only, and footage only a visit shows is not read.
  */
 function plan(info: VideoInfo, options: CheckOptions) {
   const scope = scopeOf(info, options.scene);
   const windows = [...shownWindows(info).values()];
   const sampled = sampleFrames(scope, info.fps, windows, options);
   const chunks = chunksOf(sampled);
-  // With --at, exactly those frames: nothing looks between them.
-  const captures: Window[] =
-    options.at === undefined
-      ? [{ first: sampled[0]!, end: sampled.at(-1)! + 1 }]
-      : sampled.map((frame) => ({ first: frame, end: frame + 1 }));
-  const captured = (frame: number) =>
-    captures.some((span) => frame >= span.first && frame < span.end);
+  const single = (frame: number): Window => ({ first: frame, end: frame + 1 });
+  const captures = sampled.map(single);
+  const isSampled = new Set(sampled);
   const paths = new Set(chunks.flatMap(([head]) => alternatePath(head!, info.frames, windows)));
-  const visits = [...paths]
-    .filter((frame) => !captured(frame))
-    .map((frame): Window => ({ first: frame, end: frame + 1 }));
+  const visits = [...paths].filter((frame) => !isSampled.has(frame)).map(single);
   return { scope, windows, sampled, chunks, captures, visits };
 }
 
