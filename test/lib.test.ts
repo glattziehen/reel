@@ -142,7 +142,7 @@ describe("caption", () => {
     return [...seen.values()];
   }
 
-  test("shows every word once, in captions within chars that last as long as line_too_brief asks", () => {
+  test("shows every word once, in captions within chars that last their read time", () => {
     // Words of a real transcript (whisper.cpp's jfk.wav), timed at 30 fps by `reel audio`.
     const captions = shown(voice.words);
 
@@ -213,7 +213,7 @@ describe("caption", () => {
     expect(shown(later, 3).map((one) => one.words)).toEqual([["a", "b", "c"]]);
   });
 
-  test("words are counted for read time as line_too_brief counts them", () => {
+  test("words are counted for read time per word a reader sees", () => {
     // One timestamped entry, five words to a reader: 0.5 s + 5 × 0.3 s.
     const one = caption(
       { fps: 30, words: [{ text: "one-two-three-four-five", f0: 0, f1: 10 }] },

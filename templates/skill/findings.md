@@ -20,7 +20,6 @@ For a deliberate exception, set `data-allow` to space-separated codes on the nar
 | `text_overlap` | Ink overlaps by a third of the smaller height for 0.5 s |
 | `out_of_canvas` | Text crosses the frame edge for 0.5 s after clipping |
 | `text_too_small` | Transformed font size falls below the minimum |
-| `line_too_brief` | Three or more words show for less than 75% of 0.5 s plus 0.3 s per word, excluding code |
 | `nondeterministic_frame` | Different seek paths produce different pixels |
 
 ## Other findings
@@ -45,8 +44,6 @@ For a deliberate exception, set `data-allow` to space-separated codes on the nar
 | `media_unreadable` | Decode failure, inline media or unmuted silent footage |
 | `animated_image` | Animation outside a seekable image element |
 | `image_external_resource` | SVG image references another file |
-| `dead_stretch` | Over 5 s unchanged, excluding held media |
-| `silent_film` | Over 15 s without an audio source |
 | `voice_buried` | Voice leads other tracks by under 6 dB for at least 0.5 s |
 | `mix_overload` | Peak exceeds limiter threshold by over 3 dB |
 | `word_timestamps_unavailable` | Missing transcriber or model |

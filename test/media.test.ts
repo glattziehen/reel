@@ -1222,31 +1222,6 @@ describe("zoom", () => {
   });
 });
 
-describe("data-hold on footage and dead_stretch", () => {
-  test("silences dead_stretch only while the picture holds, not while still footage plays", async () => {
-    const root = await fixtureProject("checks/dead_stretch_footage");
-    await colourVideo(join(root, "src/moving.mp4"), { frames: 10, size: "64x36", pts: "N/10" });
-    await run("ffmpeg", [
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "color=gray:s=64x36:r=10:d=7",
-      "-pix_fmt",
-      "yuv420p",
-      join(root, "src/still.mp4"),
-    ]);
-
-    const result = await reelIn(root, "check", ...withWorkers(["--json"]));
-    const stills = (JSON.parse(result.stdout).findings as Finding[]).filter(
-      (finding) => finding.code === "dead_stretch",
-    );
-
-    expect(stills.map((finding) => finding.frames)).toEqual([[0, 59]]);
-  });
-});
-
 describe("media_ends_early", () => {
   test("footage that runs out before its clip, but not one that fills it, holds or fits, nor a short sound", async () => {
     const root = await fixtureProject("checks/media_ends_early");
