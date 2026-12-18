@@ -113,7 +113,7 @@ describe.concurrent("reel check: each measured code on its fixture", () => {
     expect(mixed(fine)).toEqual([]);
   });
 
-  test("nondeterministic_frame: a timer lint sees and one it cannot; the same motion from the frame passes", async () => {
+  test("nondeterministic_frame: a timer lint sees and one it cannot; a box moved by the frame passes", async () => {
     const result = await check("checks/nondeterministic_frame");
 
     const [interval, timer, hidden] = await expectedLines("checks/nondeterministic_frame");

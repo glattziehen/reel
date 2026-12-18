@@ -25,6 +25,8 @@ export type Scheduled = {
 declare global {
   interface Window {
     __scheduled: Scheduled[];
+    /** How many files the page's audio contexts have decoded. */
+    __decoded: number;
     /** The second of the context's clock the speakers play now. */
     __heard: () => number | undefined;
   }
@@ -35,6 +37,14 @@ export async function recordSound(page: Page): Promise<void> {
   await page.addInitScript(() => {
     if (window !== window.top) return;
     window.__scheduled = [];
+    window.__decoded = 0;
+    const decode = BaseAudioContext.prototype.decodeAudioData;
+    BaseAudioContext.prototype.decodeAudioData = function (this: BaseAudioContext, bytes) {
+      return decode.call(this, bytes).then((buffer) => {
+        window.__decoded++;
+        return buffer;
+      });
+    };
     let context: BaseAudioContext | undefined;
     window.__heard = () => {
       if (!(context instanceof AudioContext)) return undefined;
@@ -83,6 +93,14 @@ export async function recordSound(page: Page): Promise<void> {
       stop.call(this, when);
     };
   });
+}
+
+/**
+ * Waits until the page has decoded `count` files: a file decoded after
+ * playback starts joins it late, at the transport's position.
+ */
+export async function waitForDecoded(page: Page, count: number): Promise<void> {
+  await page.waitForFunction((n) => window.__decoded >= n, count);
 }
 
 /** Slow frames: `ms` of work on every animation frame from `from` to `to` ms into playback. */
