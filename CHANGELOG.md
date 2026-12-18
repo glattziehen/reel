@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.0](https://github.com/glattziehen/reel/compare/v0.2.1...v0.3.0) - 2026-12-18
+
+### Features
+
+- _(preview)_ Show the `Film` favicon, name the project in the tab title ([#107](https://github.com/glattziehen/reel/pull/107))
+- _(check)_ [**breaking**] Remove `dead_stretch`, `line_too_brief`, `silent_film` ([#108](https://github.com/glattziehen/reel/pull/108))
+
+### Testing
+
+- Remove the races behind three flaky tests ([#110](https://github.com/glattziehen/reel/pull/110))
+
 ## [0.2.1](https://github.com/glattziehen/reel/compare/v0.2.0...v0.2.1) - 2026-12-17
 
 ### Features
