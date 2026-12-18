@@ -8,8 +8,9 @@ import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startServer } from "../src/browser/server.ts";
 import { projectPort } from "../src/cli/commands/preview.ts";
+import { CHUNKS_PATH } from "../src/viewer/protocol.ts";
 import { RATE, writeWav } from "./audio.ts";
-import { fileSecond, recordSound, watchPlayback, type Scheduled } from "./sound.ts";
+import { fileSecond, recordSound, waitForDecoded, watchPlayback, type Scheduled } from "./sound.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
 import { cli, fixtureProject, pixel, probe, reelIn, withWorkers } from "./reel.ts";
 import { tempDir } from "./temp.ts";
@@ -447,6 +448,10 @@ describe("reel preview: the live viewer", () => {
     preview = await startPreview(root);
     browser = await chromium.launch();
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    // No background drafts: every save would start a draft render, whose
+    // browsers and encoders slow the next save's update past what these
+    // tests time. They test the live page, which drafts would cover.
+    await page.route(`**${CHUNKS_PATH}`, (route) => route.fulfill({ status: 204 }));
     await page.goto(preview.url);
     await showsTime("f0 / f79");
   });
@@ -1363,7 +1368,7 @@ describe("reel preview: sound over time", () => {
     // The effect's file ends on its clip's last frame, as a voice-over take does.
     await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
       // Decoded before playing, so both start with the transport.
-      await page.waitForTimeout(500);
+      await waitForDecoded(page, 2);
       await page.locator(".play").click();
       const seen = await watchPlayback(page, 4300, { from: 300, to: 3000, ms: 150 });
       const scheduled = await page.evaluate(() => window.__scheduled);
@@ -1390,7 +1395,7 @@ describe("reel preview: sound over time", () => {
 
   test("a seek while playing sounds from the new position at once", async () => {
     await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
-      await page.waitForTimeout(500);
+      await waitForDecoded(page, 2);
       await page.locator(".play").click();
       await page.waitForTimeout(1000);
       await page.keyboard.press("Home");
@@ -1414,7 +1419,7 @@ describe("reel preview: sound over time", () => {
       "preview-mix",
       { "music.wav": 5, "effect.wav": 5 },
       async (page) => {
-        await page.waitForTimeout(300);
+        await waitForDecoded(page, 1);
         await page.locator(".play").click();
         await page.waitForFunction(() => window.__scheduled.length === 2, null, {
           timeout: 5000,
@@ -1439,7 +1444,7 @@ describe("reel preview: sound over time", () => {
 
   test("a sound file replaced while playing plays as it is now", async () => {
     await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page, root) => {
-      await page.waitForTimeout(500);
+      await waitForDecoded(page, 2);
       await page.locator(".play").click();
       await page.waitForFunction(() => window.__scheduled.length === 2);
       await page.waitForTimeout(1000);
@@ -1480,7 +1485,7 @@ describe("reel preview: sound over time", () => {
       await page.waitForFunction(() =>
         document.querySelector(".time")?.textContent?.includes("/ f89"),
       );
-      await page.waitForTimeout(300);
+      await waitForDecoded(page, 1);
       await page.locator(".play").click();
       await page.waitForFunction(() => window.__scheduled.length === 1);
       const [source] = (await page.evaluate(() => window.__scheduled)) as [Scheduled];
