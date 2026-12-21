@@ -1,6 +1,6 @@
 // Review comments: what one records, the viewer's copy of them, and the
 // Markdown the agent reads in `.reel/comments.md`. The DOM is touched only
-// when the viewer's store is made, so the server and `reel comments` share it.
+// by the viewer's store, so the server and `reel comments` share the rest.
 import { COMMENTS_PATH } from "./protocol.ts";
 
 /** Box in video pixels, origin top left. */
@@ -79,12 +79,10 @@ export class CommentStore {
   /** Notes typed but not yet posted, by comment. */
   private readonly notes = new Map<number, string>();
 
-  /** The project the page was served for, from its `reel-project` meta tag. */
-  private readonly project =
-    document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "";
-
   constructor(
     private readonly host: {
+      /** The project the page was served for. */
+      project: string;
       /** The name of the video shown, whose comments these are. */
       name: string;
       video(): VideoSize;
@@ -102,7 +100,7 @@ export class CommentStore {
   /** The latest comments, from the socket or a reply; an older copy is dropped. */
   receive(state: CommentState): void {
     // Another project's preview took the port: this page shows a project it no longer serves.
-    if (state.project !== this.project) return location.reload();
+    if (state.project !== this.host.project) return location.reload();
     if (state.video !== this.host.name || state.rev <= this.rev) return;
     this.rev = state.rev;
     this.comments = state.comments;
@@ -156,7 +154,7 @@ export class CommentStore {
             change: typeof change === "function" ? change() : change,
             name: this.host.name,
             video: this.host.video(),
-            project: this.project,
+            project: this.host.project,
           } satisfies CommentRequest),
         });
         const reply = (await response.json()) as CommentReply;

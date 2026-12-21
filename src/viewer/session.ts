@@ -26,9 +26,6 @@ import { nextTheme } from "./theme.ts";
 
 const TOAST_MS = 5000;
 
-/** A finding's or comment's span on the timeline: frames `first` to `last` inclusive. */
-export type Mark = { first: number; last: number; severity: string };
-
 /** The page's size and timing, once it has booted. */
 export type PageSize = { width: number; height: number; fps: number };
 
@@ -75,7 +72,6 @@ export type View = {
   stale: boolean;
   frames: number;
   clips: NamedClip[];
-  marks: Mark[];
   comments: Comment[];
   tab: Tab;
   /** A short notice under the stage, with Undo when `undo` is given. */
@@ -159,7 +155,6 @@ export class Session {
       stale: false,
       frames: 0,
       clips: [],
-      marks: [],
       comments: [],
       tab: "comments",
       toast: undefined,
@@ -200,6 +195,7 @@ export class Session {
     );
     this.player.setSpeed(this.view.get().speed);
     this.store = new CommentStore({
+      project: this.project,
       name: this.video,
       // The Markdown's intro names the video when the project has several.
       video: () => ({
@@ -625,29 +621,13 @@ export class Session {
     // The page's own: clips cut short, media it cannot play.
     const own = [...this.stageErrors(), ...(this.page?.findings ?? []), ...this.seen];
     const findings = listFindings(own, this.report, this.page?.clips);
-    this.view.update({
-      findings,
-      checked: this.report !== null,
-      marks: [
-        ...findings.flatMap((item) =>
-          item.at === undefined
-            ? []
-            : [{ first: item.at[0], last: item.at[1], severity: item.finding.severity }],
-        ),
-        ...this.store.comments.map((comment) => ({
-          first: comment.frame,
-          last: comment.frame,
-          severity: "comment",
-        })),
-      ],
-    });
+    this.view.update({ findings, checked: this.report !== null });
   }
 
-  /** After any change to the comments, here or elsewhere: the list, the marks, the timeline. */
+  /** After any change to the comments, here or elsewhere. */
   private commentsChanged(): void {
     this.view.update({ comments: this.store.comments });
     this.annotator.redraw();
-    this.renderFindings();
   }
 
   /** After every change of position or play state. */
