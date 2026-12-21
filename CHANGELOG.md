@@ -2,7 +2,33 @@
 
 All notable changes to this project are documented in this file.
 
-## [0.3.0](https://github.com/glattziehen/reel/compare/v0.2.1...v0.3.0) - 2026-12-18
+## [0.4.0](https://github.com/glattziehen/reel/compare/v0.3.0...v0.4.0) - 2026-12-21
+
+### Features
+
+- _(preview)_ [**breaking**] Group preview settings, centre the transport, remove Draft render ([#111](https://github.com/glattziehen/reel/pull/111))
+- _(viewer)_ Move the viewer to React, Tailwind and COSS UI ([#113](https://github.com/glattziehen/reel/pull/113))
+- _(preview)_ Add playback speed 0.5x to 2x, keep the sound's pitch ([#114](https://github.com/glattziehen/reel/pull/114))
+- _(viewer)_ Export the video to a file from the viewer ([#116](https://github.com/glattziehen/reel/pull/116))
+
+### Bug fixes
+
+- _(viewer)_ Keep sound in sync at new speeds, ignore shortcuts behind Export ([#118](https://github.com/glattziehen/reel/pull/118))
+- _(viewer)_ Show every frame in frame-exact playback, report failed copies ([#120](https://github.com/glattziehen/reel/pull/120))
+
+### Performance
+
+- Shorten the local test loop and keep full coverage in CI ([#117](https://github.com/glattziehen/reel/pull/117))
+
+### Documentation
+
+- Show how reviewers collaborate with agents in the README demo ([#115](https://github.com/glattziehen/reel/pull/115))
+
+### Build and CI
+
+- Run the PR title check on `pull_request` ([#119](https://github.com/glattziehen/reel/pull/119))
+
+## [0.3.0](https://github.com/glattziehen/reel/compare/v0.2.1...v0.3.0) - 2026-12-21
 
 ### Features
 
