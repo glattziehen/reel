@@ -8,8 +8,7 @@ const ripples = Array.from({ length: 105 }, (_, i) => ({
   width: 3 + random(i + 400) * 38,
 }));
 
-// A gouache study. Each copy owns its gradients so the contact strip can
-// show five different skies at once.
+// A gouache study.
 export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: number }) {
   const mix = (night: string, day: string) =>
     `color-mix(in oklab, ${night} ${(1 - t) * 100}%, ${day})`;

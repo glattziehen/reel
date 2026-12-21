@@ -1,7 +1,7 @@
 import { random } from "reel";
 
-// Load a flat brush unevenly. Group bristles by value so even the five
-// simultaneous paintings need only a few SVG paths each.
+// Load a flat brush unevenly. Group bristles by value so the
+// painting needs only a few SVG paths each.
 function marks(seed: number, count: number, broad: boolean) {
   let d = "";
   for (let i = 0; i < count; i++) {

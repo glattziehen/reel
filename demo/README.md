@@ -1,6 +1,6 @@
 # The README's demo video
 
-A reel project: `src/video.tsx` is the 26-second video embedded in the repository's README. It links the checkout's reel (`file:..`), so it always shows the current version.
+A reel project: `src/video.tsx` is the 25-second video embedded in the repository's README. It links the checkout's reel (`file:..`), so it always shows the current version.
 
 When a feature changes what the video shows, update it here:
 
@@ -16,4 +16,4 @@ GitHub plays a video in a README only from its own uploads, not from the reposit
 
 The painting is entirely procedural. `src/paint/landscape.tsx` draws the mountains and pines with a seeded Canvas brush. Each bristle leaves a different length of paint. `src/paint/sunrise.tsx` animates the sky, sun, birds and reflections. `src/paint/canvas.tsx` adds brush marks and linen weave in SVG.
 
-Fonts are Fraunces and JetBrains Mono, both under the SIL Open Font License, installed from npm (Fontsource).
+The viewer uses screenshots of reel preview at 1100×620 and 3× pixel density. The demo animates the stage, pointer, playback controls and comment text over them. The agent edit is scripted. The typography pairs the viewer’s system font with JetBrains Mono (SIL Open Font License, via Fontsource).
