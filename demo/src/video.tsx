@@ -40,7 +40,7 @@ function Intro() {
         <Wordmark />
       </div>
       <h2 className="tagline" style={{ opacity: 1 - progress(frame, 60, 74) }}>
-        A framework for agents to <b>make videos with code.</b>
+        Make videos with <b>your coding agent.</b>
       </h2>
     </div>
   );
@@ -199,7 +199,7 @@ function Finale({ flight }: { flight?: number }) {
         made with
       </div>
       <h2 className="tagline" style={{ opacity: progress(f, 108, 128, ease.out) }}>
-        Collaborate with <b>your agent.</b>
+        Collaborate on videos with <b>your coding agent</b>
       </h2>
     </div>
   );
