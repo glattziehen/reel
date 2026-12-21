@@ -47,3 +47,11 @@ test.each(SPEEDS)(
     }
   },
 );
+
+test.each([25, 50])("at %i fps, 30 frames at 1.5x end after exactly 20 pictures", (fps) => {
+  const player = { ...preview, fps, frames: 30, speed: 1.5, position: 27 };
+  expect(playbackStep(player, 100)).toMatchObject({ picture: 28.5, ended: false });
+  player.position = 28.5;
+  expect(playbackStep(player, 100)?.ended).toBe(true);
+  expect(playbackStep({ ...player, exact: false }, 100, 30 / fps)?.ended).toBe(true);
+});

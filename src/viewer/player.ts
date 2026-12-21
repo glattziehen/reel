@@ -25,13 +25,15 @@ export function playbackStep(
   heardSeconds?: number,
 ) {
   const { fps, frames, speed, position, exact } = player;
-  // Speeding up skips pictures. Slowing down holds each picture longer.
-  const rate = (player.rate ?? fps) / Math.max(1, speed);
-  const samples = { first: 0, end: frames, grid: { origin: 0, fps, rate } };
+  const rate = player.rate ?? fps;
+  // Speeds are multiples of 1/4. Keep both sides of the grid integral:
+  // dividing 25 fps by 1.5 first rounds 20 samples up to 21.
+  const grid = { origin: 0, fps: fps * Math.max(1, speed) * 4, rate: rate * 4 };
+  const samples = { first: 0, end: frames, grid };
   // A position a float error short of a sample is on it.
-  const indexAt = (frame: number) => Math.floor((frame * rate) / fps + 1e-9);
+  const indexAt = (frame: number) => Math.floor((frame * grid.rate) / grid.fps + 1e-9);
   const previous = indexAt(position);
-  if (exact && elapsedMs < 1000 / (rate * speed) - 1) return;
+  if (exact && elapsedMs < 1000 / (rate * Math.min(1, speed)) - 1) return;
   // Until the browser allows audio, advance by elapsed time. Never rewind
   // when the sound clock takes over.
   const next = exact
