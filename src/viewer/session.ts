@@ -75,7 +75,7 @@ export type View = {
   /** A short notice under the stage, with Undo when `undo` is given. */
   toast: { text: string; undo?: () => void } | undefined;
   /** A comment to bring into view, and which of its parts takes the focus. */
-  focus: { id: number; part: "jump" | "note"; nonce: number } | undefined;
+  focus: { id: number; part: "jump" | "note" } | undefined;
   help: boolean;
 };
 
@@ -429,8 +429,8 @@ export class Session {
 
   private showComment(comment: Comment, part: "jump" | "note"): void {
     this.current = comment;
-    const nonce = (this.view.get().focus?.nonce ?? 0) + 1;
-    this.view.update({ tab: "comments", focus: { id: comment.id, part, nonce } });
+    // A new object each time, so asking for the same comment again moves the focus again.
+    this.view.update({ tab: "comments", focus: { id: comment.id, part } });
   }
 
   /** Pushes from the server: the findings of each `reel check`, compile errors, comments, saves. */
