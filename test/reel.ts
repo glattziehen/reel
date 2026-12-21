@@ -147,13 +147,9 @@ export async function audioOf(path: string): Promise<{ md5: string; duration: nu
   return { md5: md5.trim(), duration: seconds };
 }
 
-/**
- * `args` with `--workers 2` unless they name a count. The CLI's default, half
- * the CPUs, starts eight Chromium processes per command on a 16-core machine;
- * tests whose assertion does not depend on the count use two.
- */
+/** Use one Chromium worker per command unless the test specifies a count. */
 export const withWorkers = (args: string[]): string[] =>
-  args.includes("--workers") ? args : [...args, "--workers", "2"];
+  args.includes("--workers") ? args : [...args, "--workers", "1"];
 
 /** An 8x8 PNG of one exact RGB colour, made by FFmpeg. */
 export async function solidPng(rgb: [number, number, number]): Promise<Buffer> {
