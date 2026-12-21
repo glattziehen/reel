@@ -104,8 +104,9 @@ export class Player {
     if (this.frame >= this.end) this.seek(0);
     this.playing = true;
     this.setPlaying(!this.exact);
-    this.lastStep = performance.now();
     if (!this.exact) this.sound.start(this.position / this.fps);
+    // Read after `start`, which may stretch a file for a while: the picture must not run ahead of it.
+    this.lastStep = performance.now();
     requestAnimationFrame(this.tick);
     this.changed();
   }
@@ -134,8 +135,8 @@ export class Player {
     // A draft takes over again on the next tick, seeked exactly to the new position.
     this.leaveDraft();
     this.position = Math.min(Math.max(0, Math.round(frame)), this.end);
-    this.lastStep = performance.now();
     if (this.playing && !this.exact) this.sound.start(this.position / this.fps);
+    this.lastStep = performance.now();
     this.stage.seek(this.position);
     this.changed();
   }

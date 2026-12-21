@@ -36,8 +36,7 @@ export class Soundtrack {
     // The transport runs on: restarting at the heard time would set it back by the output's delay.
     if (this.anchor === undefined) return;
     this.silence();
-    const begin = Math.max(this.anchor.when, this.context.currentTime + LEAD);
-    for (const track of this.tracks) this.schedule(track, begin);
+    this.join(this.tracks);
   }
 
   /** Plays the mix from transport second `t`, replacing what played. */
@@ -45,6 +44,7 @@ export class Soundtrack {
     this.stop();
     // Allowed once the user has interacted with the page; until then `time` is undefined.
     void this.context.resume();
+    this.prepare(this.tracks);
     this.anchor = { at: t, when: this.context.currentTime + LEAD };
     for (const track of this.tracks) this.schedule(track, this.anchor.when);
   }
@@ -120,11 +120,28 @@ export class Soundtrack {
         return;
       }
       this.decoded.set(src, buffer);
-      // A file decoded while playing joins at the transport's position.
-      if (this.anchor === undefined) return;
-      const begin = Math.max(this.anchor.when, this.context.currentTime + LEAD);
-      for (const track of tracks) this.schedule(track, begin);
+      this.join(tracks);
     });
+  }
+
+  /** Schedules `tracks` at the transport's position, if it is playing. */
+  private join(tracks: AudioTrack[]): void {
+    if (this.anchor === undefined) return;
+    this.prepare(tracks);
+    const begin = Math.max(this.anchor.when, this.context.currentTime + LEAD);
+    for (const track of tracks) this.schedule(track, begin);
+  }
+
+  /**
+   * Stretches the files of `tracks` to the transport's speed. Runs before a
+   * start time is chosen: a long file takes many times `LEAD`, and a source
+   * scheduled after its time starts late and stays behind the picture.
+   */
+  private prepare(tracks: AudioTrack[]): void {
+    for (const { src } of tracks) {
+      const buffer = this.decoded.get(src);
+      if (buffer !== undefined) this.atSpeed(src, buffer);
+    }
   }
 
   /** Schedules what is left of `track` after the anchor, or after now if later. */
