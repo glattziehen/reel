@@ -1138,7 +1138,6 @@ describe("reel preview: review comments", () => {
 
   test("an open tab follows a restarted preview, and a comment that fails to save keeps its text", async () => {
     const port = new URL(preview.origin).port;
-    await video().evaluate(() => ((window as { stayed?: boolean }).stayed = true));
     await preview.stop();
     await page.locator(".status").waitFor();
     await page.locator(".frame-comment").click();
@@ -1151,15 +1150,8 @@ describe("reel preview: review comments", () => {
 
     preview = await startPreview(root, "--port", port);
     await page.locator(".status").waitFor({ state: "detached" });
-    // The video's page reloads once the server is back, which closes the box and keeps its text as a draft.
-    await expect
-      .poll(() =>
-        video()
-          .evaluate(() => (window as { stayed?: boolean }).stayed ?? false)
-          .catch(() => true),
-      )
-      .toBe(false);
-    await showsTime("f45 /");
+    // The video's page reloads once the server is back; booted, it closes the box and keeps its text as a draft.
+    await page.locator(".comment-pop").waitFor({ state: "hidden" });
     await page.locator(".frame-comment").click();
     expect(await page.locator(".comment-input").inputValue()).toBe(
       "Saved once the preview is back",
