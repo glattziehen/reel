@@ -86,8 +86,6 @@ function CommentCard({
   newest: boolean;
 }) {
   const { created } = comment;
-  // A comment saved just now ages from the server's clock, never into the future.
-  const at = created === undefined ? now : Math.max(now, created);
   const note = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(comment.note);
   // Focused by a key or a mark, the note takes the caret at its end, ready to add to.
@@ -124,13 +122,13 @@ function CommentCard({
           <span
             className={cn(
               "comment-age inline-flex items-center gap-1 text-xs text-muted-foreground",
-              isRecent(created, at) && "text-foreground",
+              isRecent(created, now) && "text-foreground",
               newest &&
                 "newest font-semibold text-primary before:size-1.5 before:rounded-full before:bg-primary before:content-['']",
             )}
             title={new Date(created).toLocaleString()}
           >
-            {ageLabel(created, at)}
+            {ageLabel(created, now)}
           </span>
         )}
         <span className="flex-1" />

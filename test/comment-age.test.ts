@@ -5,7 +5,7 @@ import type { Comment } from "../src/viewer/comments.ts";
 const at = Date.UTC(2026, 0, 1);
 const minute = 60_000;
 
-test("a comment's age reads in minutes, hours, then days; ten minutes is still recent", () => {
+test("a comment's age reads in minutes, hours, then days; under ten minutes is recent", () => {
   const ages = [0, 59_999, minute, 9 * minute, 10 * minute, 60 * minute, 25 * 60 * minute];
   expect(ages.map((ms) => ageLabel(at, at + ms))).toEqual([
     "just now",
