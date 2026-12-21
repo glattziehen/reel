@@ -909,6 +909,10 @@ describe("reel preview: review comments", () => {
     await page.locator(".comments-tab").click();
     // The viewer shows a comment once the server has stored it.
     await expect.poll(() => page.locator(".comments-tab").textContent()).toBe("Comments 5");
+    // Each says when it was made, so the newest is easy to find.
+    expect(await page.locator('.comment-card[data-comment="5"] .comment-age').textContent()).toBe(
+      "just now",
+    );
     // One numbered mark per target at this frame.
     expect(await page.locator(".comment-mark").count()).toBe(6);
     await expect.poll(agentFile).toBe(MARKDOWN);

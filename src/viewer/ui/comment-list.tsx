@@ -1,5 +1,6 @@
 import { Copy, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { ageOf, type Recency } from "../age.ts";
 import type { Comment } from "../comments.ts";
 import type { Session } from "../session.ts";
 import { useStore } from "../store.ts";
@@ -7,11 +8,24 @@ import { Button } from "./coss/button.tsx";
 import { cn } from "./coss/cn.ts";
 
 const ARMED_MS = 3000;
+/** How often the comments' ages are read again: finer than their labels change. */
+const AGE_TICK_MS = 15_000;
+
+const RECENCY: Record<Recency, string> = {
+  new: "font-semibold text-primary before:size-1.5 before:rounded-full before:bg-primary before:content-['']",
+  recent: "text-foreground",
+  old: "text-muted-foreground",
+};
 
 /** The comments in frame order, each with its note editable in place. */
 export function CommentList({ session, hidden }: { session: Session; hidden: boolean }) {
   const { comments, focus } = useStore(session.view);
   const list = useRef<HTMLOListElement>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), AGE_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
   // N, P and a click on a mark bring a comment into view; layout, so the focus has moved once the key is handled.
   useLayoutEffect(() => {
     if (focus === undefined) return;
@@ -31,7 +45,7 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
           </li>
         )}
         {comments.map((comment) => (
-          <CommentCard key={comment.id} session={session} comment={comment} />
+          <CommentCard key={comment.id} session={session} comment={comment} now={now} />
         ))}
       </ol>
       {comments.length > 0 && (
@@ -58,7 +72,20 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
   );
 }
 
-function CommentCard({ session, comment }: { session: Session; comment: Comment }) {
+function CommentCard({
+  session,
+  comment,
+  now,
+}: {
+  session: Session;
+  comment: Comment;
+  now: number;
+}) {
+  // A comment saved just now ages from the server's clock, never into the future.
+  const age =
+    comment.created === undefined
+      ? undefined
+      : ageOf(comment.created, Math.max(now, comment.created));
   const note = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(comment.note);
   // Focused by a key or a mark, the note takes the caret at its end, ready to add to.
@@ -91,6 +118,14 @@ function CommentCard({ session, comment }: { session: Session; comment: Comment 
             </span>
           )}
         </button>
+        {age !== undefined && (
+          <span
+            className={`comment-age inline-flex items-center gap-1 text-xs ${RECENCY[age.recency]}`}
+            title={new Date(comment.created!).toLocaleString()}
+          >
+            {age.label}
+          </span>
+        )}
         <span className="flex-1" />
         <Button
           variant="ghost"

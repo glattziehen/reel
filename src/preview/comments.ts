@@ -120,7 +120,7 @@ function applyChange(
   const { comments } = file;
   switch (change.op) {
     case "add": {
-      const added: Comment = { ...change.comment, id: file.next };
+      const added: Comment = { ...change.comment, id: file.next, created: Date.now() };
       return {
         file: { ...file, next: file.next + 1, comments: sortComments([...comments, added]) },
       };

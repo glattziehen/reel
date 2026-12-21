@@ -29,6 +29,8 @@ export type Comment = {
   targets: Target[];
   quote?: string;
   note: string;
+  /** When the server stored it, in ms since the epoch; absent on comments stored before reel recorded it. */
+  created?: number;
 };
 
 /** What the Markdown's intro states; `name` only in a project of several videos. */
@@ -49,7 +51,7 @@ export type CommentState = {
 
 /** One change the viewer asks the server for. */
 export type CommentChange =
-  | { op: "add"; comment: Omit<Comment, "id"> }
+  | { op: "add"; comment: Omit<Comment, "id" | "created"> }
   | { op: "note"; id: number; note: string }
   | { op: "remove"; ids: number[] }
   /** Puts back comments a delete or Clear all removed, numbers kept. */
@@ -108,7 +110,7 @@ export class CommentStore {
   }
 
   /** Whether the server stored it. */
-  async add(comment: Omit<Comment, "id">): Promise<boolean> {
+  async add(comment: Omit<Comment, "id" | "created">): Promise<boolean> {
     return (await this.send({ op: "add", comment })) !== undefined;
   }
 
@@ -180,6 +182,7 @@ export function isComment(value: unknown): value is Comment {
     Number.isInteger(comment?.frame) &&
     typeof comment?.note === "string" &&
     (comment.quote === undefined || typeof comment.quote === "string") &&
+    (comment.created === undefined || Number.isFinite(comment.created)) &&
     (comment.clip === undefined ||
       (typeof comment.clip?.name === "string" && Number.isInteger(comment.clip.frame))) &&
     Array.isArray(comment.targets) &&
