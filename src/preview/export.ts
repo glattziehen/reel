@@ -24,7 +24,7 @@ import {
 } from "../render/options.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { EXPORT_PATH, type ExportEvent, type ExportRequest } from "../viewer/protocol.ts";
-import { readBody } from "./body.ts";
+import { isViewerPost, readBody } from "./body.ts";
 
 /** How a render ended: the `done` event lacks only the file's URL. */
 type Ended =
@@ -70,12 +70,7 @@ export function createExports(
       response
         .writeHead(status, { "content-type": "application/json" })
         .end(JSON.stringify({ error }));
-    // A form on another site can post here; only the viewer's own page may.
-    if (
-      request.method !== "POST" ||
-      !isOwnOrigin(request) ||
-      request.headers["content-type"] !== "application/json"
-    ) {
+    if (!isViewerPost(request, isOwnOrigin)) {
       reply(403, "exports are started from the viewer");
       return;
     }

@@ -22,7 +22,7 @@ import {
 } from "../viewer/protocol.ts";
 import { isVideoName, listVideos, videoNamed, type Video } from "../project/config.ts";
 import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
-import { readBody } from "./body.ts";
+import { isViewerPost, readBody } from "./body.ts";
 import { Drafts } from "./drafts.ts";
 import { createExports } from "./export.ts";
 import type { ClipInfo } from "../runtime/index.ts";
@@ -52,6 +52,7 @@ export async function createHub(root: string): Promise<Hub> {
   /** Each open viewer, and the video it shows. */
   const clients = new Map<Client, string>();
   let server: Server | undefined;
+  const isOwnOrigin = (request: IncomingMessage) => server!.isOwnOrigin(request);
   /** Each video's last findings, by name. */
   let reports = new Map<string, FindingsReport | null>();
   let build: Finding[] = [];
@@ -122,12 +123,7 @@ export async function createHub(root: string): Promise<Hub> {
   const comment = async (request: IncomingMessage, response: ServerResponse) => {
     const reply = (status: number, body: CommentReply) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    // A form on another site can post here; only the viewer's own page may.
-    if (
-      request.method !== "POST" ||
-      !server!.isOwnOrigin(request) ||
-      request.headers["content-type"] !== "application/json"
-    ) {
+    if (!isViewerPost(request, isOwnOrigin)) {
       reply(403, { error: "comments are changed from the viewer" });
       return;
     }
@@ -165,13 +161,9 @@ export async function createHub(root: string): Promise<Hub> {
       if (shows === video) client.send({ type: "chunks", video, chunks: states });
     }
   });
-  const exports = createExports(root, (request) => server!.isOwnOrigin(request));
+  const exports = createExports(root, isOwnOrigin);
   const layout = async (request: IncomingMessage, response: ServerResponse) => {
-    if (
-      request.method !== "POST" ||
-      !server!.isOwnOrigin(request) ||
-      request.headers["content-type"] !== "application/json"
-    ) {
+    if (!isViewerPost(request, isOwnOrigin)) {
       response.writeHead(403).end();
       return;
     }

@@ -90,8 +90,8 @@ export function ExportDialog({ session }: { session: Session }) {
   const fault = faultOf(flags);
   const command = renderCommand(session.video, flags);
   const codec = (form.codec ?? DEFAULT_CODEC) as Codec;
-  const known = Object.hasOwn(CODECS, codec);
-  const defaults = known ? CODECS[codec].defaults[form.draft ? "draft" : "full"] : undefined;
+  const { presets, maxCrf, defaults } = CODECS[codec];
+  const { preset, crf } = defaults[form.draft ? "draft" : "full"];
   const scenes = [...new Set(clips.flatMap(({ clip }) => clip.name ?? []))];
   const rendering = phase.state === "rendering";
   const busy = rendering || phase.state === "saving";
@@ -248,22 +248,19 @@ export function ExportDialog({ session }: { session: Session }) {
                 value={form.preset ?? ""}
                 onChange={(event) => set({ preset: typed(event.target.value) })}
               >
-                <option value="">Default ({defaults?.preset})</option>
-                {(known ? CODECS[codec].presets : []).map((preset) => (
+                <option value="">Default ({preset})</option>
+                {presets.map((preset) => (
                   <option key={preset} value={preset}>
                     {preset}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field
-              label={`${LABELS.crf} (0–${known ? CODECS[codec].maxCrf : ""})`}
-              help={RENDER_FLAG_HELP.crf}
-            >
+            <Field label={`${LABELS.crf} (0–${maxCrf})`} help={RENDER_FLAG_HELP.crf}>
               <input
                 className={`${inputClass} crf`}
                 inputMode="numeric"
-                placeholder={String(defaults?.crf ?? "")}
+                placeholder={String(crf)}
                 value={form.crf ?? ""}
                 onChange={(event) => set({ crf: typed(event.target.value) })}
               />

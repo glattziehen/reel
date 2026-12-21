@@ -223,7 +223,7 @@ export function targetName(target: Target): string {
 
 export const WHOLE_FRAME = "the whole frame";
 
-const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
+export const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
 
 /**
  * The comments as a prompt to paste into an agent, one block each:

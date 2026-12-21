@@ -6,7 +6,7 @@ import type { PageFinding, ReelPage } from "../runtime/index.ts";
 import { Annotator } from "./annotate.ts";
 import { Soundtrack } from "./audio.ts";
 import { namedClips, type NamedClip } from "./clips.ts";
-import { CommentStore, toPrompt, type Comment } from "./comments.ts";
+import { CommentStore, countLabel, toPrompt, type Comment } from "./comments.ts";
 import { DraftPicture } from "./drafts.ts";
 import { listFindings, type Listed } from "./findings.ts";
 import { Player, SPEEDS } from "./player.ts";
@@ -701,8 +701,6 @@ export class Session {
     }).catch(() => {});
   }
 }
-
-const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
 
 /** How much of `rect` and `element`'s box coincide, as a share of both. */
 function overlap(element: Element, rect: Box): number {
