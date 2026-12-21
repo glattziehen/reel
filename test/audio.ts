@@ -94,3 +94,46 @@ export async function pathWith(
   }
   return dir;
 }
+
+/**
+ * Kick on beats 1 and 3, snare on 2 and 4, a quieter hi-hat on every eighth
+ * note, over a chord pad; first beat at 0.5 s. Returns the true beat times.
+ */
+export function drums(bpm: number, seconds: number): { samples: Float32Array; beats: number[] } {
+  let seed = 1;
+  const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const samples = new Float32Array(seconds * RATE);
+  const beat = 60 / bpm;
+  const chords = [220, 246.9, 196, 174.6];
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / RATE;
+    const bar = t / (4 * beat);
+    const f = chords[Math.floor(bar) % 4]!;
+    const swell = Math.min(1, ((bar % 1) * 4 * beat) / 0.3);
+    samples[i] =
+      0.08 * swell * (Math.sin(2 * Math.PI * f * t) + 0.5 * Math.sin(3 * Math.PI * f * t));
+  }
+  const add = (time: number, length: number, sound: (i: number) => number) => {
+    const start = Math.round(time * RATE);
+    for (let i = 0; i < length * RATE && start + i < samples.length; i++)
+      samples[start + i]! += sound(i);
+  };
+  const beats = clickTimes({ bpm, seconds, offset: 0.5 });
+  beats.forEach((time, k) => {
+    if (k % 2 === 0) {
+      add(
+        time,
+        0.3,
+        (i) =>
+          0.6 *
+          Math.sin((2 * Math.PI * (50 + 100 * Math.exp(-i / 2000)) * i) / RATE) *
+          Math.exp(-i / 6000),
+      );
+    } else {
+      add(time, 0.2, (i) => 0.35 * noise() * Math.exp(-i / 3000));
+    }
+    for (const hat of [time, time + beat / 2])
+      add(hat, 0.05, (i) => 0.15 * noise() * Math.exp(-i / 400));
+  });
+  return { samples, beats };
+}

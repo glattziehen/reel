@@ -7,7 +7,7 @@
 // rate does. Sped up, the video plays faster at the same pictures per
 // second, so the live page draws only the frames shown: at 2x every second.
 // Slowed down, each picture shows longer; none are added between them.
-import { sampleAt, sampleIndices, type Samples } from "../runtime/frames.ts";
+import { sampleAt, sampleIndices } from "../runtime/frames.ts";
 import type { Soundtrack } from "./audio.ts";
 import type { DraftPicture } from "./drafts.ts";
 import type { Stage } from "./stage.ts";
@@ -16,6 +16,39 @@ const LIVE_WHILE_RENDERING = 15;
 
 /** The speeds the preview offers, evenly spaced for a slider: slower to study a moment, faster to see it again. */
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+/** One clock reading, in video frames. Exact playback waits for the current
+ * picture and advances by one sample. Real time can skip samples to catch up. */
+export function playbackStep(
+  player: Pick<Player, "position" | "fps" | "frames" | "rate" | "speed" | "exact">,
+  elapsedMs: number,
+  heardSeconds?: number,
+) {
+  const { fps, frames, speed, position, exact } = player;
+  const rate = player.rate ?? fps;
+  // Speeds are multiples of 1/4. Keep both sides of the grid integral:
+  // dividing 25 fps by 1.5 first rounds 20 samples up to 21.
+  const grid = { origin: 0, fps: fps * Math.max(1, speed) * 4, rate: rate * 4 };
+  const samples = { first: 0, end: frames, grid };
+  // A position a float error short of a sample is on it.
+  const indexAt = (frame: number) => Math.floor((frame * grid.rate) / grid.fps + 1e-9);
+  const previous = indexAt(position);
+  if (exact && elapsedMs < 1000 / (rate * Math.min(1, speed)) - 1) return;
+  // Until the browser allows audio, advance by elapsed time. Never rewind
+  // when the sound clock takes over.
+  const next = exact
+    ? sampleAt(samples, previous + 1)
+    : heardSeconds === undefined
+      ? position + (elapsedMs / 1000) * fps * speed
+      : Math.max(position, heardSeconds * fps);
+  const index = exact ? previous + 1 : indexAt(next);
+  return {
+    position: next,
+    picture: exact ? next : sampleAt(samples, index),
+    changed: index !== previous,
+    ended: index >= sampleIndices(samples).to,
+  };
+}
 
 export class Player {
   /** Playback position in frames; fractional while playing in real time. */
@@ -59,23 +92,6 @@ export class Player {
   /** Pictures per second while playing. */
   private get playbackRate(): number {
     return this.rate ?? this.fps;
-  }
-
-  /** Pictures per second of video: the playback rate's, `speed` times fewer when sped up. */
-  private get sampleRate(): number {
-    return this.playbackRate / Math.max(1, this.speed);
-  }
-
-  /** The pictures playback shows: the whole video on the sample rate's grid, as a render at that rate samples it. */
-  private get samples(): Samples {
-    const grid = { origin: 0, fps: this.fps, rate: this.sampleRate };
-    return { first: 0, end: this.frames, grid };
-  }
-
-  /** The index of the sample under the playhead: the last one at or before it. */
-  private get sample(): number {
-    // A position a float error short of a sample is on it.
-    return Math.floor((this.position * this.sampleRate) / this.fps + 1e-9);
   }
 
   private setPlaying(playing: boolean): void {
@@ -163,29 +179,20 @@ export class Player {
 
   private readonly tick = (now: number) => {
     if (!this.playing) return;
-    const samples = this.samples;
-    const count = sampleIndices(samples).to;
-    if (this.exact) {
-      // The next sample only once the last one is drawn and its time is up.
-      if (!this.stage.busy && now - this.lastStep >= 1000 / (this.sampleRate * this.speed) - 1) {
-        this.lastStep = now;
-        const next = this.sample + 1;
-        this.position = sampleAt(samples, next);
-        if (next < count) this.stage.seek(this.position);
-      }
-    } else {
-      const shown = this.sample;
-      // The picture shows what is heard. Without a running sound clock (the
-      // browser has not allowed sound yet) the wall clock stands in; once it
-      // runs, the picture waits for the sound rather than rewinding.
-      const heard = this.sound.time();
-      const wall = performance.now();
-      if (heard === undefined) {
-        this.position += ((wall - this.lastStep) / 1000) * this.fps * this.speed;
-      } else this.position = Math.max(this.position, heard * this.fps);
+    const heard = this.exact ? undefined : this.sound.time();
+    const wall = this.exact ? now : performance.now();
+    const step =
+      this.exact && this.stage.busy ? undefined : playbackStep(this, wall - this.lastStep, heard);
+    if (step) {
       this.lastStep = wall;
-      const index = this.sample;
-      if (index < count) {
+      if (step.ended) {
+        this.position = this.end;
+        this.pause();
+        return;
+      }
+      this.position = step.position;
+      if (this.exact) this.stage.seek(step.picture);
+      else {
         // Drafts hold the video's own frames only.
         const draft =
           this.playbackRate === this.fps
@@ -204,17 +211,11 @@ export class Player {
         // Only where drafts can show: at another rate the live page is all there is.
         const capped = this.drafts.rendering && this.playbackRate === this.fps;
         const due = !capped || wall - this.lastLive >= 1000 / LIVE_WHILE_RENDERING;
-        if (!draft && (left || (index !== shown && due))) {
+        if (!draft && (left || (step.changed && due))) {
           this.lastLive = wall;
-          this.stage.seek(sampleAt(samples, index));
+          this.stage.seek(step.picture);
         }
       }
-    }
-    // The last sample shows for its whole duration, its sound included; paused, a whole frame.
-    if (this.sample >= count) {
-      this.position = this.end;
-      this.pause();
-      return;
     }
     this.changed();
     requestAnimationFrame(this.tick);

@@ -7,14 +7,13 @@ import { FindingsError, type Finding } from "../checks/findings.ts";
 import { trackLevels } from "../audio/track.ts";
 import { audioTracks } from "../media/clips.ts";
 import {
-  rangeFromEnd,
   rangeLength,
   sampleAt,
   sampleIndices,
   type Samples,
   type Window,
 } from "../runtime/frames.ts";
-import type { ClipInfo } from "../runtime/index.ts";
+import { frameSpan } from "../frames/pick.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, readyTracks, type MixPlan } from "./audio.ts";
@@ -153,51 +152,6 @@ export function encoderArgs(
 
 /** `chunk`: the output frames `[first, end)` one worker encodes. */
 export type Segment = { chunk: Window; path: string };
-
-/** The clip named `name`; throws, listing the names there are, when none is. */
-export function clipNamed(clips: ClipInfo[], name: string): ClipInfo {
-  const clip = clips.find((one) => one.name === name);
-  if (clip !== undefined) return clip;
-  const names = clips.flatMap((one) => (one.name === undefined ? [] : [one.name]));
-  throw new Error(
-    `no clip is named "${name}"; named clips: ${names.length > 0 ? names.join(", ") : "none"}`,
-  );
-}
-
-/**
- * The video's frames to render: all of them, those of the clip named
- * `scene` (its window cut by its ancestors' and the video's), and of those
- * the inclusive `range`, counted from the first (negative: from the end). Throws when the scene does
- * not exist or the range lies outside it.
- */
-export function frameSpan(
-  info: Pick<VideoInfo, "frames" | "clips">,
-  range?: [number, number],
-  scene?: string,
-): Window {
-  let span = { first: 0, end: info.frames };
-  if (scene !== undefined) {
-    const clip = clipNamed(info.clips, scene);
-    span = { first: clip.start, end: clip.start + clip.frames };
-    for (let id = clip.parentId; id !== null;) {
-      const parent = info.clips.find((one) => one.id === id)!;
-      span = {
-        first: Math.max(span.first, parent.start),
-        end: Math.min(span.end, parent.start + parent.frames),
-      };
-      id = parent.parentId;
-    }
-    span = { first: span.first, end: Math.min(span.end, info.frames) };
-    if (span.end <= span.first) throw new Error(`clip "${scene}" never shows`);
-  }
-  if (range === undefined) return span;
-  const [from, to] = rangeFromEnd(
-    range,
-    span.end - span.first,
-    scene === undefined ? "" : ` of "${scene}"`,
-  );
-  return { first: span.first + from, end: span.first + to + 1 };
-}
 
 /** `findings` with their frames counted from `offset`: a scene's first frame, for `--scene`. */
 export function shift(findings: Finding[], offset: number): Finding[] {

@@ -3,47 +3,9 @@ import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { chunks, concatSegments, encoderThreads, frameSpan } from "../src/render/encode.ts";
+import { chunks, concatSegments, encoderThreads } from "../src/render/encode.ts";
 import { frameTimes } from "./reel.ts";
 import { tempDir } from "./temp.ts";
-
-describe("frameSpan", () => {
-  // intro 0–29; outro 25–74 inside "body", which is cut at 60.
-  const info = {
-    frames: 90,
-    clips: [
-      { id: "0", parentId: null, name: "intro", start: 0, frames: 30, overlap: 0 },
-      { id: "1", parentId: null, name: "body", start: 20, frames: 40, overlap: 0 },
-      { id: "1.0", parentId: "1", name: "outro", start: 25, frames: 50, overlap: 0 },
-    ],
-  };
-
-  test("holds every frame of the video", () => {
-    expect(frameSpan(info)).toEqual({ first: 0, end: 90 });
-  });
-
-  test("takes a range of frames a to b inclusive", () => {
-    expect(frameSpan(info, [10, 19])).toEqual({ first: 10, end: 20 });
-    expect(frameSpan(info, [89, 89])).toEqual({ first: 89, end: 90 });
-  });
-
-  test("rejects a range past the last frame", () => {
-    expect(() => frameSpan(info, [80, 90])).toThrow("ends after the last frame, 89");
-  });
-
-  test("holds a scene's frames, cut by its ancestors, with the range local to it", () => {
-    expect(frameSpan(info, undefined, "intro")).toEqual({ first: 0, end: 30 });
-    expect(frameSpan(info, undefined, "outro")).toEqual({ first: 25, end: 60 });
-    expect(frameSpan(info, [0, 4], "outro")).toEqual({ first: 25, end: 30 });
-    expect(() => frameSpan(info, [0, 35], "outro")).toThrow('last frame of "outro", 34');
-  });
-
-  test("names the named clips when the scene does not exist", () => {
-    expect(() => frameSpan(info, undefined, "nope")).toThrow(
-      'no clip is named "nope"; named clips: intro, body, outro',
-    );
-  });
-});
 
 describe("chunks", () => {
   test("splits a span into contiguous chunks that cover it exactly", () => {

@@ -1,11 +1,11 @@
 import { withPool, type Pool } from "../browser/pool.ts";
 import type { Video } from "../project/config.ts";
 import type { Session, VideoInfo, View } from "../browser/session.ts";
-import { scopeOf, shownWindows } from "../frames/pick.ts";
+import { frameSpan, scopeOf, shownWindows } from "../frames/pick.ts";
 import { mediaEndsEarly } from "../media/ends.ts";
 import { sameFootageTransitions } from "../media/transitions.ts";
 import { videoMix } from "../audio/mix.ts";
-import { frameSpan, shift } from "../render/encode.ts";
+import { shift } from "../render/encode.ts";
 import type { Window } from "../runtime/frames.ts";
 import type { ProbedElement } from "../runtime/probe.ts";
 import { alternatePath, compareFrames } from "./determinism.ts";

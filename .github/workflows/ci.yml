@@ -27,7 +27,7 @@ jobs:
 
   # The suite is CPU-bound on real Chromium and FFmpeg: one 4-vCPU runner took
   # 14 minutes. Vitest splits the files across shards; each shard still runs
-  # the timed files last, one at a time (vitest.config.ts).
+  # playback and benchmarks last, one at a time (vitest.config.ts).
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -61,4 +61,4 @@ jobs:
       - name: Install Chromium
         if: steps.chromium.outputs.cache-hit != 'true'
         run: npx playwright install --only-shell chromium
-      - run: npm test -- --shard ${{ matrix.shard }}/4
+      - run: npm run test:all -- --shard ${{ matrix.shard }}/4

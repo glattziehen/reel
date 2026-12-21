@@ -1,14 +1,33 @@
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 
-// Files whose assertions time something against the wall clock (audio
-// analysis, the preview's updates): they run one at a time after the rest,
-// with the machine to themselves, so their numbers measure reel and not the
-// other test files.
-const timed = ["test/audio.test.ts", "test/preview.test.ts"];
+// New files run in the development suite unless they need a full workflow
+// or an idle CPU. Keep real browser and encoder coverage in the short run.
+const e2e = [
+  "audio",
+  "audio-mix",
+  "check",
+  "diff",
+  "export",
+  "findings",
+  "frames",
+  "init",
+  "inspect",
+  "media-footage",
+  "media-images",
+  "media-sound",
+  "media-video",
+  "preview-comments",
+  "preview-drafts",
+  "render",
+  "videos",
+].map((name) => `test/${name}.test.ts`);
+const playback = ["test/preview.test.ts", "test/preview-sound.test.ts"];
+const bench = ["test/*-speed.test.ts"];
 
 export default defineConfig({
   test: {
+    maxWorkers: Math.max(1, Math.floor(availableParallelism() / 2)),
     globalSetup: ["test/build.ts"],
     setupFiles: ["test/setup.ts"],
     testTimeout: 60_000,
@@ -17,21 +36,29 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          name: "parallel",
+          name: "fast",
           include: ["test/**/*.test.ts"],
-          exclude: timed,
-          // Most files keep about four processes busy (Chromium workers,
-          // FFmpeg, the CLI): more files at once only queue on the CPU.
-          maxWorkers: Math.max(1, Math.floor(availableParallelism() / 4)),
+          exclude: [...e2e, ...playback, ...bench],
+        },
+      },
+      { extends: true, test: { name: "e2e", include: e2e } },
+      // Real-time sound and playback need the machine to themselves too.
+      {
+        extends: true,
+        test: {
+          name: "playback",
+          include: playback,
+          fileParallelism: false,
+          sequence: { groupOrder: 1 },
         },
       },
       {
         extends: true,
         test: {
-          name: "timed",
-          include: timed,
+          name: "bench",
+          include: bench,
           fileParallelism: false,
-          sequence: { groupOrder: 1 },
+          sequence: { groupOrder: 2 },
         },
       },
     ],

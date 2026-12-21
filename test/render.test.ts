@@ -33,46 +33,6 @@ describe("reel render", () => {
     }
   });
 
-  test("renders two clips with a transition at the derived length", async () => {
-    const root = await fixtureProject("two-clips");
-
-    const run = await reelIn(root, "render", ...withWorkers(["--json"]));
-
-    expect(run.code, run.stdout + run.stderr).toBe(0);
-    // 30 + 40 frames, of which the second clip's fade(10) shares 10.
-    expect(JSON.parse(run.stdout)).toEqual({
-      path: join(root, "render.mp4"),
-      quality: "full",
-      fps: 10,
-      frames: 60,
-      seconds: 6,
-      findings: [],
-    });
-    expect(await probe(join(root, "render.mp4"))).toEqual({
-      frames: 60,
-      width: 320,
-      height: 180,
-      fps: "10/1",
-      codec: "h264",
-    });
-  });
-
-  test("shows the incoming clip fading in over the outgoing one", async () => {
-    const root = await fixtureProject("two-clips");
-    await reelIn(root, "render", ...withWorkers([]));
-    const video = join(root, "render.mp4");
-
-    // The intro's background, the chart's, and between them two frames into
-    // the 10-frame fade, which eases out: 36% of the way there.
-    const red = async (frame: number) => (await pixel(await videoFrame(video, frame), 300, 10))[0];
-    const [before, middle, after] = await Promise.all([red(19), red(22), red(30)]);
-
-    expect(before).toBeGreaterThan(230);
-    expect(after).toBeLessThan(20);
-    expect(middle).toBeGreaterThan(after + 80);
-    expect(middle).toBeLessThan(before - 80);
-  });
-
   test("a draft of an odd-sized video lays out as the full render does", async () => {
     const root = await fixtureProject("odd-size");
 
@@ -157,33 +117,6 @@ describe("reel render", () => {
       expect(Math.abs(lumaBias)).toBeLessThan(0.25);
     },
   );
-
-  test.each([
-    [["--output", "video.webm"], '--output must end in .mp4 or .mkv, got "video.webm"'],
-    [["-o", "video"], '--output must end in .mp4 or .mkv, got "video"'],
-    [["--codec", "vp9"], '--codec must be h264 or av1, got "vp9"'],
-    [
-      ["--codec", "constructor", "--preset", "medium"],
-      '--codec must be h264 or av1, got "constructor"',
-    ],
-    [["--crf", "52"], "--crf must be at most 51 for h264, got 52"],
-    [["--codec", "av1", "--crf", "64"], "--crf must be at most 63 for av1, got 64"],
-    [
-      ["--codec", "av1", "--preset", "medium"],
-      '--preset for av1 must be one of 0, 1, …, 13, got "medium"',
-    ],
-    [["--codec", "av1", "--preset", "14"], '--preset for av1 must be one of 0, 1, …, 13, got "14"'],
-    [["--draft", "--scale", "2"], "--draft cannot be combined with --scale or --capture"],
-    [["--draft", "--capture", "4"], "--draft cannot be combined with --scale or --capture"],
-    [["--scale", "2", "--capture", "1"], '--capture must be a number >= 2, got "1"'],
-  ])("fails with exit 2 on %j", async (args, error) => {
-    const root = await fixtureProject("two-clips");
-
-    const run = await reelIn(root, "render", ...args, "--json");
-
-    expect(run.code).toBe(2);
-    expect(JSON.parse(run.stdout)).toEqual({ error });
-  });
 
   test("--help names each codec's encoder, limits and defaults", async () => {
     const run = await reel("render", "--help");
