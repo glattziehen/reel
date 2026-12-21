@@ -15,7 +15,7 @@ export function ShortcutsDialog({ session }: { session: Session }) {
   ];
   return (
     <Dialog open={help} onOpenChange={(open) => session.setHelp(open)}>
-      <DialogPopup className="max-w-sm px-5 py-4">
+      <DialogPopup className="max-w-sm overflow-y-auto px-5 py-4">
         <DialogTitle className="mb-3 py-2">Keyboard shortcuts</DialogTitle>
         {rows.map(([keys, label]) => (
           <div key={label} className="flex items-center justify-between py-1.5">

@@ -806,7 +806,14 @@ describe("reel preview: review comments", () => {
     await page.keyboard.press("Home");
     await showsTime("f45 /");
     await page.keyboard.press("Escape");
+    // In a short window the help scrolls, so its last shortcut can be read.
+    await page.setViewportSize({ width: 900, height: 400 });
     await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+    const last = dialog.getByText("Close or clear selection");
+    await last.scrollIntoViewIfNeeded();
+    const box = (await last.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(400);
+    await page.setViewportSize({ width: 1280, height: 800 });
     await dialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("button", { name: "Next frame" }).click();
     await showsTime("f46 /");
