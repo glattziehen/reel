@@ -479,6 +479,7 @@ describe("reel init on the command line", () => {
       width: 1920,
       height: 1080,
       fps: "30/1",
+      codec: "h264",
     });
     expect(JSON.parse(json.stdout)).toEqual({
       changes: MANAGED.toSorted(byPath).map((path) => ({ path, action: "unchanged" })),

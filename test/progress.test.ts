@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { progressLine } from "../src/cli/progress.ts";
+import { progressLine, progressLines } from "../src/cli/progress.ts";
 import { renderVideo } from "../src/render/encode.ts";
-import { fixtureProject, reelIn, withWorkers } from "./reel.ts";
+import { fixtureProject, reelIn, reelWith, withWorkers } from "./reel.ts";
 
 describe("progressLine", () => {
   test("shows frames done, the share, the rate so far and the time left at that rate", () => {
@@ -20,6 +20,17 @@ describe("progressLine", () => {
   test("has no rate or time left before the first frame, and shrinks the bar to fit", () => {
     const line = progressLine("video", 0, 6509, 0, 30);
     expect(line).toBe(`video  ${"░".repeat(10)}  0/6509 frames  0%`);
+  });
+});
+
+describe("progressLines", () => {
+  test("writes the first and the last report, and others at most every 100 ms", () => {
+    let written = "";
+    const lines = progressLines({ write: (text: string) => (written += text) });
+
+    for (let done = 0; done <= 60; done++) lines.update(done, 60);
+
+    expect(written).toBe('{"done":0,"total":60}\n{"done":60,"total":60}\n');
   });
 });
 
@@ -47,5 +58,24 @@ describe("render progress", () => {
 
     expect(run.code).toBe(0);
     expect(run.stderr).toBe("");
+  });
+
+  test("with REEL_PROGRESS=json, writes throttled {done, total} lines to stderr and keeps stdout the result", async () => {
+    const root = await fixtureProject("two-clips");
+
+    const run = await reelWith(
+      { cwd: root, env: { ...process.env, REEL_PROGRESS: "json" } },
+      "render",
+      ...withWorkers(["--json"]),
+    );
+
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ frames: 60 });
+    const lines = run.stderr
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines[0]).toEqual({ done: 0, total: 60 });
+    expect(lines.at(-1)).toEqual({ done: 60, total: 60 });
   });
 });

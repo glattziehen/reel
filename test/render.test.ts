@@ -52,6 +52,7 @@ describe("reel render", () => {
       width: 320,
       height: 180,
       fps: "10/1",
+      codec: "h264",
     });
   });
 
@@ -164,12 +165,9 @@ describe("reel render", () => {
     [["--codec", "av1", "--crf", "64"], "--crf must be at most 63 for av1, got 64"],
     [
       ["--codec", "av1", "--preset", "medium"],
-      '--preset must be an integer from 0 to 13 for av1, got "medium"',
+      '--preset for av1 must be one of 0, 1, …, 13, got "medium"',
     ],
-    [
-      ["--codec", "av1", "--preset", "14"],
-      '--preset must be an integer from 0 to 13 for av1, got "14"',
-    ],
+    [["--codec", "av1", "--preset", "14"], '--preset for av1 must be one of 0, 1, …, 13, got "14"'],
     [["--draft", "--scale", "2"], "--draft cannot be combined with --scale or --capture"],
     [["--draft", "--capture", "4"], "--draft cannot be combined with --scale or --capture"],
     [["--scale", "2", "--capture", "1"], '--capture must be a number >= 2, got "1"'],

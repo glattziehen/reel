@@ -22,7 +22,9 @@ import {
 } from "../viewer/protocol.ts";
 import { isVideoName, listVideos, videoNamed, type Video } from "../project/config.ts";
 import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
+import { readBody } from "./body.ts";
 import { Drafts } from "./drafts.ts";
+import { createExports } from "./export.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import type { Layout } from "./inputs.ts";
 import { accept, type Client } from "./socket.ts";
@@ -163,6 +165,7 @@ export async function createHub(root: string): Promise<Hub> {
       if (shows === video) client.send({ type: "chunks", video, chunks: states });
     }
   });
+  const exports = createExports(root, (origin) => server!.isOwnOrigin(origin));
   const layout = async (request: IncomingMessage, response: ServerResponse) => {
     if (
       request.method !== "POST" ||
@@ -246,6 +249,7 @@ export async function createHub(root: string): Promise<Hub> {
         void sendMp4(drafts.file(path.slice(CHUNKS_PATH.length)), request, response);
         return true;
       }
+      if (exports.handle(request, response, path)) return true;
       if (path === COMMENTS_PATH) {
         comment(request, response).catch((error: unknown) => {
           if (response.headersSent) return;
@@ -286,7 +290,7 @@ export async function createHub(root: string): Promise<Hub> {
       void drafts.changed();
     },
     async close() {
-      await drafts.close();
+      await Promise.all([drafts.close(), exports.close()]);
       watcher.close();
       for (const client of clients.keys()) client.close();
     },
@@ -394,21 +398,6 @@ const viewerHtml = (root: string, videos: Video[]) => `<!doctype html>
 
 const escapeHtml = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-
-/** A request's body as text, up to a megabyte: far more than a review's comments. */
-async function readBody(request: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  // Read to the end, keeping nothing past the limit: an answer sent before
-  // the body has arrived resets the connection under the client's write.
-  for await (const chunk of request as AsyncIterable<Buffer>) {
-    bytes += chunk.length;
-    if (bytes <= 1 << 20) chunks.push(chunk);
-  }
-  if (bytes > 1 << 20) throw new Error("request too large");
-  // Decoded once: a character split across chunks stays whole.
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 /** Whether `value` has the shape of a page's layout: clips with their parents first, media in them. */
 function isLayout(value: unknown): value is Layout {

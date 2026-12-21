@@ -38,6 +38,23 @@ export function progressBar(label: string, stream: NodeJS.WriteStream | undefine
 }
 
 /**
+ * Progress as JSON lines on `stream`, `{"done":…,"total":…}`, for a program
+ * that runs `reel render`: the preview's export reads them.
+ */
+export function progressLines(stream: { write(text: string): unknown }): ProgressBar {
+  let written = -Infinity;
+  return {
+    update(done, total) {
+      const now = performance.now();
+      if (done < total && now - written < INTERVAL_MS) return;
+      written = now;
+      stream.write(`${JSON.stringify({ done, total })}\n`);
+    },
+    clear() {},
+  };
+}
+
+/**
  * One line of the bar: `done` of `total` frames after `seconds`, in
  * `columns` characters, with the rate so far and the time left at that rate.
  */

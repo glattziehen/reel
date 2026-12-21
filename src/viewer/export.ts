@@ -1,0 +1,102 @@
+// The Export dialog's work without React: where the file goes, the request
+// that renders it, and the `reel render` command that does the same.
+import { CONTAINERS, renderArgs, type RenderFlags } from "../render/options.ts";
+import { EXPORT_PATH, type ExportEvent, type ExportRequest } from "./protocol.ts";
+
+/** Where an export is saved: a file the reviewer picked, or the browser's downloads. */
+export type ExportTarget = {
+  /** The file's name; its extension picks the container. */
+  name: string;
+  /** Saves the finished file at `url` there. */
+  save(url: string): Promise<void>;
+};
+
+/** The File System Access API's save picker, in Chromium only, so not in TypeScript's DOM types. */
+type SavePicker = (options: {
+  suggestedName: string;
+  types: { description: string; accept: Record<string, string[]> }[];
+}) => Promise<{ name: string; createWritable(): Promise<WritableStream> }>;
+
+/**
+ * Asks where to save `suggestedName`, before the render starts; `undefined`
+ * when the reviewer cancels. A browser without a save picker downloads the
+ * file under the suggested name.
+ */
+export async function pickTarget(suggestedName: string): Promise<ExportTarget | undefined> {
+  const picker = (window as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  if (picker === undefined)
+    return { name: suggestedName, save: async (url) => download(url, suggestedName) };
+  let handle;
+  try {
+    handle = await picker({
+      suggestedName,
+      types: Object.entries(CONTAINERS).map(([extension, type]) => ({
+        description: `${extension.slice(1).toUpperCase()} video`,
+        accept: { [type]: [extension] },
+      })),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return undefined;
+    throw error;
+  }
+  return {
+    name: handle.name,
+    async save(url) {
+      const response = await fetch(url);
+      if (!response.ok || response.body === null)
+        throw new Error(`could not fetch the export: ${response.status}`);
+      // Streamed: the file never sits whole in the page's memory.
+      await response.body.pipeTo(await handle.createWritable());
+    },
+  };
+}
+
+function download(url: string, name: string): void {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+}
+
+/**
+ * Renders on the server, calling `progress` as frames are captured; resolves
+ * with the finished file's event, or throws with the server's error. Aborting
+ * `signal` stops the render.
+ */
+export async function requestExport(
+  request: ExportRequest,
+  progress: (done: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<Extract<ExportEvent, { type: "done" }>> {
+  const response = await fetch(EXPORT_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!response.ok || response.body === null) {
+    const { error } = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(error ?? `the export failed: ${response.status}`);
+  }
+  let rest = "";
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines) {
+      const event = JSON.parse(line) as ExportEvent;
+      if (event.type === "progress") progress(event.done, event.total);
+      else if (event.type === "error") throw new Error(event.error);
+      else return event;
+    }
+  }
+  throw new Error("the export stopped without a result");
+}
+
+/** The `reel render` command that writes the same file as an export with `flags`. */
+export function renderCommand(video: string, flags: RenderFlags): string {
+  return ["reel render", `--video ${video}`, ...renderArgs(flags).map(shellWord)].join(" ");
+}
+
+/** `word` as one shell word: quoted when it holds anything but safe characters. */
+const shellWord = (word: string): string =>
+  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;

@@ -69,7 +69,9 @@ export const RENDER_FLAGS = {
 } as const satisfies ParseArgsOptionsConfig;
 
 /** The flags' values as given: strings, and `draft` on or off. */
-export type RenderFlags = { [K in keyof typeof RENDER_FLAGS]?: K extends "draft" ? boolean : string };
+export type RenderFlags = {
+  -readonly [K in keyof typeof RENDER_FLAGS]?: K extends "draft" ? boolean : string;
+};
 
 /** What the flags settle of a render. */
 export type RenderSettings = Pick<
@@ -89,12 +91,17 @@ export const CODEC_HELP = (Object.keys(CODECS) as Codec[])
   })
   .join("\n");
 
+/** Presets for a message: numbered ones as `0, 1, …, 13`, named ones in full. */
+function presetList(presets: readonly string[]): string {
+  return /^\d+$/.test(presets[0]!)
+    ? `${presets[0]}, ${presets[1]}, …, ${presets.at(-1)}`
+    : presets.join(", ");
+}
+
 /** The extension of a file name: `.mp4` or `.mkv`, or `undefined` for any other. */
 export function containerOf(name: string): Container | undefined {
   const extension = /\.[^./\\]*$/.exec(name)?.[0].toLowerCase();
-  return extension !== undefined && extension in CONTAINERS
-    ? (extension as Container)
-    : undefined;
+  return extension !== undefined && extension in CONTAINERS ? (extension as Container) : undefined;
 }
 
 /** Checks the flags' values together, throwing a `UsageError` that names the flag at fault. */
@@ -125,7 +132,7 @@ export function parseRenderFlags(flags: RenderFlags): RenderSettings {
   }
   if (flags.preset !== undefined && !presets.includes(flags.preset)) {
     throw new UsageError(
-      `--preset for ${codec} must be one of ${presets.join(", ")}, got "${flags.preset}"`,
+      `--preset for ${codec} must be one of ${presetList(presets)}, got "${flags.preset}"`,
     );
   }
   return {
@@ -156,7 +163,8 @@ export function isRenderFlags(value: unknown): value is RenderFlags {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   return Object.entries(value).every(
     ([name, one]) =>
-      name in RENDER_FLAGS &&
-      typeof one === (RENDER_FLAGS[name as keyof RenderFlags].type === "boolean" ? "boolean" : "string"),
+      Object.hasOwn(RENDER_FLAGS, name) &&
+      typeof one ===
+        (RENDER_FLAGS[name as keyof RenderFlags].type === "boolean" ? "boolean" : "string"),
   );
 }

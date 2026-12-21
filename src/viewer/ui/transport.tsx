@@ -15,14 +15,13 @@ import {
 import { seconds } from "../findings.ts";
 import { SPEEDS } from "../player.ts";
 import { DRAFT_SCALES } from "../protocol.ts";
-import type { ReactNode } from "react";
 import type { Session } from "../session.ts";
 import { titleOf } from "../shortcuts.ts";
 import { useStore } from "../store.ts";
 import { ActionButton } from "./action-button.tsx";
 import { Button } from "./coss/button.tsx";
 import { Popover, PopoverPopup, PopoverTrigger } from "./coss/popover.tsx";
-import { selectClass } from "./select.ts";
+import { Field, selectClass } from "./field.tsx";
 import { Timeline } from "./timeline.tsx";
 
 /** As editors lay it out: where the playhead is, the transport in the middle, view options right; the timeline below. */
@@ -182,15 +181,6 @@ function Options({ session }: { session: Session }) {
         </PopoverPopup>
       </Popover>
     </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="grid gap-1">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {children}
-    </label>
   );
 }
 

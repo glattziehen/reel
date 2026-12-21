@@ -2,6 +2,7 @@
 // effects, so both the CLI and the viewer bundle can use it.
 import type { Finding } from "../checks/findings.ts";
 import type { Layout } from "../preview/inputs.ts";
+import type { RenderFlags } from "../render/options.ts";
 import type { CommentState } from "./comments.ts";
 
 /** The page that boots the video; capture's and, booted live, the viewer's. */
@@ -21,6 +22,21 @@ export const COMMENTS_PATH = "/__reel/comments";
 
 /** Background drafts: `POST` a `ChunksRequest` whenever the page's layout or the playhead changes; `GET` `<key>.mp4` below it for a chunk's draft. */
 export const CHUNKS_PATH = "/__reel/chunks/";
+
+/**
+ * Exports: `POST` an `ExportRequest`, answered with one `ExportEvent` per
+ * line while `reel render` runs; then `GET` the `done` event's `url` for the
+ * file. Closing the request stops the render.
+ */
+export const EXPORT_PATH = "/__reel/export";
+
+/** A render of a video to a file; `flags.output` is only the file's name, its extension the container. */
+export type ExportRequest = { project: string; video: string; flags: RenderFlags };
+
+export type ExportEvent =
+  | { type: "progress"; done: number; total: number }
+  | { type: "done"; url: string; frames: number; fps: number; seconds: number; findings: Finding[] }
+  | { type: "error"; error: string };
 
 /** The background drafts' sizes the viewer offers: half the video's, the least that still reads, up to its own. */
 export const DRAFT_SCALES = [0.5, 0.75, 1];
