@@ -20,7 +20,7 @@ export function FindingsPanel({ session, hidden }: { session: Session; hidden: b
       {findings.length > 0 && (
         <div
           className={cn(
-            "border-b px-3.5 py-2.5 text-xs text-muted-foreground",
+            "border-b px-4 py-2.5 text-xs text-muted-foreground",
             errors > 0 && "text-destructive-foreground",
           )}
         >
@@ -29,7 +29,7 @@ export function FindingsPanel({ session, hidden }: { session: Session; hidden: b
       )}
       <ol className="overflow-auto">
         {findings.length === 0 && (
-          <li className="p-3.5 text-muted-foreground">
+          <li className="px-4 py-6 text-muted-foreground">
             {checked ? "No findings" : "Run reel check"}
           </li>
         )}
@@ -52,7 +52,7 @@ export function FindingsPanel({ session, hidden }: { session: Session; hidden: b
               tabIndex={0}
               data-code={finding.code}
               className={cn(
-                `finding ${finding.severity} cursor-pointer border-b border-l-[3px] py-2.5 pr-3.5 pl-3 outline-none hover:bg-accent focus-visible:bg-accent`,
+                `finding ${finding.severity} cursor-pointer border-b border-l-[3px] py-2.5 pr-4 pl-[13px] outline-none hover:bg-accent focus-visible:bg-accent`,
                 error ? "border-l-destructive" : "border-l-warning",
                 item.key === selected && "selected bg-primary/8 hover:bg-primary/8",
               )}
@@ -80,7 +80,7 @@ export function FindingsPanel({ session, hidden }: { session: Session; hidden: b
               {finding.fix !== undefined && (
                 <p className="mt-1 text-muted-foreground wrap-anywhere">{finding.fix}</p>
               )}
-              <p className="mt-1 text-[11px] text-muted-foreground wrap-anywhere">
+              <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">
                 {[...where, item.source].join(" / ")}
               </p>
             </li>

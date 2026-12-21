@@ -13,7 +13,7 @@ export function SidePanel({ session }: { session: Session }) {
     <button
       type="button"
       className={cn(
-        `side-tab ${name}-tab -mb-px cursor-pointer border-b-2 border-transparent py-3.5 font-semibold text-muted-foreground tabular-nums hover:text-foreground`,
+        `side-tab ${name}-tab -mb-px flex h-12 cursor-pointer items-center gap-1.5 border-b-2 border-transparent font-semibold text-muted-foreground tabular-nums hover:text-foreground`,
         tab === name && "current border-primary text-foreground",
       )}
       onClick={() => session.setTab(name)}
@@ -23,11 +23,12 @@ export function SidePanel({ session }: { session: Session }) {
   );
   return (
     <aside className="side flex min-h-0 flex-col border-l bg-background max-[860px]:border-t max-[860px]:border-l-0">
-      <div className="flex items-center gap-[18px] border-b px-[18px]">
+      <div className="flex items-center gap-5 border-b px-4">
         {tabButton("comments", "Comments", comments.length)}
         {tabButton("findings", "Findings", findings.length)}
         <span className="flex-1" />
-        <div className="flex">
+        {/* Ghost buttons sit their icons, not their boxes, on the inset. */}
+        <div className="-me-2 flex">
           <ActionButton action={session.actions.previousComment} icon={ChevronUp} />
           <ActionButton action={session.actions.nextComment} icon={ChevronDown} />
         </div>

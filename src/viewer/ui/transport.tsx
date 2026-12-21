@@ -28,9 +28,9 @@ import { Timeline } from "./timeline.tsx";
 export function Transport({ session }: { session: Session }) {
   const { actions } = session;
   return (
-    <footer className="border-t bg-background px-[18px] pt-2.5 pb-7">
+    <footer className="border-t bg-background px-4 pt-2 pb-6">
       {/* Side columns of equal width keep the transport centred whatever the time's length. */}
-      <div className="mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-4 max-[860px]:grid-cols-[1fr_auto] max-[860px]:gap-2">
+      <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-4 max-[960px]:grid-cols-[1fr_auto] max-[960px]:gap-2">
         <Time session={session} />
         <div className="flex items-center gap-0.5">
           <ActionButton action={actions.first} icon={SkipBack} />
@@ -53,8 +53,8 @@ export function Transport({ session }: { session: Session }) {
 function Time({ session }: { session: Session }) {
   const { frame, end, fps } = useStore(session.clock);
   return (
-    <span className="time whitespace-pre-wrap text-muted-foreground tabular-nums max-[860px]:col-span-full">
-      <Film aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
+    <span className="time flex items-center gap-1.5 whitespace-pre-wrap text-muted-foreground tabular-nums max-[960px]:col-span-full">
+      <Film aria-hidden className="size-4 shrink-0" />
       <span className="sr-only">Frame </span>
       {`${frame} / ${end}   ${clock(frame / fps)} / ${clock((end + 1) / fps)}`}
     </span>
@@ -89,9 +89,9 @@ function Options({ session }: { session: Session }) {
   // The settings show on their button, so they show without opening it.
   const summary = [`${rate ?? fps} fps`, pixels(draftScale)].filter(Boolean).join(" · ");
   return (
-    <div className="flex items-center justify-end gap-4">
+    <div className="-me-[11px] flex items-center justify-end gap-3">
       <label
-        className="toggle inline-flex cursor-pointer items-center gap-2 text-muted-foreground has-checked:text-foreground"
+        className="toggle inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-muted-foreground has-checked:text-foreground"
         title="Show every frame in turn instead of keeping real time"
       >
         {/* A native checkbox drawn as COSS UI's switch: a track whose thumb slides right when on. */}

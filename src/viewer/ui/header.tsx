@@ -15,8 +15,8 @@ export function Header({ session }: { session: Session }) {
   const icon = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => setFavicon(icon.current!), []);
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b bg-background px-[18px] py-2.5">
-      <span className="inline-flex items-center gap-1.5 text-[21px] font-bold tracking-[-0.055em]">
+    <header className="flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2">
+      <span className="inline-flex items-center gap-1.5 text-xl font-bold tracking-[-0.055em]">
         <Film ref={icon} aria-hidden className="size-5" />
         reel
       </span>
@@ -39,7 +39,7 @@ export function Header({ session }: { session: Session }) {
       )}
       {/* Only a lost connection shows: saves and comments wait until the server is back. */}
       {disconnected && (
-        <span className="status inline-flex items-center gap-1.5 text-xs text-muted-foreground before:size-[7px] before:rounded-full before:bg-muted-foreground before:content-['']">
+        <span className="status inline-flex items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full before:bg-muted-foreground before:content-['']">
           reel preview stopped
         </span>
       )}

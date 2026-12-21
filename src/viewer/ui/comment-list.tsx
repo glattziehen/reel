@@ -38,9 +38,7 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
     <section className="comments flex min-h-0 flex-1 flex-col" hidden={hidden}>
       <ol ref={list} className="comment-list flex-1 overflow-auto">
         {comments.length === 0 && (
-          <li className="px-[18px] py-6 leading-relaxed text-muted-foreground">
-            Pause and click to comment
-          </li>
+          <li className="px-4 py-6 text-muted-foreground">Pause and click to comment</li>
         )}
         {comments.map((comment) => (
           <CommentCard
@@ -53,11 +51,11 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
         ))}
       </ol>
       {comments.length > 0 && (
-        <div className="comments-actions flex items-center justify-between border-t px-[18px] py-3">
+        <div className="comments-actions flex items-center justify-between border-t px-4 py-2">
           <Button
             variant="ghost"
             size="xs"
-            className="comments-copy"
+            className="comments-copy -ms-[7px]"
             title="Copy all comments"
             onClick={session.actions.copyAll.run}
           >
@@ -69,6 +67,7 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
             armedLabel={`Clear ${comments.length}?`}
             disarm={comments}
             act={() => void session.clearComments()}
+            className="-me-[7px]"
           />
         </div>
       )}
@@ -102,25 +101,29 @@ function CommentCard({
   }, [comment.note]);
   return (
     <li
-      className="comment-card border-b px-[18px] pt-3.5 pb-4 focus-within:bg-primary/6"
+      className="comment-card border-b px-4 pt-2.5 pb-4 focus-within:bg-primary/6"
       data-comment={comment.id}
       onFocus={() => session.focused(comment)}
     >
-      <div className="mb-2 flex items-center gap-1.5">
+      {/* One size for the row; Copy and Delete keep their text, not their boxes, on the note's edge. */}
+      <div className="mb-1.5 flex items-center gap-3 text-xs">
         <button
           type="button"
-          className="comment-jump group inline-flex cursor-pointer items-center gap-[7px] rounded text-left text-primary tabular-nums wrap-anywhere"
+          className="comment-jump group inline-flex min-w-0 cursor-pointer items-center gap-2 rounded text-left text-primary tabular-nums"
           title="Show this frame"
           onClick={() => session.jump(comment)}
         >
-          <span className="inline-flex items-center gap-1" title={`Frame ${comment.frame}`}>
+          <span
+            className="inline-flex items-center gap-1 font-medium"
+            title={`Frame ${comment.frame}`}
+          >
             <Film aria-hidden className="size-3.5 text-muted-foreground" />
             <span className="sr-only">Frame </span>
             <span className="group-hover:underline">{comment.frame}</span>
           </span>
           {comment.clip && (
             <span
-              className="text-muted-foreground"
+              className="truncate text-muted-foreground"
               title={`${comment.clip.name}, frame ${comment.clip.frame}`}
             >
               {comment.clip.name}
@@ -130,7 +133,7 @@ function CommentCard({
         {created !== undefined && (
           <span
             className={cn(
-              "comment-age inline-flex items-center gap-1 text-xs text-muted-foreground",
+              "comment-age inline-flex shrink-0 items-center gap-1 text-muted-foreground",
               isRecent(created, now) && "text-foreground",
               newest &&
                 "newest font-semibold text-primary before:size-1.5 before:rounded-full before:bg-primary before:content-['']",
@@ -140,24 +143,25 @@ function CommentCard({
             {ageLabel(created, now)}
           </span>
         )}
-        <span className="flex-1" />
-        <Button
-          variant="ghost"
-          size="xs"
-          className="comment-copy text-muted-foreground"
-          aria-label={`Copy comment ${comment.id}`}
-          onClick={() => void session.copyComment({ ...comment, note: value })}
-        >
-          <Copy aria-hidden />
-          Copy
-        </Button>
-        <ArmedButton
-          className="comment-delete"
-          aria-label={`Delete comment ${comment.id}`}
-          label="Delete"
-          armedLabel="Delete?"
-          act={() => void session.deleteComment(comment.id)}
-        />
+        <span className="-me-[7px] ms-auto flex shrink-0">
+          <Button
+            variant="ghost"
+            size="xs"
+            className="comment-copy text-muted-foreground"
+            aria-label={`Copy comment ${comment.id}`}
+            onClick={() => void session.copyComment({ ...comment, note: value })}
+          >
+            <Copy aria-hidden />
+            Copy
+          </Button>
+          <ArmedButton
+            className="comment-delete"
+            aria-label={`Delete comment ${comment.id}`}
+            label="Delete"
+            armedLabel="Delete?"
+            act={() => void session.deleteComment(comment.id)}
+          />
+        </span>
       </div>
       {comment.quote !== undefined && <Quote text={comment.quote} />}
       <textarea

@@ -60,12 +60,12 @@ export function Timeline({ session }: { session: Session }) {
       </div>
       {/* `map` skips the depths no named clip has. */}
       {rows.map((row, depth) => (
-        <div key={depth} className="timeline-row relative mt-[3px] h-[22px]">
+        <div key={depth} className="timeline-row relative mt-1 h-6">
           {row.map(({ clip, first, end }) => (
             <div
               key={clip.id}
               data-clip={clip.name}
-              className="timeline-block absolute inset-y-0 truncate rounded-[4px] border border-primary/40 bg-primary/12 px-1.5 py-[3px] text-[11px]"
+              className="timeline-block absolute inset-y-0 truncate rounded-sm border border-primary/40 bg-primary/12 px-1.5 text-xs/[22px]"
               style={{ left: left(first), width: left(end - first) }}
               title={`${clip.name}  f${first}–f${end - 1}`}
             >

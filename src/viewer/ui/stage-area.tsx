@@ -11,7 +11,7 @@ export function StageArea({ session }: { session: Session }) {
   return (
     <div ref={area} className="stage-area relative min-h-0 min-w-0 bg-stage p-4">
       {errors.length > 0 && (
-        <div className="stage-error absolute top-1/2 left-1/2 max-h-[calc(100%-48px)] w-[min(520px,calc(100%-48px))] -translate-1/2 overflow-auto rounded-lg border border-l-[3px] border-l-destructive bg-popover px-[18px] py-4 shadow-lg">
+        <div className="stage-error absolute top-1/2 left-1/2 max-h-[calc(100%-48px)] w-[min(520px,calc(100%-48px))] -translate-1/2 overflow-auto rounded-lg border border-l-[3px] border-l-destructive bg-popover px-4 py-4 shadow-lg">
           <h3 className="mb-2.5 text-sm font-semibold">
             {stale ? "File does not compile. Showing last build." : "Preview unavailable"}
           </h3>
