@@ -90,7 +90,7 @@ export const RENDER_FLAG_HELP: Record<keyof typeof RENDER_FLAGS, string> = {
   scale:
     "Multiplies the width and height, keeping the layout: 2 turns 1920×1080 into 3840×2160. Default 1.",
   capture:
-    "How many pixels the browser draws per output pixel before scaling down. More is sharper for slow-moving text, but slower. Default 2, or the scale if larger.",
+    "The size the browser draws each frame at, as a multiple of the video's own size, before it is scaled to the output. At least the scale; above it is sharper for slow-moving text, but slower. Default 2, or the scale if larger.",
   codec:
     "How the picture is compressed. h264 plays everywhere; av1 makes smaller files but encodes more slowly.",
   crf: "The quality to aim for: lower is better and makes a larger file.",

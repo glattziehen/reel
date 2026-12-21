@@ -24,6 +24,7 @@ export function Field({
   children: ReactElement<{ id?: string }>;
 }) {
   const id = useId();
+  const helpId = useId();
   return (
     <div className="grid gap-1">
       <div className="flex items-center gap-1">
@@ -38,6 +39,7 @@ export function Field({
                 <button
                   type="button"
                   aria-label={`About ${label}`}
+                  aria-describedby={helpId}
                   className="info cursor-help rounded-full text-muted-foreground/72 outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
@@ -45,6 +47,10 @@ export function Field({
               <Info aria-hidden className="size-3.5" />
             </TooltipTrigger>
             <TooltipPopup className="max-w-64">{help}</TooltipPopup>
+            {/* Always there, unlike the tooltip, so a screen reader reads it with the icon. */}
+            <span id={helpId} className="sr-only">
+              {help}
+            </span>
           </Tooltip>
         )}
       </div>

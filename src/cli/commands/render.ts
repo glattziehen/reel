@@ -17,16 +17,14 @@ export const render = defineCommand({
   summary: [
     "Encode one video or, without --video, every video, to render.mp4, or render-<name>.mp4 for src/videos/<name>.tsx.",
     "",
-    ...Object.entries({
-      "--video": "The video to render; all of them without it.",
-      "--workers": "Browsers rendering in parallel; default half the CPUs.",
-      ...Object.fromEntries(
-        Object.entries(RENDER_FLAG_HELP).map(([name, help]) => [
-          name === "output" ? "--output, -o" : `--${name}`,
-          help,
-        ]),
-      ),
-    }).map(([flag, help]) => `  ${flag.padEnd(14)}${help}`),
+    ...[
+      ["--video", "The video to render; all of them without it."],
+      ["--workers", "Browsers rendering in parallel; default half the CPUs."],
+      ...Object.entries(RENDER_FLAG_HELP).map(([name, help]) => [
+        name === "output" ? "--output, -o" : `--${name}`,
+        help,
+      ]),
+    ].map(([flag, help]) => `  ${flag!.padEnd(14)}${help}`),
     "",
     CODEC_HELP,
     'With REEL_PROGRESS=json, progress goes to stderr as {"done","total"} lines.',
