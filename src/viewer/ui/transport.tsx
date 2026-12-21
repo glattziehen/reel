@@ -4,6 +4,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   FastForward,
+  Film,
   Pause,
   Play,
   Rewind,
@@ -53,7 +54,9 @@ function Time({ session }: { session: Session }) {
   const { frame, end, fps } = useStore(session.clock);
   return (
     <span className="time whitespace-pre-wrap text-muted-foreground tabular-nums max-[860px]:col-span-full">
-      {`f${frame} / f${end}   ${clock(frame / fps)} / ${clock((end + 1) / fps)}`}
+      <Film aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
+      <span className="sr-only">Frame </span>
+      {`${frame} / ${end}   ${clock(frame / fps)} / ${clock((end + 1) / fps)}`}
     </span>
   );
 }

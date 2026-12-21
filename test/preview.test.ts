@@ -353,7 +353,7 @@ describe("reel preview: the server", () => {
       const page = await browser.newPage();
       await page.goto(second.url);
       await page.waitForFunction(() =>
-        document.querySelector(".time")?.textContent?.includes("/ f79"),
+        document.querySelector(".time")?.textContent?.includes("/ 79 "),
       );
       expect(await second.stop()).toBe(0);
     } finally {
@@ -437,7 +437,7 @@ describe("reel preview: the live viewer", () => {
     // tests time. They test the live page, which drafts would cover.
     await page.route(`**${CHUNKS_PATH}`, (route) => route.fulfill({ status: 204 }));
     await page.goto(preview.url);
-    await showsTime("f0 / f79");
+    await showsTime("Frame 0 / 79");
   });
 
   afterAll(async () => {
@@ -459,7 +459,7 @@ describe("reel preview: the live viewer", () => {
   test("a save is on screen in under 200 ms, at the same frame, without a reload", async () => {
     // Frame 25 lies in the fade, where both scenes show.
     for (let i = 0; i < 25; i++) await page.keyboard.press("ArrowRight");
-    expect(await time()).toContain("f25 /");
+    expect(await time()).toContain("Frame 25 /");
     await video().evaluate(() => ((window as { stayed?: boolean }).stayed = true));
     const text = (selector: string) =>
       video().evaluate((at) => document.querySelector(at)!.textContent, selector);
@@ -496,7 +496,7 @@ describe("reel preview: the live viewer", () => {
     expect(
       await video().evaluate(() => getComputedStyle(document.querySelector(".count")!).color),
     ).toBe("rgb(1, 2, 3)");
-    expect(await time()).toContain("f25 /");
+    expect(await time()).toContain("Frame 25 /");
     expect(await text(".count")).toBe("5");
     expect(await video().evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
     console.log(
@@ -511,7 +511,7 @@ describe("reel preview: the live viewer", () => {
       source.replace("frames={60}", "frames={80}"),
     );
     try {
-      expect(await time()).toContain("f25 / f99");
+      expect(await time()).toContain("Frame 25 / 99");
       expect(
         await page.locator(".timeline-block", { hasText: "problem" }).getAttribute("title"),
       ).toBe("problem  f20–f99");
@@ -519,7 +519,7 @@ describe("reel preview: the live viewer", () => {
     } finally {
       await save("src/video.tsx", (source) => source.replace("frames={80}", "frames={60}"));
     }
-    expect(await time()).toContain("f25 / f79");
+    expect(await time()).toContain("Frame 25 / 79");
   });
 
   test("an update that suspends shows its new length once it is revealed", async () => {
@@ -534,11 +534,11 @@ describe("reel preview: the live viewer", () => {
         .replace("frames={60}", "frames={80}");
     const restore = await change("src/video.tsx", suspending);
     try {
-      await showsTime("f25 / f99");
+      await showsTime("Frame 25 / 99");
     } finally {
       await restore();
     }
-    await showsTime("f25 / f79");
+    await showsTime("Frame 25 / 79");
   });
 
   test("a render error and a compile error show over the stage until a save fixes them", async () => {
@@ -563,7 +563,7 @@ describe("reel preview: the live viewer", () => {
     await restore();
     await errorCard.waitFor({ state: "hidden" });
     expect(await video().evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
-    expect(await time()).toContain("f25 /");
+    expect(await time()).toContain("Frame 25 /");
   });
 
   test("a video that fails to boot loads again on the next save", async () => {
@@ -580,7 +580,7 @@ describe("reel preview: the live viewer", () => {
       await restore();
     }
     await page.locator(".stage-error").waitFor({ state: "hidden" });
-    await showsTime("/ f79");
+    await showsTime("/ 79 ");
   });
 
   test("comments show first; a reel check fills the Findings tab; a finding seeks to its first frame and outlines its element", async () => {
@@ -595,7 +595,7 @@ describe("reel preview: the live viewer", () => {
     const at = /f(\d+)/.exec((await finding.locator(".finding-time").textContent())!)![1]!;
     expect(Number(at)).toBeGreaterThanOrEqual(20);
     await finding.click();
-    await showsTime(`f${at} /`);
+    await showsTime(`Frame ${at} /`);
     // Outlined: the headline's own box, in the stage's canvas pixels.
     const headline = await video().evaluate(() => {
       const box = document.querySelector(".headline")!.getBoundingClientRect();
@@ -660,10 +660,10 @@ describe("reel preview: the live viewer", () => {
   test("a reload comes back to the same frame", async () => {
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
-    await showsTime("f1 /");
+    await showsTime("Frame 1 /");
     await page.waitForFunction(() => location.hash === "#f=1");
     await page.reload();
-    await showsTime("f1 / f79");
+    await showsTime("Frame 1 / 79");
   });
 
   /** Records every seek the viewer asks of the page from now on; returns a reader. */
@@ -696,7 +696,7 @@ describe("reel preview: the live viewer", () => {
     await page.keyboard.press("Home");
     await page.locator(".play").click();
     await page.waitForFunction(() =>
-      /f(1\d|[2-9]\d) \//.test(document.querySelector(".time")!.textContent!),
+      /Frame (1\d|[2-9]\d) \//.test(document.querySelector(".time")!.textContent!),
     );
     await page.locator(".play").click();
     const seeks = await asked();
@@ -711,12 +711,12 @@ describe("reel preview: the live viewer", () => {
     await choose(page, "select.rate", "60");
     await page.keyboard.press("End");
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
-    await showsTime("f76 /");
+    await showsTime("Frame 76 /");
     const asked = await recordSeeks();
     await page.locator(".toggle input[type=checkbox]").check();
     await playToEnd();
     expect(await asked()).toEqual([76.5, 77, 77.5, 78, 78.5, 79, 79.5, 79]);
-    await showsTime("f79 / f79");
+    await showsTime("Frame 79 / 79");
     await page.locator(".toggle input[type=checkbox]").uncheck();
     await choose(page, "select.rate", "");
   });
@@ -791,7 +791,7 @@ describe("reel preview: review comments", () => {
       permissions: ["clipboard-read", "clipboard-write"],
     });
     await page.goto(`${preview.url}#f=45`);
-    await showsTime("f45 / f79");
+    await showsTime("Frame 45 / 79");
   });
 
   afterAll(async () => {
@@ -804,7 +804,7 @@ describe("reel preview: review comments", () => {
     const dialog = page.getByRole("dialog");
     expect(await dialog.innerText()).toContain("n / j");
     await page.keyboard.press("Home");
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
     await page.keyboard.press("Escape");
     // In a short window the help scrolls, so its last shortcut can be read.
     await page.setViewportSize({ width: 900, height: 400 });
@@ -816,25 +816,25 @@ describe("reel preview: review comments", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await dialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("button", { name: "Next frame" }).click();
-    await showsTime("f46 /");
+    await showsTime("Frame 46 /");
     await page.keyboard.press("Home");
     await page.keyboard.press("l");
-    await showsTime("f60 /");
+    await showsTime("Frame 60 /");
     await page.keyboard.press("h");
-    await showsTime("f0 /");
+    await showsTime("Frame 0 /");
     // As in Vim: G to the end, gg back to the start.
     await page.keyboard.press("G");
-    await showsTime("f79 /");
+    await showsTime("Frame 79 /");
     await page.keyboard.press("g");
     await page.keyboard.press("g");
-    await showsTime("f0 /");
+    await showsTime("Frame 0 /");
     await page.getByRole("button", { name: "Forward two seconds" }).click();
-    await showsTime("f60 /");
+    await showsTime("Frame 60 /");
     await page.getByRole("button", { name: "Back two seconds" }).click();
-    await showsTime("f0 /");
+    await showsTime("Frame 0 /");
     await page.goto(`${preview.url}#f=45`);
     await page.reload();
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
   });
 
   test("t switches the viewer's theme, not the video's, and a reload keeps it", async () => {
@@ -853,7 +853,7 @@ describe("reel preview: review comments", () => {
       "rgb(255, 255, 255)",
     );
     await page.reload();
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
     expect(await theme()).toBe("dark");
     expect(await video().evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(
       false,
@@ -868,7 +868,7 @@ describe("reel preview: review comments", () => {
     await toast("Theme: system");
     expect(await theme()).toBe("light");
     await page.reload();
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
     expect(await theme()).toBe("light");
   });
 
@@ -1005,7 +1005,7 @@ describe("reel preview: review comments", () => {
 
   test("comments persist across a reload; delete keeps the numbers and undo restores", async () => {
     await page.reload();
-    await showsTime("f45 / f79");
+    await showsTime("Frame 45 / 79");
     await page.locator(".comments-tab").click();
     await expect.poll(ids).toEqual(["1", "2", "3", "4", "5"]);
     const remove = page.locator('.comment-card[data-comment="2"] .comment-delete');
@@ -1026,7 +1026,7 @@ describe("reel preview: review comments", () => {
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).toBe(`(frame 45, frame 5 of clip label)\nthe whole frame\n\n${edited}\n\n---\n`);
     await page.reload();
-    await showsTime("f45 / f79");
+    await showsTime("Frame 45 / 79");
     await page.locator(".comments-tab").click();
     expect(await page.locator('.comment-card[data-comment="5"] textarea').inputValue()).toBe(
       edited,
@@ -1065,10 +1065,10 @@ describe("reel preview: review comments", () => {
 
   test("a comment jumps to its frame; a click while playing only pauses", async () => {
     await page.keyboard.press("Home");
-    await showsTime("f0 /");
+    await showsTime("Frame 0 /");
     expect(await page.locator(".comment-mark").count()).toBe(0);
     await page.locator('.comment-card[data-comment="1"] .comment-jump').click();
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
     await page.waitForFunction(() => document.querySelectorAll(".comment-mark").length === 6);
     await page.keyboard.press("Home");
     await page.locator(".play").click();
@@ -1085,7 +1085,7 @@ describe("reel preview: review comments", () => {
 
   test("Esc keeps a draft for its element; Cancel drops it", async () => {
     await page.locator('.comment-card[data-comment="1"] .comment-jump').click();
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
     // Away from the numbered marks at its top left corner.
     const headline = (await video().locator(".headline").boundingBox())!;
     await page.mouse.click(headline.x + 60, headline.y + headline.height * 0.75);
@@ -1106,7 +1106,7 @@ describe("reel preview: review comments", () => {
     try {
       await other.goto(`${preview.url}#f=45`);
       await other.waitForFunction(() =>
-        document.querySelector(".time")?.textContent?.includes("f45 / f79"),
+        document.querySelector(".time")?.textContent?.includes("Frame 45 / 79"),
       );
       const frame = other.frames().find((one) => one !== other.mainFrame())!;
       const label = (await frame.locator(".label").boundingBox())!;
@@ -1161,7 +1161,7 @@ describe("reel preview: review comments", () => {
 
   test("N and P follow frame order, including ties, and wrap without editing notes", async () => {
     await page.keyboard.press("Home");
-    await showsTime("f0 /");
+    await showsTime("Frame 0 /");
     await page.keyboard.press("c");
     // Taller than the list: reached from below, the top of its card, where focus goes, still shows.
     await write(["np", ...Array.from({ length: 44 }, (_, i) => `line ${i + 1}`)].join("\n"));
@@ -1178,7 +1178,7 @@ describe("reel preview: review comments", () => {
       expect(await page.locator(".comment-card:focus-within").getAttribute("data-comment")).toBe(
         String(id),
       );
-      await showsTime(id === 9 ? "f0 /" : "f45 /");
+      await showsTime(id === 9 ? "Frame 0 /" : "Frame 45 /");
       expect(await focusShows(), `comment ${id}`).toBe(true);
     }
     // A click on a mark focuses its note, in view even in a tall card.
@@ -1191,7 +1191,7 @@ describe("reel preview: review comments", () => {
     ).toBe("9");
     expect(await focusShows()).toBe(true);
     await page.getByRole("button", { name: "Next comment" }).click();
-    await showsTime("f45 /");
+    await showsTime("Frame 45 /");
     await page.getByRole("button", { name: "Next comment" }).click();
     expect(await page.locator(".comment-card:focus-within").getAttribute("data-comment")).toBe("2");
     await page.locator('.comment-card:focus-within [title="Frame 45"]').waitFor();
@@ -1263,7 +1263,7 @@ describe("reel preview: media", () => {
     const page = await browser.newPage();
     await page.goto(preview.url);
     await page.waitForFunction(() =>
-      document.querySelector(".time")?.textContent?.includes("/ f89"),
+      document.querySelector(".time")?.textContent?.includes("/ 89 "),
     );
     const video = page.frames().find((frame) => frame !== page.mainFrame())!;
     const colours = SPIN.map(({ rgb }) => rgb);
@@ -1272,7 +1272,7 @@ describe("reel preview: media", () => {
     for (let frame = 0; frame <= 33; frame++) {
       if (frame > 0) await page.keyboard.press("ArrowRight");
       await page.waitForFunction(
-        (at) => document.querySelector(".time")!.textContent!.startsWith(`f${at} `),
+        (at) => document.querySelector(".time")!.textContent!.startsWith(`Frame ${at} `),
         frame,
       );
       if (![0, 2, 3, 8, 9, 17, 18, 29, 30, 33].includes(frame)) continue;
@@ -1297,7 +1297,7 @@ describe("reel preview: media", () => {
     });
     await page.goto(preview.url);
     await page.waitForFunction(() =>
-      document.querySelector(".time")?.textContent?.includes("/ f89"),
+      document.querySelector(".time")?.textContent?.includes("/ 89 "),
     );
     const video = page.frames().find((frame) => frame !== page.mainFrame())!;
     const footage = () =>
@@ -1328,7 +1328,7 @@ describe("reel preview: media", () => {
     await video.waitForFunction(() => document.querySelector("video")!.paused);
     expect(await page.evaluate(() => window.__scheduled[0]!.cut)).toBeDefined();
     // Paused, the footage shows the frame's own picture.
-    const frame = Number(/f(\d+)/.exec((await page.locator(".time").textContent())!)![1]);
+    const frame = Number(/Frame (\d+)/.exec((await page.locator(".time").textContent())!)![1]);
     const current = await video.evaluate(() => document.querySelector("video")!.currentTime);
     expect(current).toBeCloseTo(frame / 30, 2);
 
@@ -1374,7 +1374,7 @@ describe("reel preview: sound over time", () => {
       await route?.(page);
       await page.goto(preview.url, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() =>
-        document.querySelector(".time")?.textContent?.includes("/ f119"),
+        document.querySelector(".time")?.textContent?.includes("/ 119 "),
       );
       await use(page, root);
     } finally {
@@ -1502,7 +1502,7 @@ describe("reel preview: sound over time", () => {
       await recordSound(page);
       await page.goto(preview.url);
       await page.waitForFunction(() =>
-        document.querySelector(".time")?.textContent?.includes("/ f89"),
+        document.querySelector(".time")?.textContent?.includes("/ 89 "),
       );
       await waitForDecoded(page, 1);
       await page.locator(".play").click();
@@ -1674,7 +1674,7 @@ describe("reel preview: background drafts", () => {
           (one) => !one.hidden && one.dataset["first"] === "50" && !one.seeking,
         );
         if (shown === undefined) return false;
-        const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+        const frame = Number(/Frame (\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
         return { draft: 50 + shown.currentTime * 30, frame };
       });
       const { draft, frame } = (await apart.jsonValue()) as { draft: number; frame: number };
