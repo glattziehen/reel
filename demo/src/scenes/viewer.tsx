@@ -82,20 +82,6 @@ export function Viewer({ frame: f }: { frame: number }) {
         <path d={playing ? "M4 3h4v14H4zM12 3h4v14h-4z" : "M4 2Q4 1 6 2L18 10L6 18Q4 19 4 17Z"} />
       </svg>
       <div className="playhead" style={{ left: 15 + (1068 * time) / 180 }} />
-      {f >= 290 && !saved && (
-        <svg width="122" height="64" style={{ position: "absolute", left: 200, top: 127 }}>
-          <rect
-            x="1"
-            y="1"
-            width="120"
-            height="62"
-            stroke="#155dfc"
-            strokeWidth="2"
-            strokeDasharray={open ? "none" : "6 4"}
-            fill="none"
-          />
-        </svg>
-      )}
       {open && (
         <div className="comment">
           <img src="/comment.png" alt="" width="381" />
@@ -117,5 +103,25 @@ export function Viewer({ frame: f }: { frame: number }) {
       )}
       <Pointer frame={f} />
     </div>
+  );
+}
+
+// Draw the paused selection in output pixels. Scaling its thin edges with
+// the viewer made Chromium rasterize them differently after a seek.
+export function Selection({ frame }: { frame: number }) {
+  if (frame < 290 || frame >= submit) return null;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 138,
+        top: 105,
+        width: 286,
+        height: 150,
+        boxSizing: "border-box",
+        border: "5px solid #155dfc",
+        borderStyle: frame < select ? "dashed" : "solid",
+      }}
+    />
   );
 }

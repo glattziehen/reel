@@ -3,7 +3,7 @@ import { Strip } from "./scenes/strip";
 import { Flock } from "./paint/birds";
 import { Clip, Montage, Reel, ease, lerp, progress, useFrame } from "reel";
 import { Filters } from "./paint/filters";
-import { Viewer, takeoff, replay } from "./scenes/viewer";
+import { Viewer, Selection, takeoff, replay } from "./scenes/viewer";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
@@ -172,6 +172,7 @@ function Review() {
           >
             <Viewer frame={f} />
           </div>
+          <Selection frame={f} />
         </div>
       </div>
       {f >= takeoff && (
