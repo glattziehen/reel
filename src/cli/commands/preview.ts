@@ -44,8 +44,7 @@ export const preview = defineCommand({
     const onSignal = () => stop.abort();
     for (const signal of signals) process.on(signal, onSignal);
     try {
-      // On stderr, so `--json` stays one line of JSON.
-      const hub = await createHub(root, (line) => console.error(line));
+      const hub = await createHub(root);
       const server = await startServer(root, {
         ...(port === undefined ? { preferPort: projectPort(root) } : { port }),
         handle: hub.handle,
@@ -61,7 +60,6 @@ export const preview = defineCommand({
       console.log(json ? JSON.stringify({ viewer }) : `viewer: ${viewer}`);
       const usual = projectPort(root);
       if (port === undefined && new URL(server.origin).port !== String(usual)) {
-        // On stderr, so `--json` stays one line of JSON.
         console.error(`port ${usual} is taken, so the viewer is on another port`);
       }
       if (!stop.signal.aborted) {

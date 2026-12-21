@@ -1,6 +1,6 @@
 // The live viewer `reel preview` serves: the video running in the user's
-// browser, a transport and timeline, the latest check's findings, and draft
-// renders, and review comments. No framework: a handful of elements updated by hand loads at once.
+// browser, a transport and timeline, the latest check's findings, and review
+// comments. No framework: a handful of elements updated by hand loads at once.
 import {
   createElement,
   Film,
@@ -15,6 +15,7 @@ import {
   SkipBack,
   SkipForward,
   Keyboard,
+  Settings2,
 } from "lucide";
 import css from "./viewer.css?inline";
 import type { Finding } from "../checks/findings.ts";
@@ -31,11 +32,9 @@ import { DraftPicture } from "./drafts.ts";
 import {
   CHUNKS_PATH,
   DRAFT_SCALES,
-  RENDER_PATH,
   SOCKET_PATH,
   type ChunksRequest,
   type FindingsReport,
-  type RenderReply,
   type ViewerMessage,
 } from "./protocol.ts";
 import { el, Stage, type Booted, type Box } from "./stage.ts";
@@ -101,12 +100,6 @@ header.append(status, el("span", "spacer"));
 
 const stageArea = el("div", "stage-area");
 const errorCard = el("div", "stage-error");
-const draft = el("div", "draft");
-const draftVideo = el("video", "draft-video");
-draftVideo.controls = true;
-const draftClose = el("button", "button draft-close", "Close draft");
-draft.append(draftVideo, draftClose);
-draft.hidden = true;
 errorCard.hidden = true;
 
 const sound = new Soundtrack((track) => {
@@ -144,7 +137,7 @@ const player = new Player(
   (playing) => page?.setPlaying(playing),
   () => changed(),
 );
-stageArea.append(stage.element, errorCard, draft);
+stageArea.append(stage.element, errorCard);
 
 const panel = new FindingsPanel(select, () => player.fps);
 // The Markdown's intro names the video when the project has several.
@@ -208,13 +201,14 @@ play.title = "Play or pause";
 const time = el("span", "time");
 const exact = el("input");
 exact.type = "checkbox";
+exact.setAttribute("role", "switch");
 const exactLabel = el("label", "toggle");
 exactLabel.title = "Show every frame in turn instead of keeping real time";
-exactLabel.append(exact, " Frame-exact");
-// Playback and draft renders at another rate than the video's fps sample
-// between its frames, as `reel render --fps` does.
+exactLabel.append(exact, "Frame-exact");
+// Playback at another rate than the video's fps samples between its frames,
+// as `reel render --fps` does.
 const rate = el("select", "rate");
-const videoRate = el("option", "", "Video rate");
+const videoRate = el("option", "", "Video");
 videoRate.value = "";
 rate.append(
   videoRate,
@@ -224,9 +218,7 @@ rate.append(
     return option;
   }),
 );
-rate.title = "Pictures per second for playback and draft renders; the video's timing stays";
-const rateLabel = el("label", "toggle");
-rateLabel.append(rate);
+rate.title = "Pictures per second for playback; the video's timing stays";
 // Background drafts' size: playback shows them where ready, the live page elsewhere.
 const draftSize = el("select", "draft-size");
 draftSize.title = "Size of the drafts playback shows where they are rendered";
@@ -238,10 +230,13 @@ draftSize.append(
   }),
 );
 draftSize.value = localStorage.getItem("reel-draft-scale") ?? String(DRAFT_SCALES[0]);
-const draftSizeLabel = el("label", "toggle");
-draftSizeLabel.append(draftSize);
-const render = el("button", "button", "Draft render");
-render.title = "Render the video with reel render --draft and play the MP4";
+const settings = el("div", "settings");
+settings.popover = "auto";
+settings.append(field("Frame rate", rate), field("Resolution", draftSize));
+const settingsButton = el("button", "button settings-button");
+settingsButton.title = "Preview settings";
+settingsButton.popoverTargetElement = settings;
+summarize();
 const controls = el("div", "controls");
 const transport = el("div", "transport-buttons");
 transport.append(
@@ -271,15 +266,10 @@ header.append(
   annotator.multi,
   annotator.frameComment,
 );
-controls.append(
-  transport,
-  time,
-  el("span", "spacer"),
-  exactLabel,
-  rateLabel,
-  draftSizeLabel,
-  render,
-);
+// As editors lay it out: where the playhead is, the transport in the middle, view options right.
+const options = el("div", "options");
+options.append(exactLabel, settingsButton, settings);
+controls.append(time, transport, options);
 const timeline = new Timeline((frame) => player.seek(frame));
 const footer = el("footer", "transport");
 footer.append(controls, timeline.element);
@@ -296,14 +286,21 @@ draftSize.addEventListener("change", () => {
   // Drafts of the old size are not what was asked for; the server's next chunks are.
   drafts.drop();
   postLayout();
+  summarize();
 });
 rate.addEventListener("change", () => {
   player.rate = rate.value === "" ? undefined : Number(rate.value);
+  summarize();
+});
+settings.addEventListener("beforetoggle", (event) => {
+  if (event.newState !== "open") return;
+  // Opens above the button, its right edges aligned: the footer is at the window's bottom.
+  const box = settingsButton.getBoundingClientRect();
+  settings.style.right = `${innerWidth - box.right}px`;
+  settings.style.bottom = `${innerHeight - box.top + 6}px`;
 });
 findingsTab.addEventListener("click", () => showTab("findings"));
 commentsTab.addEventListener("click", () => showTab("comments"));
-render.addEventListener("click", () => void draftRender());
-draftClose.addEventListener("click", closeDraft);
 document.addEventListener("keydown", onKey);
 
 /** The viewer's keys, pressed in its document or the video's. */
@@ -312,7 +309,7 @@ function onKey(event: KeyboardEvent): void {
   const target = event.target as Element;
   // Esc closes a comment box from its own text field too.
   if (event.key === "Escape") {
-    if (!annotator.escape() && !draft.hidden) closeDraft();
+    annotator.escape();
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -435,11 +432,12 @@ function refresh(): void {
     player.frames = page.frames;
     player.fps = page.fps;
     // The video's own rate follows its fps through hot updates; 30 and 60 stay chosen.
-    videoRate.textContent = `Video rate (${page.fps} fps)`;
+    videoRate.textContent = `Video (${page.fps} fps)`;
     for (const option of draftSize.options) {
       const scale = Number(option.value);
-      option.textContent = `Drafts ${Math.round(page.width * scale)}×${Math.round(page.height * scale)}`;
+      option.textContent = `${draftDimensions(scale)} (${scale * 100}%)`;
     }
+    summarize();
     stage.resize(page.width, page.height);
     sound.set(page);
     postLayout();
@@ -573,7 +571,7 @@ function commentsChanged(): void {
 }
 
 function updateNavigation(): void {
-  previous.disabled = next.disabled = !store.comments.length || !draft.hidden;
+  previous.disabled = next.disabled = !store.comments.length;
 }
 
 function showTab(tab: "findings" | "comments"): void {
@@ -618,50 +616,6 @@ function overlap(element: Element, rect: Box): number {
   const h = Math.min(box.bottom, rect.y + rect.h) - Math.max(box.top, rect.y);
   const shared = Math.max(0, w) * Math.max(0, h);
   return shared / (box.width * box.height + rect.w * rect.h - shared || 1);
-}
-
-async function draftRender(): Promise<void> {
-  render.disabled = true;
-  render.textContent = "Rendering…";
-  // Flashed once the label is back: `flash` restores the text it replaces.
-  let failure: string | undefined;
-  try {
-    const query = `?video=${encodeURIComponent(video)}${player.rate === undefined ? "" : `&fps=${player.rate}`}`;
-    const response = await fetch(`${RENDER_PATH}${query}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    });
-    const reply = (await response.json()) as RenderReply;
-    if ("url" in reply) {
-      player.pause();
-      draftVideo.src = reply.url;
-      draft.hidden = false;
-      // The draft covers the live frame a comment would name; an open box keeps its text as a draft.
-      annotator.multi.disabled = annotator.frameComment.disabled = true;
-      updateNavigation();
-      annotator.reset();
-      void draftVideo.play().catch(() => {});
-    } else {
-      seen.push(...(reply.findings ?? []));
-      renderFindings();
-      failure = reply.error;
-    }
-  } catch (error) {
-    failure = `Render failed: ${findingOf(error).message}`;
-  } finally {
-    render.disabled = false;
-    render.textContent = "Draft render";
-    if (failure !== undefined) flash(render, failure);
-  }
-}
-
-function closeDraft(): void {
-  draftVideo.pause();
-  draftVideo.removeAttribute("src");
-  draft.hidden = true;
-  annotator.multi.disabled = annotator.frameComment.disabled = false;
-  updateNavigation();
 }
 
 let hashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -727,18 +681,26 @@ function writeHash(): void {
   history.replaceState(null, "", `#f=${resume}`);
 }
 
+/** A labelled control in the preview settings. */
+function field(label: string, control: HTMLElement): HTMLLabelElement {
+  const element = el("label", "field");
+  element.append(el("span", "field-label", label), control);
+  return element;
+}
+
+/** The preview settings on their button, so they show without opening it. */
+function summarize(): void {
+  const size = page === undefined ? "" : ` · ${draftDimensions(Number(draftSize.value))}`;
+  setLabel(settingsButton, Settings2, `${player.rate ?? player.fps} fps${size}`);
+}
+
+function draftDimensions(scale: number): string {
+  return `${Math.round(page!.width * scale)}×${Math.round(page!.height * scale)}`;
+}
+
 function clock(t: number): string {
   const minutes = Math.floor(t / 60);
   return `${minutes}:${seconds(t - minutes * 60).padStart(5, "0")}`;
-}
-
-function flash(button: HTMLButtonElement, text: string): void {
-  const label = button.dataset["label"] ?? button.textContent ?? "";
-  button.dataset["label"] = label;
-  button.textContent = text;
-  setTimeout(() => {
-    button.textContent = label;
-  }, 1600);
 }
 
 /** The video's failure carries its finding; anything else becomes a `runtime_error`. */
