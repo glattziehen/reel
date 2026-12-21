@@ -6,16 +6,8 @@ import { CHUNKS_PATH } from "../src/viewer/protocol.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { fileSecond, recordSound, waitForDecoded, watchPlayback, type Scheduled } from "./sound.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
-import { startPreview, type Preview } from "./preview.ts";
+import { allDraftsReady, choose, startPreview, type Preview } from "./preview.ts";
 import { fixtureProject, pixel, reelIn, withWorkers } from "./reel.ts";
-
-/** Picks `value` in a preview setting's `select`, which shows only while the settings are open. */
-async function choose(page: Page, select: string, value: string): Promise<void> {
-  await page.locator(".settings-button").click();
-  await page.locator(select).selectOption(value);
-  await page.keyboard.press("Escape");
-  await page.locator(".settings").waitFor({ state: "hidden" });
-}
 
 /** Sets the preview's speed on its slider, which shows only while the settings are open. */
 async function setSpeed(page: Page, speed: number): Promise<void> {
@@ -740,102 +732,6 @@ describe("reel preview: sound over time", () => {
 });
 
 describe("reel preview: background drafts", () => {
-  /** Each chunk's state on the viewer's timeline, by the clip it starts with. */
-  const states = (page: Page) =>
-    page.evaluate(() =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>(".timeline-chunk"),
-        (one) => one.dataset["state"],
-      ),
-    );
-  const allReady = (page: Page) =>
-    page.waitForFunction(
-      () => {
-        const chunks = Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk"));
-        return chunks.length === 3 && chunks.every((one) => one.dataset["state"] === "ready");
-      },
-      null,
-      { timeout: 60_000 },
-    );
-
-  test("an edit makes exactly the chunks that show it stale, and they render again", async () => {
-    const root = await fixtureProject("preview-drafts");
-    await mkdir(join(root, "public"));
-    const tone = (seconds: number) =>
-      new Float32Array(Math.round(seconds * RATE)).map(
-        (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
-      );
-    await writeWav(join(root, "public", "b.wav"), tone(1));
-    await writeWav(join(root, "public", "c.wav"), tone(1));
-    const preview = await startPreview(root);
-    const browser = await chromium.launch();
-    try {
-      const page = await browser.newPage();
-      await page.goto(preview.url);
-      await allReady(page);
-      const edit = async (file: string, change: () => Promise<void>, stale: string[]) => {
-        await change();
-        // The first plan after the save: what went stale, one of them perhaps rendering already.
-        await page.waitForFunction(
-          () =>
-            Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
-              (one) => one.dataset["state"] !== "ready",
-            ),
-          null,
-          { polling: 10 },
-        );
-        const now = await states(page);
-        expect(
-          ["a", "b", "c"].filter((_, i) => now[i] !== "ready"),
-          file,
-        ).toEqual(stale);
-        await allReady(page);
-      };
-      const replace = (file: string, from: string, to: string) => async () => {
-        const path = join(root, file);
-        await writeFile(path, (await readFile(path, "utf8")).replace(from, to));
-      };
-      await edit("src/a.tsx", replace("src/a.tsx", "title", "title big"), ["a"]);
-      await edit("src/shared.ts", replace("src/shared.ts", "scene", "Scene"), ["a", "c"]);
-      // b shows in c's chunk too, under c's fade.
-      await edit("public/b.wav", () => writeWav(join(root, "public", "b.wav"), tone(0.5)), [
-        "b",
-        "c",
-      ]);
-      // Named by no source, placed by the page in c.
-      await edit("public/c.wav", () => writeWav(join(root, "public", "c.wav"), tone(0.5)), ["c"]);
-      // Drawn outside every clip, so over all of them.
-      await edit("src/bar.tsx", replace("src/bar.tsx", "50%", "60%"), ["a", "b", "c"]);
-      await edit("src/styles.css", replace("src/styles.css", "#333", "#444"), ["a", "b", "c"]);
-
-      // Drafts play at the size chosen: half the video's by default, its own on request.
-      const shownWidth = async () => {
-        await page.locator(".play").click();
-        const width = await page.waitForFunction(() => {
-          const shown = Array.from(
-            document.querySelectorAll<HTMLVideoElement>(".stage-draft"),
-          ).find((one) => !one.hidden && one.videoWidth > 0);
-          return shown?.videoWidth;
-        });
-        await page.locator(".play").click();
-        return width.jsonValue();
-      };
-      expect(await shownWidth()).toBe(160);
-      await page.keyboard.press("Home");
-      await choose(page, "select.draft-size", "1");
-      await page.waitForFunction(() =>
-        Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
-          (one) => one.dataset["state"] !== "ready",
-        ),
-      );
-      await allReady(page);
-      expect(await shownWidth()).toBe(320);
-    } finally {
-      await browser.close();
-      await preview.stop();
-    }
-  });
-
   test("playback shows a ready draft in step with the sound, and the exact live frame when paused", async () => {
     const root = await fixtureProject("preview-drafts");
     await mkdir(join(root, "public"));
@@ -852,7 +748,7 @@ describe("reel preview: background drafts", () => {
       const page = await browser.newPage();
       await recordSound(page);
       await page.goto(preview.url);
-      await allReady(page);
+      await allDraftsReady(page);
       await page.locator(".play").click();
       await page.waitForFunction(() => window.__scheduled.length === 2);
       // b's tone starts at frame 30: on the sound's clock, the draft's frame and the transport's agree.

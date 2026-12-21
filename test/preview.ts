@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { request } from "node:http";
 import { createInterface } from "node:readline";
+import type { Page } from "playwright";
 import { cli } from "./reel.ts";
 
 /** A running `reel preview --json` in `root`. */
@@ -60,3 +61,21 @@ export function status(
     sent.end();
   });
 }
+
+/** Picks `value` in a preview setting's `select`, which shows only while the settings are open. */
+export async function choose(page: Page, select: string, value: string): Promise<void> {
+  await page.locator(".settings-button").click();
+  await page.locator(select).selectOption(value);
+  await page.keyboard.press("Escape");
+  await page.locator(".settings").waitFor({ state: "hidden" });
+}
+
+export const allDraftsReady = (page: Page) =>
+  page.waitForFunction(
+    () => {
+      const chunks = Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk"));
+      return chunks.length === 3 && chunks.every((one) => one.dataset["state"] === "ready");
+    },
+    null,
+    { timeout: 60_000 },
+  );
