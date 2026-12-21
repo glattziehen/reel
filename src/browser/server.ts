@@ -184,13 +184,7 @@ export async function startServer(
   // of one must not post to the other.
   const isOwnOrigin = (request: IncomingMessage): boolean => {
     const { origin, host = "" } = request.headers;
-    return (
-      origin !== undefined &&
-      URL.canParse(origin) &&
-      origin.startsWith("http://") &&
-      new URL(origin).host === host &&
-      hosts.has(host)
-    );
+    return hosts.has(host) && origin === `http://${host}`;
   };
   try {
     const listen = (port: number) =>

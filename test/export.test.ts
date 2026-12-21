@@ -195,7 +195,7 @@ describe("reel preview: export", () => {
     );
     const reader = response.body!.getReader();
     await reader.read();
-    const renders = await exportRenders();
+    const renders = await exportRenders(preview.child.pid!);
     expect(renders).toHaveLength(1);
     const working = await renderDirs();
     expect(working).toHaveLength(1);
@@ -225,11 +225,11 @@ async function renderDirs(): Promise<string[]> {
   return (await readdir(tmpdir())).filter((name) => name.startsWith("reel-render-"));
 }
 
-/** The process ids of the renders the preview runs for exports; only they name `--video=`. */
-async function exportRenders(): Promise<number[]> {
-  const { stdout } = await promisify(execFile)("ps", ["-eo", "pid=,args="]);
-  return stdout
-    .split("\n")
-    .filter((line) => line.includes(" render --video="))
-    .map((line) => Number.parseInt(line.trim(), 10));
+/** The process ids of the renders the preview at `parent` runs for exports. */
+async function exportRenders(parent: number): Promise<number[]> {
+  const { stdout } = await promisify(execFile)("ps", ["-eo", "pid=,ppid=,args="]);
+  return stdout.split("\n").flatMap((line) => {
+    const [pid, ppid, ...args] = line.trim().split(/\s+/);
+    return Number(ppid) === parent && args.includes("render") ? [Number(pid)] : [];
+  });
 }

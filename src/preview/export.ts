@@ -57,6 +57,8 @@ export function createExports(
 ): Exports {
   /** Settles once the running export has ended and cleaned up. */
   let running: Promise<void> | undefined;
+  /** Set once `close` has begun: the server still takes requests while the preview stops. */
+  let closing = false;
   /** Cancels the running export. */
   let stop: (() => void) | undefined;
   const files = new Map<string, Exported>();
@@ -65,7 +67,7 @@ export function createExports(
     if (files.get(file.id) !== file) return;
     files.delete(file.id);
     clearTimeout(file.expiry);
-    await removeTempDir(file.dir);
+    await removeQuietly(file.dir);
   };
 
   const start = async (request: IncomingMessage, response: ServerResponse) => {
@@ -106,6 +108,10 @@ export function createExports(
     // A tab left open on another project whose preview used this port.
     if (project !== root) {
       reply(409, "this page shows another project; reload it");
+      return;
+    }
+    if (closing) {
+      reply(503, "reel preview is stopping");
       return;
     }
     if (running !== undefined) {
@@ -149,7 +155,7 @@ export function createExports(
       else reply(500, message);
     } finally {
       if (!response.writableEnded) response.end();
-      if (dir !== undefined) await removeTempDir(dir);
+      if (dir !== undefined) await removeQuietly(dir);
       stop = undefined;
       running = undefined;
       finished();
@@ -167,6 +173,12 @@ export function createExports(
     signal: AbortSignal,
   ) =>
     new Promise<Ended>((resolve) => {
+      const cancelled = { type: "error", error: "the export was cancelled" } as const;
+      // The page may have gone while the export's directory was made.
+      if (signal.aborted) {
+        resolve(cancelled);
+        return;
+      }
       // Its own process group, so a cancel reaches the FFmpeg it runs too,
       // which could otherwise finish its mux after the render has exited.
       const child = spawn(
@@ -199,7 +211,7 @@ export function createExports(
       // Settled only once it has exited: the next export must not start while it cleans up.
       child.once("close", (code) => {
         signal.removeEventListener("abort", kill);
-        if (signal.aborted) resolve({ type: "error", error: "the export was cancelled" });
+        if (signal.aborted) resolve(cancelled);
         else if (failure !== undefined) resolve({ type: "error", error: failure.message });
         else resolve(outcome(stdout, stderr, code));
       });
@@ -246,11 +258,20 @@ export function createExports(
       return false;
     },
     async close() {
+      closing = true;
       stop?.();
       await running;
       await Promise.all([...files.values()].map(remove));
     },
   };
+}
+
+/**
+ * Removes an export's directory. A failure must not hold the export slot or
+ * stop the preview: the directory goes when the process exits (`src/temp.ts`).
+ */
+async function removeQuietly(dir: string): Promise<void> {
+  await removeTempDir(dir).catch(() => {});
 }
 
 /** A `REEL_PROGRESS=json` line, or `undefined` for any other line on stderr. */
