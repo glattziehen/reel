@@ -18,7 +18,8 @@ export type Listed = {
 const ORDER = { error: 0, note: 1 };
 
 /**
- * The viewer's own findings, then the check's it does not already list.
+ * The viewer's own findings, then the check's it does not already list; each
+ * once, since a row is keyed by what it says: a page error thrown again is the same row.
  * `clips` are the page's, if it booted: a `--scene` check counts frames from
  * that clip's first frame.
  */
@@ -27,24 +28,33 @@ export function listFindings(
   report: FindingsReport | null,
   clips: readonly ClipInfo[] | undefined,
 ): Listed[] {
-  const items: Listed[] = own.map((finding) => ({
-    key: JSON.stringify(["viewer", finding]),
-    finding,
-    source: "viewer",
-    ...(finding.frames === undefined ? {} : { at: finding.frames }),
-  }));
+  const items: Listed[] = [];
+  const keys = new Set<string>();
+  for (const finding of own) {
+    const key = JSON.stringify(["viewer", finding]);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    items.push({
+      key,
+      finding,
+      source: "viewer",
+      ...(finding.frames === undefined ? {} : { at: finding.frames }),
+    });
+  }
   // A failure the viewer shows is often also the check's; list it once.
   const listed = new Set(items.map((item) => same(item.finding)));
   const scene = report?.scene;
   const offset = scene === undefined ? 0 : clips?.find((clip) => clip.name === scene)?.start;
   for (const finding of report?.findings ?? []) {
-    if (listed.has(same(finding))) continue;
+    const key = JSON.stringify(["check", finding]);
+    if (listed.has(same(finding)) || keys.has(key)) continue;
+    keys.add(key);
     const at: [number, number] | undefined =
       finding.frames === undefined || offset === undefined
         ? undefined
         : [finding.frames[0] + offset, finding.frames[1] + offset];
     items.push({
-      key: JSON.stringify(["check", finding]),
+      key,
       finding,
       source: scene === undefined ? "reel check" : `reel check --scene ${scene}`,
       ...(at === undefined ? {} : { at }),
