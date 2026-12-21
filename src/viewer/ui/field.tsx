@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { Info } from "lucide-react";
+import { cloneElement, useId, type ReactElement } from "react";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./coss/tooltip.tsx";
 
 // Native selects and inputs, styled as COSS UI's: a native one keeps the
 // browser's own keyboard handling and its value readable while hidden.
@@ -8,12 +10,45 @@ export const selectClass =
 export const inputClass =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-popover px-2 text-sm shadow-xs/5 outline-none placeholder:text-muted-foreground/72 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-64 dark:bg-input/32";
 
-/** A control under its label. */
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * A control under its label, and, with `help`, an info icon that explains
+ * the option on hover or keyboard focus.
+ */
+export function Field({
+  label,
+  help,
+  children,
+}: {
+  label: string;
+  help?: string;
+  children: ReactElement<{ id?: string }>;
+}) {
+  const id = useId();
   return (
-    <label className="grid gap-1">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {children}
-    </label>
+    <div className="grid gap-1">
+      <div className="flex items-center gap-1">
+        <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+          {label}
+        </label>
+        {help !== undefined && (
+          <Tooltip>
+            <TooltipTrigger
+              delay={150}
+              render={
+                <button
+                  type="button"
+                  aria-label={`About ${label}`}
+                  className="info cursor-help rounded-full text-muted-foreground/72 outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              }
+            >
+              <Info aria-hidden className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup className="max-w-64">{help}</TooltipPopup>
+          </Tooltip>
+        )}
+      </div>
+      {cloneElement(children, { id })}
+    </div>
   );
 }

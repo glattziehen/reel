@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { RENDER_FLAG_HELP } from "../src/render/options.ts";
 import { CHUNKS_PATH, EXPORT_PATH } from "../src/viewer/protocol.ts";
 import { startPreview, status, type Preview } from "./preview.ts";
 import { fixtureProject, probe } from "./reel.ts";
@@ -120,6 +121,27 @@ describe("reel preview: export", () => {
     expect(await page.locator(".export .command").textContent()).toBe(
       "reel render --video video --output=video.mp4 --scene=intro",
     );
+    await page.close();
+  });
+
+  test("explains each option on keyboard focus and on hover, with the words of reel render --help", async () => {
+    const page = await open();
+    await page.locator(".export-button").click();
+
+    // Tab from the field before Capture's label lands on its info icon.
+    await page.locator(".export .scale").focus();
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe(
+      "About Capture",
+    );
+    await page.locator("[data-slot=tooltip-popup]").waitFor();
+    expect(await page.locator("[data-slot=tooltip-popup]").textContent()).toBe(
+      RENDER_FLAG_HELP.capture,
+    );
+
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "About Frames" }).hover();
+    await page.locator("[data-slot=tooltip-popup]", { hasText: RENDER_FLAG_HELP.range }).waitFor();
     await page.close();
   });
 

@@ -7,6 +7,7 @@ import {
   DEFAULT_CODEC,
   defaultCapture,
   parseRenderFlags,
+  RENDER_FLAG_HELP,
   type Codec,
   type Container,
   type RenderFlags,
@@ -165,7 +166,7 @@ export function ExportDialog({ session }: { session: Session }) {
         <DialogPopup className="export max-w-md overflow-y-auto p-4">
           <DialogTitle className="mb-4 py-2">Export {session.video}</DialogTitle>
           <fieldset disabled={rendering} className="grid grid-cols-2 gap-3">
-            <Field label={LABELS.draft}>
+            <Field label={LABELS.draft} help={RENDER_FLAG_HELP.draft}>
               <select
                 className={`${selectClass} quality`}
                 value={form.draft ? "draft" : "full"}
@@ -181,7 +182,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 <option value="draft">Draft (half size)</option>
               </select>
             </Field>
-            <Field label="Format">
+            <Field label="Format" help={RENDER_FLAG_HELP.output}>
               <select
                 className={`${selectClass} container`}
                 value={container}
@@ -197,7 +198,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 ))}
               </select>
             </Field>
-            <Field label={LABELS.codec}>
+            <Field label={LABELS.codec} help={RENDER_FLAG_HELP.codec}>
               <select
                 className={`${selectClass} codec`}
                 value={codec}
@@ -217,7 +218,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 ))}
               </select>
             </Field>
-            <Field label={LABELS.preset}>
+            <Field label={LABELS.preset} help={RENDER_FLAG_HELP.preset}>
               <select
                 className={`${selectClass} preset`}
                 value={form.preset ?? ""}
@@ -232,7 +233,8 @@ export function ExportDialog({ session }: { session: Session }) {
               </select>
             </Field>
             <Field
-              label={`${LABELS.crf} (0–${known ? CODECS[codec].maxCrf : ""}, lower is better)`}
+              label={`${LABELS.crf} (0–${known ? CODECS[codec].maxCrf : ""})`}
+              help={RENDER_FLAG_HELP.crf}
             >
               <input
                 className={`${inputClass} crf`}
@@ -242,7 +244,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 onChange={(event) => set({ crf: typed(event.target.value) })}
               />
             </Field>
-            <Field label={LABELS.fps}>
+            <Field label={LABELS.fps} help={RENDER_FLAG_HELP.fps}>
               <input
                 className={`${inputClass} fps`}
                 inputMode="numeric"
@@ -251,7 +253,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 onChange={(event) => set({ fps: typed(event.target.value) })}
               />
             </Field>
-            <Field label={LABELS.scale}>
+            <Field label={LABELS.scale} help={RENDER_FLAG_HELP.scale}>
               <input
                 className={`${inputClass} scale`}
                 inputMode="decimal"
@@ -261,7 +263,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 onChange={(event) => set({ scale: typed(event.target.value) })}
               />
             </Field>
-            <Field label={LABELS.capture}>
+            <Field label={LABELS.capture} help={RENDER_FLAG_HELP.capture}>
               <input
                 className={`${inputClass} capture`}
                 inputMode="decimal"
@@ -271,7 +273,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 onChange={(event) => set({ capture: typed(event.target.value) })}
               />
             </Field>
-            <Field label={LABELS.scene}>
+            <Field label={LABELS.scene} help={RENDER_FLAG_HELP.scene}>
               {/* Options are indices, so a scene keeps its name exactly, whatever it is. */}
               <select
                 className={`${selectClass} scene`}
@@ -289,7 +291,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 ))}
               </select>
             </Field>
-            <Field label={LABELS.range}>
+            <Field label={LABELS.range} help={RENDER_FLAG_HELP.range}>
               <input
                 className={`${inputClass} range`}
                 placeholder="all, or a-b"

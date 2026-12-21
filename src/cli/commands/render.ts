@@ -1,7 +1,12 @@
 import { progressBar, progressLines } from "../progress.ts";
 import { locateVideos, type Video } from "../../project/config.ts";
 import { renderVideo } from "../../render/encode.ts";
-import { CODEC_HELP, parseRenderFlags, RENDER_FLAGS } from "../../render/options.ts";
+import {
+  CODEC_HELP,
+  parseRenderFlags,
+  RENDER_FLAG_HELP,
+  RENDER_FLAGS,
+} from "../../render/options.ts";
 import { FindingsError } from "../../checks/findings.ts";
 import { defineCommand, parseWorkers, perVideo } from "../command.ts";
 import { UsageError } from "../parse.ts";
@@ -9,7 +14,23 @@ import { UsageError } from "../parse.ts";
 export const render = defineCommand({
   usage:
     "reel render [--video <name>] [--output <file.mp4|file.mkv>] [--range <a-b>] [--scene <name>] [--workers <n>] [--fps <n>] [--draft | --scale <n> --capture <n>] [--codec h264|av1] [--crf <n>] [--preset <value>] [--json]",
-  summary: `Encode one video or, without --video, every video. Defaults to render.mp4 or render-<name>.mp4 for src/videos/<name>.tsx. Use --output (-o) to name a single .mp4 or .mkv file. --draft halves resolution for review. --fps changes output rate without changing duration (default: project fps). --scale multiplies output dimensions. --capture controls supersampling (default 2). With REEL_PROGRESS=json, progress goes to stderr as {"done","total"} lines.\n${CODEC_HELP}`,
+  summary: [
+    "Encode one video or, without --video, every video, to render.mp4, or render-<name>.mp4 for src/videos/<name>.tsx.",
+    "",
+    ...Object.entries({
+      "--video": "The video to render; all of them without it.",
+      "--workers": "Browsers rendering in parallel; default half the CPUs.",
+      ...Object.fromEntries(
+        Object.entries(RENDER_FLAG_HELP).map(([name, help]) => [
+          name === "output" ? "--output, -o" : `--${name}`,
+          help,
+        ]),
+      ),
+    }).map(([flag, help]) => `  ${flag.padEnd(14)}${help}`),
+    "",
+    CODEC_HELP,
+    'With REEL_PROGRESS=json, progress goes to stderr as {"done","total"} lines.',
+  ].join("\n"),
   options: { video: { type: "string" }, workers: { type: "string" }, ...RENDER_FLAGS },
   maxPositionals: 0,
   async run({ values }, json) {

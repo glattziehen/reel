@@ -75,6 +75,29 @@ export const RENDER_FLAGS = {
   preset: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 
+/**
+ * What each flag does, in a sentence or two: `reel render --help` lists
+ * them, and the viewer's Export dialog shows each beside its field.
+ */
+export const RENDER_FLAG_HELP: Record<keyof typeof RENDER_FLAGS, string> = {
+  output: "The file to write. Its extension, .mp4 or .mkv, picks the container.",
+  range:
+    "Only frames a to b, both included, as a-b. Negative numbers count from the end: -30--1 is the last 30.",
+  scene: "Only the clip with this name. A range then counts from the clip's first frame.",
+  fps: "Frames per second of the file; default the video's own. The video keeps its length: a higher rate shows more in-between moments.",
+  draft:
+    "A quick review copy: half the width and height, and a fast encode of lower quality. Full renders at the final size and quality.",
+  scale:
+    "Multiplies the width and height, keeping the layout: 2 turns 1920×1080 into 3840×2160. Default 1.",
+  capture:
+    "How many pixels the browser draws per output pixel before scaling down. More is sharper for slow-moving text, but slower. Default 2, or the scale if larger.",
+  codec:
+    "How the picture is compressed. h264 plays everywhere; av1 makes smaller files but encodes more slowly.",
+  crf: "The quality to aim for: lower is better and makes a larger file.",
+  preset:
+    "How long the encoder works per frame: a slower preset makes a smaller file at the same quality.",
+};
+
 /** The flags' values as given: strings, and `draft` on or off. */
 export type RenderFlags = {
   -readonly [K in keyof typeof RENDER_FLAGS]?: K extends "draft" ? boolean : string;
