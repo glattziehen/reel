@@ -21,12 +21,15 @@ export const NOTES: [keys: string, label: string][] = [
   ["Esc", "Close or clear selection"],
 ];
 
-/** The keys as the help and a button's tooltip show them: `Space`, `Left`, `N / J`. */
+/**
+ * The keys as the help and a button's tooltip show them: `Space`, `Left`,
+ * `n / j`, `End / G`. Letters keep the case that triggers them.
+ */
 export function keysOf(action: Action): string {
-  const { key, alias } = action;
-  const primary =
-    key === " " ? "Space" : key.length === 1 ? key.toUpperCase() : key.replace("Arrow", "");
-  return alias ? `${primary} / ${alias.toUpperCase()}` : primary;
+  return [action.key, action.alias]
+    .filter((key) => key !== undefined)
+    .map((key) => (key === " " ? "Space" : key.replace("Arrow", "")))
+    .join(" / ");
 }
 
 /** A button's tooltip: its name and its keys. */

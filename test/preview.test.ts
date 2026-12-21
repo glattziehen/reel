@@ -802,7 +802,7 @@ describe("reel preview: review comments", () => {
   test("shortcut help is modal and playback buttons match the keys", async () => {
     await page.keyboard.press("?");
     const dialog = page.getByRole("dialog");
-    expect(await dialog.innerText()).toContain("N / J");
+    expect(await dialog.innerText()).toContain("n / j");
     await page.keyboard.press("Home");
     await showsTime("f45 /");
     await page.keyboard.press("Escape");
@@ -814,6 +814,12 @@ describe("reel preview: review comments", () => {
     await page.keyboard.press("l");
     await showsTime("f60 /");
     await page.keyboard.press("h");
+    await showsTime("f0 /");
+    // As in Vim: G to the end, gg back to the start.
+    await page.keyboard.press("G");
+    await showsTime("f79 /");
+    await page.keyboard.press("g");
+    await page.keyboard.press("g");
     await showsTime("f0 /");
     await page.getByRole("button", { name: "Forward two seconds" }).click();
     await showsTime("f60 /");

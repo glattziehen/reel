@@ -215,7 +215,7 @@ export class Session {
     const hasComments = () => this.store.comments.length > 0;
     // In the help's order: the transport, then comments, then the help itself.
     this.actions = {
-      first: { key: "Home", label: "First frame", run: () => player.seek(0) },
+      first: { key: "Home", alias: "gg", label: "First frame", run: () => player.seek(0) },
       backTwo: { key: "h", label: "Back two seconds", run: () => player.step(-2 * player.fps) },
       backOne: {
         key: "Shift + ArrowLeft",
@@ -235,7 +235,7 @@ export class Session {
         label: "Forward two seconds",
         run: () => player.step(2 * player.fps),
       },
-      last: { key: "End", label: "Last frame", run: () => player.seek(player.end) },
+      last: { key: "End", alias: "G", label: "Last frame", run: () => player.seek(player.end) },
       previousComment: {
         key: "p",
         alias: "k",
