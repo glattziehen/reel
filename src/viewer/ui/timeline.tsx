@@ -9,17 +9,20 @@ const MARK: Record<string, string> = {
   comment: "bg-primary",
 };
 
+/** Where `frame` falls along the timeline, as a CSS percentage. */
+const share = (frame: number, frames: number) => `${(frame / frames) * 100}%`;
+
 /**
  * The timeline under the stage: a ruler with the playhead, finding and
  * comment marks and ready drafts, and one block per named clip, a row per
  * nesting depth. Dragging anywhere on it scrubs; the playhead's knob shows where to grab.
  */
 export function Timeline({ session }: { session: Session }) {
-  const { frames: length, clips, marks, chunks } = useStore(session.view);
+  const { frames: length, clips, marks } = useStore(session.view);
   const frames = Math.max(1, length);
   const element = useRef<HTMLDivElement>(null);
   const [scrubbing, setScrubbing] = useState(false);
-  const left = (frame: number) => `${(frame / frames) * 100}%`;
+  const left = (frame: number) => share(frame, frames);
   const at = (event: PointerEvent) => {
     const box = element.current!.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
@@ -43,19 +46,7 @@ export function Timeline({ session }: { session: Session }) {
       }}
     >
       <div className="relative mb-1 h-3.5 overflow-hidden rounded-sm border bg-muted">
-        {/* Background drafts, as a player shows what it has buffered: a faint fill where a draft is ready. */}
-        {chunks.map(({ first, end, state }) => (
-          <div
-            key={first}
-            data-state={state}
-            className={cn(
-              `timeline-chunk ${state} absolute inset-y-0`,
-              state === "ready" && "bg-muted-foreground/20",
-            )}
-            style={{ left: left(first), width: left(end - first) }}
-            title={`f${first}–f${end - 1}: draft ${state}`}
-          />
-        ))}
+        <Chunks session={session} frames={frames} />
         {marks.map((mark, index) => (
           <div
             key={index}
@@ -94,7 +85,25 @@ function Playhead({ session, frames }: { session: Session; frames: number }) {
   return (
     <div
       className="absolute inset-y-0 -ml-2 w-4 cursor-grab bg-[linear-gradient(var(--primary),var(--primary))] bg-center bg-no-repeat [background-size:2px_100%] before:absolute before:top-0 before:left-0 before:size-4 before:rounded-full before:border-2 before:border-background before:bg-primary before:shadow-[0_1px_3px_rgb(0_0_0/35%)] before:transition-transform before:duration-75 before:content-[''] hover:before:scale-120 group-data-scrubbing:before:scale-120"
-      style={{ left: `${(position / frames) * 100}%` }}
+      style={{ left: share(position, frames) }}
     />
   );
+}
+
+/** Background drafts, as a player shows what it has buffered: a faint fill where a draft is ready. */
+function Chunks({ session, frames }: { session: Session; frames: number }) {
+  const { states } = useStore(session.chunks);
+  const left = (frame: number) => share(frame, frames);
+  return states.map(({ first, end, state }) => (
+    <div
+      key={first}
+      data-state={state}
+      className={cn(
+        `timeline-chunk ${state} absolute inset-y-0`,
+        state === "ready" && "bg-muted-foreground/20",
+      )}
+      style={{ left: left(first), width: left(end - first) }}
+      title={`f${first}–f${end - 1}: draft ${state}`}
+    />
+  ));
 }

@@ -69,7 +69,6 @@ export type View = {
   frames: number;
   clips: NamedClip[];
   marks: Mark[];
-  chunks: readonly ChunkState[];
   comments: Comment[];
   tab: Tab;
   /** A short notice under the stage, with Undo when `undo` is given. */
@@ -90,6 +89,8 @@ export class Session {
   readonly annotator: Annotator;
   readonly view: Store<View>;
   readonly clock = new Store<Clock>({ frame: 0, end: 0, fps: 30, position: 0, playing: false });
+  /** Background drafts, as the server last reported them: they change often while drafts render. */
+  readonly chunks = new Store<{ states: readonly ChunkState[] }>({ states: [] });
   readonly actions: Record<ActionName, Action>;
 
   private readonly player: Player;
@@ -147,7 +148,6 @@ export class Session {
       frames: 0,
       clips: [],
       marks: [],
-      chunks: [],
       comments: [],
       tab: "comments",
       toast: undefined,
@@ -456,7 +456,7 @@ export class Session {
       } else if (message.type === "chunks") {
         if (message.video !== this.video) return;
         this.drafts.set(message.chunks);
-        this.view.update({ chunks: message.chunks });
+        this.chunks.update({ states: message.chunks });
       } else if (message.type === "build") {
         this.build = message.findings;
         this.refresh();
@@ -476,7 +476,8 @@ export class Session {
     socket.addEventListener("close", () => {
       // Saves go unheard until the server is back, so no draft can be trusted.
       this.drafts.drop();
-      this.view.update({ disconnected: true, chunks: [] });
+      this.view.update({ disconnected: true });
+      this.chunks.update({ states: [] });
       setTimeout(() => this.connect(), 1000);
     });
   }
