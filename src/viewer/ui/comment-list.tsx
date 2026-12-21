@@ -1,6 +1,6 @@
 import { Copy, Film, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ageLabel, isRecent, newestId } from "../age.ts";
+import { ageLabel, isRecent, newestId, untilChange } from "../age.ts";
 import type { Comment } from "../comments.ts";
 import type { Session } from "../session.ts";
 import { useStore } from "../store.ts";
@@ -8,8 +8,6 @@ import { Button } from "./coss/button.tsx";
 import { cn } from "./coss/cn.ts";
 
 const ARMED_MS = 3000;
-/** How often the comments' ages are read again: finer than their labels change. */
-const AGE_TICK_MS = 15_000;
 
 /** The comments in frame order, each with its note editable in place. */
 export function CommentList({ session, hidden }: { session: Session; hidden: boolean }) {
@@ -17,10 +15,16 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
   const list = useRef<HTMLOListElement>(null);
   const newest = newestId(comments);
   const [now, setNow] = useState(Date.now);
+  // One timer, for the next age label to change: every ten seconds while a
+  // comment is under a minute old, then once a minute, an hour, a day.
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), AGE_TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
+    const created = comments.flatMap((comment) => comment.created ?? []);
+    if (created.length === 0) return;
+    const start = Date.now();
+    const wait = Math.min(...created.map((time) => untilChange(time, start)));
+    const timer = setTimeout(() => setNow(Date.now()), wait);
+    return () => clearTimeout(timer);
+  }, [comments, now]);
   // N, P and a click on a mark bring a comment into view; layout, so the focus has moved once the key is handled.
   useLayoutEffect(() => {
     if (focus === undefined) return;

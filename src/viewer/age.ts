@@ -2,16 +2,37 @@
 // ago, and the newest stands out, so the one just written is easy to find.
 import type { Comment } from "./comments.ts";
 
-const MINUTE_MS = 60_000;
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 
-/** `just now`, `5 min ago`, `2 h ago`, `3 d ago`. */
+/** The unit an age is counted in: ten seconds under a minute, then minutes, hours, days. */
+function unitOf(age: number): number {
+  if (age < MINUTE_MS) return 10 * SECOND_MS;
+  if (age < HOUR_MS) return MINUTE_MS;
+  if (age < DAY_MS) return HOUR_MS;
+  return DAY_MS;
+}
+
+/** `just now`, `20 s ago`, `5 min ago`, `2 h ago`, `3 d ago`. */
 export function ageLabel(created: number, now: number): string {
-  const minutes = Math.floor((now - created) / MINUTE_MS);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return `${Math.floor(hours / 24)} d ago`;
+  const age = Math.max(0, now - created);
+  if (age < 10 * SECOND_MS) return "just now";
+  if (age < MINUTE_MS) return `${Math.floor(age / (10 * SECOND_MS)) * 10} s ago`;
+  if (age < HOUR_MS) return `${Math.floor(age / MINUTE_MS)} min ago`;
+  if (age < DAY_MS) return `${Math.floor(age / HOUR_MS)} h ago`;
+  return `${Math.floor(age / DAY_MS)} d ago`;
+}
+
+/**
+ * How long until the age label, or whether it is recent, next changes: the
+ * comment list reads the ages again then, and not before.
+ */
+export function untilChange(created: number, now: number): number {
+  const age = Math.max(0, now - created);
+  const unit = unitOf(age);
+  return unit - (age % unit);
 }
 
 /** Made within the last ten minutes: part of the review still going on. */
