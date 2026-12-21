@@ -126,6 +126,20 @@ describe("reel preview: export", () => {
     await page.close();
   });
 
+  test("keys pressed in the dialog act on it, not on the video behind it", async () => {
+    const page = await open();
+    await page.locator(".export-button").click();
+    await page.locator(".export .range").fill("0-0");
+    await page.locator(".export-start").focus();
+    await page.keyboard.press("End");
+    await page.keyboard.press("c");
+    expect(await page.locator(".time").textContent()).toContain("Frame 0 /");
+    expect(await page.locator(".comment-pop").count()).toBe(0);
+    await page.keyboard.press("Space");
+    await page.locator(".export-save").waitFor({ timeout: 60_000 });
+    await page.close();
+  });
+
   test("tells the reviewer when the rendered file is gone, without asking for a file", async () => {
     const page = await open(picker);
     await page.locator(".export-button").click();

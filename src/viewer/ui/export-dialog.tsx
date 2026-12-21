@@ -63,8 +63,7 @@ function faultOf(flags: RenderFlags): string | undefined {
 
 /** Renders the video to a file the reviewer picks, with every option `reel render` has. */
 export function ExportDialog({ session }: { session: Session }) {
-  const { size, clips } = useStore(session.view);
-  const [open, setOpen] = useState(false);
+  const { size, clips, dialog } = useStore(session.view);
   const [form, setForm] = useState<FormFlags>({});
   const [container, setContainer] = useState<Container>(".mp4");
   const [phase, setPhase] = useState<Phase>({ state: "form" });
@@ -178,15 +177,15 @@ export function ExportDialog({ session }: { session: Session }) {
         variant="outline"
         className="export-button tabular-nums"
         title={rendering ? "Exporting; open to follow or cancel" : "Export the video to a file"}
-        onClick={() => setOpen(true)}
+        onClick={() => session.setDialog("export")}
       >
         <Download aria-hidden />
         {rendering ? `Export ${percent}%` : phase.state === "rendered" ? "Save export" : "Export"}
       </Button>
       <Dialog
-        open={open}
+        open={dialog === "export"}
         // A render runs on while the dialog is closed; Cancel stops it.
-        onOpenChange={setOpen}
+        onOpenChange={(open) => session.setDialog(open ? "export" : undefined)}
       >
         <DialogPopup className="export max-w-md overflow-y-auto p-4">
           <DialogTitle className="mb-4 py-2">Export {session.video}</DialogTitle>
