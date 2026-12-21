@@ -9,7 +9,7 @@ import { namedClips, type NamedClip } from "./clips.ts";
 import { CommentStore, toPrompt, type Comment } from "./comments.ts";
 import { DraftPicture } from "./drafts.ts";
 import { listFindings, type Listed } from "./findings.ts";
-import { Player } from "./player.ts";
+import { Player, SPEEDS } from "./player.ts";
 import {
   CHUNKS_PATH,
   DRAFT_SCALES,
@@ -60,6 +60,8 @@ export type View = {
   rate: number | undefined;
   /** Background drafts' pixels per video pixel. */
   draftScale: number;
+  /** Video seconds per second of playback: one of `SPEEDS`. */
+  speed: number;
   exact: boolean;
   findings: Listed[];
   /** Whether a `reel check` has run, so no findings means it found none. */
@@ -137,11 +139,13 @@ export class Session {
     this.video =
       asked !== null && this.videos.includes(asked) ? asked : (this.videos[0] ?? "video");
     const stored = Number(localStorage.getItem("reel-draft-scale"));
+    const storedSpeed = Number(localStorage.getItem("reel-speed"));
     this.view = new Store<View>({
       disconnected: false,
       size: undefined,
       rate: undefined,
       draftScale: DRAFT_SCALES.includes(stored) ? stored : DRAFT_SCALES[0]!,
+      speed: SPEEDS.includes(storedSpeed) ? storedSpeed : 1,
       exact: false,
       findings: [],
       checked: false,
@@ -185,9 +189,10 @@ export class Session {
       this.stage,
       this.sound,
       this.drafts,
-      (playing) => this.page?.setPlaying(playing),
+      (playing, speed) => this.page?.setPlaying(playing, speed),
       () => this.changed(),
     );
+    this.player.setSpeed(this.view.get().speed);
     this.store = new CommentStore({
       name: this.video,
       // The Markdown's intro names the video when the project has several.
@@ -286,6 +291,13 @@ export class Session {
   setExact(exact: boolean): void {
     this.player.setExact(exact);
     this.view.update({ exact });
+  }
+
+  /** Review plays a scene again and again: faster, it takes less time; slower, it shows more. The sound keeps its pitch. */
+  setSpeed(speed: number): void {
+    localStorage.setItem("reel-speed", String(speed));
+    this.player.setSpeed(speed);
+    this.view.update({ speed });
   }
 
   /** Playback at another rate than the video's fps samples between its frames, as `reel render --fps` does. */

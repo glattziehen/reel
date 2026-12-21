@@ -3,7 +3,9 @@
 // never plays and its <video> plays at volume 0. Each track is decoded here
 // and scheduled on one AudioContext, whose clock is the transport's while
 // playing: the picture follows the sound, so a slow frame drops pictures
-// and never delays, stretches or cuts a track.
+// and never delays, stretches or cuts a track. Sped up for review, each
+// file plays from a copy stretched to keep its pitch.
+import { stretch } from "../audio/stretch.ts";
 import { audioTracks, gainAt, sourceAt, type AudioTrack } from "../media/clips.ts";
 import type { ReelPage } from "../runtime/index.ts";
 
@@ -15,10 +17,14 @@ export class Soundtrack {
   /** Decoded files by `src`; `undefined` for one that does not load. */
   private readonly loading = new Map<string, Promise<AudioBuffer | undefined>>();
   private readonly decoded = new Map<string, AudioBuffer>();
+  /** Decoded files stretched to `speed`, by `src`. */
+  private readonly stretched = new Map<string, AudioBuffer>();
   private tracks: AudioTrack[] = [];
-  private sources: AudioBufferSourceNode[] = [];
-  /** While playing: transport second `at` sounds at context second `when`. */
+  private sources: { src: string; node: AudioBufferSourceNode }[] = [];
+  /** While playing: transport second `at` sounds at context second `when`, and runs `speed` times as fast. */
   private anchor: { at: number; when: number } | undefined;
+  /** Transport seconds per second heard. */
+  private speed = 1;
 
   /** `failed` hears of a track whose file does not load. */
   constructor(private readonly failed: (track: AudioTrack) => void) {}
@@ -48,11 +54,18 @@ export class Soundtrack {
     this.silence();
   }
 
-  private silence(buffer?: AudioBuffer): void {
+  /** Plays the transport `speed` times as fast from the next `start` on. */
+  setSpeed(speed: number): void {
+    if (speed === this.speed) return;
+    this.speed = speed;
+    this.stretched.clear();
+  }
+
+  private silence(src?: string): void {
     this.sources = this.sources.filter((source) => {
-      if (buffer !== undefined && source.buffer !== buffer) return true;
-      source.stop();
-      source.disconnect();
+      if (src !== undefined && source.src !== src) return true;
+      source.node.stop();
+      source.node.disconnect();
       return false;
     });
   }
@@ -70,7 +83,7 @@ export class Soundtrack {
       performanceTime > 0
         ? contextTime + (performance.now() - performanceTime) / 1000
         : context.currentTime - (context.outputLatency || context.baseLatency);
-    return anchor.at + Math.max(0, heard - anchor.when);
+    return anchor.at + Math.max(0, heard - anchor.when) * this.speed;
   }
 
   /** Replace only the changed sound. Other tracks keep playing on the same clock. */
@@ -79,10 +92,10 @@ export class Soundtrack {
       (src) => file === src || file === `public/${src}`,
     );
     for (const src of changed) {
-      const buffer = this.decoded.get(src);
-      if (buffer !== undefined) this.silence(buffer);
+      this.silence(src);
       this.loading.delete(src);
       this.decoded.delete(src);
+      this.stretched.delete(src);
       if (this.tracks.some((track) => track.src === src)) this.load(src);
     }
   }
@@ -116,32 +129,59 @@ export class Soundtrack {
 
   /** Schedules what is left of `track` after the anchor, or after now if later. */
   private schedule(track: AudioTrack, begin: number): void {
-    const { anchor, context } = this;
+    const { anchor, context, speed } = this;
     const buffer = this.decoded.get(track.src);
     if (anchor === undefined || buffer === undefined) return;
-    const local = anchor.at + (begin - anchor.when) - track.start;
-    const when = begin + Math.max(0, -local);
+    // Transport seconds are heard `speed` times as fast; the stretched copy
+    // holds file second `s` at `s / speed`.
+    const local = anchor.at + (begin - anchor.when) * speed - track.start;
+    const when = begin + Math.max(0, -local) / speed;
     const from = Math.max(0, local);
     if (from >= track.duration) return;
     const offset = sourceAt(track, from, buffer.duration);
     if (offset === undefined || offset >= buffer.duration) return;
     // The rate changes the pitch, which the render keeps: the preview trades that for sync.
-    const source = new AudioBufferSourceNode(context, { buffer, playbackRate: track.speed });
+    const source = new AudioBufferSourceNode(context, {
+      buffer: this.atSpeed(track.src, buffer),
+      playbackRate: track.speed,
+    });
     if (track.loop !== undefined) {
       source.loop = true;
-      source.loopStart = track.loop.start;
-      source.loopEnd = track.loop.end ?? buffer.duration;
+      source.loopStart = track.loop.start / speed;
+      source.loopEnd = (track.loop.end ?? buffer.duration) / speed;
     }
     // The volume is linear between its points, as the gain's ramps are; a
     // point past the end still sets the slope before it.
     const gain = new GainNode(context);
     gain.gain.setValueAtTime(gainAt(track, from), when);
     for (const point of track.volume) {
-      if (point.at > from) gain.gain.linearRampToValueAtTime(point.gain, when + point.at - from);
+      if (point.at > from) {
+        gain.gain.linearRampToValueAtTime(point.gain, when + (point.at - from) / speed);
+      }
     }
     source.connect(gain).connect(context.destination);
-    source.start(when, offset);
-    source.stop(when + track.duration - from);
-    this.sources.push(source);
+    source.start(when, offset / speed);
+    source.stop(when + (track.duration - from) / speed);
+    this.sources.push({ src: track.src, node: source });
+  }
+
+  /** `buffer`, the file `src`, as it plays at the transport's speed. */
+  private atSpeed(src: string, buffer: AudioBuffer): AudioBuffer {
+    if (this.speed === 1) return buffer;
+    let stretched = this.stretched.get(src);
+    if (stretched === undefined) {
+      const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) =>
+        buffer.getChannelData(c),
+      );
+      const samples = stretch(channels, buffer.sampleRate, this.speed);
+      stretched = new AudioBuffer({
+        numberOfChannels: samples.length,
+        length: samples[0]!.length,
+        sampleRate: buffer.sampleRate,
+      });
+      for (const [c, channel] of samples.entries()) stretched.copyToChannel(channel, c);
+      this.stretched.set(src, stretched);
+    }
+    return stretched;
   }
 }

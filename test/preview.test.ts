@@ -64,6 +64,14 @@ async function choose(page: Page, select: string, value: string): Promise<void> 
   await page.locator(".settings").waitFor({ state: "hidden" });
 }
 
+/** Sets the preview's speed on its slider, which shows only while the settings are open. */
+async function setSpeed(page: Page, speed: number): Promise<void> {
+  await page.locator(".settings-button").click();
+  await page.locator("input.speed").fill(String(speed));
+  await page.keyboard.press("Escape");
+  await page.locator(".settings").waitFor({ state: "hidden" });
+}
+
 /** The status of a raw HTTP request, with headers fetch() would not send. */
 function status(url: string, headers: Record<string, string>, method = "GET"): Promise<number> {
   return new Promise((done, fail) => {
@@ -719,6 +727,40 @@ describe("reel preview: the live viewer", () => {
     await showsTime("Frame 79 / 79");
     await page.locator(".toggle input[type=checkbox]").uncheck();
     await choose(page, "select.rate", "");
+  });
+
+  test("at 2x, the page draws only every second frame; the speed stays chosen after a reload", async () => {
+    await setSpeed(page, 2);
+    expect(await page.locator(".settings-button").textContent()).toBe("30 fps · 160×90 · 2×");
+    await page.keyboard.press("End");
+    for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowLeft");
+    await showsTime("Frame 70 /");
+    const asked = await recordSeeks();
+    await page.locator(".toggle input[type=checkbox]").check();
+    await playToEnd();
+    expect(await asked()).toEqual([72, 74, 76, 78, 79]);
+    await page.locator(".toggle input[type=checkbox]").uncheck();
+    await page.reload();
+    await showsTime("/ 79 ");
+    expect(await page.locator(".settings-button").textContent()).toBe("30 fps · 160×90 · 2×");
+    await setSpeed(page, 1);
+  });
+
+  test("at 0.5x, frame-exact shows each whole frame twice as long", async () => {
+    await setSpeed(page, 0.5);
+    expect(await page.locator(".settings-button").textContent()).toBe("30 fps · 160×90 · 0.5×");
+    await page.keyboard.press("End");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+    await showsTime("Frame 76 /");
+    const asked = await recordSeeks();
+    await page.locator(".toggle input[type=checkbox]").check();
+    const started = Date.now();
+    await playToEnd();
+    // Three steps of 1/15 s each, not 1/30 s.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+    expect(await asked()).toEqual([77, 78, 79, 79]);
+    await page.locator(".toggle input[type=checkbox]").uncheck();
+    await setSpeed(page, 1);
   });
 
   test("a one-frame video at 10 fps plays six pictures at 60 and never seeks past its end; 60 stays chosen", async () => {
@@ -1409,6 +1451,26 @@ describe("reel preview: sound over time", () => {
         .map((one) => one.frame / 30 - fileSecond(music, one.heard!)!);
       expect(Math.max(...apart.map(Math.abs))).toBeLessThan(0.2);
       expect(apart.reduce((sum, one) => sum + one, 0) / apart.length).toBeLessThan(0.1);
+    });
+  });
+
+  test("at 2x, each track plays twice as fast from a stretched copy, in place", async () => {
+    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
+      await waitForDecoded(page, 2);
+      await setSpeed(page, 2);
+      await page.locator(".play").click();
+      await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
+      const scheduled = await page.evaluate(() => window.__scheduled);
+      const music = scheduled.find((one) => Math.abs(one.length - 2.5) < 0.01)!;
+      const effect = scheduled.find((one) => Math.abs(one.length - 1.5) < 0.01)!;
+      expect(scheduled).toHaveLength(2);
+      expect(effect.when - music.when).toBeCloseTo(0.25, 6);
+      expect(effect.stop! - effect.when).toBeCloseTo(1.5, 6);
+      expect([music.rate, effect.rate]).toEqual([1, 1]);
+      // The video's four seconds play in two, on the sound's clock.
+      const played = (music.cut ?? music.ended)! - music.when;
+      expect(played).toBeGreaterThan(1.9);
+      expect(played).toBeLessThan(2.2);
     });
   });
 
