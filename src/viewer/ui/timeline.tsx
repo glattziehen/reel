@@ -3,7 +3,7 @@ import type { Session } from "../session.ts";
 import { useStore } from "../store.ts";
 import { cn } from "./coss/cn.ts";
 
-const MARK: Record<string, string> = {
+const MARK = {
   error: "bg-destructive",
   note: "bg-warning",
   comment: "bg-primary",
@@ -18,9 +18,15 @@ const share = (frame: number, frames: number) => `${(frame / frames) * 100}%`;
  * nesting depth. Dragging anywhere on it scrubs; the playhead's knob shows where to grab.
  */
 export function Timeline({ session }: { session: Session }) {
-  const { frames: length, clips, marks } = useStore(session.view);
+  const { frames: length, clips, findings, comments } = useStore(session.view);
   const frames = Math.max(1, length);
   const element = useRef<HTMLDivElement>(null);
+  const marks = [
+    ...findings.flatMap(({ at, finding }) =>
+      at === undefined ? [] : [{ first: at[0], last: at[1], kind: finding.severity }],
+    ),
+    ...comments.map(({ frame }) => ({ first: frame, last: frame, kind: "comment" as const })),
+  ];
   const [scrubbing, setScrubbing] = useState(false);
   const left = (frame: number) => share(frame, frames);
   const at = (event: PointerEvent) => {
@@ -50,7 +56,7 @@ export function Timeline({ session }: { session: Session }) {
         {marks.map((mark, index) => (
           <div
             key={index}
-            className={cn("absolute inset-y-px rounded-xs", MARK[mark.severity])}
+            className={cn("absolute inset-y-px rounded-xs", MARK[mark.kind])}
             style={{
               left: left(mark.first),
               width: `max(2px, ${left(mark.last + 1 - mark.first)})`,

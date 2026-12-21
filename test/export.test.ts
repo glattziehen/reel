@@ -235,6 +235,16 @@ describe("reel preview: export", () => {
     await page.close();
   });
 
+  test("says so when the browser refuses to copy the command", async () => {
+    const page = await open(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error("permission denied"));
+    });
+    await page.locator(".export-button").click();
+    await page.getByRole("button", { name: "Copy command" }).click();
+    await page.getByRole("alert").getByText("Not copied: permission denied").waitFor();
+    await page.close();
+  });
+
   test("answers another origin with 403", async () => {
     const flags = { output: "video.mp4" };
     expect(

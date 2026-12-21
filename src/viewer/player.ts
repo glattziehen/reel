@@ -2,10 +2,11 @@
 // from a chunk's background draft where one is ready and from the live page
 // elsewhere, dropping frames a slow seek cannot keep up with; or,
 // frame-exact, every sample of the live page in turn at most at the
-// playback rate. Paused, the live page shows the exact frame. Positions are in the video's frames; at a rate above the
-// video's fps, playback shows the frames between them, as a render at that
+// playback rate times the speed. Paused, the live page shows the exact frame.
+// Positions are in the video's frames; at a rate above the video's fps, playback shows the frames between them, as a render at that
 // rate does. Sped up, the video plays faster at the same pictures per
-// second, so the live page draws only the frames shown: at 2x every second.
+// second, so the live page draws only the frames shown: at 2x every second;
+// frame-exact skips none, and plays faster as far as the page keeps up.
 // Slowed down, each picture shows longer; none are added between them.
 import { sampleAt, sampleIndices } from "../runtime/frames.ts";
 import type { Soundtrack } from "./audio.ts";
@@ -28,12 +29,13 @@ export function playbackStep(
   const rate = player.rate ?? fps;
   // Speeds are multiples of 1/4. Keep both sides of the grid integral:
   // dividing 25 fps by 1.5 first rounds 20 samples up to 21.
-  const grid = { origin: 0, fps: fps * Math.max(1, speed) * 4, rate: rate * 4 };
+  const stride = exact ? 1 : Math.max(1, speed);
+  const grid = { origin: 0, fps: fps * stride * 4, rate: rate * 4 };
   const samples = { first: 0, end: frames, grid };
   // A position a float error short of a sample is on it.
   const indexAt = (frame: number) => Math.floor((frame * grid.rate) / grid.fps + 1e-9);
   const previous = indexAt(position);
-  if (exact && elapsedMs < 1000 / (rate * Math.min(1, speed)) - 1) return;
+  if (exact && elapsedMs < 1000 / (rate * speed) - 1) return;
   // Until the browser allows audio, advance by elapsed time. Never rewind
   // when the sound clock takes over.
   const next = exact

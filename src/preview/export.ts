@@ -24,7 +24,7 @@ import {
 } from "../render/options.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { EXPORT_PATH, type ExportEvent, type ExportRequest } from "../viewer/protocol.ts";
-import { isViewerPost, readBody } from "./body.ts";
+import { readPost, Refusal, replyError } from "./body.ts";
 
 /** How a render ended: the `done` event lacks only the file's URL. */
 type Ended =
@@ -66,25 +66,9 @@ export function createExports(
   };
 
   const start = async (request: IncomingMessage, response: ServerResponse) => {
-    const reply = (status: number, error: string) =>
-      response
-        .writeHead(status, { "content-type": "application/json" })
-        .end(JSON.stringify({ error }));
-    if (!isViewerPost(request, isOwnOrigin)) {
-      reply(403, "exports are started from the viewer");
-      return;
-    }
-    let body: Partial<ExportRequest> | null;
-    try {
-      body = JSON.parse(await readBody(request)) as Partial<ExportRequest> | null;
-    } catch {
-      reply(400, "not an export request");
-      return;
-    }
-    const { project, video, flags } = body ?? {};
+    const { video, flags } = await readPost<ExportRequest>(request, root, isOwnOrigin);
     if (typeof video !== "string" || !isVideoName(video) || !isRenderFlags(flags)) {
-      reply(400, "not an export request");
-      return;
+      throw new Refusal(400, "not an export request");
     }
     const container = containerOf(flags.output ?? "");
     try {
@@ -92,21 +76,11 @@ export function createExports(
       if (container === undefined) throw new UsageError("--output must name an .mp4 or .mkv file");
     } catch (error) {
       if (!(error instanceof UsageError)) throw error;
-      reply(400, error.message);
-      return;
+      throw new Refusal(400, error.message);
     }
-    // A tab left open on another project whose preview used this port.
-    if (project !== root) {
-      reply(409, "this page shows another project; reload it");
-      return;
-    }
-    if (closing) {
-      reply(503, "reel preview is stopping");
-      return;
-    }
+    if (closing) throw new Refusal(503, "reel preview is stopping");
     if (running !== undefined) {
-      reply(409, "an export is running; wait for it or cancel it");
-      return;
+      throw new Refusal(409, "an export is running; wait for it or cancel it");
     }
     // The page closed the request: Cancel, or the tab went away.
     const cancel = new AbortController();
@@ -140,11 +114,10 @@ export function createExports(
       if (files.size > EXPORTS_KEPT) await remove(files.values().next().value!);
       send({ ...ended, url: `${EXPORT_PATH}/${id}` });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (response.headersSent) send({ type: "error", error: message });
-      else reply(500, message);
+      if (!response.headersSent) throw error;
+      send({ type: "error", error: error instanceof Error ? error.message : String(error) });
     } finally {
-      if (!response.writableEnded) response.end();
+      if (response.headersSent) response.end();
       if (dir !== undefined) await removeQuietly(dir);
       stop = undefined;
       running = undefined;
@@ -249,13 +222,7 @@ export function createExports(
   return {
     handle(request, response, path) {
       if (path === EXPORT_PATH) {
-        start(request, response).catch((error: unknown) => {
-          if (response.headersSent) return;
-          const message = error instanceof Error ? error.message : String(error);
-          response
-            .writeHead(500, { "content-type": "application/json" })
-            .end(JSON.stringify({ error: message }));
-        });
+        start(request, response).catch((error: unknown) => replyError(response, error));
         return true;
       }
       if (path.startsWith(`${EXPORT_PATH}/`)) {

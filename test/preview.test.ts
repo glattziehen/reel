@@ -216,17 +216,17 @@ describe("reel preview: the live viewer", () => {
     await choose(page, "select.rate", "");
   });
 
-  test("at 2x, the page draws only every second frame; the speed stays chosen after a reload", async () => {
+  test("at 2x, frame-exact still shows every frame; the speed stays chosen after a reload", async () => {
     const { page, showsTime } = viewer;
     await setSpeed(page, 2);
     expect(await page.locator(".settings-button").textContent()).toBe("30 fps · 160×90 · 2×");
     await page.keyboard.press("End");
-    for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowLeft");
-    await showsTime("Frame 70 /");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+    await showsTime("Frame 76 /");
     const asked = await recordSeeks();
     await page.locator(".toggle input[type=checkbox]").check();
     await playToEnd();
-    expect(await asked()).toEqual([72, 74, 76, 78, 79]);
+    expect(await asked()).toEqual([77, 78, 79, 79]);
     await page.locator(".toggle input[type=checkbox]").uncheck();
     await page.reload();
     await showsTime("/ 79 ");

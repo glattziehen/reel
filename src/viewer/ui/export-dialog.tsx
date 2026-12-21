@@ -68,6 +68,7 @@ export function ExportDialog({ session }: { session: Session }) {
   const [container, setContainer] = useState<Container>(".mp4");
   const [phase, setPhase] = useState<Phase>({ state: "form" });
   const [copied, setCopied] = useState(false);
+  const [copyFault, setCopyFault] = useState<string>();
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A change makes the rendered file another export's; the server lets it expire.
   const edited = () =>
@@ -164,7 +165,15 @@ export function ExportDialog({ session }: { session: Session }) {
   };
 
   const copy = async () => {
-    await navigator.clipboard.writeText(command);
+    setCopyFault(undefined);
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch (error) {
+      // Otherwise the clipboard keeps what it had, and that is what gets pasted.
+      setCopied(false);
+      setCopyFault(`Not copied: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
     setCopied(true);
     clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setCopied(false), 1500);
@@ -337,6 +346,11 @@ export function ExportDialog({ session }: { session: Session }) {
                 {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
               </Button>
             </div>
+            {copyFault !== undefined && (
+              <p role="alert" className="copy-fault text-xs text-destructive-foreground">
+                {copyFault}
+              </p>
+            )}
           </div>
           <Status phase={phase} fault={fault} />
           <div className="mt-4 flex justify-end gap-2">
