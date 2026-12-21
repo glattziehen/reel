@@ -44,7 +44,26 @@ describe("reel preview: export", () => {
       } else await control.fill(value);
     }
     await page.locator(".export-start").click();
-    await page.locator(".export .status", { hasText: "Saved" }).waitFor({ timeout: 60_000 });
+    await page.locator(".export-save").click({ timeout: 60_000 });
+    await page.locator(".export .status", { hasText: "Saved" }).waitFor();
+  }
+
+  /**
+   * A save picker that stands in for the reviewer: it records what it was
+   * asked, cancels its first call, and then picks a real file in the page's
+   * private storage under the suggested name.
+   */
+  function picker(): void {
+    const calls: unknown[] = [];
+    Object.assign(window, {
+      pickerCalls: calls,
+      showSaveFilePicker: async (options: { suggestedName: string }) => {
+        calls.push(options);
+        if (calls.length === 1) throw new DOMException("cancelled", "AbortError");
+        const storage = await navigator.storage.getDirectory();
+        return storage.getFileHandle(options.suggestedName, { create: true });
+      },
+    });
   }
 
   beforeAll(async () => {
@@ -58,34 +77,42 @@ describe("reel preview: export", () => {
     await preview?.stop();
   });
 
-  test("streams the render into the file the reviewer picks, its container from the picked name", async () => {
-    // The picker stands in for the reviewer, who renames the suggestion to .mkv; the file is a real one in the page's private storage.
-    const page = await open(() => {
-      Object.assign(window, {
-        showSaveFilePicker: async () =>
-          (await navigator.storage.getDirectory()).getFileHandle("picked.mkv", { create: true }),
-      });
-    });
+  test("renders first, then streams the file into the one the reviewer picks, as the container the form chose", async () => {
+    const page = await open(picker);
 
-    await exportWith(page, {
-      quality: "draft",
-      codec: "av1",
-      fps: "15",
-      range: "0-29",
-    });
+    await page.locator(".export-button").click();
+    await page.locator(".export .container").selectOption(".mkv");
+    await page.locator(".export .quality").selectOption("draft");
+    await page.locator(".export .codec").selectOption("av1");
+    await page.locator(".export .fps").fill("15");
+    await page.locator(".export .range").fill("0-29");
+    await page.locator(".export-start").click();
+    await page.locator(".export-save").click({ timeout: 60_000 });
+    // The reviewer cancels the picker: the rendered file stays to save again.
+    await page.locator(".export-save").click();
+    await page.locator(".export .status", { hasText: "Saved" }).waitFor();
 
-    expect(await page.locator(".export .status").textContent()).toMatch(
-      /^Saved picked\.mkv: 15 frames at 15 fps/,
-    );
-    // The command shows the file the export wrote, not the suggestion.
+    expect(await page.locator(".export .status").textContent()).toBe("Saved video.mkv");
+    expect(
+      await page.evaluate(() => (window as unknown as { pickerCalls: unknown[] }).pickerCalls),
+    ).toEqual([
+      {
+        suggestedName: "video.mkv",
+        types: [{ description: "MKV video", accept: { "video/x-matroska": [".mkv"] } }],
+      },
+      {
+        suggestedName: "video.mkv",
+        types: [{ description: "MKV video", accept: { "video/x-matroska": [".mkv"] } }],
+      },
+    ]);
     expect(await page.locator(".export .command").textContent()).toBe(
-      "reel render --video video --output=picked.mkv --range=0-29 --fps=15 --draft --codec=av1",
+      "reel render --video video --output=video.mkv --range=0-29 --fps=15 --draft --codec=av1",
     );
     const bytes = await page.evaluate(async () => {
-      const file = await (await navigator.storage.getDirectory()).getFileHandle("picked.mkv");
+      const file = await (await navigator.storage.getDirectory()).getFileHandle("video.mkv");
       return [...new Uint8Array(await (await file.getFile()).arrayBuffer())];
     });
-    const path = join(root, "picked.mkv");
+    const path = join(root, "saved.mkv");
     await writeFile(path, Buffer.from(bytes));
     // Matroska's EBML header.
     expect(Buffer.from(bytes.slice(0, 4)).toString("hex")).toBe("1a45dfa3");
@@ -96,6 +123,21 @@ describe("reel preview: export", () => {
       width: 160,
       height: 90,
     });
+    await page.close();
+  });
+
+  test("never asks for a file when the render fails", async () => {
+    const page = await open(picker);
+
+    await page.locator(".export-button").click();
+    await page.locator(".export .range").fill("0-500");
+    await page.locator(".export-start").click();
+    await page.locator(".export .status", { hasText: "range" }).waitFor({ timeout: 60_000 });
+
+    expect(await page.locator(".export-save").count()).toBe(0);
+    expect(
+      await page.evaluate(() => (window as unknown as { pickerCalls: unknown[] }).pickerCalls),
+    ).toEqual([]);
     await page.close();
   });
 

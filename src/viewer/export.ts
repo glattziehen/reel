@@ -1,11 +1,11 @@
 // The Export dialog's work without React: where the file goes, the request
 // that renders it, and the `reel render` command that does the same.
-import { CONTAINERS, renderArgs, type RenderFlags } from "../render/options.ts";
+import { CONTAINERS, renderArgs, type Container, type RenderFlags } from "../render/options.ts";
 import { EXPORT_PATH, type ExportEvent, type ExportRequest } from "./protocol.ts";
 
 /** Where an export is saved: a file the reviewer picked, or the browser's downloads. */
 export type ExportTarget = {
-  /** The file's name; its extension picks the container. */
+  /** The file's name, as the reviewer picked it. */
   name: string;
   /** Saves the finished file at `url` there; aborting `signal` leaves the file as it was. */
   save(url: string, signal: AbortSignal): Promise<void>;
@@ -18,11 +18,15 @@ type SavePicker = (options: {
 }) => Promise<{ name: string; createWritable(): Promise<WritableStream> }>;
 
 /**
- * Asks where to save `suggestedName`, before the render starts; `undefined`
- * when the reviewer cancels. A browser without a save picker downloads the
- * file under the suggested name.
+ * Asks where to save `suggestedName`, a `container` file; `undefined` when
+ * the reviewer cancels. Called only once the file is rendered: the picker
+ * empties a file it picks at once. A browser without a save picker
+ * downloads the file under the suggested name.
  */
-export async function pickTarget(suggestedName: string): Promise<ExportTarget | undefined> {
+export async function pickTarget(
+  suggestedName: string,
+  container: Container,
+): Promise<ExportTarget | undefined> {
   const picker = (window as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   if (picker === undefined)
     return {
@@ -36,10 +40,12 @@ export async function pickTarget(suggestedName: string): Promise<ExportTarget | 
   try {
     handle = await picker({
       suggestedName,
-      types: Object.entries(CONTAINERS).map(([extension, type]) => ({
-        description: `${extension.slice(1).toUpperCase()} video`,
-        accept: { [type]: [extension] },
-      })),
+      types: [
+        {
+          description: `${container.slice(1).toUpperCase()} video`,
+          accept: { [CONTAINERS[container]]: [container] },
+        },
+      ],
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return undefined;
