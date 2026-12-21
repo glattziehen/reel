@@ -6,6 +6,7 @@ An agent video harness: a video is a React component whose output is a function 
 
 - Node 24, ESM only, TypeScript in strict mode. npm is the package manager.
 - Vite bundles the CLI, the library (`src/lib`), the in-page runtime (`src/runtime`) and the viewer (`src/viewer`).
+- The viewer's UI (`src/viewer/ui`) is React with Tailwind. Its base components in `src/viewer/ui/coss` are copied from COSS UI, cut to what the viewer uses. Playback, sound and comment logic stay in plain TypeScript in `src/viewer`.
 - Vitest for tests, Oxlint for linting, Oxfmt for formatting, `tsc --noEmit` for types.
 - Playwright (Chromium) and FFmpeg from `PATH`. No Python, no second runtime.
 - Pixi provides Node and FFmpeg for development and CI (`pixi.toml`): run commands with `pixi run`, e.g. `pixi run npm run check`, or in `pixi shell`.

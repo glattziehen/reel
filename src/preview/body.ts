@@ -1,5 +1,20 @@
 import type { IncomingMessage } from "node:http";
 
+/**
+ * Whether the viewer's own page posts JSON. A form on another site can post
+ * here too, but neither from this origin nor as JSON.
+ */
+export function isViewerPost(
+  request: IncomingMessage,
+  isOwnOrigin: (request: IncomingMessage) => boolean,
+): boolean {
+  return (
+    request.method === "POST" &&
+    isOwnOrigin(request) &&
+    request.headers["content-type"] === "application/json"
+  );
+}
+
 /** A request's body as text, up to a megabyte: far more than a review's comments. */
 export async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];

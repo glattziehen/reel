@@ -114,6 +114,21 @@ describe("reel preview: sound over time", () => {
     });
   });
 
+  test("a long file's first play at a new speed starts every track on time", async () => {
+    await withMix(
+      async (page) => {
+        await waitForDecoded(page, 2);
+        await setSpeed(page, 0.5);
+        await page.locator(".play").click();
+        await page.waitForFunction(() => window.__scheduled.length === 2);
+        const scheduled = await page.evaluate(() => window.__scheduled);
+        // Stretching two minutes takes far longer than the lead tracks are scheduled with.
+        expect(scheduled.filter((one) => one.called > one.when)).toEqual([]);
+      },
+      { effect: 120 },
+    );
+  });
+
   test("a seek while playing sounds from the new position at once", async () => {
     await withMix(async (page) => {
       await waitForDecoded(page, 2);

@@ -2,3 +2,4 @@ node_modules/
 dist/
 .reel/
 test/evals/runs/
+.claude/worktrees/

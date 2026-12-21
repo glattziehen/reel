@@ -8,6 +8,8 @@ export type Scheduled = {
   /** Its file's length in seconds. */
   length: number;
   when: number;
+  /** When `start` was called: a source called after its `when` starts late. */
+  called: number;
   offset: number;
   rate: number;
   loop: boolean;
@@ -74,6 +76,7 @@ export async function recordSound(page: Page): Promise<void> {
       const one: Scheduled = {
         length: this.buffer!.duration,
         when,
+        called: this.context.currentTime,
         offset,
         rate: this.playbackRate.value,
         loop: this.loop,

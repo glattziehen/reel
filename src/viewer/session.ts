@@ -6,7 +6,7 @@ import type { PageFinding, ReelPage } from "../runtime/index.ts";
 import { Annotator } from "./annotate.ts";
 import { Soundtrack } from "./audio.ts";
 import { namedClips, type NamedClip } from "./clips.ts";
-import { CommentStore, toPrompt, type Comment } from "./comments.ts";
+import { CommentStore, countLabel, toPrompt, type Comment } from "./comments.ts";
 import { DraftPicture } from "./drafts.ts";
 import { listFindings, type Listed } from "./findings.ts";
 import { Player, SPEEDS } from "./player.ts";
@@ -33,6 +33,9 @@ export type Mark = { first: number; last: number; severity: string };
 export type PageSize = { width: number; height: number; fps: number };
 
 export type Tab = "comments" | "findings";
+
+/** A modal dialog; the viewer's keys do nothing while one is open. */
+export type DialogName = "help" | "export";
 
 export type ActionName =
   | "first"
@@ -79,7 +82,7 @@ export type View = {
   toast: { text: string; undo?: () => void } | undefined;
   /** A comment to bring into view, and which of its parts takes the focus. */
   focus: { id: number; part: "jump" | "note" } | undefined;
-  help: boolean;
+  dialog: DialogName | undefined;
 };
 
 /** Where the transport is: changes every played frame. */
@@ -161,7 +164,7 @@ export class Session {
       tab: "comments",
       toast: undefined,
       focus: undefined,
-      help: false,
+      dialog: undefined,
     });
 
     this.sound = new Soundtrack((track) => {
@@ -277,7 +280,7 @@ export class Session {
         label: "Switch theme: system, light, dark",
         run: () => this.notify(`Theme: ${nextTheme()}`),
       },
-      help: { key: "?", label: "Keyboard shortcuts", run: () => this.setHelp(true) },
+      help: { key: "?", label: "Keyboard shortcuts", run: () => this.setDialog("help") },
     };
     this.key = keyboard(Object.values(this.actions));
 
@@ -322,8 +325,8 @@ export class Session {
     this.view.update({ tab });
   }
 
-  setHelp(help: boolean): void {
-    this.view.update({ help });
+  setDialog(dialog: DialogName | undefined): void {
+    this.view.update({ dialog });
   }
 
   /** Scrubbing the timeline, or a comment's frame. */
@@ -419,7 +422,7 @@ export class Session {
 
   /** The viewer's keys, pressed in its document or the video's. */
   private onKey(event: KeyboardEvent): void {
-    if (this.view.get().help) return;
+    if (this.view.get().dialog !== undefined) return;
     const target = event.target as Element;
     // Esc closes a comment box from its own text field too.
     if (event.key === "Escape") {
@@ -698,8 +701,6 @@ export class Session {
     }).catch(() => {});
   }
 }
-
-const countLabel = (count: number) => `${count} comment${count === 1 ? "" : "s"}`;
 
 /** How much of `rect` and `element`'s box coincide, as a share of both. */
 function overlap(element: Element, rect: Box): number {

@@ -63,8 +63,7 @@ function faultOf(flags: RenderFlags): string | undefined {
 
 /** Renders the video to a file the reviewer picks, with every option `reel render` has. */
 export function ExportDialog({ session }: { session: Session }) {
-  const { size, clips } = useStore(session.view);
-  const [open, setOpen] = useState(false);
+  const { size, clips, dialog } = useStore(session.view);
   const [form, setForm] = useState<FormFlags>({});
   const [container, setContainer] = useState<Container>(".mp4");
   const [phase, setPhase] = useState<Phase>({ state: "form" });
@@ -91,8 +90,8 @@ export function ExportDialog({ session }: { session: Session }) {
   const fault = faultOf(flags);
   const command = renderCommand(session.video, flags);
   const codec = (form.codec ?? DEFAULT_CODEC) as Codec;
-  const known = Object.hasOwn(CODECS, codec);
-  const defaults = known ? CODECS[codec].defaults[form.draft ? "draft" : "full"] : undefined;
+  const { presets, maxCrf, defaults } = CODECS[codec];
+  const { preset, crf } = defaults[form.draft ? "draft" : "full"];
   const scenes = [...new Set(clips.flatMap(({ clip }) => clip.name ?? []))];
   const rendering = phase.state === "rendering";
   const busy = rendering || phase.state === "saving";
@@ -178,15 +177,15 @@ export function ExportDialog({ session }: { session: Session }) {
         variant="outline"
         className="export-button tabular-nums"
         title={rendering ? "Exporting; open to follow or cancel" : "Export the video to a file"}
-        onClick={() => setOpen(true)}
+        onClick={() => session.setDialog("export")}
       >
         <Download aria-hidden />
         {rendering ? `Export ${percent}%` : phase.state === "rendered" ? "Save export" : "Export"}
       </Button>
       <Dialog
-        open={open}
+        open={dialog === "export"}
         // A render runs on while the dialog is closed; Cancel stops it.
-        onOpenChange={setOpen}
+        onOpenChange={(open) => session.setDialog(open ? "export" : undefined)}
       >
         <DialogPopup className="export max-w-md overflow-y-auto p-4">
           <DialogTitle className="mb-4 py-2">Export {session.video}</DialogTitle>
@@ -249,22 +248,19 @@ export function ExportDialog({ session }: { session: Session }) {
                 value={form.preset ?? ""}
                 onChange={(event) => set({ preset: typed(event.target.value) })}
               >
-                <option value="">Default ({defaults?.preset})</option>
-                {(known ? CODECS[codec].presets : []).map((preset) => (
+                <option value="">Default ({preset})</option>
+                {presets.map((preset) => (
                   <option key={preset} value={preset}>
                     {preset}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field
-              label={`${LABELS.crf} (0–${known ? CODECS[codec].maxCrf : ""})`}
-              help={RENDER_FLAG_HELP.crf}
-            >
+            <Field label={`${LABELS.crf} (0–${maxCrf})`} help={RENDER_FLAG_HELP.crf}>
               <input
                 className={`${inputClass} crf`}
                 inputMode="numeric"
-                placeholder={String(defaults?.crf ?? "")}
+                placeholder={String(crf)}
                 value={form.crf ?? ""}
                 onChange={(event) => set({ crf: typed(event.target.value) })}
               />
