@@ -1,39 +1,220 @@
-/* A gouache palette: opaque, slightly chalky colours on warm paper. */
-:root {
-  --paper: #f6f2ea;
-  --ink: #2a2a33;
-  --terracotta: #c0583a;
-  --teal: #2d6a68;
-  --serif: "Fraunces Variable", serif;
-  --mono: "JetBrains Mono Variable", monospace;
-}
-
 body {
   margin: 0;
-  font-family: var(--serif);
-  color: var(--ink);
-  background: var(--paper);
+  font-family: system-ui, sans-serif;
+  color: #14171f;
 }
-
-.stage {
+.demo {
   position: absolute;
   inset: 0;
-  background: var(--paper);
+  background: linear-gradient(125deg, #fff 25%, #edf3ff);
 }
-
-.headline {
-  font-size: 92px;
-  line-height: 1;
-  font-weight: 500;
-  font-variation-settings:
-    "SOFT" 100,
-    "WONK" 1;
-  letter-spacing: -0.02em;
+.brand,
+.banner,
+.copy,
+.window,
+.viewer div,
+.viewer img {
+  position: absolute;
+}
+.brand {
+  top: 60px;
+  left: 86px;
+  font-size: 52px;
+  font-weight: 750;
+  letter-spacing: -0.06em;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+h2 {
   margin: 0;
+  letter-spacing: -0.055em;
+  line-height: 1.07;
+  font-weight: 680;
 }
-
-.mono {
-  font-family: var(--mono);
+.copy {
+  left: 86px;
+  top: 380px;
+  font-size: 70px;
+}
+.banner {
+  left: 310px;
+  top: 64px;
+  font-size: 48px;
+}
+h2 {
+  font-size: inherit;
+}
+b {
+  color: #155dfc;
+  font-weight: inherit;
+}
+.detail {
+  margin-top: 42px;
+  font-size: 38px;
+  line-height: 1.42;
+  letter-spacing: -0.025em;
+  color: #545e74;
+}
+code {
+  font: 500 32px "JetBrains Mono Variable";
+  letter-spacing: -0.04em;
+}
+.window {
+  overflow: hidden;
+  border-radius: 22px;
+  box-shadow:
+    0 30px 70px -20px #1a326c40,
+    0 0 0 1px #19284e18;
+}
+.viewer {
+  position: relative;
+  width: 1100px;
+  height: 620px;
+}
+.painting {
+  left: 16px;
+  top: 68.25px;
+  width: 728px;
+  height: 409.5px;
+  overflow: hidden;
+}
+.clock {
+  left: 38px;
+  top: 516px;
+  font-size: 14px;
+  color: #505050;
+  font-variant-numeric: tabular-nums;
+}
+.playhead {
+  top: 554px;
+  width: 2px;
+  height: 42px;
+  background: #155dfc;
+}
+.playhead:before,
+.mark {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: #155dfc;
+  box-shadow: 0 1px 3px #0004;
+}
+.mark {
+  left: 188px;
+  top: 122px;
+  width: 20px;
+  height: 20px;
+  color: white;
+  text-align: center;
+  font: 600 11px/20px system-ui;
+}
+.comment {
+  left: 200px;
+  top: 198px;
+  filter: drop-shadow(0 5px 10px #0002);
+}
+.note {
+  left: 22px;
+  top: 46px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.note i {
+  border-right: 1px solid #155dfc;
+}
+.pulse {
+  width: 34px;
+  height: 34px;
+  left: -20px;
+  top: -20px;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #155dfc;
+}
+.brand.end {
+  inset: 0;
+  margin: auto;
+  width: max-content;
+  height: max-content;
+}
+.principle {
+  position: absolute;
+  top: 284px;
+  width: 100%;
+  text-align: center;
+  font-size: 78px;
+}
+.film {
+  position: absolute;
+  top: 492px;
+  width: 1880px;
+  height: 198px;
+  background: #191e2a;
+  border-radius: 10px;
+  display: flex;
+  justify-content: space-around;
+  box-shadow: 0 12px 30px #18264a20;
+}
+.film i {
+  margin-top: 13px;
+  width: 19px;
+  height: 17px;
+  border-radius: 4px;
+  background: white;
+  box-shadow: 0 155px white;
+}
+.still {
+  position: absolute;
+}
+.still code {
+  position: absolute;
+  top: calc(100% + 73px);
+  left: 0;
+  width: 100%;
+  text-align: center;
+  color: #45526a;
   font-size: 30px;
-  color: var(--teal);
+}
+.tagline {
+  position: absolute;
+  top: 694px;
+  width: 100%;
+  text-align: center;
+  font-size: 58px;
+}
+.credit {
+  position: absolute;
+  top: 355px;
+  width: 100%;
+  text-align: center;
+  color: #545e74;
+  letter-spacing: -0.03em;
+  font-size: 44px;
+  font-weight: 500;
+}
+.opening {
+  top: 286px;
+}
+.opening-art {
+  left: 674px;
+  top: 212px;
+  width: 1164.8px;
+  height: 655.2px;
+}
+.example {
+  display: block;
+  margin-top: 45px;
+  white-space: pre;
+  color: #545e74;
+  font-size: 35px;
+  line-height: 1.55;
+}
+.example span {
+  display: block;
 }

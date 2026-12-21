@@ -5,7 +5,7 @@
 
 **Put your agent in the director’s chair.**
 
-https://github.com/user-attachments/assets/ae6554f6-16ea-4b61-9f20-9b9df42279ee
+https://github.com/user-attachments/assets/5fd9a904-50b9-42ef-8dd0-993dd29245c2
 
 <sub>Made with reel. Source in [`demo/`](demo/).</sub>
 
