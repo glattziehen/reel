@@ -25,11 +25,10 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
   useLayoutEffect(() => {
     if (focus === undefined) return;
     const card = list.current!.querySelector(`[data-comment="${focus.id}"]`);
-    // The whole card, note included, not only the part that takes the focus.
+    // The whole card, note included, where it fits; a card taller than the
+    // list then scrolls again as far as the part that takes the focus.
     card?.scrollIntoView({ block: "nearest" });
-    card
-      ?.querySelector<HTMLElement>(focus.part === "jump" ? ".comment-jump" : "textarea")
-      ?.focus({ preventScroll: true });
+    card?.querySelector<HTMLElement>(focus.part === "jump" ? ".comment-jump" : "textarea")?.focus();
   }, [focus]);
   return (
     <section className="comments flex min-h-0 flex-1 flex-col" hidden={hidden}>

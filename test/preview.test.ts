@@ -1106,11 +1106,30 @@ describe("reel preview: review comments", () => {
     await expect.poll(ids).toContain("8");
   });
 
+  /**
+   * Whether the focused element shows in the comment list: its whole card when
+   * the card fits, note included; else the element itself, or, taller than
+   * the list, part of it.
+   */
+  const focusShows = () =>
+    page.evaluate(() => {
+      const list = document.querySelector(".comment-list")!.getBoundingClientRect();
+      const focused = document.activeElement!;
+      const card = focused.closest(".comment-card")!.getBoundingClientRect();
+      const own = focused.getBoundingClientRect();
+      // Within a pixel: the list's edge falls between device pixels.
+      const inside = (box: DOMRect) => box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
+      if (card.height <= list.height) return inside(card);
+      if (own.height <= list.height) return inside(own);
+      return own.top < list.bottom && own.bottom > list.top;
+    });
+
   test("N and P follow frame order, including ties, and wrap without editing notes", async () => {
     await page.keyboard.press("Home");
     await showsTime("f0 /");
     await page.keyboard.press("c");
-    await write("np");
+    // Taller than the list: reached from below, the top of its card, where focus goes, still shows.
+    await write(["np", ...Array.from({ length: 44 }, (_, i) => `line ${i + 1}`)].join("\n"));
     await page.getByRole("button", { name: /^Findings/ }).click();
     for (const [key, id] of [
       ["n", 9],
@@ -1125,17 +1144,17 @@ describe("reel preview: review comments", () => {
         String(id),
       );
       await showsTime(id === 9 ? "f0 /" : "f45 /");
-      // The whole card shows, its note too, not only its top.
-      const shown = await page.evaluate(() => {
-        const card = document.querySelector(".comment-card:focus-within")!.getBoundingClientRect();
-        const list = document.querySelector(".comment-list")!.getBoundingClientRect();
-        // Within a pixel: the list's edge falls between device pixels.
-        return card.top >= list.top - 1 && card.bottom <= list.bottom + 1;
-      });
-      expect(shown, `comment ${id}`).toBe(true);
+      expect(await focusShows(), `comment ${id}`).toBe(true);
     }
-    await page.getByRole("button", { name: "Next comment" }).click();
-    await showsTime("f0 /");
+    // A click on a mark focuses its note, in view even in a tall card.
+    await page.keyboard.press("Home");
+    await page.locator('.comment-mark[data-comment="9"]').click();
+    expect(
+      await page.evaluate(() =>
+        document.activeElement?.closest(".comment-card")?.getAttribute("data-comment"),
+      ),
+    ).toBe("9");
+    expect(await focusShows()).toBe(true);
     await page.getByRole("button", { name: "Next comment" }).click();
     await showsTime("f45 /");
     await page.getByRole("button", { name: "Next comment" }).click();
