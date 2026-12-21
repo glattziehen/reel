@@ -22,7 +22,7 @@ import {
 } from "../viewer/protocol.ts";
 import { isVideoName, listVideos, videoNamed, type Video } from "../project/config.ts";
 import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
-import { isViewerPost, readBody } from "./body.ts";
+import { readPost, Refusal, replyError } from "./body.ts";
 import { Drafts } from "./drafts.ts";
 import { createExports } from "./export.ts";
 import type { ClipInfo } from "../runtime/index.ts";
@@ -121,28 +121,9 @@ export async function createHub(root: string): Promise<Hub> {
   await Promise.all([reading, commenting]);
 
   const comment = async (request: IncomingMessage, response: ServerResponse) => {
-    const reply = (status: number, body: CommentReply) =>
-      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    if (!isViewerPost(request, isOwnOrigin)) {
-      reply(403, { error: "comments are changed from the viewer" });
-      return;
-    }
-    let body: Partial<CommentRequest> | null;
-    try {
-      body = JSON.parse(await readBody(request)) as Partial<CommentRequest> | null;
-    } catch {
-      reply(400, { error: "not a comment change" });
-      return;
-    }
-    const { change, name, video, project } = body ?? {};
+    const { change, name, video } = await readPost<CommentRequest>(request, root, isOwnOrigin);
     if (!isChange(change) || !isVideo(video) || typeof name !== "string" || !isVideoName(name)) {
-      reply(400, { error: "not a comment change" });
-      return;
-    }
-    // A tab left open on another project whose preview used this port.
-    if (project !== root) {
-      reply(409, { error: "this page shows another project; reload it" });
-      return;
+      throw new Refusal(400, "not a comment change");
     }
     const done = commenting.then(async () => {
       const applied = await changeComments(dir, videoNamed(name).comments, change, video);
@@ -150,7 +131,12 @@ export async function createHub(root: string): Promise<Hub> {
     });
     commenting = done.catch(() => {});
     const { removed, state } = await done;
-    reply(200, { state, ...(removed === undefined ? {} : { removed }) });
+    response.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        state,
+        ...(removed === undefined ? {} : { removed }),
+      } satisfies CommentReply),
+    );
   };
 
   /** Each video's chunks as last sent. */
@@ -163,18 +149,11 @@ export async function createHub(root: string): Promise<Hub> {
   });
   const exports = createExports(root, isOwnOrigin);
   const layout = async (request: IncomingMessage, response: ServerResponse) => {
-    if (!isViewerPost(request, isOwnOrigin)) {
-      response.writeHead(403).end();
-      return;
-    }
-    let body: Partial<ChunksRequest> | null;
-    try {
-      body = JSON.parse(await readBody(request)) as Partial<ChunksRequest> | null;
-    } catch {
-      response.writeHead(400).end();
-      return;
-    }
-    const { video, layout, at, playing, scale, project } = body ?? {};
+    const { video, layout, at, playing, scale } = await readPost<ChunksRequest>(
+      request,
+      root,
+      isOwnOrigin,
+    );
     if (
       typeof video !== "string" ||
       !isVideoName(video) ||
@@ -184,13 +163,7 @@ export async function createHub(root: string): Promise<Hub> {
       typeof scale !== "number" ||
       !DRAFT_SCALES.includes(scale)
     ) {
-      response.writeHead(400).end();
-      return;
-    }
-    // A tab left open on another project whose preview used this port.
-    if (project !== root) {
-      response.writeHead(409).end();
-      return;
+      throw new Refusal(400, "not a layout");
     }
     response.writeHead(204).end();
     await drafts.view(video, { layout, at, playing, scale });
@@ -232,9 +205,7 @@ export async function createHub(root: string): Promise<Hub> {
         return true;
       }
       if (path === CHUNKS_PATH) {
-        layout(request, response).catch(() => {
-          if (!response.headersSent) response.writeHead(500).end();
-        });
+        layout(request, response).catch((error: unknown) => replyError(response, error));
         return true;
       }
       if (path.startsWith(CHUNKS_PATH)) {
@@ -243,13 +214,7 @@ export async function createHub(root: string): Promise<Hub> {
       }
       if (exports.handle(request, response, path)) return true;
       if (path === COMMENTS_PATH) {
-        comment(request, response).catch((error: unknown) => {
-          if (response.headersSent) return;
-          const message = error instanceof Error ? error.message : String(error);
-          response
-            .writeHead(500, { "content-type": "application/json" })
-            .end(JSON.stringify({ error: message } satisfies CommentReply));
-        });
+        comment(request, response).catch((error: unknown) => replyError(response, error));
         return true;
       }
       return false;
