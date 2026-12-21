@@ -1,4 +1,4 @@
-// From COSS UI (coss.com/ui, MIT, see LICENSE), cut to the parts the viewer uses.
+// From COSS UI (coss.com/ui, MIT, licence in cn.ts), cut to the parts the viewer uses.
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import type React from "react";
 import { cn } from "./cn.ts";

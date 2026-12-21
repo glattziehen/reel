@@ -1,4 +1,4 @@
-// From COSS UI (coss.com/ui, MIT, see LICENSE), without the loading state and
+// From COSS UI (coss.com/ui, MIT, licence in cn.ts), without the loading state and
 // with only the variants the viewer uses.
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";

@@ -52,9 +52,12 @@ export default defineConfig({
         // One file: the server sends it by name. React and Base UI make it
         // larger than Vite's warning size, which is for sites split into chunks.
         chunkSizeWarningLimit: 1024,
+        // The bundled packages' licences, which their minified code no longer carries.
+        license: { fileName: "licenses.md" },
         rolldownOptions: {
           input: { viewer: "src/viewer/main.tsx" },
-          output: { entryFileNames: "[name].js", codeSplitting: false },
+          // Legal comments keep the notices of code copied into the viewer, such as COSS UI's.
+          output: { entryFileNames: "[name].js", codeSplitting: false, comments: { legal: true } },
           // Base UI marks its modules "use client" for server rendering, which a
           // browser bundle has no use for.
           onLog(level, log, handler) {

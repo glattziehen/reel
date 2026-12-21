@@ -1,4 +1,4 @@
-// From COSS UI (coss.com/ui, MIT, see LICENSE), cut to the parts the viewer uses.
+// From COSS UI (coss.com/ui, MIT, licence in cn.ts), cut to the parts the viewer uses.
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
 import type React from "react";
