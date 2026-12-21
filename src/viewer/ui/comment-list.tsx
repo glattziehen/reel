@@ -1,6 +1,6 @@
 import { Copy, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ageOf, type Recency } from "../age.ts";
+import { ageLabel, isRecent, newestId } from "../age.ts";
 import type { Comment } from "../comments.ts";
 import type { Session } from "../session.ts";
 import { useStore } from "../store.ts";
@@ -11,16 +11,11 @@ const ARMED_MS = 3000;
 /** How often the comments' ages are read again: finer than their labels change. */
 const AGE_TICK_MS = 15_000;
 
-const RECENCY: Record<Recency, string> = {
-  new: "font-semibold text-primary before:size-1.5 before:rounded-full before:bg-primary before:content-['']",
-  recent: "text-foreground",
-  old: "text-muted-foreground",
-};
-
 /** The comments in frame order, each with its note editable in place. */
 export function CommentList({ session, hidden }: { session: Session; hidden: boolean }) {
   const { comments, focus } = useStore(session.view);
   const list = useRef<HTMLOListElement>(null);
+  const newest = newestId(comments);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), AGE_TICK_MS);
@@ -45,7 +40,13 @@ export function CommentList({ session, hidden }: { session: Session; hidden: boo
           </li>
         )}
         {comments.map((comment) => (
-          <CommentCard key={comment.id} session={session} comment={comment} now={now} />
+          <CommentCard
+            key={comment.id}
+            session={session}
+            comment={comment}
+            now={now}
+            newest={comment.id === newest}
+          />
         ))}
       </ol>
       {comments.length > 0 && (
@@ -76,16 +77,17 @@ function CommentCard({
   session,
   comment,
   now,
+  newest,
 }: {
   session: Session;
   comment: Comment;
   now: number;
+  /** The comment made last, which stands out among the rest. */
+  newest: boolean;
 }) {
+  const { created } = comment;
   // A comment saved just now ages from the server's clock, never into the future.
-  const age =
-    comment.created === undefined
-      ? undefined
-      : ageOf(comment.created, Math.max(now, comment.created));
+  const at = created === undefined ? now : Math.max(now, created);
   const note = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(comment.note);
   // Focused by a key or a mark, the note takes the caret at its end, ready to add to.
@@ -118,12 +120,17 @@ function CommentCard({
             </span>
           )}
         </button>
-        {age !== undefined && (
+        {created !== undefined && (
           <span
-            className={`comment-age inline-flex items-center gap-1 text-xs ${RECENCY[age.recency]}`}
-            title={new Date(comment.created!).toLocaleString()}
+            className={cn(
+              "comment-age inline-flex items-center gap-1 text-xs text-muted-foreground",
+              isRecent(created, at) && "text-foreground",
+              newest &&
+                "newest font-semibold text-primary before:size-1.5 before:rounded-full before:bg-primary before:content-['']",
+            )}
+            title={new Date(created).toLocaleString()}
           >
-            {age.label}
+            {ageLabel(created, at)}
           </span>
         )}
         <span className="flex-1" />

@@ -929,6 +929,14 @@ describe("reel preview: review comments", () => {
     expect(await page.locator('.comment-card[data-comment="5"] .comment-age').textContent()).toBe(
       "just now",
     );
+    // Only the newest stands out, though all five were made within the minute.
+    expect(
+      await page
+        .locator(".comment-age.newest")
+        .evaluateAll((ages) =>
+          ages.map((age) => age.closest<HTMLElement>(".comment-card")!.dataset["comment"]),
+        ),
+    ).toEqual(["5"]);
     // One numbered mark per target at this frame.
     expect(await page.locator(".comment-mark").count()).toBe(6);
     await expect.poll(agentFile).toBe(MARKDOWN);
