@@ -462,13 +462,21 @@ select:hover,
   gap: 16px;
 }
 
+/* Play leads the transport; the step buttons around it stay quiet. */
 .play {
   min-width: 88px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--panel);
 }
 
-.play.playing {
+.play:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  filter: brightness(1.1);
+}
+
+.transport-buttons .icon-button {
+  color: var(--muted);
 }
 
 .time {
