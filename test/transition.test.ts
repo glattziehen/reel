@@ -1,17 +1,17 @@
 import { beforeAll, expect, test } from "vitest";
 import { join } from "node:path";
-import { fixtureProject, reelIn, withWorkers, probe, pixel, videoFrame, type Run } from "./reel.ts";
+import { fixtureProject, reelIn, probe, pixel, videoFrame, type Run } from "./reel.ts";
 
 let root: string;
 let run: Run;
 
 beforeAll(async () => {
   root = await fixtureProject("two-clips");
-  run = await reelIn(root, "render", ...withWorkers(["--json"]));
+  run = await reelIn(root, "render", "--workers", "2", "--json");
   expect(run.code, run.stdout + run.stderr).toBe(0);
 });
 
-test("renders two clips with a transition at the derived length", async () => {
+test("joins two workers' segments at the derived length", async () => {
   // 30 + 40 frames, of which the second clip's fade(10) shares 10.
   expect(JSON.parse(run.stdout)).toEqual({
     path: join(root, "render.mp4"),

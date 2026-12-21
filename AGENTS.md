@@ -16,7 +16,7 @@ An agent video harness: a video is a React component whose output is a function 
 
 - `npm run check`: lint, format check, types and tests. Must pass before you open or update a PR; CI runs the same.
 - `npm test` runs the fast Vitest suite, including real Chromium and FFmpeg. Do not mock them.
-- `npm run test:e2e` runs the longer workflows and real-time playback. `npm run bench` checks performance budgets.
+- `npm run test:e2e` runs the longer workflows and real-time playback. `npm run bench` checks performance budgets. The manual render benchmark in `test/bench/` runs separately.
 - `npm run test:all` runs all three groups. To target any file, use e.g. `npm run test:all -- test/frames.test.ts`.
 - `npm run build`: Vite build into `dist/`.
 

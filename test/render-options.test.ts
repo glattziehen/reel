@@ -1,9 +1,18 @@
 import { expect, test } from "vitest";
 import { render } from "../src/cli/commands/render.ts";
 import { UsageError } from "../src/cli/parse.ts";
+import { fixtureProject, reelIn } from "./reel.ts";
+
+test("the CLI reports a bad render option as JSON with exit 2", async () => {
+  const root = await fixtureProject("two-clips");
+  const run = await reelIn(root, "render", "--output", "video.webm", "--json");
+  expect(run.code).toBe(2);
+  expect(JSON.parse(run.stdout)).toEqual({
+    error: '--output must end in .mp4 or .mkv, got "video.webm"',
+  });
+});
 
 test.each([
-  [["--output", "video.webm"], '--output must end in .mp4 or .mkv, got "video.webm"'],
   [["-o", "video"], '--output must end in .mp4 or .mkv, got "video"'],
   [["--codec", "vp9"], '--codec must be h264 or av1, got "vp9"'],
   [

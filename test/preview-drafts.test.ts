@@ -23,20 +23,28 @@ describe("reel preview: background drafts", () => {
       await page.goto(preview.url);
       await allDraftsReady(page);
       const edit = async (file: string, change: () => Promise<void>, stale: string[]) => {
+        // Snapshot the first update before a fast render can turn a chunk ready again.
+        const first = await page.evaluateHandle(() => {
+          const states: string[] = [];
+          const observer = new MutationObserver(() => {
+            const chunks = document.querySelectorAll<HTMLElement>(".timeline-chunk");
+            const current = Array.from(chunks, (chunk) => chunk.dataset["state"]!);
+            if (current.length !== 3 || current.every((state) => state === "ready")) return;
+            states.push(...current);
+            observer.disconnect();
+          });
+          observer.observe(document.body, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["data-state"],
+            childList: true,
+          });
+          return states;
+        });
         await change();
-        // The first plan after the save: what went stale, one of them perhaps rendering already.
-        const changed = await page.waitForFunction(
-          () => {
-            const states = Array.from(
-              document.querySelectorAll<HTMLElement>(".timeline-chunk"),
-              (one) => one.dataset["state"],
-            );
-            return states.some((state) => state !== "ready") ? states : undefined;
-          },
-          null,
-          { polling: 10 },
-        );
-        const now = (await changed.jsonValue())!;
+        await page.waitForFunction((states) => states.length > 0, first);
+        const now = await first.jsonValue();
+        await first.dispose();
         expect(
           ["a", "b", "c"].filter((_, i) => now[i] !== "ready"),
           file,
@@ -74,13 +82,7 @@ describe("reel preview: background drafts", () => {
       };
       expect(await shownWidth()).toBe(160);
       await page.keyboard.press("Home");
-      await choose(page, "select.draft-size", "1");
-      await page.waitForFunction(() =>
-        Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
-          (one) => one.dataset["state"] !== "ready",
-        ),
-      );
-      await allDraftsReady(page);
+      await edit("draft size", () => choose(page, "select.draft-size", "1"), ["a", "b", "c"]);
       expect(await shownWidth()).toBe(320);
     } finally {
       await browser.close();
