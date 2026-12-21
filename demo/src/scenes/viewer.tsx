@@ -6,7 +6,7 @@ const play = 184;
 const pause = play + 60;
 const select = 308;
 const submit = 434;
-const replay = 646;
+const replay = 546;
 export const takeoff = replay + 71;
 
 function Pointer({ frame }: { frame: number }) {
@@ -61,7 +61,7 @@ export function Viewer({ frame: f }: { frame: number }) {
   );
   const saved = f >= submit;
   const open = f >= select && !saved;
-  const count = f < 590 ? 3 : 100;
+  const count = f < 490 ? 3 : 100;
   const t = time / 179;
   // Viewer screenshots are at 3x. Keep interactions in the original CSS pixels.
   return (

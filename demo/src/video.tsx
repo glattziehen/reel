@@ -83,7 +83,7 @@ function Opening() {
 function Review() {
   const f = useFrame() + 90;
   const move = (a: number, b: number) => progress(f, a, b, ease.inOut);
-  const wide = move(90, 111) - move(252, 285) + move(439, 465) - move(612, 641);
+  const wide = move(90, 111) - move(252, 285) + move(439, 465) - move(512, 541);
   const focus = move(252, 285) - move(439, 465);
   const scale = 1.6 - 0.23 * wide + 0.74 * focus;
   const chapters = [
@@ -108,9 +108,9 @@ function Review() {
         <>
           Each frame is a web page.
           <br />
-          Click what you want to
+          Click what you
           <br />
-          change.
+          want to change.
         </>
       ),
     },
@@ -118,20 +118,12 @@ function Review() {
       start: 443,
       title: (
         <>
-          Your agent gets your note, <b>the element and the frame.</b>
-        </>
-      ),
-    },
-    {
-      start: 543,
-      title: (
-        <>
           You see your agent’s edits <b>live in the preview.</b>
         </>
       ),
     },
     {
-      start: 640,
+      start: 540,
       title: (
         <>
           Ready to share?
@@ -185,7 +177,7 @@ function Review() {
         </div>
       </div>
       {f >= takeoff && (
-        <div style={{ opacity: move(takeoff, 735) }}>
+        <div style={{ opacity: move(takeoff, 635) }}>
           <Finale flight={f - takeoff} />
         </div>
       )}
@@ -195,7 +187,7 @@ function Review() {
 
 function Finale({ flight }: { flight?: number }) {
   const frame = useFrame();
-  const f = flight ?? frame + (735 - takeoff);
+  const f = flight ?? frame + (635 - takeoff);
   const reveal = progress(f, 0, 18, ease.out);
   return (
     <div className="demo">
@@ -239,7 +231,7 @@ export default function Video() {
             <Strip />
           </div>
         </Clip>
-        <Clip name="review" frames={645}>
+        <Clip name="review" frames={545}>
           <Review />
         </Clip>
         <Clip name="finale" frames={180}>
