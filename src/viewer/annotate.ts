@@ -3,10 +3,8 @@
 // comment box on it, whose breadcrumb retargets an ancestor; a text selection
 // is kept as a quote; Shift+click adds elements. The listeners sit on the
 // video's document, which the viewer loads afresh on each reload; every
-// outline and mark is drawn in the viewer's own layers over the stage.
-import { MousePointer2, X } from "lucide";
-import { MessageSquarePlus, setLabel } from "./icons.ts";
-import { iconButton } from "./shortcuts.ts";
+// outline and mark is drawn in the viewer's own layers over the stage; the
+// box itself is the viewer's React, which renders `view`.
 import type { ReelPage } from "../runtime/index.ts";
 import { clipAt } from "./clips.ts";
 import {
@@ -16,7 +14,8 @@ import {
   type CommentStore,
   type Target,
 } from "./comments.ts";
-import { el, type Stage } from "./stage.ts";
+import { el, type Box, type Stage } from "./stage.ts";
+import { Store } from "./store.ts";
 
 const EXCERPT = 60;
 
@@ -36,18 +35,32 @@ export type AnnotateHost = {
 /** An unsaved comment: what reopening its element restores. */
 type Draft = { note: string; primary: Element; picks: Element[] };
 
+/** The open comment box, as the viewer draws it. */
+export type CommentBoxView = {
+  /** From the whole video down to the element the box opened on. */
+  crumbs: { label: string; title: string }[];
+  /** The crumb of the comment's first target. */
+  current: number;
+  quote: string | undefined;
+  note: string;
+  /** While the server stores it: typing then would be lost. */
+  saving: boolean;
+  /** The element's box on screen, which the box sits below or above. */
+  at: Box;
+  /** Grows each time the note should take the focus. */
+  focus: number;
+};
+
+export type AnnotateView = {
+  box: CommentBoxView | undefined;
+  /** Whether a click adds a target, as Shift+click does. */
+  multi: boolean;
+  /** How many targets Shift+click added. */
+  picks: number;
+};
+
 export class Annotator {
-  readonly frameComment = el("button", "button primary frame-comment");
-  readonly multi = iconButton(MousePointer2, "Select multiple targets", () => {
-    if (this.escape()) return;
-    this.host.pause();
-    this.multi.ariaPressed = "true";
-  });
-  private readonly pop = el("div", "comment-pop");
-  private readonly crumbs = el("div", "comment-crumbs");
-  private readonly quoteView = el("blockquote", "comment-quote");
-  private readonly input = el("textarea", "comment-input");
-  private readonly add = el("button", "button primary comment-add", "Comment");
+  readonly view = new Store<AnnotateView>({ box: undefined, multi: false, picks: 0 });
   private readonly hoverLayer: HTMLElement;
   private readonly picksLayer: HTMLElement;
   private readonly marksLayer: HTMLElement;
@@ -60,8 +73,13 @@ export class Annotator {
    */
   private anchor: Element | null = null;
   private primary: Element | null = null;
+  /** From the root down to the anchor: what the crumbs retarget to. */
+  private chain: Element[] = [];
   private picks: Element[] = [];
   private quote: string | undefined;
+  private note = "";
+  private saving = false;
+  private multi = false;
   /** Unsaved comments by `draftKey`, in memory only. */
   private readonly drafts = new Map<string, Draft>();
   /** The open box's `draftKey`, taken when it opened: the element may be gone by the time it closes. */
@@ -74,28 +92,64 @@ export class Annotator {
     private readonly store: CommentStore,
   ) {
     const { stage } = host;
-    this.frameComment.addEventListener("click", () => void this.commentOnSelection());
-    this.hoverLayer = stage.overlay("comment-layer", () => this.drawHover());
-    this.picksLayer = stage.overlay("comment-layer", () => this.drawPicks());
-    this.marksLayer = stage.overlay("comment-layer", () => this.drawMarks());
-    this.input.placeholder = "Add a comment";
-    this.input.rows = 3;
-    const footer = el("div", "comment-footer");
-    const close = iconButton(X, "Close and keep draft", () => this.close());
-    const cancel = el("button", "button", "Cancel");
-    footer.append(close, el("span", "spacer"), cancel, this.add);
-    this.pop.append(this.crumbs, this.quoteView, this.input, footer);
-    this.pop.hidden = true;
-    document.body.append(this.pop);
-    this.input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void this.submit();
-    });
-    this.add.addEventListener("click", () => void this.submit());
-    // Cancel drops the draft; Esc and a click elsewhere keep it.
-    cancel.addEventListener("click", () => {
-      this.input.value = "";
-      this.close();
-    });
+    const layer = "comment-layer pointer-events-none absolute inset-0";
+    this.hoverLayer = stage.overlay(layer, () => this.drawHover());
+    this.picksLayer = stage.overlay(layer, () => this.drawPicks());
+    this.marksLayer = stage.overlay(layer, () => this.drawMarks());
+  }
+
+  private get isOpen(): boolean {
+    return this.anchor !== null;
+  }
+
+  /** Select multiple targets: clicks add targets until Esc or a comment. */
+  toggleMulti(): void {
+    if (this.escape()) return;
+    this.host.pause();
+    this.multi = true;
+    this.publish();
+  }
+
+  setNote(note: string): void {
+    this.note = note;
+    this.publish();
+  }
+
+  /** Cancel: drops the draft; Esc and a click elsewhere keep it. */
+  cancel(): void {
+    this.note = "";
+    this.close();
+  }
+
+  /** A crumb was chosen: its element becomes the comment's first target. */
+  retarget(index: number): void {
+    this.primary = this.chain[index] ?? this.primary;
+    this.drawPicks();
+    this.publish(true);
+  }
+
+  /** Tells the viewer what the box shows; `focus` moves the focus to the note. */
+  private publish(focus = false): void {
+    const previous = this.view.get().box;
+    const box: CommentBoxView | undefined =
+      this.anchor === null || this.primary === null
+        ? undefined
+        : {
+            crumbs: this.chain.map((node) => ({
+              label: crumbLabel(node, this.chain[0]!),
+              title:
+                node === this.chain[0]
+                  ? "The whole frame"
+                  : sourceOf(node).source || node.localName,
+            })),
+            current: this.chain.indexOf(this.primary),
+            quote: this.quote,
+            note: this.note,
+            saving: this.saving,
+            at: previous?.at ?? this.host.stage.toScreen(this.boxOf(this.anchor)),
+            focus: (previous?.focus ?? 0) + (focus ? 1 : 0),
+          };
+    this.view.update({ box, multi: this.multi, picks: this.picks.length });
   }
 
   /** Listens on a document the stage loaded. */
@@ -115,7 +169,7 @@ export class Annotator {
     doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
     doc.addEventListener("keydown", (event) => this.host.key(event));
     doc.addEventListener("pointermove", (event) => {
-      this.hover(this.host.playing() || !this.pop.hidden ? null : this.hit(event));
+      this.hover(this.host.playing() || this.isOpen ? null : this.hit(event));
     });
     doc.documentElement.addEventListener("mouseleave", () => this.hover(null));
     // A click while playing only pauses. A click outside an open box only
@@ -135,9 +189,9 @@ export class Annotator {
           this.host.pause();
           return;
         }
-        if ((event.shiftKey || this.multi.ariaPressed === "true") && this.inStage(event.target))
+        if ((event.shiftKey || this.multi) && this.inStage(event.target))
           return event.preventDefault();
-        if (this.pop.hidden || event.detail > 1) return;
+        if (!this.isOpen || event.detail > 1) return;
         swallowed = true;
         this.close();
       },
@@ -150,12 +204,13 @@ export class Annotator {
         event.preventDefault();
         const target = this.hit(event);
         if (swallowed || event.button !== 0 || target === null) return;
-        if (event.shiftKey || this.multi.ariaPressed === "true") {
+        if (event.shiftKey || this.multi) {
           this.picks = this.picks.includes(target)
             ? this.picks.filter((pick) => pick !== target)
             : [...this.picks, target];
           this.openFrame = this.host.frame();
           this.drawPicks();
+          this.publish();
           return;
         }
         const selection = win.getSelection();
@@ -182,7 +237,8 @@ export class Annotator {
     this.host.stage.interactive = false;
   }
 
-  private async commentOnSelection(): Promise<void> {
+  /** Comment on selection or frame: on the picks, or else the whole frame. */
+  async commentOnSelection(): Promise<void> {
     if (this.root() === null || this.host.page() === undefined) return;
     // Pausing seeks the frame under the playhead; the box opens on that one.
     this.host.pause();
@@ -193,7 +249,7 @@ export class Annotator {
 
   /** After every seek: a box or picks belong to the frame they were made at. */
   shown(frame: number): void {
-    if (frame !== this.openFrame && (!this.pop.hidden || this.picks.length > 0)) this.close();
+    if (frame !== this.openFrame && (this.isOpen || this.picks.length > 0)) this.close();
   }
 
   /** Play, or a hot update: the elements may change under the box. */
@@ -206,8 +262,7 @@ export class Annotator {
 
   /** Esc: closes the box, keeping its draft, or drops picks; whether it did. */
   escape(): boolean {
-    if (this.pop.hidden && this.picks.length === 0 && this.multi.ariaPressed !== "true")
-      return false;
+    if (!this.isOpen && this.picks.length === 0 && !this.multi) return false;
     this.close();
     return true;
   }
@@ -261,15 +316,16 @@ export class Annotator {
     };
   }
 
-  private outline(element: Element, className: string): HTMLElement {
-    return outlineBox(this.boxOf(element), className, this.host.stage.zoom);
+  private outline(element: Element, kind: keyof typeof OUTLINE): HTMLElement {
+    const box = this.boxOf(element);
+    const outline = el("div", OUTLINE[kind]);
+    outline.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px;border-width:${2 / this.host.stage.zoom}px`;
+    return outline;
   }
 
   private drawHover(): void {
     const target = this.hovered?.isConnected ? this.hovered : null;
-    this.hoverLayer.replaceChildren(
-      ...(target === null ? [] : [this.outline(target, "comment-outline hover")]),
-    );
+    this.hoverLayer.replaceChildren(...(target === null ? [] : [this.outline(target, "hover")]));
   }
 
   /** The targets, primary first; a hot update may have replaced picked elements, which drop out. */
@@ -281,15 +337,8 @@ export class Annotator {
   }
 
   private drawPicks(): void {
-    setLabel(
-      this.frameComment,
-      MessageSquarePlus,
-      this.picks.length ? "Comment on selection" : "Comment on frame",
-    );
     this.picksLayer.replaceChildren(
-      ...this.selected()
-        .filter((target) => target.isConnected)
-        .map((target) => this.outline(target, "comment-outline picked")),
+      ...this.selected().map((target) => this.outline(target, "picked")),
     );
   }
 
@@ -307,7 +356,11 @@ export class Annotator {
         const corner = `${target.box.x},${target.box.y}`;
         const beside = taken.get(corner) ?? 0;
         taken.set(corner, beside + 1);
-        const mark = el("button", "comment-mark", String(comment.id));
+        const mark = el(
+          "button",
+          "comment-mark pointer-events-auto absolute h-5 min-w-5 cursor-pointer rounded-full bg-primary px-1.5 text-[11px]/5 font-semibold text-primary-foreground shadow-[0_0_0_2px_white]",
+          String(comment.id),
+        );
         mark.title = `Comment ${comment.id}`;
         mark.dataset["comment"] = String(comment.id);
         // Kept the same size on screen whatever the stage's scale.
@@ -331,11 +384,11 @@ export class Annotator {
   }
 
   /** Closing keeps the open comment as a draft; an emptied box drops it. */
-  private close(): void {
+  close(): void {
     if (this.anchor !== null) {
-      if (this.input.value.trim() !== "" && this.primary !== null) {
+      if (this.note.trim() !== "" && this.primary !== null) {
         this.drafts.set(this.openKey, {
-          note: this.input.value,
+          note: this.note,
           primary: this.primary,
           picks: this.picks,
         });
@@ -343,12 +396,13 @@ export class Annotator {
     }
     this.anchor = null;
     this.primary = null;
-    this.multi.ariaPressed = "false";
+    this.chain = [];
+    this.multi = false;
     this.picks = [];
     this.quote = undefined;
-    this.pop.hidden = true;
+    this.note = "";
     this.drawPicks();
-    if (this.pop.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    this.publish();
   }
 
   /**
@@ -363,22 +417,11 @@ export class Annotator {
       chain.unshift(node);
       if (node === root) break;
     }
-    const buttons = chain.map((node) => {
-      const crumb = el("button", "comment-crumb", crumbLabel(node, root));
-      crumb.title = node === root ? "The whole frame" : sourceOf(node).source || node.localName;
-      crumb.addEventListener("click", () => retarget(node));
-      return crumb;
-    });
-    const retarget = (node: Element) => {
-      this.primary = node;
-      buttons.forEach((crumb, i) => crumb.classList.toggle("current", chain[i] === node));
-      this.drawPicks();
-      this.input.focus();
-    };
     const picks = this.picks;
-    if (!this.pop.hidden) this.close();
+    if (this.isOpen) this.close();
     this.picks = picks;
-    this.multi.ariaPressed = "false";
+    this.multi = false;
+    this.chain = chain;
     this.anchor = target;
     this.quote = quote;
     this.openFrame = this.host.frame();
@@ -387,31 +430,18 @@ export class Annotator {
     if (draft !== undefined) {
       this.picks = [...draft.picks, ...this.picks.filter((pick) => !draft.picks.includes(pick))];
     }
-    this.crumbs.replaceChildren(...buttons);
     this.hover(null);
-    this.pop.hidden = false;
-    this.quoteView.hidden = quote === undefined;
-    this.quoteView.textContent = quote ?? "";
-    this.input.value = draft?.note ?? "";
-    retarget(draft?.primary.isConnected ? draft.primary : target);
-
-    // Below the element, or above it when the box would run off the bottom.
-    const rect = this.host.stage.toScreen(this.boxOf(target));
-    const width = this.pop.offsetWidth;
-    const height = this.pop.offsetHeight;
-    const left = Math.min(Math.max(rect.x, 8), innerWidth - width - 8);
-    const below = Math.min(rect.y + rect.h, innerHeight) + 8;
-    const top =
-      below + height > innerHeight - 8 ? Math.max(8, Math.max(rect.y, 0) - height - 8) : below;
-    this.pop.style.left = `${left}px`;
-    this.pop.style.top = `${Math.min(top, innerHeight - height - 8)}px`;
+    this.note = draft?.note ?? "";
+    this.primary = draft?.primary.isConnected ? draft.primary : target;
+    this.drawPicks();
+    this.publish(true);
   }
 
   /** Saves the comment; the box, or its draft, keeps the text until the server has stored it. */
-  private async submit(): Promise<void> {
-    if (this.add.disabled) return;
-    const note = this.input.value.trim();
-    if (note === "") return this.input.focus();
+  async submit(): Promise<void> {
+    if (this.saving) return;
+    const note = this.note.trim();
+    if (note === "") return this.publish(true);
     const page = this.host.page();
     const root = this.root();
     if (page === undefined || root === null || this.primary === null) return this.close();
@@ -419,7 +449,8 @@ export class Annotator {
     const clip = clipAt(page.clips, page.frames, frame);
     const key = this.openKey;
     // Text typed while it saves would be cleared with what was saved.
-    this.add.disabled = this.input.readOnly = true;
+    this.saving = true;
+    this.publish();
     const saved = await this.store.add({
       frame,
       ...(clip?.name === undefined ? {} : { clip: { name: clip.name, frame: frame - clip.start } }),
@@ -427,13 +458,14 @@ export class Annotator {
       ...(this.quote === undefined ? {} : { quote: this.quote }),
       note,
     });
-    this.add.disabled = this.input.readOnly = false;
+    this.saving = false;
+    this.publish();
     if (!saved) return;
     // Closed meanwhile by a seek or play, the box left its text as a draft.
     this.drafts.delete(key);
-    if (this.pop.hidden || this.openKey !== key) return;
+    if (!this.isOpen || this.openKey !== key) return;
     this.doc?.getSelection()?.removeAllRanges();
-    this.input.value = "";
+    this.note = "";
     this.close();
   }
 
@@ -452,11 +484,10 @@ export class Annotator {
   }
 }
 
-export function outlineBox(box: CommentBox, className: string, zoom: number): HTMLElement {
-  const outline = el("div", className);
-  outline.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px;border-width:${2 / zoom}px`;
-  return outline;
-}
+const OUTLINE = {
+  hover: "comment-outline hover absolute rounded-xs border-dashed border-primary",
+  picked: "comment-outline picked absolute rounded-xs border-solid border-primary bg-primary/10",
+};
 
 /** The element's JSX line, or its nearest ancestor's and the tags from there down to it. */
 function sourceOf(element: Element): { source: string; path?: string } {

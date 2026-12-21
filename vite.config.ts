@@ -1,5 +1,6 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
 // `vite build --app` builds every environment: `ssr` is the CLI for Node,
@@ -9,6 +10,8 @@ import { defineConfig } from "vite";
 export default defineConfig({
   builder: {},
   plugins: [
+    // The viewer's stylesheet; no other build imports CSS through Vite.
+    tailwindcss(),
     {
       // The build writes files without the executable bit. npm sets it on the
       // bin when it links the package, so a rebuild under a linked project
@@ -48,8 +51,13 @@ export default defineConfig({
         target: "chrome120",
         // One file: the server sends it by name.
         rolldownOptions: {
-          input: { viewer: "src/viewer/app.ts" },
+          input: { viewer: "src/viewer/main.tsx" },
           output: { entryFileNames: "[name].js", codeSplitting: false },
+          // Base UI marks its modules "use client" for server rendering, which a
+          // browser bundle has no use for.
+          onLog(level, log, handler) {
+            if (log.code !== "MODULE_LEVEL_DIRECTIVE") handler(level, log);
+          },
         },
       },
     },

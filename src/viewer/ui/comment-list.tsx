@@ -1,0 +1,191 @@
+import { Copy, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import type { Comment } from "../comments.ts";
+import type { Session } from "../session.ts";
+import { useStore } from "../store.ts";
+import { Button } from "./coss/button.tsx";
+import { cn } from "./coss/cn.ts";
+
+const ARMED_MS = 3000;
+
+/** The comments in frame order, each with its note editable in place. */
+export function CommentList({ session, hidden }: { session: Session; hidden: boolean }) {
+  const { comments, focus } = useStore(session.view);
+  const list = useRef<HTMLOListElement>(null);
+  // N, P and a click on a mark bring a comment into view; layout, so the focus has moved once the key is handled.
+  useLayoutEffect(() => {
+    if (focus === undefined) return;
+    const card = list.current!.querySelector(`[data-comment="${focus.id}"]`);
+    const target = card?.querySelector<HTMLElement>(
+      focus.part === "jump" ? ".comment-jump" : "textarea",
+    );
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: focus.part === "jump" });
+  }, [focus]);
+  return (
+    <section className="comments flex min-h-0 flex-1 flex-col" hidden={hidden}>
+      <ol ref={list} className="comment-list flex-1 overflow-auto">
+        {comments.length === 0 && (
+          <li className="px-[18px] py-6 leading-relaxed text-muted-foreground">
+            Pause and click to comment
+          </li>
+        )}
+        {comments.map((comment) => (
+          <CommentCard key={comment.id} session={session} comment={comment} />
+        ))}
+      </ol>
+      {comments.length > 0 && (
+        <div className="comments-actions flex items-center justify-between border-t px-[18px] py-3">
+          <Button
+            variant="ghost"
+            size="xs"
+            className="comments-copy"
+            title="Copy all comments"
+            onClick={session.actions.copyAll.run}
+          >
+            <Copy aria-hidden />
+            Copy all
+          </Button>
+          <ArmedButton
+            label="Clear all"
+            armedLabel={`Clear ${comments.length}?`}
+            disarm={comments}
+            act={() => void session.clearComments()}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CommentCard({ session, comment }: { session: Session; comment: Comment }) {
+  const note = useRef<HTMLTextAreaElement>(null);
+  const [value, setValue] = useState(comment.note);
+  // Focused by a key or a mark, the note takes the caret at its end, ready to add to.
+  useLayoutEffect(() => {
+    const { length } = note.current!.value;
+    note.current!.setSelectionRange(length, length);
+  }, []);
+  // The server's copy may lag the keys typed since; edits from another tab are held back while focused.
+  useEffect(() => {
+    if (note.current !== document.activeElement) setValue(comment.note);
+  }, [comment.note]);
+  return (
+    <li
+      className="comment-card border-b px-[18px] pt-3.5 pb-4 focus-within:bg-primary/6"
+      data-comment={comment.id}
+      onFocus={() => session.focused(comment)}
+    >
+      <div className="mb-2 flex items-center gap-1.5">
+        <button
+          type="button"
+          className="comment-jump group inline-flex cursor-pointer items-center gap-[7px] rounded text-left text-primary tabular-nums wrap-anywhere"
+          title="Show this frame"
+          onClick={() => session.jump(comment)}
+        >
+          <span className="comment-id font-medium text-muted-foreground">#{comment.id}</span>
+          <span className="group-hover:underline">f{comment.frame}</span>
+          {comment.clip && (
+            <span className="text-muted-foreground">
+              {comment.clip.name} f{comment.clip.frame}
+            </span>
+          )}
+        </button>
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="xs"
+          className="comment-copy text-muted-foreground"
+          aria-label={`Copy comment ${comment.id}`}
+          onClick={() => void session.copyComment({ ...comment, note: value })}
+        >
+          <Copy aria-hidden />
+          Copy
+        </Button>
+        <ArmedButton
+          className="comment-delete"
+          aria-label={`Delete comment ${comment.id}`}
+          label="Delete"
+          armedLabel="Delete?"
+          act={() => void session.deleteComment(comment.id)}
+        />
+      </div>
+      {comment.quote !== undefined && <Quote text={comment.quote} />}
+      <textarea
+        ref={note}
+        className="comment-note block w-full resize-none overflow-auto rounded-lg border border-input bg-muted px-2.5 py-1.5 text-sm/normal [field-sizing:content] focus:border-primary focus:bg-background focus:outline-none"
+        rows={1}
+        aria-label={`Comment ${comment.id}`}
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value);
+          session.setNote(comment.id, event.target.value);
+        }}
+        onBlur={() => {
+          if (!session.typing(comment.id)) setValue(comment.note);
+        }}
+      />
+    </li>
+  );
+}
+
+export function Quote({ text }: { text: string }) {
+  return (
+    <blockquote className="comment-quote mb-2 line-clamp-3 border-l-2 border-primary pl-2.5 text-muted-foreground">
+      {text}
+    </blockquote>
+  );
+}
+
+/**
+ * Delete and Clear all: the first click arms the button for a few seconds
+ * while a bar drains; a second click acts. A change of `disarm` disarms it.
+ */
+function ArmedButton({
+  label,
+  armedLabel,
+  act,
+  disarm,
+  className,
+  "aria-label": ariaLabel,
+}: {
+  label: string;
+  armedLabel: string;
+  act: () => void;
+  disarm?: unknown;
+  className?: string;
+  "aria-label"?: string;
+}) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => setArmed(false), [disarm]);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), ARMED_MS);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      aria-label={ariaLabel}
+      className={cn(
+        "overflow-hidden text-muted-foreground hover:bg-destructive/8 hover:text-destructive-foreground",
+        armed && "bg-destructive/8 text-destructive-foreground",
+        className,
+      )}
+      onClick={() => {
+        setArmed(!armed);
+        if (armed) act();
+      }}
+    >
+      {armed && (
+        <span
+          className="absolute inset-0 origin-left bg-destructive/16 animate-[drain_var(--armed-ms)_linear_forwards]"
+          style={{ "--armed-ms": `${ARMED_MS}ms` } as CSSProperties}
+        />
+      )}
+      <Trash2 aria-hidden className="relative" />
+      <span className="relative">{armed ? armedLabel : label}</span>
+    </Button>
+  );
+}
