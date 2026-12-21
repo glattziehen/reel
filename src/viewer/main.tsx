@@ -4,9 +4,12 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Session } from "./session.ts";
+import { startTheme } from "./theme.ts";
 import { App } from "./ui/app.tsx";
 import css from "./ui/theme.css?inline";
 
+// Before the styles land, so the first paint has the chosen colours.
+startTheme();
 const style = document.createElement("style");
 style.textContent = css;
 document.head.append(style);

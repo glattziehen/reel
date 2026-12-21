@@ -837,6 +837,41 @@ describe("reel preview: review comments", () => {
     await showsTime("f45 /");
   });
 
+  test("t switches the viewer's theme, not the video's, and a reload keeps it", async () => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    const toast = (text: string) => page.locator(".comment-toast", { hasText: text }).waitFor();
+    await page.keyboard.press("?");
+    expect(await page.getByRole("dialog").innerText()).toContain("Switch theme");
+    await page.keyboard.press("Escape");
+    expect(await theme()).toBe("light");
+    await page.keyboard.press("t");
+    await toast("Theme: light");
+    await page.keyboard.press("t");
+    await toast("Theme: dark");
+    expect(await theme()).toBe("dark");
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe(
+      "rgb(255, 255, 255)",
+    );
+    await page.reload();
+    await showsTime("f45 /");
+    expect(await theme()).toBe("dark");
+    expect(await video().evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(
+      false,
+    );
+    // Typed into a note, t is a letter.
+    await page.keyboard.press("c");
+    await page.locator(".comment-input").pressSequentially("t");
+    expect(await theme()).toBe("dark");
+    await page.keyboard.press("Escape");
+    await page.locator(".comment-pop").waitFor({ state: "hidden" });
+    await page.keyboard.press("t");
+    await toast("Theme: system");
+    expect(await theme()).toBe("light");
+    await page.reload();
+    await showsTime("f45 /");
+    expect(await theme()).toBe("light");
+  });
+
   test("hover outlines the element; a click comments on it; the breadcrumb retargets an ancestor", async () => {
     const headline = await box(".headline");
     await page.mouse.move(headline.x + 20, headline.y + 10);

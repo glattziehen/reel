@@ -22,6 +22,7 @@ import {
 import { keyboard, type Action } from "./shortcuts.ts";
 import { Stage, type Booted, type Box } from "./stage.ts";
 import { Store } from "./store.ts";
+import { nextTheme } from "./theme.ts";
 
 const TOAST_MS = 5000;
 
@@ -47,6 +48,7 @@ export type ActionName =
   | "nextComment"
   | "comment"
   | "copyAll"
+  | "theme"
   | "help";
 
 export type View = {
@@ -213,7 +215,7 @@ export class Session {
 
     const { player } = this;
     const hasComments = () => this.store.comments.length > 0;
-    // In the help's order: the transport, then comments, then the help itself.
+    // In the help's order: the transport, then comments, then the viewer itself.
     this.actions = {
       first: { key: "Home", alias: "gg", label: "First frame", run: () => player.seek(0) },
       backTwo: { key: "h", label: "Back two seconds", run: () => player.step(-2 * player.fps) },
@@ -261,6 +263,11 @@ export class Session {
         run: () =>
           void this.copy(this.store.comments, `Copied ${countLabel(this.store.comments.length)}`),
         enabled: hasComments,
+      },
+      theme: {
+        key: "t",
+        label: "Switch theme: system, light, dark",
+        run: () => this.notify(`Theme: ${nextTheme()}`),
       },
       help: { key: "?", label: "Keyboard shortcuts", run: () => this.setHelp(true) },
     };
