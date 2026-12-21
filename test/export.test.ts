@@ -34,7 +34,7 @@ describe("reel preview: export", () => {
     return page;
   }
 
-  /** Sets the dialog's fields, then starts the export and waits until it has saved. */
+  /** Sets the dialog's fields, renders, and starts the download of a browser without a save picker. */
   async function exportWith(page: Page, fields: Record<string, string>): Promise<void> {
     await page.locator(".export-button").click();
     for (const [field, value] of Object.entries(fields)) {
@@ -45,7 +45,7 @@ describe("reel preview: export", () => {
     }
     await page.locator(".export-start").click();
     await page.locator(".export-save").click({ timeout: 60_000 });
-    await page.locator(".export .status", { hasText: "Saved" }).waitFor();
+    await page.locator(".export .status", { hasText: "Download started" }).waitFor();
   }
 
   /**
@@ -126,6 +126,27 @@ describe("reel preview: export", () => {
     await page.close();
   });
 
+  test("tells the reviewer when the rendered file is gone, without asking for a file", async () => {
+    const page = await open(picker);
+    await page.locator(".export-button").click();
+    await page.locator(".export .range").fill("0-0");
+    await page.locator(".export-start").click();
+    await page.locator(".export-save").waitFor({ timeout: 60_000 });
+    // The server lost the file meanwhile: a newer export pushed it out, or the preview restarted.
+    await page.route(`**${EXPORT_PATH}/*`, (route) => route.fulfill({ status: 404 }));
+
+    await page.locator(".export-save").click();
+
+    await page.locator(".export .status", { hasText: "gone" }).waitFor();
+    expect(await page.locator(".export .status").textContent()).toBe(
+      "The rendered file is gone; export again",
+    );
+    expect(
+      await page.evaluate(() => (window as unknown as { pickerCalls: unknown[] }).pickerCalls),
+    ).toEqual([]);
+    await page.close();
+  });
+
   test("never asks for a file when the render fails", async () => {
     const page = await open(picker);
 
@@ -181,6 +202,19 @@ describe("reel preview: export", () => {
       RENDER_FLAG_HELP.capture,
     );
 
+    // A screen reader reads the text with the icon, without the tooltip.
+    const cdp = await page.context().newCDPSession(page);
+    const { root: tree } = await cdp.send("DOM.getDocument");
+    const { nodeId } = await cdp.send("DOM.querySelector", {
+      nodeId: tree.nodeId,
+      selector: '[aria-label="About Capture"]',
+    });
+    const { nodes } = await cdp.send("Accessibility.getPartialAXTree", {
+      nodeId,
+      fetchRelatives: false,
+    });
+    expect(nodes[0]?.description?.value).toBe(RENDER_FLAG_HELP.capture);
+
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "About Frames" }).hover();
     await page.locator("[data-slot=tooltip-popup]", { hasText: RENDER_FLAG_HELP.range }).waitFor();
@@ -234,19 +268,29 @@ describe("reel preview: export", () => {
     expect(await response.json()).toEqual({ error });
   });
 
-  test("keeps each finished file until it is downloaded, so a second export leaves the first", async () => {
+  test("keeps each finished file until the page deletes it, and only the newest three", async () => {
     const flags = { output: "video.mp4", range: "0-0", draft: true };
     const finish = async () => {
       const response = await post({ project: root, video: "video", flags });
-      return JSON.parse((await response.text()).trimEnd().split("\n").at(-1)!) as { url: string };
+      const { url } = JSON.parse((await response.text()).trimEnd().split("\n").at(-1)!) as {
+        url: string;
+      };
+      return `${preview.origin}${url}`;
     };
-    const first = await finish();
-    const second = await finish();
+    const urls = [await finish(), await finish(), await finish(), await finish()];
+    const remove = (url: string, origin = preview.origin) =>
+      fetch(url, { method: "DELETE", headers: { origin } });
 
-    expect((await fetch(`${preview.origin}${first.url}`)).status).toBe(200);
-    expect((await fetch(`${preview.origin}${second.url}`)).status).toBe(200);
-    // Downloaded whole, a file is removed.
-    expect((await fetch(`${preview.origin}${first.url}`)).status).toBe(404);
+    // The fourth pushed the first out.
+    expect((await fetch(urls[0]!)).status).toBe(404);
+    // A file is served as often as asked: a cancelled save may try again.
+    expect((await fetch(urls[1]!)).status).toBe(200);
+    expect((await fetch(urls[1]!)).status).toBe(200);
+    expect((await fetch(urls[1]!, { method: "HEAD" })).status).toBe(200);
+    expect((await remove(urls[1]!, "http://evil.example")).status).toBe(403);
+    expect((await remove(urls[1]!)).status).toBe(204);
+    expect((await fetch(urls[1]!, { method: "HEAD" })).status).toBe(404);
+    expect((await fetch(urls[2]!)).status).toBe(200);
   });
 
   test("refuses a second export while one runs, and stops the render and its files when the request closes", async () => {

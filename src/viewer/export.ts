@@ -7,8 +7,12 @@ import { EXPORT_PATH, type ExportEvent, type ExportRequest } from "./protocol.ts
 export type ExportTarget = {
   /** The file's name, as the reviewer picked it. */
   name: string;
-  /** Saves the finished file at `url` there; aborting `signal` leaves the file as it was. */
-  save(url: string, signal: AbortSignal): Promise<void>;
+  /**
+   * Saves the finished file at `url` there, resolving with the line to show.
+   * Aborting `signal` stops the write; a picked file may then be empty or
+   * partial, as the picker empties it when it is picked.
+   */
+  save(url: string, signal: AbortSignal): Promise<string>;
 };
 
 /** The File System Access API's save picker, in Chromium only, so not in TypeScript's DOM types. */
@@ -34,6 +38,8 @@ export async function pickTarget(
       save: async (url, signal) => {
         signal.throwIfAborted();
         download(url, suggestedName);
+        // The browser downloads on its own; the server keeps the file until it stops.
+        return "Download started";
       },
     };
   let handle;
@@ -58,10 +64,21 @@ export async function pickTarget(
       if (!response.ok || response.body === null)
         throw new Error(`could not fetch the export: ${response.status}`);
       // Streamed: the file never sits whole in the page's memory.
-      // An aborted pipe aborts the writable, which discards what it wrote.
       await response.body.pipeTo(await handle.createWritable(), { signal });
+      // Saved: the server need not keep it.
+      await fetch(url, { method: "DELETE" }).catch(() => {});
+      return `Saved ${handle.name}`;
     },
   };
+}
+
+/**
+ * Whether the server still has the finished file at `url`. Asked before the
+ * picker opens: the picker empties the file it picks, which a missing export
+ * could not fill.
+ */
+export async function isExportKept(url: string): Promise<boolean> {
+  return (await fetch(url, { method: "HEAD" })).ok;
 }
 
 function download(url: string, name: string): void {

@@ -12,7 +12,7 @@ import {
   type Container,
   type RenderFlags,
 } from "../../render/options.ts";
-import { pickTarget, renderCommand, requestExport } from "../export.ts";
+import { isExportKept, pickTarget, renderCommand, requestExport } from "../export.ts";
 import type { Session } from "../session.ts";
 import { useStore } from "../store.ts";
 import { Button } from "./coss/button.tsx";
@@ -44,7 +44,7 @@ type Phase =
   | { state: "form" }
   | { state: "rendering"; done: number; total: number; abort: AbortController }
   | { state: "rendered"; url: string; text: string; failed: boolean }
-  | { state: "saving"; url: string; abort: AbortController }
+  | { state: "saving"; abort: AbortController }
   | { state: "ended"; text: string; failed: boolean };
 
 /** A field's value as a flag: empty leaves the flag at its default. */
@@ -135,7 +135,8 @@ export function ExportDialog({ session }: { session: Session }) {
 
   /**
    * Asks where to save the rendered file, on the click itself as the picker
-   * requires, and writes it there. A cancelled picker or save keeps the file
+   * requires (the check before it takes milliseconds of the click's few
+   * seconds), and writes it there. A cancelled picker or save keeps the file
    * on the server to save again.
    */
   const save = async (url: string) => {
@@ -143,6 +144,10 @@ export function ExportDialog({ session }: { session: Session }) {
       setPhase({ state: "rendered", url, text, failed });
     let target;
     try {
+      if (!(await isExportKept(url))) {
+        setPhase({ state: "ended", text: "The rendered file is gone; export again", failed: true });
+        return;
+      }
       target = await pickTarget(name, container);
     } catch (error) {
       again(error instanceof Error ? error.message : String(error), true);
@@ -150,10 +155,9 @@ export function ExportDialog({ session }: { session: Session }) {
     }
     if (target === undefined) return;
     const abort = new AbortController();
-    setPhase({ state: "saving", url, abort });
+    setPhase({ state: "saving", abort });
     try {
-      await target.save(url, abort.signal);
-      setPhase({ state: "ended", text: `Saved ${target.name}`, failed: false });
+      setPhase({ state: "ended", text: await target.save(url, abort.signal), failed: false });
     } catch (error) {
       if (abort.signal.aborted) again("Save cancelled", false);
       else again(error instanceof Error ? error.message : String(error), true);

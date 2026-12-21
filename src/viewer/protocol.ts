@@ -25,8 +25,9 @@ export const CHUNKS_PATH = "/__reel/chunks/";
 
 /**
  * Exports: `POST` an `ExportRequest`, answered with one `ExportEvent` per
- * line while `reel render` runs; then `GET` the `done` event's `url` for the
- * file. Closing the request stops the render.
+ * line while `reel render` runs; closing the request stops the render. Then
+ * `GET` or `HEAD` the `done` event's `url` for the file, and `DELETE` it once
+ * saved.
  */
 export const EXPORT_PATH = "/__reel/export";
 

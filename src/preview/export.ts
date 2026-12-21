@@ -31,22 +31,18 @@ type Ended =
   | Omit<Extract<ExportEvent, { type: "done" }>, "url">
   | Extract<ExportEvent, { type: "error" }>;
 
-/** A finished file, served at `EXPORT_PATH/<id>` until it has been downloaded once. */
-type Exported = {
-  id: string;
-  dir: string;
-  path: string;
-  name: string;
-  container: Container;
-  expiry: ReturnType<typeof setTimeout>;
-};
+/**
+ * A finished file, served at `EXPORT_PATH/<id>` until the page says it is
+ * saved, a newer export pushes it out, or the preview stops.
+ */
+type Exported = { id: string; dir: string; path: string; name: string; container: Container };
 
-/** How long a finished file waits for its download: a tab that went away leaves it behind. */
-const EXPORT_KEEP_MS = 10 * 60_000;
+/** Finished files kept unsaved: a tab that went away leaves its file behind. */
+const EXPORTS_KEPT = 3;
 
 export type Exports = {
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
-  /** Stops a running export and removes the files not yet downloaded. */
+  /** Stops a running export and removes the files not yet saved. */
   close(): Promise<void>;
 };
 
@@ -66,7 +62,6 @@ export function createExports(
   const remove = async (file: Exported) => {
     if (files.get(file.id) !== file) return;
     files.delete(file.id);
-    clearTimeout(file.expiry);
     await removeQuietly(file.dir);
   };
 
@@ -144,10 +139,10 @@ export function createExports(
         return;
       }
       const id = randomUUID();
-      const expiry = setTimeout(() => void remove(files.get(id)!), EXPORT_KEEP_MS);
-      expiry.unref();
-      files.set(id, { id, dir, path, name: flags.output!, container, expiry });
+      files.set(id, { id, dir, path, name: flags.output!, container });
       dir = undefined;
+      // A Map iterates in insertion order: the first is the oldest.
+      if (files.size > EXPORTS_KEPT) await remove(files.values().next().value!);
       send({ ...ended, url: `${EXPORT_PATH}/${id}` });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -217,24 +212,43 @@ export function createExports(
       });
     });
 
-  const download = async (id: string, response: ServerResponse) => {
-    const file = files.get(id);
-    if (file === undefined) {
+  /**
+   * `GET` or `HEAD` sends a finished file, as often as asked: a save the
+   * page cancels may be tried again. `DELETE` from the page, once it has
+   * saved the file, removes it.
+   */
+  const file = async (request: IncomingMessage, response: ServerResponse, id: string) => {
+    const exported = files.get(id);
+    if (request.method === "DELETE") {
+      if (!isOwnOrigin(request)) response.writeHead(403).end();
+      else if (exported === undefined) response.writeHead(404).end();
+      else {
+        await remove(exported);
+        response.writeHead(204).end();
+      }
+      return;
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.writeHead(405).end();
+      return;
+    }
+    if (exported === undefined) {
       response.writeHead(404).end();
       return;
     }
-    const { size } = await stat(file.path);
+    const { size } = await stat(exported.path);
     response.writeHead(200, {
-      "content-type": CONTAINERS[file.container],
+      "content-type": CONTAINERS[exported.container],
       "content-length": size,
-      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(exported.name)}`,
       "cache-control": "no-store",
     });
-    // Removed once downloaded whole; a client that goes away may ask again until it expires.
-    await pipeline(createReadStream(file.path), response).then(
-      () => remove(file),
-      () => {},
-    );
+    if (request.method === "HEAD") {
+      response.end();
+      return;
+    }
+    // A client that goes away ends the copy; nothing is thrown.
+    await pipeline(createReadStream(exported.path), response).catch(() => {});
   };
 
   return {
@@ -249,8 +263,8 @@ export function createExports(
         });
         return true;
       }
-      if (path.startsWith(`${EXPORT_PATH}/`) && request.method === "GET") {
-        download(path.slice(EXPORT_PATH.length + 1), response).catch(() => {
+      if (path.startsWith(`${EXPORT_PATH}/`)) {
+        file(request, response, path.slice(EXPORT_PATH.length + 1)).catch(() => {
           if (!response.headersSent) response.writeHead(500).end();
         });
         return true;
