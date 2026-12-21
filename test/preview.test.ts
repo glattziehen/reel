@@ -962,7 +962,7 @@ describe("reel preview: review comments", () => {
 
   test("a comment's Copy copies only that comment as a prompt", async () => {
     await page.locator('.comment-card[data-comment="1"] .comment-copy').click();
-    await page.locator(".comment-toast", { hasText: "Copied comment 1" }).waitFor();
+    await page.locator(".comment-toast", { hasText: "Copied the comment" }).waitFor();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       PROMPT.slice(0, PROMPT.indexOf("---\n") + 4),
     );
@@ -1158,7 +1158,8 @@ describe("reel preview: review comments", () => {
     await page.getByRole("button", { name: "Next comment" }).click();
     await showsTime("f45 /");
     await page.getByRole("button", { name: "Next comment" }).click();
-    expect(await page.locator(".comment-card:focus-within .comment-id").textContent()).toBe("#2");
+    expect(await page.locator(".comment-card:focus-within").getAttribute("data-comment")).toBe("2");
+    await page.locator('.comment-card:focus-within [title="Frame 45"]').waitFor();
     await page.locator('[data-comment="9"] .comment-delete').dblclick();
     await expect.poll(ids).not.toContain("9");
   });

@@ -1,4 +1,4 @@
-import { Copy, Trash2 } from "lucide-react";
+import { Copy, Film, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ageLabel, isRecent, newestId } from "../age.ts";
 import type { Comment } from "../comments.ts";
@@ -109,11 +109,17 @@ function CommentCard({
           title="Show this frame"
           onClick={() => session.jump(comment)}
         >
-          <span className="comment-id font-medium text-muted-foreground">#{comment.id}</span>
-          <span className="group-hover:underline">f{comment.frame}</span>
+          <span className="inline-flex items-center gap-1" title={`Frame ${comment.frame}`}>
+            <Film aria-hidden className="size-3.5 text-muted-foreground" />
+            <span className="sr-only">Frame </span>
+            <span className="group-hover:underline">{comment.frame}</span>
+          </span>
           {comment.clip && (
-            <span className="text-muted-foreground">
-              {comment.clip.name} f{comment.clip.frame}
+            <span
+              className="text-muted-foreground"
+              title={`${comment.clip.name}, frame ${comment.clip.frame}`}
+            >
+              {comment.clip.name}
             </span>
           )}
         </button>

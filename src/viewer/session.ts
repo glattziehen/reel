@@ -332,7 +332,7 @@ export class Session {
   async deleteComment(id: number): Promise<void> {
     const removed = await this.store.remove([id]);
     if (removed.length === 0) return;
-    this.notify(`Deleted comment ${id}`, () => this.store.restore(removed));
+    this.notify("Deleted the comment", () => this.store.restore(removed));
   }
 
   async clearComments(): Promise<void> {
@@ -343,7 +343,7 @@ export class Session {
 
   /** Copies one comment as a prompt, with its note as typed. */
   copyComment(comment: Comment): Promise<void> {
-    return this.copy([comment], `Copied comment ${comment.id}`);
+    return this.copy([comment], "Copied the comment");
   }
 
   /** Copies the comments as a prompt to paste into an agent. */
