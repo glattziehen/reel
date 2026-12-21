@@ -7,8 +7,8 @@ import { EXPORT_PATH, type ExportEvent, type ExportRequest } from "./protocol.ts
 export type ExportTarget = {
   /** The file's name; its extension picks the container. */
   name: string;
-  /** Saves the finished file at `url` there. */
-  save(url: string): Promise<void>;
+  /** Saves the finished file at `url` there; aborting `signal` leaves the file as it was. */
+  save(url: string, signal: AbortSignal): Promise<void>;
 };
 
 /** The File System Access API's save picker, in Chromium only, so not in TypeScript's DOM types. */
@@ -25,7 +25,13 @@ type SavePicker = (options: {
 export async function pickTarget(suggestedName: string): Promise<ExportTarget | undefined> {
   const picker = (window as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   if (picker === undefined)
-    return { name: suggestedName, save: async (url) => download(url, suggestedName) };
+    return {
+      name: suggestedName,
+      save: async (url, signal) => {
+        signal.throwIfAborted();
+        download(url, suggestedName);
+      },
+    };
   let handle;
   try {
     handle = await picker({
@@ -41,12 +47,13 @@ export async function pickTarget(suggestedName: string): Promise<ExportTarget | 
   }
   return {
     name: handle.name,
-    async save(url) {
-      const response = await fetch(url);
+    async save(url, signal) {
+      const response = await fetch(url, { signal });
       if (!response.ok || response.body === null)
         throw new Error(`could not fetch the export: ${response.status}`);
       // Streamed: the file never sits whole in the page's memory.
-      await response.body.pipeTo(await handle.createWritable());
+      // An aborted pipe aborts the writable, which discards what it wrote.
+      await response.body.pipeTo(await handle.createWritable(), { signal });
     },
   };
 }

@@ -4,6 +4,8 @@ import { UsageError } from "../../cli/parse.ts";
 import {
   CODECS,
   CONTAINERS,
+  DEFAULT_CODEC,
+  defaultCapture,
   parseRenderFlags,
   type Codec,
   type Container,
@@ -16,50 +18,27 @@ import { Button } from "./coss/button.tsx";
 import { Dialog, DialogPopup, DialogTitle } from "./coss/dialog.tsx";
 import { Field, inputClass, selectClass } from "./field.tsx";
 
-/** The form's values as typed; empty means the render's default. */
-type Form = {
-  draft: boolean;
-  container: Container;
-  codec: Codec;
-  preset: string;
-  crf: string;
-  fps: string;
-  scale: string;
-  capture: string;
-  scene: string;
-  range: string;
-};
+/** The flags the form sets; the file's name sets `output`. */
+type FormFlags = Omit<RenderFlags, "output">;
 
-const EMPTY: Form = {
-  draft: false,
-  container: ".mp4",
-  codec: "h264",
-  preset: "",
-  crf: "",
-  fps: "",
-  scale: "",
-  capture: "",
-  scene: "",
-  range: "",
-};
+/** Each flag's field; a flag added to `RENDER_FLAGS` fails the type check until the form has it. */
+const LABELS = {
+  draft: "Quality",
+  codec: "Codec",
+  preset: "Preset",
+  crf: "CRF",
+  fps: "Frame rate",
+  scale: "Scale",
+  capture: "Capture",
+  scene: "Scene",
+  range: "Frames",
+} satisfies Record<keyof FormFlags, string>;
 
 /** Where an export is: being set up, rendering, or ended with a line to show. */
 type Phase =
   | { state: "form" }
   | { state: "rendering"; done: number; total: number; abort: AbortController }
   | { state: "ended"; text: string; failed: boolean };
-
-/** The form as `reel render` flags, leaving out what is at its default. */
-function flagsOf(form: Form, output: string): RenderFlags {
-  const flags: RenderFlags = { output };
-  if (form.draft) flags.draft = true;
-  if (form.codec !== "h264") flags.codec = form.codec;
-  for (const name of ["preset", "crf", "fps", "scale", "capture", "scene", "range"] as const) {
-    const value = form[name].trim();
-    if (value !== "") flags[name] = value;
-  }
-  return flags;
-}
 
 /** The message of the flags' first fault, or `undefined` when `reel render` takes them. */
 function faultOf(flags: RenderFlags): string | undefined {
@@ -76,21 +55,43 @@ function faultOf(flags: RenderFlags): string | undefined {
 export function ExportDialog({ session }: { session: Session }) {
   const { size, clips } = useStore(session.view);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState<FormFlags>({});
+  const [container, setContainer] = useState<Container>(".mp4");
+  /** The flags of the last export started, with the picked file's name, shown until the form changes. */
+  const [submitted, setSubmitted] = useState<RenderFlags>();
   const [phase, setPhase] = useState<Phase>({ state: "form" });
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const set = (patch: Partial<Form>) => {
-    setForm((last) => ({ ...last, ...patch }));
+  const edited = () => {
+    setSubmitted(undefined);
     setPhase((last) => (last.state === "ended" ? { state: "form" } : last));
   };
-  const name = `${session.video}${form.container}`;
-  const flags = flagsOf(form, name);
+  /** Sets flags; an empty value or `false` leaves the flag at its default. */
+  const set = (patch: FormFlags) => {
+    setForm((last) => {
+      const next: FormFlags = { ...last, ...patch };
+      for (const name of Object.keys(next) as (keyof FormFlags)[]) {
+        if (next[name] === "" || next[name] === false || next[name] === undefined)
+          delete next[name];
+      }
+      return next;
+    });
+    edited();
+  };
+  const name = `${session.video}${container}`;
+  const flags: RenderFlags = { output: name, ...form };
   const fault = faultOf(flags);
-  const command = renderCommand(session.video, flags);
-  const defaults = CODECS[form.codec].defaults[form.draft ? "draft" : "full"];
-  const scenes = [...new Set(clips.flatMap(({ clip }) => clip.name ?? []))];
+  const command = renderCommand(session.video, submitted ?? flags);
+  const codec = (form.codec ?? DEFAULT_CODEC) as Codec;
+  const known = Object.hasOwn(CODECS, codec);
+  const defaults = known ? CODECS[codec].defaults[form.draft ? "draft" : "full"] : undefined;
+  // "" is the whole video's option, so a clip named "" is not offered.
+  const scenes = [...new Set(clips.flatMap(({ clip }) => (clip.name ? [clip.name] : [])))];
   const rendering = phase.state === "rendering";
+  const percent =
+    phase.state === "rendering" && phase.total > 0
+      ? Math.floor((phase.done / phase.total) * 100)
+      : 0;
 
   const start = async () => {
     const target = await pickTarget(name).catch((error: unknown) => {
@@ -100,6 +101,7 @@ export function ExportDialog({ session }: { session: Session }) {
     if (target === undefined) return;
     // The picked name decides the container: a .mkv picked for a .mp4 suggestion writes Matroska.
     const picked = { ...flags, output: target.name };
+    setSubmitted(picked);
     const pickedFault = faultOf(picked);
     if (pickedFault !== undefined) {
       setPhase({ state: "ended", text: pickedFault, failed: true });
@@ -114,7 +116,7 @@ export function ExportDialog({ session }: { session: Session }) {
         (count, total) => setPhase({ state: "rendering", done: count, total, abort }),
         abort.signal,
       );
-      await target.save(done.url);
+      await target.save(done.url, abort.signal);
       const wall = (performance.now() - started) / 1000;
       const findings =
         done.findings.length === 0
@@ -144,9 +146,15 @@ export function ExportDialog({ session }: { session: Session }) {
 
   return (
     <>
-      <Button variant="outline" className="export-button" onClick={() => setOpen(true)}>
+      {/* While a render runs with the dialog closed, its button shows how far it is. */}
+      <Button
+        variant="outline"
+        className="export-button tabular-nums"
+        title={rendering ? "Exporting; open to follow or cancel" : "Export the video to a file"}
+        onClick={() => setOpen(true)}
+      >
         <Download aria-hidden />
-        Export
+        {rendering ? `Export ${percent}%` : "Export"}
       </Button>
       <Dialog
         open={open}
@@ -156,7 +164,7 @@ export function ExportDialog({ session }: { session: Session }) {
         <DialogPopup className="export max-w-md overflow-y-auto p-4">
           <DialogTitle className="mb-4 py-2">Export {session.video}</DialogTitle>
           <fieldset disabled={rendering} className="grid grid-cols-2 gap-3">
-            <Field label="Quality">
+            <Field label={LABELS.draft}>
               <select
                 className={`${selectClass} quality`}
                 value={form.draft ? "draft" : "full"}
@@ -171,8 +179,11 @@ export function ExportDialog({ session }: { session: Session }) {
             <Field label="Format">
               <select
                 className={`${selectClass} container`}
-                value={form.container}
-                onChange={(event) => set({ container: event.target.value as Container })}
+                value={container}
+                onChange={(event) => {
+                  setContainer(event.target.value as Container);
+                  edited();
+                }}
               >
                 {Object.keys(CONTAINERS).map((extension) => (
                   <option key={extension} value={extension}>
@@ -181,13 +192,14 @@ export function ExportDialog({ session }: { session: Session }) {
                 ))}
               </select>
             </Field>
-            <Field label="Codec">
+            <Field label={LABELS.codec}>
               <select
                 className={`${selectClass} codec`}
-                value={form.codec}
-                onChange={(event) =>
-                  set({ codec: event.target.value as Codec, preset: "", crf: "" })
-                }
+                value={codec}
+                onChange={(event) => {
+                  const picked = event.target.value;
+                  set({ codec: picked === DEFAULT_CODEC ? "" : picked, preset: "", crf: "" });
+                }}
               >
                 {(Object.keys(CODECS) as Codec[]).map((codec) => (
                   <option key={codec} value={codec}>
@@ -196,77 +208,83 @@ export function ExportDialog({ session }: { session: Session }) {
                 ))}
               </select>
             </Field>
-            <Field label="Preset">
+            <Field label={LABELS.preset}>
               <select
                 className={`${selectClass} preset`}
-                value={form.preset}
+                value={form.preset ?? ""}
                 onChange={(event) => set({ preset: event.target.value })}
               >
-                <option value="">Default ({defaults.preset})</option>
-                {CODECS[form.codec].presets.map((preset) => (
+                <option value="">Default ({defaults?.preset})</option>
+                {(known ? CODECS[codec].presets : []).map((preset) => (
                   <option key={preset} value={preset}>
                     {preset}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field label={`CRF (0–${CODECS[form.codec].maxCrf}, lower is better)`}>
+            <Field
+              label={`${LABELS.crf} (0–${known ? CODECS[codec].maxCrf : ""}, lower is better)`}
+            >
               <input
                 className={`${inputClass} crf`}
                 inputMode="numeric"
-                placeholder={String(defaults.crf)}
-                value={form.crf}
+                placeholder={String(defaults?.crf ?? "")}
+                value={form.crf ?? ""}
                 onChange={(event) => set({ crf: event.target.value })}
               />
             </Field>
-            <Field label="Frame rate">
+            <Field label={LABELS.fps}>
               <input
                 className={`${inputClass} fps`}
                 inputMode="numeric"
                 placeholder={size === undefined ? "video's" : String(size.fps)}
-                value={form.fps}
+                value={form.fps ?? ""}
                 onChange={(event) => set({ fps: event.target.value })}
               />
             </Field>
-            <Field label="Scale">
+            <Field label={LABELS.scale}>
               <input
                 className={`${inputClass} scale`}
                 inputMode="decimal"
                 disabled={form.draft}
                 placeholder="1"
-                value={form.scale}
+                value={form.scale ?? ""}
                 onChange={(event) => set({ scale: event.target.value })}
               />
             </Field>
-            <Field label="Capture">
+            <Field label={LABELS.capture}>
               <input
                 className={`${inputClass} capture`}
                 inputMode="decimal"
                 disabled={form.draft}
-                placeholder={form.draft ? "" : String(Math.max(2, Number(form.scale) || 1))}
-                value={form.capture}
+                placeholder={form.draft ? "" : String(defaultCapture(Number(form.scale) || 1))}
+                value={form.capture ?? ""}
                 onChange={(event) => set({ capture: event.target.value })}
               />
             </Field>
-            <Field label="Scene">
+            <Field label={LABELS.scene}>
+              {/* Options are indices, so a scene keeps its name exactly, whatever it is. */}
               <select
                 className={`${selectClass} scene`}
-                value={form.scene}
-                onChange={(event) => set({ scene: event.target.value })}
+                value={form.scene === undefined ? "" : String(scenes.indexOf(form.scene))}
+                onChange={(event) => {
+                  const index = event.target.value;
+                  set({ scene: index === "" ? "" : scenes[Number(index)]! });
+                }}
               >
                 <option value="">Whole video</option>
-                {scenes.map((scene) => (
-                  <option key={scene} value={scene}>
+                {scenes.map((scene, index) => (
+                  <option key={scene} value={String(index)}>
                     {scene}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field label="Frames">
+            <Field label={LABELS.range}>
               <input
                 className={`${inputClass} range`}
                 placeholder="all, or a-b"
-                value={form.range}
+                value={form.range ?? ""}
                 onChange={(event) => set({ range: event.target.value })}
               />
             </Field>
