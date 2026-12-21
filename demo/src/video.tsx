@@ -1,9 +1,9 @@
 import { Sunrise } from "./paint/sunrise";
 import { Strip } from "./scenes/strip";
-import { Birds } from "./paint/birds";
+import { Flock } from "./paint/birds";
 import { Clip, Montage, Reel, ease, lerp, progress, useFrame } from "reel";
 import { Filters } from "./paint/filters";
-import { Viewer, takeoff } from "./scenes/viewer";
+import { Viewer, takeoff, replay } from "./scenes/viewer";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
@@ -108,9 +108,7 @@ function Review() {
         <>
           Each frame is a web page.
           <br />
-          Click what you
-          <br />
-          want to change.
+          Click what needs to change.
         </>
       ),
     },
@@ -203,12 +201,24 @@ function Finale({ flight }: { flight?: number }) {
       <h2 className="tagline" style={{ opacity: progress(f, 108, 128, ease.out) }}>
         Collaborate with <b>your agent.</b>
       </h2>
-      <svg width="1920" height="1080" style={{ position: "absolute" }}>
-        <g transform="translate(674 212) scale(1.456)">
-          <Birds count={100} t={1} flight={f} />
-        </g>
-      </svg>
     </div>
+  );
+}
+
+// Once playback resumes, the flock can fly beyond the painting's edges.
+function Flyout() {
+  const frame = useFrame() - (90 + 135 + 138 + replay - 90);
+  if (frame < 0) return null;
+  return (
+    <svg
+      width="1920"
+      height="1080"
+      style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+    >
+      <g transform="translate(674 212) scale(1.456)">
+        <Flock frame={frame} />
+      </g>
+    </svg>
   );
 }
 
@@ -238,6 +248,7 @@ export default function Video() {
           <Finale />
         </Clip>
       </Montage>
+      <Flyout />
     </Reel>
   );
 }

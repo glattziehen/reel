@@ -6,7 +6,7 @@ const play = 184;
 const pause = play + 60;
 const select = 308;
 const submit = 434;
-const replay = 546;
+export const replay = 546;
 export const takeoff = replay + 71;
 
 function Pointer({ frame }: { frame: number }) {
@@ -61,14 +61,14 @@ export function Viewer({ frame: f }: { frame: number }) {
   );
   const saved = f >= submit;
   const open = f >= select && !saved;
-  const count = f < 490 ? 3 : 100;
+  const count = f < 490 ? 3 : f < replay ? 100 : 0;
   const t = time / 179;
   // Viewer screenshots are at 3x. Keep interactions in the original CSS pixels.
   return (
     <div className="viewer">
       <img src="/viewer.png" alt="" width="1100" />
       <div className="painting">
-        <Sunrise id="review" t={t} count={count} flight={Math.max(0, f - takeoff)} />
+        <Sunrise id="review" t={t} count={count} />
       </div>
       <div className="clock" data-allow="text_too_small">
         {time} / 179　 0:0{(time / 30).toFixed(2)} / 0:06.00

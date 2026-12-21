@@ -10,17 +10,7 @@ const ripples = Array.from({ length: 105 }, (_, i) => ({
 }));
 
 // A gouache study.
-export function Sunrise({
-  t,
-  id,
-  count,
-  flight,
-}: {
-  t: number;
-  id: string;
-  count: number;
-  flight?: number;
-}) {
+export function Sunrise({ t, id, count }: { t: number; id: string; count: number }) {
   const mix = (night: string, day: string) =>
     `color-mix(in oklab, ${night} ${(1 - t) * 100}%, ${day})`;
   const y = lerp(300, 133.33, t);
@@ -74,7 +64,7 @@ export function Sunrise({
           })}
         </g>
         <Canvas id={id} />
-        <Birds t={t} count={count} flight={flight} />
+        {count !== 0 && <Birds t={t} count={count} />}
       </svg>
       <Landscape t={t} />
     </div>
