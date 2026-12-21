@@ -33,17 +33,19 @@ function fixVolumes(fix: string): string[] {
   return [...fix.matchAll(/ to ([\d.]+) \(now/g)].map((match) => match[1]!);
 }
 
+async function mix(project: string, ...args: string[]) {
+  const result = await reelWith({ cwd: project }, "audio", "--json", ...args);
+  return { code: result.code, json: JSON.parse(result.stdout) as MixJson };
+}
+
 describe("reel audio without a file: the video's mix", () => {
-  async function mix(root: string, ...args: string[]) {
-    const [json, text] = await Promise.all([
-      reelWith({ cwd: root }, "audio", "--json", ...args),
-      reelWith({ cwd: root }, "audio", ...args),
-    ]);
-    return { code: json.code, json: JSON.parse(json.stdout) as MixJson, text: text.stdout };
+  async function mixWithText(root: string) {
+    const [report, text] = await Promise.all([mix(root), reelIn(root, "audio")]);
+    return { ...report, text: text.stdout };
   }
 
   test("levels each track and scene, tells the voice, and finds it buried", async () => {
-    const { code, json, text } = await mix(await fixtureProject("checks/voice_buried"));
+    const { code, json, text } = await mixWithText(await fixtureProject("checks/voice_buried"));
 
     expect(code).toBe(0);
     expect(json).toMatchObject({ fps: 30, frames: 180 });
@@ -81,7 +83,7 @@ export default function Video() {
 `,
     );
 
-    const { json, text } = await mix(root);
+    const { json, text } = await mixWithText(root);
 
     expect(json.tracks).toEqual([
       expect.objectContaining({ src: "public/music.mp3", frames: [0, 179], ranOut: true }),
@@ -219,7 +221,7 @@ export default function Video() {
   });
 
   test("a video without sound reports its scenes and nothing else", async () => {
-    const { code, json, text } = await mix(await fixtureProject("two-clips"));
+    const { code, json, text } = await mixWithText(await fixtureProject("two-clips"));
 
     expect(code).toBe(0);
     expect(json).toMatchObject({ tracks: [], limiter: [], silences: [], findings: [] });
@@ -350,11 +352,6 @@ describe("data-loudness: each track levelled in the mix", () => {
       ]),
     ]);
   });
-
-  async function mix(project: string, ...args: string[]) {
-    const result = await reelWith({ cwd: project }, "audio", "--json", ...args);
-    return { code: result.code, json: JSON.parse(result.stdout) as MixJson };
-  }
 
   /** `value` within `tolerance` dB of `want`. */
   const near = (value: number | undefined, want: number, tolerance = 0.15) =>
