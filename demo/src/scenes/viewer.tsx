@@ -52,7 +52,7 @@ function Pointer({ frame }: { frame: number }) {
 export function Viewer({ frame: f }: { frame: number }) {
   const playing = (f >= play && f < pause) || (f >= replay && f < replay + 71);
   const time =
-    Math.min(f, 90) -
+    90 -
     Math.round(42 * progress(f, 130, 155, ease.inOut)) +
     Math.min(60, Math.max(0, f - play)) +
     Math.min(71, Math.max(0, f - replay));
@@ -68,12 +68,7 @@ export function Viewer({ frame: f }: { frame: number }) {
     <div className="viewer">
       <img src="/viewer.png" alt="" width="1100" />
       <div className="painting">
-        <Sunrise
-          id={f < 90 ? "opening" : "review"}
-          t={t}
-          count={count}
-          flight={Math.max(0, f - takeoff)}
-        />
+        <Sunrise id="review" t={t} count={count} flight={Math.max(0, f - takeoff)} />
       </div>
       <div className="clock" data-allow="text_too_small">
         {time} / 179　 0:0{(time / 30).toFixed(2)} / 0:06.00

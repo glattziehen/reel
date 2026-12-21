@@ -1,6 +1,6 @@
 # The README's demo video
 
-A reel project: `src/video.tsx` is the 35.1-second video embedded in the repository's README. It links the checkout's reel (`file:..`), so it always shows the current version.
+A reel project: `src/video.tsx` is the 36.6-second video embedded in the repository's README. It links the checkout's reel (`file:..`), so it always shows the current version.
 
 When a feature changes what the video shows, update it here:
 

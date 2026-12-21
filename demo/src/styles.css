@@ -206,3 +206,23 @@ code {
   font-size: 44px;
   font-weight: 500;
 }
+.opening {
+  top: 286px;
+}
+.opening-art {
+  left: 674px;
+  top: 212px;
+  width: 1164.8px;
+  height: 655.2px;
+}
+.example {
+  display: block;
+  margin-top: 45px;
+  white-space: pre;
+  color: #545e74;
+  font-size: 35px;
+  line-height: 1.55;
+}
+.example span {
+  display: block;
+}

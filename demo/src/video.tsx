@@ -1,3 +1,4 @@
+import { Sunrise } from "./paint/sunrise";
 import { Strip } from "./scenes/strip";
 import { Birds } from "./paint/birds";
 import { Clip, Montage, Reel, ease, lerp, progress, useFrame } from "reel";
@@ -25,28 +26,47 @@ function Wordmark() {
   );
 }
 
-function Demo({ startAt = 0 }: { startAt?: number }) {
-  const f = useFrame() + startAt;
+function Opening() {
+  const f = useFrame();
+  return (
+    <div className="demo">
+      <div className="brand">
+        <Wordmark />
+      </div>
+      <section className="copy opening">
+        <h2>
+          Your agent
+          <br />
+          writes <b>code.</b>
+        </h2>
+        <code className="example">
+          {[
+            "<Scene>",
+            "  <Sky />",
+            "  <Sun y={rise(frame)} />",
+            "  <Birds count={3} />",
+            "</Scene>",
+          ].map((line, i) => (
+            <span key={line} style={{ opacity: progress(f, 8 + i * 4, 18 + i * 4, ease.out) }}>
+              {i === 2 ? <b>{line}</b> : line}
+            </span>
+          ))}
+        </code>
+      </section>
+      <div className="window opening-art">
+        <Sunrise id="opening" count={3} t={f / 179} />
+      </div>
+    </div>
+  );
+}
+
+function Review() {
+  const f = useFrame() + 90;
   const move = (a: number, b: number) => progress(f, a, b, ease.inOut);
   const wide = move(90, 111) - move(252, 285) + move(439, 465) - move(530, 559);
   const focus = move(252, 285) - move(439, 465);
   const scale = 1.6 - 0.23 * wide + 0.74 * focus;
   const chapters = [
-    {
-      start: 0,
-      title: (
-        <>
-          Your agent
-          <br />
-          writes <b>React.</b>
-        </>
-      ),
-      detail: (
-        <code>
-          &lt;Birds count=<b>{"{3}"}</b> /&gt;
-        </code>
-      ),
-    },
     {
       start: 90,
       title: (
@@ -115,9 +135,9 @@ function Demo({ startAt = 0 }: { startAt?: number }) {
   ];
   const index = chapters.findLastIndex((c) => f >= c.start);
   const { start, title, detail } = chapters[index];
-  const full = index === 1 || index === 3;
+  const full = index === 0 || index === 2;
   const show =
-    (index === 0 ? 1 : move(start, start + 13)) -
+    move(start, start + 13) -
     move((chapters[index + 1]?.start ?? 800) - 10, chapters[index + 1]?.start ?? 800);
   return (
     <>
@@ -196,8 +216,8 @@ export default function Video() {
     <Reel width={1920} height={1080} fps={30}>
       <Filters />
       <Montage>
-        <Clip name="react" frames={90}>
-          <Demo />
+        <Clip name="code" frames={135}>
+          <Opening />
         </Clip>
         <Clip name="frames" frames={138}>
           <div className="demo">
@@ -208,7 +228,7 @@ export default function Video() {
           </div>
         </Clip>
         <Clip name="review" frames={645}>
-          <Demo startAt={90} />
+          <Review />
         </Clip>
         <Clip name="finale" frames={180}>
           <Finale />
