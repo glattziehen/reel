@@ -50,8 +50,8 @@ export type ActionName =
   | "help";
 
 export type View = {
-  /** Whether the server's socket is open; `undefined` until it first opens or fails. */
-  connected: boolean | undefined;
+  /** Whether the server's socket closed and has not opened again. */
+  disconnected: boolean;
   /** The booted page's size, kept while a later document fails. */
   size: PageSize | undefined;
   /** Pictures per second for playback; the video's fps when `undefined`. */
@@ -135,7 +135,7 @@ export class Session {
       asked !== null && this.videos.includes(asked) ? asked : (this.videos[0] ?? "video");
     const stored = Number(localStorage.getItem("reel-draft-scale"));
     this.view = new Store<View>({
-      connected: undefined,
+      disconnected: false,
       size: undefined,
       rate: undefined,
       draftScale: DRAFT_SCALES.includes(stored) ? stored : DRAFT_SCALES[0]!,
@@ -440,7 +440,7 @@ export class Session {
     url.searchParams.set("video", this.video);
     const socket = new WebSocket(url);
     socket.addEventListener("open", () => {
-      this.view.update({ connected: true });
+      this.view.update({ disconnected: false });
       this.store.connected();
       // A restarted server knows nothing of the page yet.
       this.postLayout();
@@ -476,7 +476,7 @@ export class Session {
     socket.addEventListener("close", () => {
       // Saves go unheard until the server is back, so no draft can be trusted.
       this.drafts.drop();
-      this.view.update({ connected: false, chunks: [] });
+      this.view.update({ disconnected: true, chunks: [] });
       setTimeout(() => this.connect(), 1000);
     });
   }

@@ -1111,7 +1111,7 @@ describe("reel preview: review comments", () => {
   test("an open tab follows a restarted preview, and a comment that fails to save keeps its text", async () => {
     const port = new URL(preview.origin).port;
     await preview.stop();
-    await page.waitForFunction(() => document.querySelector(".status")?.textContent !== "live");
+    await page.locator(".status").waitFor();
     await page.locator(".frame-comment").click();
     await page.locator(".comment-input").fill("Saved once the preview is back");
     await page.locator(".comment-add").click();
@@ -1121,7 +1121,7 @@ describe("reel preview: review comments", () => {
     );
 
     preview = await startPreview(root, "--port", port);
-    await page.waitForFunction(() => document.querySelector(".status")?.textContent === "live");
+    await page.locator(".status").waitFor({ state: "detached" });
     await page.locator(".comment-add").click();
     await page.locator(".comment-pop").waitFor({ state: "hidden" });
     await expect.poll(ids).toContain("10");

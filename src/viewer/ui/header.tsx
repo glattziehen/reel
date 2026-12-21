@@ -10,7 +10,7 @@ import { selectClass } from "./select.ts";
 
 /** The wordmark, the video picked, the connection, and the comment tools. */
 export function Header({ session }: { session: Session }) {
-  const { connected } = useStore(session.view);
+  const { disconnected } = useStore(session.view);
   const { multi, picks } = useStore(session.annotator.view);
   const icon = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => setFavicon(icon.current!), []);
@@ -37,14 +37,12 @@ export function Header({ session }: { session: Session }) {
           ))}
         </select>
       )}
-      <span
-        className={cn(
-          "status inline-flex items-center gap-1.5 text-xs text-muted-foreground before:size-[7px] before:rounded-full before:content-['']",
-          connected === false ? "before:bg-muted-foreground" : "before:bg-success",
-        )}
-      >
-        {connected === undefined ? "connecting…" : connected ? "live" : "reel preview stopped"}
-      </span>
+      {/* Only a lost connection shows: saves and comments wait until the server is back. */}
+      {disconnected && (
+        <span className="status inline-flex items-center gap-1.5 text-xs text-muted-foreground before:size-[7px] before:rounded-full before:bg-muted-foreground before:content-['']">
+          reel preview stopped
+        </span>
+      )}
       <span className="flex-1" />
       <ActionButton action={session.actions.help} icon={Keyboard} />
       <Button
