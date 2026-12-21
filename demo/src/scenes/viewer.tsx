@@ -83,14 +83,18 @@ export function Viewer({ frame: f }: { frame: number }) {
       </svg>
       <div className="playhead" style={{ left: 15 + (1068 * time) / 180 }} />
       {f >= 290 && !saved && (
-        <div
-          className="selection"
-          key={open ? "selected" : "hover"}
-          style={{
-            borderStyle: open ? "solid" : "dashed",
-            background: open ? "#155dfc18" : "transparent",
-          }}
-        />
+        <svg width="122" height="64" style={{ position: "absolute", left: 200, top: 127 }}>
+          <rect
+            x="1"
+            y="1"
+            width="120"
+            height="62"
+            stroke="#155dfc"
+            strokeWidth="2"
+            strokeDasharray={open ? "none" : "6 4"}
+            fill="none"
+          />
+        </svg>
       )}
       {open && (
         <div className="comment">

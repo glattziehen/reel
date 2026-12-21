@@ -26,6 +26,26 @@ function Wordmark() {
   );
 }
 
+function Intro() {
+  const frame = useFrame();
+  const move = progress(frame, 67, 89, ease.inOut);
+  return (
+    <div className="demo">
+      <div
+        className="brand end"
+        style={{
+          transform: `translate(calc((50% - 874px) * ${move}), calc((50% - 480px) * ${move})) scale(${lerp(4, 1, move)})`,
+        }}
+      >
+        <Wordmark />
+      </div>
+      <h2 className="tagline" style={{ opacity: 1 - progress(frame, 60, 74) }}>
+        A framework for agents to <b>make videos with code.</b>
+      </h2>
+    </div>
+  );
+}
+
 function Opening() {
   const f = useFrame();
   return (
@@ -63,7 +83,7 @@ function Opening() {
 function Review() {
   const f = useFrame() + 90;
   const move = (a: number, b: number) => progress(f, a, b, ease.inOut);
-  const wide = move(90, 111) - move(252, 285) + move(439, 465) - move(530, 559);
+  const wide = move(90, 111) - move(252, 285) + move(439, 465) - move(612, 641);
   const focus = move(252, 285) - move(439, 465);
   const scale = 1.6 - 0.23 * wide + 0.74 * focus;
   const chapters = [
@@ -71,7 +91,7 @@ function Review() {
       start: 90,
       title: (
         <>
-          Collaborate with <b>your agent.</b>
+          You can stop on <b>any frame.</b>
         </>
       ),
     },
@@ -101,41 +121,28 @@ function Review() {
       ),
     },
     {
-      start: 551,
+      start: 543,
       title: (
         <>
-          Your agent
-          <br />
-          <b>adds 97 birds.</b>
+          You see your agent’s edits <b>live in the preview.</b>
         </>
-      ),
-      detail: (
-        <code>
-          &lt;Birds count=<b>{"{100}"}</b> /&gt;
-        </code>
       ),
     },
     {
       start: 640,
       title: (
         <>
-          You review
-          <br />
-          the <b>result.</b>
-        </>
-      ),
-      detail: (
-        <>
           Ready to share?
           <br />
-          <code>reel render</code> → MP4
+          <b>Render an MP4.</b>
         </>
       ),
+      detail: <code>reel render</code>,
     },
   ];
   const index = chapters.findLastIndex((c) => f >= c.start);
   const { start, title, detail } = chapters[index];
-  const full = index === 0 || index === 2;
+  const full = detail === undefined;
   const show =
     move(start, start + 13) -
     move((chapters[index + 1]?.start ?? 800) - 10, chapters[index + 1]?.start ?? 800);
@@ -216,6 +223,9 @@ export default function Video() {
     <Reel width={1920} height={1080} fps={30}>
       <Filters />
       <Montage>
+        <Clip name="intro" frames={90}>
+          <Intro />
+        </Clip>
         <Clip name="code" frames={135}>
           <Opening />
         </Clip>
