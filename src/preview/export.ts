@@ -1,6 +1,6 @@
 // The viewer's Export: `reel render` run as a child of the preview, its
-// progress streamed to the page, and the finished file served once for the
-// page to save. A child, not an in-process render, so closing the request
+// progress streamed to the page, and the finished file served for the page
+// to save. A child, not an in-process render, so closing the request
 // stops it with a signal, and its browsers and temporary files go with it.
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
@@ -31,21 +31,42 @@ type Ended =
   | Omit<Extract<ExportEvent, { type: "done" }>, "url">
   | Extract<ExportEvent, { type: "error" }>;
 
-/** The finished file: served at `EXPORT_PATH/<id>` until the next export. */
-type Exported = { id: string; dir: string; path: string; name: string; container: Container };
+/** A finished file, served at `EXPORT_PATH/<id>` until it has been downloaded once. */
+type Exported = {
+  id: string;
+  dir: string;
+  path: string;
+  name: string;
+  container: Container;
+  expiry: ReturnType<typeof setTimeout>;
+};
+
+/** How long a finished file waits for its download: a tab that went away leaves it behind. */
+const EXPORT_KEEP_MS = 10 * 60_000;
 
 export type Exports = {
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
-  /** Stops a running export and removes the last file. */
+  /** Stops a running export and removes the files not yet downloaded. */
   close(): Promise<void>;
 };
 
 /** Exports of `root`'s videos, one at a time; `isOwnOrigin` tells the viewer's own page. */
-export function createExports(root: string, isOwnOrigin: (origin?: string) => boolean): Exports {
+export function createExports(
+  root: string,
+  isOwnOrigin: (request: IncomingMessage) => boolean,
+): Exports {
+  /** Settles once the running export has ended and cleaned up. */
   let running: Promise<void> | undefined;
   /** Cancels the running export. */
   let stop: (() => void) | undefined;
-  let last: Exported | undefined;
+  const files = new Map<string, Exported>();
+
+  const remove = async (file: Exported) => {
+    if (files.get(file.id) !== file) return;
+    files.delete(file.id);
+    clearTimeout(file.expiry);
+    await removeTempDir(file.dir);
+  };
 
   const start = async (request: IncomingMessage, response: ServerResponse) => {
     const reply = (status: number, error: string) =>
@@ -55,7 +76,7 @@ export function createExports(root: string, isOwnOrigin: (origin?: string) => bo
     // A form on another site can post here; only the viewer's own page may.
     if (
       request.method !== "POST" ||
-      !isOwnOrigin(request.headers.origin) ||
+      !isOwnOrigin(request) ||
       request.headers["content-type"] !== "application/json"
     ) {
       reply(403, "exports are started from the viewer");
@@ -99,38 +120,46 @@ export function createExports(root: string, isOwnOrigin: (origin?: string) => bo
     let finished!: () => void;
     running = new Promise((done) => (finished = done));
     stop = () => cancel.abort();
+    const send = (event: ExportEvent) => response.write(`${JSON.stringify(event)}\n`);
+    /** The export's directory while it is not yet a finished file. */
+    let dir: string | undefined;
     try {
-      await removeLast();
-      const dir = await makeTempDir("reel-export-");
-      const file: Exported = {
-        id: randomUUID(),
-        dir,
-        path: join(dir, `export${container}`),
-        name: flags.output!,
-        container,
-      };
+      dir = await makeTempDir("reel-export-");
+      const path = join(dir, `export${container}`);
       response.writeHead(200, {
         "content-type": "application/x-ndjson",
         "cache-control": "no-store",
       });
-      const send = (event: ExportEvent) => response.write(`${JSON.stringify(event)}\n`);
-      const ended = await render(video, { ...flags, output: file.path }, send, cancel.signal);
-      if (ended.type === "done") {
-        last = file;
-        send({ ...ended, url: `${EXPORT_PATH}/${file.id}` });
-      } else {
-        await removeTempDir(dir);
+      // The page hears at once that the export started, not with the first frame.
+      response.flushHeaders();
+      const ended = await render(video, { ...flags, output: path }, send, cancel.signal);
+      if (ended.type === "error") {
         send(ended);
+        return;
       }
-      response.end();
+      const id = randomUUID();
+      const expiry = setTimeout(() => void remove(files.get(id)!), EXPORT_KEEP_MS);
+      expiry.unref();
+      files.set(id, { id, dir, path, name: flags.output!, container, expiry });
+      dir = undefined;
+      send({ ...ended, url: `${EXPORT_PATH}/${id}` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (response.headersSent) send({ type: "error", error: message });
+      else reply(500, message);
     } finally {
+      if (!response.writableEnded) response.end();
+      if (dir !== undefined) await removeTempDir(dir);
       stop = undefined;
       running = undefined;
       finished();
     }
   };
 
-  /** Runs `reel render` for one video, sending its progress, until it ends or `signal` aborts. */
+  /**
+   * Runs `reel render` for one video, sending its progress, until it has
+   * exited. Aborting `signal` stops it and the FFmpeg it started.
+   */
   const render = (
     video: string,
     flags: ExportRequest["flags"],
@@ -138,6 +167,8 @@ export function createExports(root: string, isOwnOrigin: (origin?: string) => bo
     signal: AbortSignal,
   ) =>
     new Promise<Ended>((resolve) => {
+      // Its own process group, so a cancel reaches the FFmpeg it runs too,
+      // which could otherwise finish its mux after the render has exited.
       const child = spawn(
         process.execPath,
         [cliPath, "render", `--video=${video}`, ...renderArgs(flags), "--json"],
@@ -145,38 +176,38 @@ export function createExports(root: string, isOwnOrigin: (origin?: string) => bo
           cwd: root,
           env: { ...process.env, REEL_PROGRESS: "json" },
           stdio: ["ignore", "pipe", "pipe"],
-          // SIGTERM lets the render close its browsers and remove its temporary files.
-          signal,
-          killSignal: "SIGTERM",
+          detached: true,
         },
       );
+      // SIGTERM lets the render close its browsers and remove its temporary files.
+      const kill = () => {
+        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+          process.kill(-child.pid, "SIGTERM");
+        }
+      };
+      signal.addEventListener("abort", kill, { once: true });
       let stdout = "";
       let stderr = "";
+      let failure: Error | undefined;
       child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
       createInterface({ input: child.stderr }).on("line", (line) => {
         const progress = progressOf(line);
         if (progress === undefined) stderr += `${line}\n`;
         else send({ type: "progress", ...progress });
       });
-      const cancelled = { type: "error", error: "the export was cancelled" } as const;
-      child.once("error", (error) =>
-        resolve(signal.aborted ? cancelled : { type: "error", error: error.message }),
-      );
-      child.once("close", (code) =>
-        resolve(signal.aborted ? cancelled : outcome(stdout, stderr, code)),
-      );
+      child.once("error", (error) => (failure = error));
+      // Settled only once it has exited: the next export must not start while it cleans up.
+      child.once("close", (code) => {
+        signal.removeEventListener("abort", kill);
+        if (signal.aborted) resolve({ type: "error", error: "the export was cancelled" });
+        else if (failure !== undefined) resolve({ type: "error", error: failure.message });
+        else resolve(outcome(stdout, stderr, code));
+      });
     });
 
-  const removeLast = async () => {
-    if (last === undefined) return;
-    const { dir } = last;
-    last = undefined;
-    await removeTempDir(dir);
-  };
-
   const download = async (id: string, response: ServerResponse) => {
-    const file = last;
-    if (file === undefined || file.id !== id) {
+    const file = files.get(id);
+    if (file === undefined) {
       response.writeHead(404).end();
       return;
     }
@@ -187,8 +218,11 @@ export function createExports(root: string, isOwnOrigin: (origin?: string) => bo
       "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
       "cache-control": "no-store",
     });
-    // A client that goes away ends the copy; nothing is thrown.
-    await pipeline(createReadStream(file.path), response).catch(() => {});
+    // Removed once downloaded whole; a client that goes away may ask again until it expires.
+    await pipeline(createReadStream(file.path), response).then(
+      () => remove(file),
+      () => {},
+    );
   };
 
   return {
@@ -214,7 +248,7 @@ export function createExports(root: string, isOwnOrigin: (origin?: string) => bo
     async close() {
       stop?.();
       await running;
-      await removeLast();
+      await Promise.all([...files.values()].map(remove));
     },
   };
 }

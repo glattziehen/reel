@@ -1,5 +1,8 @@
-import { realpath, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readdir, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { CHUNKS_PATH, EXPORT_PATH } from "../src/viewer/protocol.ts";
@@ -73,6 +76,10 @@ describe("reel preview: export", () => {
     expect(await page.locator(".export .status").textContent()).toMatch(
       /^Saved picked\.mkv: 15 frames at 15 fps/,
     );
+    // The command shows the file the export wrote, not the suggestion.
+    expect(await page.locator(".export .command").textContent()).toBe(
+      "reel render --video video --output=picked.mkv --range=0-29 --fps=15 --draft --codec=av1",
+    );
     const bytes = await page.evaluate(async () => {
       const file = await (await navigator.storage.getDirectory()).getFileHandle("picked.mkv");
       return [...new Uint8Array(await (await file.getFile()).arrayBuffer())];
@@ -130,11 +137,32 @@ describe("reel preview: export", () => {
     ).toBe(403);
   });
 
+  test("answers 403 to a page of the other loopback name than the request's host", async () => {
+    const { port } = new URL(preview.origin);
+    const post = (host: string, origin: string) =>
+      status(
+        `http://127.0.0.1:${port}${EXPORT_PATH}`,
+        { host, origin, "content-type": "application/json" },
+        "POST",
+      );
+
+    expect(await post(`127.0.0.1:${port}`, `http://localhost:${port}`)).toBe(403);
+    expect(await post(`localhost:${port}`, `http://127.0.0.1:${port}`)).toBe(403);
+    // Its own name gets past the origin check, to the missing body.
+    expect(await post(`localhost:${port}`, `http://localhost:${port}`)).toBe(400);
+  });
+
   test.each([
     [{ output: "video.mp4", crf: "52" }, "--crf must be at most 51 for h264, got 52"],
     [{ output: "video.mov" }, '--output must end in .mp4 or .mkv, got "video.mov"'],
     [{}, "--output must name an .mp4 or .mkv file"],
     [{ output: "video.mp4", workers: "64" }, "not an export request"],
+    [
+      { output: "video.mp4", codec: "constructor", preset: "medium" },
+      '--codec must be h264 or av1, got "constructor"',
+    ],
+    // No command line carries a NUL byte, so no render could start.
+    [{ output: "video.mp4", scene: "intro\u0000" }, "not an export request"],
   ])("answers bad options %j with 400 and the CLI's message", async (flags, error) => {
     const response = await post({ project: root, video: "video", flags });
 
@@ -142,26 +170,66 @@ describe("reel preview: export", () => {
     expect(await response.json()).toEqual({ error });
   });
 
-  test("stops the render when the request closes, and takes the next export at once", async () => {
+  test("keeps each finished file until it is downloaded, so a second export leaves the first", async () => {
+    const flags = { output: "video.mp4", range: "0-0", draft: true };
+    const finish = async () => {
+      const response = await post({ project: root, video: "video", flags });
+      return JSON.parse((await response.text()).trimEnd().split("\n").at(-1)!) as { url: string };
+    };
+    const first = await finish();
+    const second = await finish();
+
+    expect((await fetch(`${preview.origin}${first.url}`)).status).toBe(200);
+    expect((await fetch(`${preview.origin}${second.url}`)).status).toBe(200);
+    // Downloaded whole, a file is removed.
+    expect((await fetch(`${preview.origin}${first.url}`)).status).toBe(404);
+  });
+
+  test("refuses a second export while one runs, and stops the render and its files when the request closes", async () => {
+    const flags = { output: "video.mp4" };
     const abort = new AbortController();
     const response = await post(
-      { project: root, video: "video", flags: { output: "video.mp4" } },
+      { project: root, video: "video", flags },
       preview.origin,
       abort.signal,
     );
     const reader = response.body!.getReader();
     await reader.read();
+    const renders = await exportRenders();
+    expect(renders).toHaveLength(1);
+    const working = await renderDirs();
+    expect(working).toHaveLength(1);
+    expect((await post({ project: root, video: "video", flags })).status).toBe(409);
+
     abort.abort();
 
-    // The server takes the next only once the cancelled render has exited.
-    const flags = { output: "video.mp4", range: "0-0", draft: true };
-    let next = await post({ project: root, video: "video", flags });
-    while (next.status === 409) {
-      await new Promise((done) => setTimeout(done, 50));
-      next = await post({ project: root, video: "video", flags });
+    // The slot frees only once the render has exited and removed its files.
+    const next = { output: "video.mp4", range: "0-0", draft: true };
+    let answer = await post({ project: root, video: "video", flags: next });
+    while (answer.status === 409) {
+      await new Promise((done) => setTimeout(done, 20));
+      answer = await post({ project: root, video: "video", flags: next });
     }
-    expect(next.status).toBe(200);
-    const lines = (await next.text()).trimEnd().split("\n");
-    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ type: "done", frames: 1 });
+    expect(answer.status).toBe(200);
+    expect(() => process.kill(renders[0]!, 0)).toThrow();
+    expect(await renderDirs()).not.toContain(working[0]);
+    expect(JSON.parse((await answer.text()).trimEnd().split("\n").at(-1)!)).toMatchObject({
+      type: "done",
+      frames: 1,
+    });
   });
 });
+
+/** The temporary directories of the renders running now. */
+async function renderDirs(): Promise<string[]> {
+  return (await readdir(tmpdir())).filter((name) => name.startsWith("reel-render-"));
+}
+
+/** The process ids of the renders the preview runs for exports; only they name `--video=`. */
+async function exportRenders(): Promise<number[]> {
+  const { stdout } = await promisify(execFile)("ps", ["-eo", "pid=,args="]);
+  return stdout
+    .split("\n")
+    .filter((line) => line.includes(" render --video="))
+    .map((line) => Number.parseInt(line.trim(), 10));
+}

@@ -27,8 +27,11 @@ export type Server = {
    * entry: what a compile error must be in to concern that video.
    */
   modules(name: string): Set<string>;
-  /** Whether an `Origin` header names this server: only its own pages may post to it or open a WebSocket. */
-  isOwnOrigin(origin: string | undefined): boolean;
+  /**
+   * Whether the request comes from a page of this server, at the host it is
+   * addressed to: only its own pages may post to it or open a WebSocket.
+   */
+  isOwnOrigin(request: IncomingMessage): boolean;
   close(): Promise<void>;
 };
 
@@ -170,22 +173,25 @@ export async function startServer(
     vite.middlewares(request, response, () => response.writeHead(404).end());
   });
   server.on("upgrade", (request: IncomingMessage, socket: Socket, head: Buffer) => {
-    if (
-      hmr === undefined ||
-      !hosts.has(request.headers.host ?? "") ||
-      !isOwnOrigin(request.headers.origin)
-    ) {
+    if (hmr === undefined || !isOwnOrigin(request)) {
       socket.destroy();
       return;
     }
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     if (!preview!.upgrade(request, socket, path)) hmr.emit("upgrade", request, socket, head);
   });
-  const isOwnOrigin = (value: string | undefined): boolean =>
-    value !== undefined &&
-    URL.canParse(value) &&
-    hosts.has(new URL(value).host) &&
-    value.startsWith("http://");
+  // `localhost` and `127.0.0.1` are different origins to a browser: a page
+  // of one must not post to the other.
+  const isOwnOrigin = (request: IncomingMessage): boolean => {
+    const { origin, host = "" } = request.headers;
+    return (
+      origin !== undefined &&
+      URL.canParse(origin) &&
+      origin.startsWith("http://") &&
+      new URL(origin).host === host &&
+      hosts.has(host)
+    );
+  };
   try {
     const listen = (port: number) =>
       new Promise<void>((done, fail) => {

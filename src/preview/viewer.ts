@@ -125,7 +125,7 @@ export async function createHub(root: string): Promise<Hub> {
     // A form on another site can post here; only the viewer's own page may.
     if (
       request.method !== "POST" ||
-      !server!.isOwnOrigin(request.headers.origin) ||
+      !server!.isOwnOrigin(request) ||
       request.headers["content-type"] !== "application/json"
     ) {
       reply(403, { error: "comments are changed from the viewer" });
@@ -165,11 +165,11 @@ export async function createHub(root: string): Promise<Hub> {
       if (shows === video) client.send({ type: "chunks", video, chunks: states });
     }
   });
-  const exports = createExports(root, (origin) => server!.isOwnOrigin(origin));
+  const exports = createExports(root, (request) => server!.isOwnOrigin(request));
   const layout = async (request: IncomingMessage, response: ServerResponse) => {
     if (
       request.method !== "POST" ||
-      !server!.isOwnOrigin(request.headers.origin) ||
+      !server!.isOwnOrigin(request) ||
       request.headers["content-type"] !== "application/json"
     ) {
       response.writeHead(403).end();
