@@ -49,7 +49,9 @@ export default defineConfig({
         outDir: "dist/viewer",
         emptyOutDir: true,
         target: "chrome120",
-        // One file: the server sends it by name.
+        // One file: the server sends it by name. React and Base UI make it
+        // larger than Vite's warning size, which is for sites split into chunks.
+        chunkSizeWarningLimit: 1024,
         rolldownOptions: {
           input: { viewer: "src/viewer/main.tsx" },
           output: { entryFileNames: "[name].js", codeSplitting: false },
