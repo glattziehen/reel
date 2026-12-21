@@ -12,8 +12,7 @@ import { CHUNKS_PATH } from "../src/viewer/protocol.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { fileSecond, recordSound, waitForDecoded, watchPlayback, type Scheduled } from "./sound.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
-import { cli, fixtureProject, pixel, probe, reelIn, withWorkers } from "./reel.ts";
-import { tempDir } from "./temp.ts";
+import { cli, fixtureProject, pixel, reelIn, withWorkers } from "./reel.ts";
 
 /** A running `reel preview --json` in `root`. */
 type Preview = {
@@ -25,19 +24,9 @@ type Preview = {
   stop(): Promise<number | null>;
 };
 
-function startPreview(root: string, ...args: string[]): Promise<Preview> {
-  return startPreviewWith(process.env, root, ...args);
-}
-
-/** `startPreview` with the environment `env`, which the draft renders it starts inherit. */
-async function startPreviewWith(
-  env: NodeJS.ProcessEnv,
-  root: string,
-  ...args: string[]
-): Promise<Preview> {
+async function startPreview(root: string, ...args: string[]): Promise<Preview> {
   const child = spawn(process.execPath, [cli, "preview", "--json", ...args], {
     cwd: root,
-    env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let errors = "";
@@ -65,6 +54,14 @@ async function startPreviewWith(
       return exited;
     },
   };
+}
+
+/** Picks `value` in a preview setting's `select`, which shows only while the settings are open. */
+async function choose(page: Page, select: string, value: string): Promise<void> {
+  await page.locator(".settings-button").click();
+  await page.locator(select).selectOption(value);
+  await page.keyboard.press("Escape");
+  await page.locator(".settings").waitFor({ state: "hidden" });
 }
 
 /** The status of a raw HTTP request, with headers fetch() would not send. */
@@ -154,7 +151,7 @@ describe("reel preview: the server", () => {
     }
   });
 
-  test("accepts WebSockets, draft renders and comment changes only from its own origin", async () => {
+  test("accepts WebSockets and comment changes only from its own origin", async () => {
     const own = { origin: preview.origin };
     const other = { origin: "http://evil.example" };
     expect(await upgrades(preview.origin, "/__reel/socket", own)).toBe(true);
@@ -167,10 +164,6 @@ describe("reel preview: the server", () => {
       false,
     );
     const json = { "content-type": "application/json" };
-    expect(await status(`${preview.origin}/__reel/render`, { ...json, ...other }, "POST")).toBe(
-      403,
-    );
-    expect(await status(`${preview.origin}/__reel/render`, own, "POST")).toBe(403);
     expect(await status(`${preview.origin}/__reel/comments`, { ...json, ...other }, "POST")).toBe(
       403,
     );
@@ -180,15 +173,6 @@ describe("reel preview: the server", () => {
       body: JSON.stringify({ change: { op: "remove", ids: ["1"] } }),
     });
     expect(malformed.status).toBe(400);
-    // A rate the viewer never asks for is refused before any render starts.
-    for (const fps of ["0", "29.97", "241", "", "6e1"]) {
-      const refused = await fetch(`${preview.origin}/__reel/render?fps=${fps}`, {
-        method: "POST",
-        headers: { ...json, ...own },
-        body: "{}",
-      });
-      expect(refused.status, fps).toBe(400);
-    }
   });
 
   test("the comments' endpoint reads its body as bytes, up to a megabyte", async () => {
@@ -682,25 +666,6 @@ describe("reel preview: the live viewer", () => {
     await showsTime("f1 / f79");
   });
 
-  test("a draft render plays in the viewer", async () => {
-    const started = Date.now();
-    await page.locator("button", { hasText: "Draft render" }).click();
-    const draft = page.locator(".draft-video");
-    await draft.waitFor({ state: "visible", timeout: 60_000 });
-    await page.waitForFunction(() => {
-      const element = document.querySelector<HTMLVideoElement>(".draft-video")!;
-      return element.readyState >= 2 && element.currentTime > 0;
-    });
-    console.log(`preview: draft render playing ${Date.now() - started} ms after the click`);
-    const size = await draft.evaluate((element: HTMLVideoElement) => [
-      element.duration,
-      element.videoWidth,
-      element.videoHeight,
-    ]);
-    expect(size[0]).toBeCloseTo(80 / 30, 1);
-    expect(size.slice(1)).toEqual([160, 90]);
-  });
-
   /** Records every seek the viewer asks of the page from now on; returns a reader. */
   async function recordSeeks(): Promise<() => Promise<number[]>> {
     await video().evaluate(() => {
@@ -722,8 +687,11 @@ describe("reel preview: the live viewer", () => {
     await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
   }
 
-  test("at 60 fps, playback shows the frames between and the draft renders at 60", async () => {
-    await page.locator("select.rate").selectOption("60");
+  test("at 60 fps, playback shows the frames between", async () => {
+    const settings = page.locator(".settings-button");
+    expect(await settings.textContent()).toBe("30 fps · 160×90");
+    await choose(page, "select.rate", "60");
+    expect(await settings.textContent()).toBe("60 fps · 160×90");
     const asked = await recordSeeks();
     await page.keyboard.press("Home");
     await page.locator(".play").click();
@@ -736,22 +704,11 @@ describe("reel preview: the live viewer", () => {
     expect(seeks.every((frame) => (frame * 2) % 1 === 0)).toBe(true);
     // Paused, a whole frame.
     expect(Number.isInteger(seeks.at(-1))).toBe(true);
-
-    // The previous test's draft is closed first, so the one shown is this one's.
-    await page.keyboard.press("Escape");
-    await page.locator(".draft-video").waitFor({ state: "hidden" });
-    await page.locator("button", { hasText: "Draft render" }).click();
-    await page.locator(".draft-video").waitFor({ state: "visible", timeout: 60_000 });
-    expect(await probe(join(root, ".reel/cache/drafts/draft.mp4"))).toMatchObject({
-      fps: "60/1",
-      frames: 160,
-    });
-    await page.keyboard.press("Escape");
-    await page.locator("select.rate").selectOption("");
+    await choose(page, "select.rate", "");
   });
 
   test("frame-exact at 60 fps plays the last frame's second half, then stops on the last frame", async () => {
-    await page.locator("select.rate").selectOption("60");
+    await choose(page, "select.rate", "60");
     await page.keyboard.press("End");
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
     await showsTime("f76 /");
@@ -761,11 +718,11 @@ describe("reel preview: the live viewer", () => {
     expect(await asked()).toEqual([76.5, 77, 77.5, 78, 78.5, 79, 79.5, 79]);
     await showsTime("f79 / f79");
     await page.locator(".toggle input[type=checkbox]").uncheck();
-    await page.locator("select.rate").selectOption("");
+    await choose(page, "select.rate", "");
   });
 
   test("a one-frame video at 10 fps plays six pictures at 60 and never seeks past its end; 60 stays chosen", async () => {
-    await page.locator("select.rate").selectOption("60");
+    await choose(page, "select.rate", "60");
     const source = await readFile(join(root, "src/video.tsx"), "utf8");
     await save("src/video.tsx", () =>
       [
@@ -778,9 +735,7 @@ describe("reel preview: the live viewer", () => {
     );
     try {
       expect(await page.locator("select.rate").inputValue()).toBe("60");
-      expect(await page.locator("select.rate option").first().textContent()).toBe(
-        "Video rate (10 fps)",
-      );
+      expect(await page.locator("select.rate option").first().textContent()).toBe("Video (10 fps)");
       await page.keyboard.press("Home");
       const asked = await recordSeeks();
       await page.locator(".toggle input[type=checkbox]").check();
@@ -791,40 +746,7 @@ describe("reel preview: the live viewer", () => {
     } finally {
       await page.locator(".toggle input[type=checkbox]").uncheck();
       await save("src/video.tsx", () => source);
-      await page.locator("select.rate").selectOption("");
-    }
-  });
-});
-
-// Their own preview of an untouched fixture: the live viewer's tests edit its text.
-describe("reel preview: a draft render that fails", () => {
-  test("says why in the terminal, and the button is ready to render again", async () => {
-    const root = await fixtureProject("preview");
-    // No Chromium for the render the preview starts; the test's own browser is unaffected.
-    const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: await tempDir("browsers") };
-    const preview = await startPreviewWith(env, root);
-    const browser = await chromium.launch();
-    try {
-      const page = await browser.newPage();
-      await page.goto(preview.url);
-      await page.locator(".time", { hasText: "f0 / f79" }).waitFor();
-      const render = page.getByTitle("Render the video with reel render --draft and play the MP4");
-
-      await render.click();
-
-      await preview.stderr("draft render of video failed: ");
-      // The error flashes on the button, then its label comes back.
-      await page.waitForFunction(
-        (title) => {
-          const button = document.querySelector<HTMLButtonElement>(`button[title="${title}"]`)!;
-          return button.textContent === "Draft render" && !button.disabled;
-        },
-        await render.getAttribute("title"),
-        { timeout: 60_000 },
-      );
-    } finally {
-      await browser.close();
-      await preview.stop();
+      await choose(page, "select.rate", "");
     }
   });
 });
@@ -1588,7 +1510,7 @@ describe("reel preview: background drafts", () => {
       };
       expect(await shownWidth()).toBe(160);
       await page.keyboard.press("Home");
-      await page.locator("select[title^='Size of the drafts']").selectOption("1");
+      await choose(page, "select.draft-size", "1");
       await page.waitForFunction(() =>
         Array.from(document.querySelectorAll<HTMLElement>(".timeline-chunk")).some(
           (one) => one.dataset["state"] !== "ready",

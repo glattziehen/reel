@@ -16,14 +16,8 @@ export const VIEWER_SCRIPT = `${VIEWER_PATH}viewer.js`;
 /** The WebSocket the server pushes messages on. Vite's own, for hot updates, is at `/`. */
 export const SOCKET_PATH = "/__reel/socket";
 
-/** Draft renders: `POST`, with a `video` query parameter naming the video, and `fps` for another rate than its own. */
-export const RENDER_PATH = "/__reel/render";
-
 /** Review comments: `POST` a `CommentRequest`, answered with a `CommentReply`. */
 export const COMMENTS_PATH = "/__reel/comments";
-
-/** The latest draft, published by `RENDER_PATH`. */
-export const DRAFT_PATH = "/__reel/draft.mp4";
 
 /** Background drafts: `POST` a `ChunksRequest` whenever the page's layout or the playhead changes; `GET` `<key>.mp4` below it for a chunk's draft. */
 export const CHUNKS_PATH = "/__reel/chunks/";
@@ -75,9 +69,3 @@ export type ViewerMessage =
   | { type: "changed"; file: string }
   /** A video's chunks, whenever a save, a layout or a render changes them. */
   | { type: "chunks"; video: string; chunks: ChunkState[] };
-
-/** The draft-render endpoint's answer. */
-export type RenderReply =
-  | { url: string }
-  /** `busy`: another draft is rendering. */
-  | { error: string; findings?: Finding[]; busy?: boolean };

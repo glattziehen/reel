@@ -21,7 +21,7 @@ export const packageRoot = findPackageRoot();
 /** What `reel init` writes into a project. */
 export const templatesDir = join(packageRoot, "templates");
 
-/** The built CLI, which the viewer runs for draft renders. */
+/** The built CLI, which background drafts run. */
 export const cliPath = join(packageRoot, "dist", "cli", "reel.js");
 
 /** The built viewer, which `reel preview` serves. */

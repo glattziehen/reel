@@ -38,7 +38,7 @@ export type PreviewRoutes = {
   port?: number;
   /** Tried when `port` is not given; a free one when it is taken. */
   preferPort?: number;
-  /** Answers a request the viewer serves (its page, the draft render); false to pass it on. */
+  /** Answers a request the viewer serves (its page, its drafts); false to pass it on. */
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
   /** Takes over a vetted WebSocket upgrade the viewer serves; false to pass it on to Vite. */
   upgrade(request: IncomingMessage, socket: Socket, path: string): boolean;

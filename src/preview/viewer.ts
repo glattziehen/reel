@@ -1,45 +1,31 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { constants, watch, type FSWatcher } from "node:fs";
-import { mkdtemp, open, readFile, rename, rm } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { cliPath, viewerDir } from "../assets.ts";
+import { viewerDir } from "../assets.ts";
 import type { Server } from "../browser/server.ts";
-import { formatFindings, type Finding } from "../checks/findings.ts";
+import type { Finding } from "../checks/findings.ts";
 import type { CommentReply, CommentRequest, CommentState } from "../viewer/comments.ts";
 import {
   CHUNKS_PATH,
   COMMENTS_PATH,
   DRAFT_SCALES,
-  DRAFT_PATH,
-  RENDER_PATH,
   SOCKET_PATH,
   VIEWER_PATH,
   VIEWER_SCRIPT,
   type ChunkState,
   type ChunksRequest,
   type FindingsReport,
-  type RenderReply,
   type ViewerMessage,
 } from "../viewer/protocol.ts";
-import {
-  isVideoName,
-  listVideos,
-  realDirectory,
-  videoNamed,
-  type Video,
-} from "../project/config.ts";
-import { MAX_FPS } from "../render/encode.ts";
+import { isVideoName, listVideos, videoNamed, type Video } from "../project/config.ts";
 import { changeComments, commentsDir, isChange, isVideo, readComments } from "./comments.ts";
 import { Drafts } from "./drafts.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import type { Layout } from "./inputs.ts";
 import { accept, type Client } from "./socket.ts";
-
-/** The draft render in progress: its child once spawned, and its end, cleanup included. */
-type Rendering = { child?: ChildProcess; ended: Promise<void> };
 
 export type Hub = {
   handle(request: IncomingMessage, response: ServerResponse, path: string): boolean;
@@ -53,23 +39,17 @@ export type Hub = {
   close(): Promise<void>;
 };
 
-const DRAFTS = ".reel/cache/drafts";
-
 /**
  * The viewer's side of `reel preview`: its page and bundle, a WebSocket
  * that pushes each video's findings file whenever a `reel check` rewrites
  * it, each video's review comments (`.reel/comments.json`, or
- * `comments-<name>.json`), and draft renders. `root` is the project,
- * symlinks resolved. `warn` gets each line about a draft render that
- * failed: the viewer shows its error only briefly.
+ * `comments-<name>.json`), and background drafts. `root` is the project,
+ * symlinks resolved.
  */
-export async function createHub(root: string, warn: (line: string) => void): Promise<Hub> {
+export async function createHub(root: string): Promise<Hub> {
   /** Each open viewer, and the video it shows. */
   const clients = new Map<Client, string>();
   let server: Server | undefined;
-  let rendering: Rendering | undefined;
-  /** Set by `close`: a render still setting up must not start its child. */
-  let closed = false;
   /** Each video's last findings, by name. */
   let reports = new Map<string, FindingsReport | null>();
   let build: Finding[] = [];
@@ -140,7 +120,7 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
   const comment = async (request: IncomingMessage, response: ServerResponse) => {
     const reply = (status: number, body: CommentReply) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    // As for draft renders: only the viewer's own page may change them.
+    // A form on another site can post here; only the viewer's own page may.
     if (
       request.method !== "POST" ||
       !server!.isOwnOrigin(request.headers.origin) ||
@@ -221,99 +201,6 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
     await drafts.view(video, { layout, at, playing, scale });
   };
 
-  const render = async (request: IncomingMessage, response: ServerResponse) => {
-    const reply = (status: number, body: RenderReply) =>
-      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    // A form on another site can post here; only the viewer's own page may.
-    if (
-      request.method !== "POST" ||
-      !server!.isOwnOrigin(request.headers.origin) ||
-      request.headers["content-type"] !== "application/json"
-    ) {
-      reply(403, { error: "draft renders are started from the viewer" });
-      return;
-    }
-    // Taken before the first await, so two requests cannot both pass, and
-    // released only by its own render.
-    if (rendering !== undefined) {
-      reply(409, { error: "a draft is already rendering", busy: true });
-      return;
-    }
-    let end = () => {};
-    const slot: Rendering = { ended: new Promise((done) => (end = done)) };
-    rendering = slot;
-    let work: string | undefined;
-    try {
-      const fps = requestedFps(request);
-      if (fps === null) {
-        reply(400, { error: `fps must be a whole number from 1 to ${MAX_FPS}` });
-        return;
-      }
-      const video = new URL(request.url ?? "/", "http://reel").searchParams.get("video");
-      if (video === null || !isVideoName(video)) {
-        reply(400, { error: "name the video to render" });
-        return;
-      }
-      const drafts = await realDirectory(root, DRAFTS);
-      // A directory only this render knows, so no file it writes can be a
-      // link placed in advance; the draft then replaces the old one by rename.
-      work = await mkdtemp(join(drafts, "render-"));
-      const output = join(work, "draft.mp4");
-      if (closed) {
-        reply(503, { error: "reel preview is shutting down" });
-        return;
-      }
-      const result = await new Promise<{ code: number | null; stdout: string }>((done) => {
-        const child = spawn(
-          process.execPath,
-          [
-            cliPath,
-            "render",
-            "--draft",
-            "--video",
-            video,
-            ...(fps === undefined ? [] : ["--fps", String(fps)]),
-            "-o",
-            output,
-            "--json",
-          ],
-          { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
-        );
-        slot.child = child;
-        let stdout = "";
-        child.stdout.on("data", (chunk: Buffer) => (stdout += chunk));
-        child.stderr.resume();
-        child.on("close", (code) => done({ code, stdout }));
-      });
-      let parsed: { path?: string; findings?: Finding[]; error?: string } = {};
-      try {
-        parsed = JSON.parse(result.stdout) as typeof parsed;
-      } catch {
-        parsed = { error: `reel render exited with ${result.code}` };
-      }
-      if (result.code === 2 || parsed.error !== undefined) {
-        const error = parsed.error ?? "the render failed";
-        warn(`draft render of ${video} failed: ${error}`);
-        reply(500, { error });
-        return;
-      }
-      if (parsed.path === undefined) {
-        const findings = parsed.findings ?? [];
-        warn(`draft render of ${video} failed: the video does not render`);
-        for (const line of formatFindings(findings)) warn(line);
-        reply(500, { error: "the video does not render", findings });
-        return;
-      }
-      await rename(output, join(drafts, "draft.mp4"));
-      // The query keeps the browser from showing the previous draft.
-      reply(200, { url: `${DRAFT_PATH}?v=${Date.now()}` });
-    } finally {
-      if (work !== undefined) await rm(work, { recursive: true, force: true });
-      if (rendering === slot) rendering = undefined;
-      end();
-    }
-  };
-
   return {
     handle(request, response, path) {
       if (path === "/") {
@@ -329,7 +216,7 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
               .writeHead(200, {
                 "content-type": "text/html; charset=utf-8",
                 "cache-control": "no-store",
-                // A page on another site could frame it and steer a click to Draft render.
+                // A page on another site could frame it and steer clicks in it.
                 "content-security-policy": "frame-ancestors 'none'",
               })
               .end(viewerHtml(root, videos)),
@@ -347,17 +234,6 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
               .end(script),
           () => response.writeHead(404).end(),
         );
-        return true;
-      }
-      if (path === RENDER_PATH) {
-        render(request, response).catch((error: unknown) => {
-          const message = error instanceof Error ? error.message : String(error);
-          warn(`draft render failed: ${message}`);
-          if (response.headersSent) return;
-          response
-            .writeHead(500, { "content-type": "application/json" })
-            .end(JSON.stringify({ error: message } satisfies RenderReply));
-        });
         return true;
       }
       if (path === CHUNKS_PATH) {
@@ -378,11 +254,6 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
             .writeHead(500, { "content-type": "application/json" })
             .end(JSON.stringify({ error: message } satisfies CommentReply));
         });
-        return true;
-      }
-      if (path === DRAFT_PATH) {
-        const drafts = realDirectory(root, DRAFTS).then((dir) => join(dir, "draft.mp4"));
-        void sendMp4(drafts, request, response);
         return true;
       }
       return false;
@@ -415,15 +286,9 @@ export async function createHub(root: string, warn: (line: string) => void): Pro
       void drafts.changed();
     },
     async close() {
-      closed = true;
       await drafts.close();
       watcher.close();
       for (const client of clients.keys()) client.close();
-      const slot = rendering;
-      if (slot === undefined) return;
-      // The slot's child may still be spawning; one spawned before `closed` is stopped here.
-      if (slot.child !== undefined && slot.child.exitCode === null) slot.child.kill("SIGTERM");
-      await slot.ended;
     },
   };
 }
@@ -543,18 +408,6 @@ async function readBody(request: IncomingMessage): Promise<string> {
   if (bytes > 1 << 20) throw new Error("request too large");
   // Decoded once: a character split across chunks stays whole.
   return Buffer.concat(chunks).toString("utf8");
-}
-
-/**
- * The frame rate a draft render request asks for in its `fps` query
- * parameter: `undefined` for the video's own, `null` when it is not a whole
- * number from 1 to 240.
- */
-function requestedFps(request: IncomingMessage): number | undefined | null {
-  const value = new URL(request.url ?? "/", "http://reel").searchParams.get("fps");
-  if (value === null) return undefined;
-  const fps = Number(value);
-  return /^\d+$/.test(value) && fps >= 1 && fps <= MAX_FPS ? fps : null;
 }
 
 /** Whether `value` has the shape of a page's layout: clips with their parents first, media in them. */
