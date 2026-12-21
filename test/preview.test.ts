@@ -1110,6 +1110,14 @@ describe("reel preview: review comments", () => {
         String(id),
       );
       await showsTime(id === 9 ? "f0 /" : "f45 /");
+      // The whole card shows, its note too, not only its top.
+      const shown = await page.evaluate(() => {
+        const card = document.querySelector(".comment-card:focus-within")!.getBoundingClientRect();
+        const list = document.querySelector(".comment-list")!.getBoundingClientRect();
+        // Within a pixel: the list's edge falls between device pixels.
+        return card.top >= list.top - 1 && card.bottom <= list.bottom + 1;
+      });
+      expect(shown, `comment ${id}`).toBe(true);
     }
     await page.getByRole("button", { name: "Next comment" }).click();
     await showsTime("f0 /");
