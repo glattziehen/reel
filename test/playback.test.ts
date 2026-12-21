@@ -11,10 +11,11 @@ test("exact playback holds the final half frame for a full tick", () => {
   expect(playbackStep({ ...player, position: 79.5 }, 17)?.ended).toBe(true);
 });
 
-test("slow playback holds pictures and fast playback skips them", () => {
+test("exact playback holds pictures longer when slow and shorter when fast, and skips none", () => {
   expect(playbackStep({ ...preview, speed: 0.5 }, 40)).toBeUndefined();
   expect(playbackStep({ ...preview, speed: 0.5 }, 67)?.picture).toBe(77);
-  expect(playbackStep({ ...preview, speed: 2 }, 34)?.picture).toBe(78);
+  expect(playbackStep({ ...preview, speed: 2 }, 10)).toBeUndefined();
+  expect(playbackStep({ ...preview, speed: 2 }, 17)?.picture).toBe(77);
 });
 
 test("the audio clock takes over without rewinding or applying speed twice", () => {
@@ -36,11 +37,11 @@ test.each(SPEEDS)(
       [60, 60],
     ] as const) {
       const player = { ...preview, position: 0, frames: fps * 3, fps, rate, speed };
-      const count = Math.ceil((3 * rate) / Math.max(1, speed));
+      const count = 3 * rate;
       for (let i = 1; i < count; i++) {
         const step = playbackStep(player, 1000)!;
         expect(step.ended).toBe(false);
-        expect(step.picture).toBeCloseTo((i * fps * Math.max(1, speed)) / rate, 9);
+        expect(step.picture).toBeCloseTo((i * fps) / rate, 9);
         player.position = step.position;
       }
       expect(playbackStep(player, 1000)?.ended).toBe(true);
@@ -49,9 +50,8 @@ test.each(SPEEDS)(
 );
 
 test.each([25, 50])("at %i fps, 30 frames at 1.5x end after exactly 20 pictures", (fps) => {
-  const player = { ...preview, fps, frames: 30, speed: 1.5, position: 27 };
-  expect(playbackStep(player, 100)).toMatchObject({ picture: 28.5, ended: false });
+  const player = { ...preview, exact: false, fps, frames: 30, speed: 1.5, position: 27 };
+  expect(playbackStep(player, 100, 28.5 / fps)).toMatchObject({ picture: 28.5, ended: false });
   player.position = 28.5;
-  expect(playbackStep(player, 100)?.ended).toBe(true);
-  expect(playbackStep({ ...player, exact: false }, 100, 30 / fps)?.ended).toBe(true);
+  expect(playbackStep(player, 100, 30 / fps)?.ended).toBe(true);
 });
