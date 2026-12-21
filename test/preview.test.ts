@@ -896,7 +896,10 @@ describe("reel preview: review comments", () => {
     const headline = await box(".headline");
     await page.mouse.dblclick(headline.x + 30, headline.y + 16);
     expect(await page.locator(".comment-pop .comment-quote").textContent()).toBe("Rents");
-    await write("Say rose, not doubled");
+    // The box reopened by the second click has the focus: typed keys are the note's, not shortcuts.
+    await page.keyboard.type("Say rose, not doubled");
+    await page.locator(".comment-add").click();
+    await page.locator(".comment-pop").waitFor({ state: "hidden" });
     // A drag across the label's text.
     const label = await box(".label");
     await page.mouse.move(label.x + 1, label.y + label.height / 2);

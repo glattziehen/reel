@@ -80,6 +80,11 @@ export class Annotator {
   private note = "";
   private saving = false;
   private multi = false;
+  /**
+   * Counts requests to focus the note. Kept across boxes: a double click
+   * closes and reopens one in a single update, which must still move the focus.
+   */
+  private focusRequests = 0;
   /** Unsaved comments by `draftKey`, in memory only. */
   private readonly drafts = new Map<string, Draft>();
   /** The open box's `draftKey`, taken when it opened: the element may be gone by the time it closes. */
@@ -130,6 +135,7 @@ export class Annotator {
 
   /** Tells the viewer what the box shows; `focus` moves the focus to the note. */
   private publish(focus = false): void {
+    if (focus) this.focusRequests++;
     const previous = this.view.get().box;
     const box: CommentBoxView | undefined =
       this.anchor === null || this.primary === null
@@ -147,7 +153,7 @@ export class Annotator {
             note: this.note,
             saving: this.saving,
             at: previous?.at ?? this.host.stage.toScreen(this.boxOf(this.anchor)),
-            focus: (previous?.focus ?? 0) + (focus ? 1 : 0),
+            focus: this.focusRequests,
           };
     this.view.update({ box, multi: this.multi, picks: this.picks.length });
   }
