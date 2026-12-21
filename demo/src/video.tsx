@@ -91,7 +91,7 @@ function Review() {
       start: 90,
       title: (
         <>
-          You can stop on <b>any frame.</b>
+          Pause to comment on <b>any frame.</b>
         </>
       ),
     },
@@ -99,16 +99,18 @@ function Review() {
       start: 275,
       title: (
         <>
-          Every frame
+          Or comment on
           <br />
-          is a <b>web page.</b>
+          <b>a single element.</b>
         </>
       ),
       detail: (
         <>
-          Click an element to
+          Each frame is a web page.
           <br />
-          comment on it.
+          Click what you want to
+          <br />
+          change.
         </>
       ),
     },
