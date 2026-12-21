@@ -27,8 +27,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      # The release pull request already ran the full CI on this tree; the suite takes 15 minutes
-      # on four runners, so this job only builds (npm ci runs prepare) and packs.
+      # The release pull request already ran the full CI on this tree, so this job only builds
+      # (npm ci runs prepare) and packs.
       - run: npm ci
       - run: npm pack
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
