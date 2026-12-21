@@ -10,7 +10,7 @@ export function Strip() {
   return (
     <>
       <h2 className="principle" style={{ opacity: caption }}>
-        Same frame number, <b>same picture.</b>
+        That code draws each frame <b>from its number.</b>
       </h2>
       <div
         className="film"

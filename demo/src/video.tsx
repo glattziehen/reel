@@ -187,7 +187,7 @@ function Review() {
 function Finale({ flight }: { flight?: number }) {
   const frame = useFrame();
   const f = flight ?? frame + (735 - takeoff);
-  const reveal = progress(f, 40, 75, ease.out);
+  const reveal = progress(f, 0, 18, ease.out);
   return (
     <div className="demo">
       <div
