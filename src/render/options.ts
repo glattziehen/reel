@@ -14,11 +14,16 @@ export const MAX_FPS = 240;
 
 export type Codec = NonNullable<RenderOptions["codec"]>;
 
-/** Each codec's CRF ceiling, presets and defaults for a full render and a draft. */
+/** The codec a render uses without `--codec`. */
+export const DEFAULT_CODEC: Codec = "h264";
+
+/** Each codec's encoder, CRF ceiling, presets and defaults for a full render and a draft. */
 export const CODECS: Record<
   Codec,
   {
     label: string;
+    /** The FFmpeg encoder, as `--help` names it. */
+    encoder: string;
     maxCrf: number;
     presets: readonly string[];
     defaults: Record<Quality, { crf: number; preset: string }>;
@@ -26,6 +31,7 @@ export const CODECS: Record<
 > = {
   h264: {
     label: "H.264",
+    encoder: "libx264",
     maxCrf: 51,
     presets: [
       "ultrafast",
@@ -43,6 +49,7 @@ export const CODECS: Record<
   },
   av1: {
     label: "AV1",
+    encoder: "10-bit libsvtav1",
     maxCrf: 63,
     presets: Array.from({ length: 14 }, (_, i) => String(i)),
     defaults: { full: { crf: 32, preset: "7" }, draft: { crf: 40, preset: "10" } },
@@ -82,14 +89,21 @@ export type RenderSettings = Pick<
 /** The H.264 and AV1 lines of `reel render --help`, from the limits checked here. */
 export const CODEC_HELP = (Object.keys(CODECS) as Codec[])
   .map((codec) => {
-    const { label, maxCrf, presets, defaults } = CODECS[codec];
+    const { label, encoder, maxCrf, presets, defaults } = CODECS[codec];
     const { full, draft } = defaults;
     const range = /^\d+$/.test(presets[0]!)
       ? `${presets[0]}–${presets.at(-1)}`
       : `${presets[0]} through ${presets.at(-1)}`;
-    return `${label} (--codec ${codec}): --crf 0–${maxCrf}, --preset ${range} (${full.crf}/${full.preset}, draft ${draft.crf}/${draft.preset}).`;
+    const by = codec === DEFAULT_CODEC ? `default, ${encoder}` : encoder;
+    return `${label} (${by}): --crf 0–${maxCrf}, --preset ${range} (${full.crf}/${full.preset}, draft ${draft.crf}/${draft.preset}).`;
   })
   .join("\n");
+
+/**
+ * Captured pixels per CSS pixel of a full render at `scale` without
+ * `--capture`: at least 2, as a 1× capture made slow text motion jiggle.
+ */
+export const defaultCapture = (scale: number): number => Math.max(2, scale);
 
 /** Presets for a message: numbered ones as `0, 1, …, 13`, named ones in full. */
 function presetList(presets: readonly string[]): string {
@@ -101,7 +115,9 @@ function presetList(presets: readonly string[]): string {
 /** The extension of a file name: `.mp4` or `.mkv`, or `undefined` for any other. */
 export function containerOf(name: string): Container | undefined {
   const extension = /\.[^./\\]*$/.exec(name)?.[0].toLowerCase();
-  return extension !== undefined && extension in CONTAINERS ? (extension as Container) : undefined;
+  return extension !== undefined && Object.hasOwn(CONTAINERS, extension)
+    ? (extension as Container)
+    : undefined;
 }
 
 /** Checks the flags' values together, throwing a `UsageError` that names the flag at fault. */
@@ -120,8 +136,8 @@ export function parseRenderFlags(flags: RenderFlags): RenderSettings {
   if (fps !== undefined && fps > MAX_FPS) {
     throw new UsageError(`--fps must be at most ${MAX_FPS}, got ${fps}`);
   }
-  const codec = flags.codec ?? "h264";
-  if (!(codec in CODECS)) {
+  const codec = flags.codec ?? DEFAULT_CODEC;
+  if (!Object.hasOwn(CODECS, codec)) {
     throw new UsageError(`--codec must be h264 or av1, got "${codec}"`);
   }
   const { maxCrf, presets } = CODECS[codec as Codec];
@@ -158,13 +174,15 @@ export function renderArgs(flags: RenderFlags): string[] {
   });
 }
 
-/** Whether `value` has the shape of `RenderFlags`: known names, each of its type. */
+/**
+ * Whether `value` has the shape of `RenderFlags`: known names, each of its
+ * type, and strings a command line can carry (no NUL byte).
+ */
 export function isRenderFlags(value: unknown): value is RenderFlags {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  return Object.entries(value).every(
-    ([name, one]) =>
-      Object.hasOwn(RENDER_FLAGS, name) &&
-      typeof one ===
-        (RENDER_FLAGS[name as keyof RenderFlags].type === "boolean" ? "boolean" : "string"),
-  );
+  return Object.entries(value).every(([name, one]) => {
+    if (!Object.hasOwn(RENDER_FLAGS, name)) return false;
+    if (RENDER_FLAGS[name as keyof RenderFlags].type === "boolean") return typeof one === "boolean";
+    return typeof one === "string" && !one.includes("\0");
+  });
 }

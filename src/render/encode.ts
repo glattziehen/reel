@@ -18,7 +18,7 @@ import type { ClipInfo } from "../runtime/index.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, readyTracks, type MixPlan } from "./audio.ts";
-import { CODECS } from "./options.ts";
+import { CODECS, defaultCapture } from "./options.ts";
 
 export type RenderOptions = {
   /** The name of the project's video to render. */
@@ -64,10 +64,7 @@ export type RenderOptions = {
  */
 export type Quality = "draft" | "full";
 
-/**
- * Captured pixels per CSS pixel. A full render defaults to at least 2: a 1×
- * capture made slow text motion jiggle.
- */
+/** Captured pixels per CSS pixel. */
 function captureScale(options: RenderOptions): number {
   if (options.quality === "draft") {
     if (options.scale !== 1 || options.capture !== undefined) {
@@ -75,7 +72,7 @@ function captureScale(options: RenderOptions): number {
     }
     return 0.5;
   }
-  const capture = options.capture ?? Math.max(2, options.scale);
+  const capture = options.capture ?? defaultCapture(options.scale);
   // A capture below the output would be enlarged: blur, not detail.
   if (capture < options.scale)
     throw new Error(`capture ${capture} is below scale ${options.scale}`);
