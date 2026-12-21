@@ -2,7 +2,8 @@
 import { enableCompileCache } from "node:module";
 import { constants } from "node:os";
 import { FindingsError, formatFindings, hasErrors, type Finding } from "../checks/findings.ts";
-import { UsageError, type Command } from "./command.ts";
+import { type Command } from "./command.ts";
+import { UsageError } from "./parse.ts";
 
 // Node keeps the compiled code of the modules loaded after this in its
 // cache directory, so later starts skip compiling Vite, Playwright and the

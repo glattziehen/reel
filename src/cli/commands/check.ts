@@ -1,15 +1,8 @@
 import { checkProject } from "../../checks/check.ts";
 import { countFindings, formatFindings, hasErrors, writeFindings } from "../../checks/findings.ts";
 import { locateVideos } from "../../project/config.ts";
-import {
-  defineCommand,
-  parseFrames,
-  parseNumber,
-  parseRange,
-  parseWorkers,
-  perVideo,
-  UsageError,
-} from "../command.ts";
+import { defineCommand, parseWorkers, perVideo } from "../command.ts";
+import { parseFrames, parseNumber, parseRange, UsageError } from "../parse.ts";
 
 export const check = defineCommand({
   usage:

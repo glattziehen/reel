@@ -3,14 +3,8 @@ import { progressBar } from "../progress.ts";
 import { locateVideos, type Video } from "../../project/config.ts";
 import { MAX_FPS, renderVideo } from "../../render/encode.ts";
 import { FindingsError } from "../../checks/findings.ts";
-import {
-  defineCommand,
-  parseNumber,
-  parseRange,
-  parseWorkers,
-  perVideo,
-  UsageError,
-} from "../command.ts";
+import { defineCommand, parseWorkers, perVideo } from "../command.ts";
+import { parseNumber, parseRange, UsageError } from "../parse.ts";
 
 const X264_PRESETS = [
   "ultrafast",

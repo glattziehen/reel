@@ -27,7 +27,8 @@ import {
   locateVideo,
   onlyVideo,
 } from "../../project/config.ts";
-import { defineCommand, parseNumber, UsageError } from "../command.ts";
+import { defineCommand } from "../command.ts";
+import { parseNumber, UsageError } from "../parse.ts";
 
 export const audio = defineCommand({
   usage:
