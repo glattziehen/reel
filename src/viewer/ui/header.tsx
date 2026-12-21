@@ -6,7 +6,8 @@ import { useStore } from "../store.ts";
 import { ActionButton } from "./action-button.tsx";
 import { Button } from "./coss/button.tsx";
 import { cn } from "./coss/cn.ts";
-import { selectClass } from "./select.ts";
+import { ExportDialog } from "./export-dialog.tsx";
+import { selectClass } from "./field.tsx";
 
 /** The wordmark, the video picked, the connection, and the comment tools. */
 export function Header({ session }: { session: Session }) {
@@ -44,6 +45,7 @@ export function Header({ session }: { session: Session }) {
         </span>
       )}
       <span className="flex-1" />
+      <ExportDialog session={session} />
       <ActionButton action={session.actions.help} icon={Keyboard} />
       <Button
         variant="ghost"

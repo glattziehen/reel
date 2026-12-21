@@ -1,6 +1,7 @@
 import { diffProject } from "../../diff/diff.ts";
 import { locateVideo } from "../../project/config.ts";
-import { defineCommand, parseFrames, parseWorkers } from "../command.ts";
+import { defineCommand, parseWorkers } from "../command.ts";
+import { parseFrames } from "../parse.ts";
 
 export const diff = defineCommand({
   usage: "reel diff [--video <name>] [--base <rev>] [--at <f,…>] [--workers <n>] [--json]",

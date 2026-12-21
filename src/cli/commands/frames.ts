@@ -4,14 +4,8 @@ import { captureFrames } from "../../frames/frames.ts";
 import type { Rect } from "../../runtime/probe.ts";
 import { SourceError } from "../../media/video.ts";
 import { locateProject, locateVideo } from "../../project/config.ts";
-import {
-  defineCommand,
-  parseFrames,
-  parseNumber,
-  parseRange,
-  parseWorkers,
-  UsageError,
-} from "../command.ts";
+import { defineCommand, parseWorkers } from "../command.ts";
+import { parseFrames, parseNumber, parseRange, UsageError } from "../parse.ts";
 
 /** Frames `--range` shows without `--count`. */
 const RANGE_COUNT = 8;

@@ -18,6 +18,7 @@ import type { ClipInfo } from "../runtime/index.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, readyTracks, type MixPlan } from "./audio.ts";
+import { CODECS, defaultCapture } from "./options.ts";
 
 export type RenderOptions = {
   /** The name of the project's video to render. */
@@ -63,16 +64,7 @@ export type RenderOptions = {
  */
 export type Quality = "draft" | "full";
 
-/**
- * The highest `fps` a render takes: above any display's rate, and far below
- * where FFmpeg stops keeping the rate it is given.
- */
-export const MAX_FPS = 240;
-
-/**
- * Captured pixels per CSS pixel. A full render defaults to at least 2: a 1×
- * capture made slow text motion jiggle.
- */
+/** Captured pixels per CSS pixel. */
 function captureScale(options: RenderOptions): number {
   if (options.quality === "draft") {
     if (options.scale !== 1 || options.capture !== undefined) {
@@ -80,7 +72,7 @@ function captureScale(options: RenderOptions): number {
     }
     return 0.5;
   }
-  const capture = options.capture ?? Math.max(2, options.scale);
+  const capture = options.capture ?? defaultCapture(options.scale);
   // A capture below the output would be enlarged: blur, not detail.
   if (capture < options.scale)
     throw new Error(`capture ${capture} is below scale ${options.scale}`);
@@ -131,7 +123,6 @@ export function encoderArgs(
   { codec, quality, crf, preset }: Pick<RenderOptions, "codec" | "quality" | "crf" | "preset">,
   pixels: number,
 ): string[] {
-  const draft = quality === "draft";
   if (codec === "av1") {
     // Limit parallelism inside each worker. FFmpeg treats -crf 0 as unset
     // on some builds, so give the rate factor directly to SVT.
@@ -141,9 +132,9 @@ export function encoderArgs(
       "-pix_fmt",
       "yuv420p10le",
       "-preset",
-      preset ?? (draft ? "10" : "7"),
+      preset ?? CODECS.av1.defaults[quality].preset,
       "-svtav1-params",
-      `lp=1:crf=${crf ?? (draft ? 40 : 32)}`,
+      `lp=1:crf=${crf ?? CODECS.av1.defaults[quality].crf}`,
     ];
   }
   return [
@@ -154,9 +145,9 @@ export function encoderArgs(
     "-threads",
     String(encoderThreads(pixels)),
     "-preset",
-    preset ?? (draft ? "ultrafast" : "medium"),
+    preset ?? CODECS.h264.defaults[quality].preset,
     "-crf",
-    String(crf ?? (draft ? 28 : 18)),
+    String(crf ?? CODECS.h264.defaults[quality].crf),
   ];
 }
 

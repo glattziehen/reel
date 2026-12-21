@@ -236,10 +236,10 @@ export async function frameTimes(path: string): Promise<{ times: number[]; durat
   };
 }
 
-/** Frame count, size and rate of the first video stream, as ffprobe reports them. */
+/** Frame count, size, rate and codec of the first video stream, as ffprobe reports them. */
 export async function probe(
   path: string,
-): Promise<{ frames: number; width: number; height: number; fps: string }> {
+): Promise<{ frames: number; width: number; height: number; fps: string; codec: string }> {
   const { stdout } = await run("ffprobe", [
     "-v",
     "error",
@@ -247,14 +247,20 @@ export async function probe(
     "-select_streams",
     "v:0",
     "-show_entries",
-    "stream=nb_read_frames,width,height,r_frame_rate",
+    "stream=nb_read_frames,width,height,r_frame_rate,codec_name",
     "-of",
     "json",
     path,
   ]);
   const [stream] = (
     JSON.parse(stdout) as {
-      streams: { nb_read_frames: string; width: number; height: number; r_frame_rate: string }[];
+      streams: {
+        nb_read_frames: string;
+        width: number;
+        height: number;
+        r_frame_rate: string;
+        codec_name: string;
+      }[];
     }
   ).streams;
   return {
@@ -262,6 +268,7 @@ export async function probe(
     width: stream!.width,
     height: stream!.height,
     fps: stream!.r_frame_rate,
+    codec: stream!.codec_name,
   };
 }
 

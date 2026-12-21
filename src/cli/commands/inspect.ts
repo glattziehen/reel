@@ -1,7 +1,8 @@
 import { inspectFrame } from "../../frames/inspect.ts";
 import { inspectRange } from "../../frames/motion.ts";
 import { locateVideo } from "../../project/config.ts";
-import { defineCommand, parseFrame, parseRange, UsageError } from "../command.ts";
+import { defineCommand } from "../command.ts";
+import { parseFrame, parseRange, UsageError } from "../parse.ts";
 
 export const inspect = defineCommand({
   usage:

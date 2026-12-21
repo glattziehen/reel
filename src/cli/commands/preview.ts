@@ -4,7 +4,8 @@ import { startServer } from "../../browser/server.ts";
 import { createHub } from "../../preview/viewer.ts";
 import { locateVideos } from "../../project/config.ts";
 import { VIEWER_PATH } from "../../viewer/protocol.ts";
-import { defineCommand, parseNumber, UsageError } from "../command.ts";
+import { defineCommand } from "../command.ts";
+import { parseNumber, UsageError } from "../parse.ts";
 
 /**
  * A port in 24000–31999 from the project's path, so a restarted preview has

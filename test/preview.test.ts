@@ -1,9 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { startServer } from "../src/browser/server.ts";
@@ -12,49 +10,8 @@ import { CHUNKS_PATH } from "../src/viewer/protocol.ts";
 import { RATE, writeWav } from "./audio.ts";
 import { fileSecond, recordSound, waitForDecoded, watchPlayback, type Scheduled } from "./sound.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
-import { cli, fixtureProject, pixel, reelIn, withWorkers } from "./reel.ts";
-
-/** A running `reel preview --json` in `root`. */
-type Preview = {
-  url: string;
-  origin: string;
-  child: ChildProcess;
-  /** Resolves once the command has written `text` to stderr. */
-  stderr(text: string): Promise<void>;
-  stop(): Promise<number | null>;
-};
-
-async function startPreview(root: string, ...args: string[]): Promise<Preview> {
-  const child = spawn(process.execPath, [cli, "preview", "--json", ...args], {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let errors = "";
-  child.stderr!.on("data", (chunk: Buffer) => {
-    errors += chunk.toString();
-    process.stderr.write(chunk);
-  });
-  const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
-  const line = await new Promise<string>((done, fail) => {
-    createInterface({ input: child.stdout! }).once("line", done);
-    void exited.then((code) => fail(new Error(`reel preview exited with ${code}`)));
-  });
-  const url = (JSON.parse(line) as { viewer: string }).viewer;
-  return {
-    url,
-    origin: new URL(url).origin,
-    child,
-    async stderr(text) {
-      while (!errors.includes(text)) {
-        await new Promise((done) => child.stderr!.once("data", done));
-      }
-    },
-    async stop() {
-      child.kill("SIGTERM");
-      return exited;
-    },
-  };
-}
+import { startPreview, status, type Preview } from "./preview.ts";
+import { fixtureProject, pixel, reelIn, withWorkers } from "./reel.ts";
 
 /** Picks `value` in a preview setting's `select`, which shows only while the settings are open. */
 async function choose(page: Page, select: string, value: string): Promise<void> {
@@ -70,18 +27,6 @@ async function setSpeed(page: Page, speed: number): Promise<void> {
   await page.locator("input.speed").fill(String(speed));
   await page.keyboard.press("Escape");
   await page.locator(".settings").waitFor({ state: "hidden" });
-}
-
-/** The status of a raw HTTP request, with headers fetch() would not send. */
-function status(url: string, headers: Record<string, string>, method = "GET"): Promise<number> {
-  return new Promise((done, fail) => {
-    const sent = request(url, { method, headers }, (response) => {
-      response.resume();
-      done(response.statusCode!);
-    });
-    sent.on("error", fail);
-    sent.end();
-  });
 }
 
 /** Whether the server completes a WebSocket handshake at `path`; it destroys the socket otherwise. */

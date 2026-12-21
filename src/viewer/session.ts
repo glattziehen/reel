@@ -86,6 +86,9 @@ export type View = {
 export type Clock = { frame: number; end: number; fps: number; position: number; playing: boolean };
 
 export class Session {
+  /** The project the page was served for; the server ignores a request naming another. */
+  readonly project =
+    document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "";
   readonly videos: string[];
   /** The video shown: the URL's `video`, else the project's first. */
   readonly video: string;
@@ -673,7 +676,7 @@ export class Session {
     this.postedAt = this.player.frame;
     this.postedPlaying = this.player.playing;
     const body: ChunksRequest = {
-      project: document.querySelector<HTMLMetaElement>('meta[name="reel-project"]')?.content ?? "",
+      project: this.project,
       video: this.video,
       layout: {
         width,

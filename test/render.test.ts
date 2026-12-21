@@ -10,6 +10,7 @@ import {
   pixel,
   probe,
   project,
+  reel,
   reelIn,
   reelWith,
   scaffoldProject,
@@ -52,6 +53,7 @@ describe("reel render", () => {
       width: 320,
       height: 180,
       fps: "10/1",
+      codec: "h264",
     });
   });
 
@@ -160,16 +162,17 @@ describe("reel render", () => {
     [["--output", "video.webm"], '--output must end in .mp4 or .mkv, got "video.webm"'],
     [["-o", "video"], '--output must end in .mp4 or .mkv, got "video"'],
     [["--codec", "vp9"], '--codec must be h264 or av1, got "vp9"'],
+    [
+      ["--codec", "constructor", "--preset", "medium"],
+      '--codec must be h264 or av1, got "constructor"',
+    ],
     [["--crf", "52"], "--crf must be at most 51 for h264, got 52"],
     [["--codec", "av1", "--crf", "64"], "--crf must be at most 63 for av1, got 64"],
     [
       ["--codec", "av1", "--preset", "medium"],
-      '--preset must be an integer from 0 to 13 for av1, got "medium"',
+      '--preset for av1 must be one of 0, 1, …, 13, got "medium"',
     ],
-    [
-      ["--codec", "av1", "--preset", "14"],
-      '--preset must be an integer from 0 to 13 for av1, got "14"',
-    ],
+    [["--codec", "av1", "--preset", "14"], '--preset for av1 must be one of 0, 1, …, 13, got "14"'],
     [["--draft", "--scale", "2"], "--draft cannot be combined with --scale or --capture"],
     [["--draft", "--capture", "4"], "--draft cannot be combined with --scale or --capture"],
     [["--scale", "2", "--capture", "1"], '--capture must be a number >= 2, got "1"'],
@@ -180,6 +183,15 @@ describe("reel render", () => {
 
     expect(run.code).toBe(2);
     expect(JSON.parse(run.stdout)).toEqual({ error });
+  });
+
+  test("--help names each codec's encoder, limits and defaults", async () => {
+    const run = await reel("render", "--help");
+
+    expect(run.stdout).toContain(
+      "H.264 (default, libx264): --crf 0–51, --preset ultrafast through placebo (18/medium, draft 28/ultrafast).\n" +
+        "AV1 (10-bit libsvtav1): --crf 0–63, --preset 0–13 (32/7, draft 40/10).",
+    );
   });
 
   test("rejects a numeric H.264 preset", async () => {
