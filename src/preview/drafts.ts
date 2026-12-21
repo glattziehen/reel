@@ -1,9 +1,10 @@
 // Background drafts for playback: each chunk of a video (`./inputs.ts`)
-// rendered as a half-resolution draft, in batches that one browser pool
-// draws (`src/render/draft-chunks.ts`), most wanted first. A draft is filed under a key of everything it depends on: the
-// chunk's frames, the clips in it, and the size and modification time of
-// each input file. A save changes a key, so the chunk is stale at once and
-// the viewer plays it live until its new draft is in.
+// rendered as a draft, in batches that one browser pool draws
+// (`src/render/draft-chunks.ts`), most wanted first. A draft is filed under a
+// key of everything it depends on: the chunk's frames, the clips in it, and
+// the size and modification time of each input file. A save changes a key, so
+// the chunk is stale at once and the viewer plays it live until its new draft
+// is in.
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";

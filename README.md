@@ -46,7 +46,7 @@ export default function Video() {
 - **Findings made for agents.** One schema, stable codes and crop commands for visual findings. Every command takes `--json`.
 - **Fast, sharp renders.** Parallel workers, frames captured at twice the size and scaled down once.
 - **Sound.** `<audio>` and `<video>` play where their clip is, mixed by FFmpeg. Captions and cues come from word timestamps.
-- **A preview for you.** `reel preview` serves a live viewer with a scrubber, a timeline and review comments your agent reads back. It renders half-resolution drafts in the background and plays them in sync with the sound. After a save, it plays the changed scenes live until their drafts are rendered again. Its Export button renders the video to a file you pick, with the options of `reel render`.
+- **A preview for you.** `reel preview` serves a live viewer with a scrubber, a timeline and review comments your agent reads back. It renders drafts in the background and plays them in sync with the sound. After a save, it plays the changed scenes live until their drafts are rendered again. Its Export button renders the video to a file you pick, with the options of `reel render`.
 - **Instructions included.** `reel init` writes a short `AGENTS.md` block and a skill your agent reads on demand.
 
 ## Get started
