@@ -3,7 +3,7 @@ import { Strip } from "./scenes/strip";
 import { Flock } from "./paint/birds";
 import { Clip, Montage, Reel, ease, lerp, progress, useFrame } from "reel";
 import { Filters } from "./paint/filters";
-import { Viewer, Selection, takeoff, replay } from "./scenes/viewer";
+import { Viewer, Selection, replay } from "./scenes/viewer";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
@@ -80,6 +80,9 @@ function Opening() {
   );
 }
 
+const fadeStart = replay + 122;
+const reviewEnd = fadeStart + 18;
+
 function Review() {
   const f = useFrame() + 90;
   const move = (a: number, b: number) => progress(f, a, b, ease.inOut);
@@ -146,7 +149,11 @@ function Review() {
         </div>
         <section
           className={full ? "banner" : "copy"}
-          style={{ opacity: show, transform: `translateY(${(1 - show) * 18}px)` }}
+          style={{
+            top: start === 540 ? 460 : undefined,
+            opacity: show,
+            transform: `translateY(${(1 - show) * 18}px)`,
+          }}
         >
           <h2>{title}</h2>
           {detail && (
@@ -175,9 +182,9 @@ function Review() {
           <Selection frame={f} />
         </div>
       </div>
-      {f >= takeoff && (
-        <div style={{ opacity: move(takeoff, 635) }}>
-          <Finale flight={f - takeoff} />
+      {f >= fadeStart && (
+        <div style={{ opacity: move(fadeStart, reviewEnd) }}>
+          <Finale flight={f - fadeStart} />
         </div>
       )}
     </>
@@ -186,7 +193,7 @@ function Review() {
 
 function Finale({ flight }: { flight?: number }) {
   const frame = useFrame();
-  const f = flight ?? frame + (635 - takeoff);
+  const f = flight ?? frame + 18;
   const reveal = progress(f, 0, 18, ease.out);
   return (
     <div className="demo">
@@ -196,10 +203,10 @@ function Finale({ flight }: { flight?: number }) {
       >
         <Wordmark />
       </div>
-      <div className="credit" style={{ opacity: progress(f, 110, 128, ease.out) }}>
+      <div className="credit" style={{ opacity: progress(f, 59, 77, ease.out) }}>
         made with
       </div>
-      <h2 className="tagline" style={{ opacity: progress(f, 108, 128, ease.out) }}>
+      <h2 className="tagline" style={{ opacity: progress(f, 57, 77, ease.out) }}>
         Collaborate on videos with <b>your coding agent</b>
       </h2>
     </div>
@@ -242,10 +249,10 @@ export default function Video() {
             <Strip />
           </div>
         </Clip>
-        <Clip name="review" frames={545}>
+        <Clip name="review" frames={reviewEnd - 90}>
           <Review />
         </Clip>
-        <Clip name="finale" frames={180}>
+        <Clip name="finale" frames={129}>
           <Finale />
         </Clip>
       </Montage>

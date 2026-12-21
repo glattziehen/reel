@@ -7,7 +7,6 @@ const pause = play + 60;
 const select = 308;
 const submit = 434;
 export const replay = 546;
-export const takeoff = replay + 71;
 
 function Pointer({ frame }: { frame: number }) {
   const move = (start: number, end: number) => progress(frame, start, end, ease.inOut);
