@@ -13,8 +13,7 @@ body {
 .copy,
 .window,
 .viewer div,
-.viewer img,
-h1 {
+.viewer img {
   position: absolute;
 }
 .brand {
@@ -27,8 +26,7 @@ h1 {
   align-items: center;
   gap: 12px;
 }
-h2,
-h1 {
+h2 {
   margin: 0;
   letter-spacing: -0.055em;
   line-height: 1.07;
@@ -81,11 +79,6 @@ code {
   height: 409.5px;
   overflow: hidden;
 }
-.painting h1 {
-  font: bold 48.5px system-ui;
-  letter-spacing: normal;
-  color: #191e31;
-}
 .clock {
   left: 38px;
   top: 516px;
@@ -113,8 +106,8 @@ code {
   box-shadow: 0 1px 3px #0004;
 }
 .mark {
-  left: 72px;
-  top: 149px;
+  left: 188px;
+  top: 122px;
   width: 20px;
   height: 20px;
   color: white;
@@ -122,16 +115,16 @@ code {
   font: 600 11px/20px system-ui;
 }
 .selection {
-  left: 84px;
-  top: 161px;
-  width: 212px;
-  height: 57px;
+  left: 200px;
+  top: 127px;
+  width: 122px;
+  height: 64px;
   box-sizing: border-box;
   border: 2px solid #155dfc;
 }
 .comment {
-  left: 84px;
-  top: 226px;
+  left: 200px;
+  top: 198px;
   filter: drop-shadow(0 5px 10px #0002);
 }
 .note {
@@ -151,4 +144,48 @@ code {
   border: 3px solid white;
   border-radius: 50%;
   box-shadow: 0 0 0 2px #155dfc;
+}
+.brand.end {
+  inset: 0;
+  margin: auto;
+  width: max-content;
+  height: max-content;
+}
+.principle {
+  position: absolute;
+  top: 284px;
+  width: 100%;
+  text-align: center;
+  font-size: 78px;
+}
+.film {
+  position: absolute;
+  top: 492px;
+  width: 1880px;
+  height: 198px;
+  background: #191e2a;
+  border-radius: 10px;
+  display: flex;
+  justify-content: space-around;
+  box-shadow: 0 12px 30px #18264a20;
+}
+.film i {
+  margin-top: 13px;
+  width: 19px;
+  height: 17px;
+  border-radius: 4px;
+  background: white;
+  box-shadow: 0 155px white;
+}
+.still {
+  position: absolute;
+}
+.still code {
+  position: absolute;
+  top: calc(100% + 73px);
+  left: 0;
+  width: 100%;
+  text-align: center;
+  color: #45526a;
+  font-size: 30px;
 }

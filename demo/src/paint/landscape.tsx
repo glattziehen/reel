@@ -160,6 +160,7 @@ export function Landscape({ t }: { t: number }) {
       height={1350}
       style={{
         position: "absolute",
+        pointerEvents: "none",
         inset: 0,
         width: "100%",
         height: "100%",

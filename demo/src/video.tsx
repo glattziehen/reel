@@ -1,13 +1,34 @@
-import { Clip, Reel, ease, lerp, progress, useFrame } from "reel";
+import { Strip } from "./scenes/strip";
+import { Birds } from "./paint/birds";
+import { Clip, Montage, Reel, ease, lerp, progress, useFrame } from "reel";
 import { Filters } from "./paint/filters";
-import { Viewer } from "./scenes/viewer";
+import { Viewer, takeoff } from "./scenes/viewer";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
-function Demo() {
-  const f = useFrame();
+function Wordmark() {
+  return (
+    <>
+      <svg
+        width="46"
+        height="46"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      >
+        <rect x="2" y="2" width="20" height="20" rx="3" />
+        <path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 7h5M17 17h5" />
+      </svg>
+      reel
+    </>
+  );
+}
+
+function Demo({ startAt = 0 }: { startAt?: number }) {
+  const f = useFrame() + startAt;
   const move = (a: number, b: number) => progress(f, a, b, ease.inOut);
-  const wide = move(74, 101) - move(252, 285) + move(439, 465) - move(530, 559);
+  const wide = move(90, 111) - move(252, 285) + move(439, 465) - move(530, 559);
   const focus = move(252, 285) - move(439, 465);
   const scale = 1.6 - 0.23 * wide + 0.74 * focus;
   const chapters = [
@@ -22,12 +43,12 @@ function Demo() {
       ),
       detail: (
         <code>
-          &lt;h1&gt;<b>Daybreak</b>&lt;/h1&gt;
+          &lt;Birds count=<b>{"{3}"}</b> /&gt;
         </code>
       ),
     },
     {
-      start: 80,
+      start: 90,
       title: (
         <>
           Scrub, play and pause <b>on any frame.</b>
@@ -65,10 +86,14 @@ function Demo() {
         <>
           Your agent
           <br />
-          <b>moves the title.</b>
+          <b>adds 97 birds.</b>
         </>
       ),
-      detail: <code>Daybreak · h1 · frame 108</code>,
+      detail: (
+        <code>
+          &lt;Birds count=<b>{"{100}"}</b> /&gt;
+        </code>
+      ),
     },
     {
       start: 640,
@@ -95,51 +120,67 @@ function Demo() {
     (index === 0 ? 1 : move(start, start + 13)) -
     move((chapters[index + 1]?.start ?? 800) - 10, chapters[index + 1]?.start ?? 800);
   return (
-    <div className="demo">
-      <Filters />
-      <div className="brand">
-        <svg
-          width="46"
-          height="46"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
+    <>
+      <div className="demo">
+        <div className="brand">
+          <Wordmark />
+        </div>
+        <section
+          className={full ? "banner" : "copy"}
+          style={{ opacity: show, transform: `translateY(${(1 - show) * 18}px)` }}
         >
-          <rect x="2" y="2" width="20" height="20" rx="3" />
-          <path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 7h5M17 17h5" />
-        </svg>
-        reel
-      </div>
-      <section
-        className={full ? "banner" : "copy"}
-        style={{ opacity: show, transform: `translateY(${(1 - show) * 18}px)` }}
-      >
-        <h2>{title}</h2>
-        {detail && (
-          <div className="detail" style={{ opacity: move(start + 12, start + 30) }}>
-            {detail}
-          </div>
-        )}
-      </section>
-      <div
-        className="window"
-        style={{
-          left: lerp(674, 206.5, wide),
-          top: lerp(212, 171, wide) - 67 * focus,
-          width: lerp(1164.8, 1507, wide),
-          height: lerp(655.2, 849.4, wide) + 135 * focus,
-        }}
-      >
+          <h2>{title}</h2>
+          {detail && (
+            <div className="detail" style={{ opacity: move(start + 12, start + 30) }}>
+              {detail}
+            </div>
+          )}
+        </section>
         <div
+          className="window"
           style={{
-            transformOrigin: "0 0",
-            transform: `scale(${scale}) translate(${-16 * (1 - wide) - 14 * focus}px,${-68.25 * (1 - wide) - 14 * focus}px)`,
+            left: lerp(674, 206.5, wide),
+            top: lerp(212, 171, wide) - 67 * focus,
+            width: lerp(1164.8, 1507, wide),
+            height: lerp(655.2, 849.4, wide) + 135 * focus,
           }}
         >
-          <Viewer frame={f} />
+          <div
+            style={{
+              transformOrigin: "0 0",
+              transform: `scale(${scale}) translate(${-16 * (1 - wide) - 125 * focus}px,${-68.25 * (1 - wide) - 14 * focus}px)`,
+            }}
+          >
+            <Viewer frame={f} />
+          </div>
         </div>
       </div>
+      {f >= takeoff && (
+        <div style={{ opacity: move(takeoff, 735) }}>
+          <Finale flight={f - takeoff} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function Finale({ flight }: { flight?: number }) {
+  const frame = useFrame();
+  const f = flight ?? frame + (735 - takeoff);
+  const reveal = progress(f, 40, 75, ease.out);
+  return (
+    <div className="demo">
+      <div
+        className="brand end"
+        style={{ opacity: reveal, transform: "scale(" + lerp(3.55, 4, reveal) + ")" }}
+      >
+        <Wordmark />
+      </div>
+      <svg width="1920" height="1080" style={{ position: "absolute" }}>
+        <g transform="translate(674 212) scale(1.456)">
+          <Birds count={100} t={1} flight={f} />
+        </g>
+      </svg>
     </div>
   );
 }
@@ -147,9 +188,26 @@ function Demo() {
 export default function Video() {
   return (
     <Reel width={1920} height={1080} fps={30}>
-      <Clip name="review" frames={750}>
-        <Demo />
-      </Clip>
+      <Filters />
+      <Montage>
+        <Clip name="react" frames={90}>
+          <Demo />
+        </Clip>
+        <Clip name="frames" frames={138}>
+          <div className="demo">
+            <div className="brand">
+              <Wordmark />
+            </div>
+            <Strip />
+          </div>
+        </Clip>
+        <Clip name="review" frames={645}>
+          <Demo startAt={90} />
+        </Clip>
+        <Clip name="finale" frames={180}>
+          <Finale />
+        </Clip>
+      </Montage>
     </Reel>
   );
 }

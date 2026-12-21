@@ -1,22 +1,23 @@
 import { ease, lerp, progress } from "reel";
 import { Sunrise } from "../paint/sunrise";
 
-const note = "Move the title down to the lake.";
+const note = "I want like..... 100 birds";
 const play = 184;
 const pause = play + 60;
 const select = 308;
 const submit = 434;
 const replay = 646;
+export const takeoff = replay + 71;
 
 function Pointer({ frame }: { frame: number }) {
   const move = (start: number, end: number) => progress(frame, start, end, ease.inOut);
   const grab = move(100, 125);
   const drag = move(130, 155);
   const button = move(159, 180);
-  const title = move(256, 297);
+  const birds = move(256, 297);
   const send = move(400, 427);
-  const x = lerp(340, 550, grab) - ((1068 * 42) / 180) * (drag - button) - 340 * title + 201 * send;
-  const y = 445 + 116 * grab - 35 * button - 334 * title + 173 * send;
+  const x = lerp(340, 550, grab) - ((1068 * 42) / 180) * (drag - button) - 290 * birds + 265 * send;
+  const y = 445 + 116 * grab - 35 * button - 363 * birds + 173 * send;
   const click = Math.max(
     ...[130, play, pause, select, submit].map((at) => 1 - Math.abs(frame - at) / 7),
     0,
@@ -55,17 +56,24 @@ export function Viewer({ frame: f }: { frame: number }) {
     Math.round(42 * progress(f, 130, 155, ease.inOut)) +
     Math.min(60, Math.max(0, f - play)) +
     Math.min(71, Math.max(0, f - replay));
+  const typed = Math.floor(
+    11 * progress(f, 322, 340) + 5 * progress(f, 340, 355) + 10 * progress(f, 368, 384),
+  );
   const saved = f >= submit;
   const open = f >= select && !saved;
-  const edit = progress(f, 590, 617, ease.inOut);
+  const count = f < 590 ? 3 : 100;
   const t = time / 179;
   // Viewer screenshots are at 3x. Keep interactions in the original CSS pixels.
   return (
     <div className="viewer">
       <img src="/viewer.png" alt="" width="1100" />
       <div className="painting">
-        <Sunrise id="sky" t={t} drift={t} />
-        <h1 style={{ top: lerp(93, 293, edit), left: lerp(68, 282, edit) }}>Daybreak</h1>
+        <Sunrise
+          id={f < 90 ? "opening" : "review"}
+          t={t}
+          count={count}
+          flight={Math.max(0, f - takeoff)}
+        />
       </div>
       <div className="clock" data-allow="text_too_small">
         {time} / 179　 0:0{(time / 30).toFixed(2)} / 0:06.00
@@ -82,6 +90,7 @@ export function Viewer({ frame: f }: { frame: number }) {
       {f >= 290 && !saved && (
         <div
           className="selection"
+          key={open ? "selected" : "hover"}
           style={{
             borderStyle: open ? "solid" : "dashed",
             background: open ? "#155dfc18" : "transparent",
@@ -92,7 +101,7 @@ export function Viewer({ frame: f }: { frame: number }) {
         <div className="comment">
           <img src="/comment.png" alt="" width="381" />
           <div className="note">
-            {note.slice(0, Math.floor(progress(f, 326, 383) * note.length))}
+            {note.slice(0, typed)}
             <i />
           </div>
         </div>

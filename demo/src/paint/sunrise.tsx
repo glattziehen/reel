@@ -1,3 +1,4 @@
+import { Birds } from "./birds";
 import { Landscape } from "./landscape";
 import { Canvas } from "./canvas";
 import { lerp, random } from "reel";
@@ -9,7 +10,17 @@ const ripples = Array.from({ length: 105 }, (_, i) => ({
 }));
 
 // A gouache study.
-export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: number }) {
+export function Sunrise({
+  t,
+  id,
+  count,
+  flight,
+}: {
+  t: number;
+  id: string;
+  count: number;
+  flight?: number;
+}) {
   const mix = (night: string, day: string) =>
     `color-mix(in oklab, ${night} ${(1 - t) * 100}%, ${day})`;
   const y = lerp(300, 133.33, t);
@@ -54,12 +65,7 @@ export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: n
             />
           </g>
         </g>
-        <g
-          filter="url(#brush-1)"
-          fill="#fff0bc"
-          opacity=".55"
-          transform={`translate(${drift * 28} 0)`}
-        >
+        <g filter="url(#brush-1)" fill="#fff0bc" opacity=".55" transform={`translate(${t * 28} 0)`}>
           <path d="M300 113Q370 110 390 99T453 98L502 108 463 109 538 116 376 119Z M610 74Q665 68 690 53T756 53L810 67 704 72Z M560 169L651 151Q689 134 705 148L817 160 679 162Z M-15 47L98 31Q128 23 167 41L244 50 114 47Z" />
         </g>
         <g filter="url(#edge-2)">
@@ -68,24 +74,14 @@ export function Sunrise({ t, id, drift = 0 }: { t: number; id: string; drift?: n
           ))}
           {Array.from({ length: 42 }, (_, i) => {
             const w = (62 - i * 1.1) * (0.35 + random(i + 800) * 0.75);
-            const x = 559 + Math.sin(i * 3 + drift * 9) * 9;
+            const x = 559 + Math.sin(i * 3 + t * 9) * 9;
             return (
               <path key={i} d={`M${x - w} ${307 + i * 3.5}l${w * 2} -1 -7 2.5z`} fill="#fff3b9" />
             );
           })}
         </g>
-        {[0, 1, 2].map((i) => (
-          <g
-            key={i}
-            transform={`translate(${690 - i * 31 - drift * 92} ${106 + i * 16 - Math.sin(i * 4 + drift * 4) * 12}) scale(${1 - i * 0.17})`}
-          >
-            <path
-              d={`M-12 ${-5 * Math.cos(drift * 14 + i)} Q-5 -3 0 1 Q5 -4 12 ${-5 * Math.cos(drift * 14 + i)} Q5 -1 0 3 Q-5 -1 -12 ${-5 * Math.cos(drift * 14 + i)}`}
-              fill="#302b45"
-            />
-          </g>
-        ))}
         <Canvas id={id} />
+        <Birds t={t} count={count} flight={flight} />
       </svg>
       <Landscape t={t} />
     </div>
