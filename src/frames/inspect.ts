@@ -2,10 +2,10 @@ import { withPool } from "../browser/pool.ts";
 import type { VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { union } from "../checks/text.ts";
-import { clipNamed, shift } from "../render/encode.ts";
+import { shift } from "../render/encode.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
-import { scopeOf, Timeline, videoFrames } from "./pick.ts";
+import { clipNamed, scopeOf, Timeline, videoFrames } from "./pick.ts";
 
 /** One frame as text. */
 export type FrameDump = {

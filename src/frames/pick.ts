@@ -3,7 +3,6 @@
 // clip `--scene` names, whose frames the CLI counts from its first.
 
 import type { VideoInfo } from "../browser/session.ts";
-import { frameSpan } from "../render/encode.ts";
 import { clipWindows, fromEnd, rangeFromEnd, type Window } from "../runtime/frames.ts";
 import type { ClipInfo } from "../runtime/index.ts";
 
@@ -27,11 +26,40 @@ const SETTLE_SECONDS = 0.5;
 /** A cut strip reaches this far to each side of the cut. */
 const STRIP_SECONDS = 0.2;
 
-/** The video, or the clip named `scene`; throws when no clip has that name or it never shows. */
-export function scopeOf(info: Info, scene?: string): Scope {
-  const span = frameSpan(info, undefined, scene);
-  const clip = scene === undefined ? undefined : info.clips.find((one) => one.name === scene);
-  return clip === undefined ? span : { ...span, clip };
+/** The clip named `name`; throws, listing the names there are, when none is. */
+export function clipNamed(clips: ClipInfo[], name: string): ClipInfo {
+  const clip = clips.find((one) => one.name === name);
+  if (clip !== undefined) return clip;
+  const names = clips.flatMap((one) => (one.name === undefined ? [] : [one.name]));
+  throw new Error(
+    `no clip is named "${name}"; named clips: ${names.length > 0 ? names.join(", ") : "none"}`,
+  );
+}
+
+/**
+ * The video's frames to render: all of them, those of the clip named
+ * `scene` (its window cut by its ancestors' and the video's), and of those
+ * the inclusive `range`, counted from the first (negative: from the end). Throws when the scene does
+ * not exist or the range lies outside it.
+ */
+export function frameSpan(
+  info: Pick<VideoInfo, "frames" | "clips">,
+  range?: [number, number],
+  scene?: string,
+): Window {
+  const scope = scopeOf(info, scene);
+  if (range === undefined) return { first: scope.first, end: scope.end };
+  const [from, to] = scopeRange(scope, range);
+  return { first: scope.first + from, end: scope.first + to + 1 };
+}
+
+/** The video, or the clip named `scene`, clipped to the ancestors that show it. */
+export function scopeOf(info: Pick<Info, "frames" | "clips">, scene?: string): Scope {
+  if (scene === undefined) return { first: 0, end: info.frames };
+  const clip = clipNamed(info.clips, scene);
+  const window = clipWindows(info.clips, info.frames).get(clip.id)!;
+  if (window.end <= window.first) throw new Error(`clip "${scene}" never shows`);
+  return { ...window, clip };
 }
 
 /**

@@ -5,31 +5,13 @@ import type { ImageFormat, VideoInfo } from "../browser/session.ts";
 import { FindingsError, type Finding } from "../checks/findings.ts";
 import { shift } from "../render/encode.ts";
 import { rangeLength } from "../runtime/frames.ts";
-import type { Rect } from "../runtime/probe.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
-import { cropFile, cropRegion, type Crop } from "./crop.ts";
-import {
-  frameLabel,
-  scopeOf,
-  scopeRange,
-  spread,
-  Timeline,
-  videoFrames,
-  type Scope,
-} from "./pick.ts";
-import { captureScale, paginate, sheetHtml, sheetWidth, type Row, type Sheet } from "./sheets.ts";
+import { cropFile, type Crop } from "./crop.ts";
+import { frameLabel, type Scope } from "./pick.ts";
+import { planFrames, type FrameSelection } from "./plan.ts";
+import { paginate, sheetHtml, sheetWidth, type Row, type Sheet } from "./sheets.ts";
 
-export type FramesOptions = {
-  /** Frames to show, counted from the scope's first; negative ones from its end (-1 the last). */
-  at?: number[];
-  /** `count` frames spread over `[from, to]`, counted as `at`. */
-  range?: { from: number; to: number; count: number };
-  /** Add a strip across every cut. */
-  cuts: boolean;
-  /** Write only this region of each `at` frame, in video pixels, enlarged; no sheets. */
-  crop?: Rect;
-  /** Name of the clip to look at alone, with frame numbers local to it. */
-  scene?: string;
+export type FramesOptions = FrameSelection & {
   /** Output directory. */
   output: string;
   /** The name of the project's video to look at. */
@@ -87,37 +69,8 @@ export async function captureFrames(root: string, options: FramesOptions): Promi
   try {
     // Planned once from the booted video, before capture: footage is
     // extracted for the planned frames only.
-    let planned: ReturnType<typeof plan> | undefined;
-    const plan = (info: VideoInfo) => {
-      const scope = scopeOf(info, options.scene);
-      const timeline = new Timeline(info);
-      // The range is resolved and checked before its frames are listed: --count may be huge.
-      let spreadFrames: number[] = [];
-      if (range !== undefined) {
-        const [from, to] = scopeRange(scope, [range.from, range.to]);
-        spreadFrames = spread(scope.first + from, scope.first + to, range.count);
-      }
-      const grid = chosen
-        ? [...videoFrames(scope, options.at ?? [], "--at"), ...spreadFrames]
-        : timeline.overview(scope);
-      const gridFrames = [...new Set(grid)].sort((a, b) => a - b);
-      const strips = options.cuts ? timeline.cuts(scope) : [];
-      const crop = options.crop === undefined ? undefined : cropRegion(options.crop, info);
-      const still = crop === undefined && gridFrames.length === 1 ? gridFrames[0] : undefined;
-
-      // Each frame is captured once, at the largest size a sheet shows it;
-      // a sheet's browser scales it down to the tile.
-      const scales = new Map<number, number>();
-      const need = (frame: number, scale: number) =>
-        scales.set(frame, Math.max(scales.get(frame) ?? 0, scale));
-      const gridScale =
-        crop?.scale ?? (still !== undefined ? 1 : captureScale("frames", info.width, info.height));
-      for (const frame of gridFrames) need(frame, gridScale);
-      const cutScale = captureScale("cuts", info.width, info.height);
-      for (const strip of strips) for (const frame of strip.frames) need(frame, cutScale);
-      return { scope, timeline, gridFrames, strips, still, crop, captures: [...scales.entries()] };
-    };
-    const planOf = (info: VideoInfo) => (planned ??= plan(info));
+    let planned: ReturnType<typeof planFrames> | undefined;
+    const planOf = (info: VideoInfo) => (planned ??= planFrames(info, options));
     const captures = (info: VideoInfo) =>
       planOf(info).captures.map(([frame]) => ({ first: frame, end: frame + 1 }));
     const pooled = { workers, scale: 1, video: options.video, captures };
