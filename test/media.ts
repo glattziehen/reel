@@ -1,12 +1,18 @@
 import { execFile } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
+import { decodeMono } from "../src/audio/decode.ts";
 import { withPool } from "../src/browser/pool.ts";
 import type { VideoInfo } from "../src/browser/session.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { chunks } from "../src/render/encode.ts";
+import { clickTrack, writeWav } from "./audio.ts";
 import { reelIn, withWorkers } from "./reel.ts";
 
 const run = promisify(execFile);
+
+export const WHITE: [number, number, number] = [255, 255, 255];
 
 /** RGB of source frame `n` in `colourVideo`: distinct for neighbouring frames. */
 export const frameColour = (n: number): [number, number, number] => [
@@ -365,3 +371,21 @@ export async function gappedClick(path: string): Promise<void> {
     path,
   ]);
 }
+
+/** The audio-mix fixture's sound files. */
+export async function writeAudioMix(root: string): Promise<void> {
+  await writeWav(join(root, "src/click.wav"), clickTrack({ bpm: 60, seconds: 0.5, offset: 0.1 }));
+  await writeWav(join(root, "src/clicks.wav"), clickTrack({ bpm: 75, seconds: 1.2 }));
+  await mkdir(join(root, "public"), { recursive: true });
+  await gappedClick(join(root, "public/gap.mkv"));
+  await colourVideo(join(root, "src/talk.mov"), {
+    frames: 30,
+    size: "16x16",
+    pts: "N/10",
+    clicks: [1],
+  });
+}
+
+/** Onset times, in seconds, of the clicks in `file`'s sound. */
+export const clicksIn = async (file: string) =>
+  onsets(await decodeMono(file, 48_000), 48_000, 0.05);
