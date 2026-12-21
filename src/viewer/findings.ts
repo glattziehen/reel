@@ -1,8 +1,9 @@
-// The findings panel: the latest `reel check`'s findings, and what the viewer
-// itself saw (a video that does not boot, a page error, a blocked request).
-// Clicking one seeks to it and outlines its element.
+// The findings the viewer lists: the latest `reel check`'s, and what the
+// viewer itself saw (a video that does not boot, a page error, a blocked
+// request), each once, at its frames in the video.
 import type { Finding } from "../checks/findings.ts";
-import { el } from "./stage.ts";
+import type { ClipInfo } from "../runtime/index.ts";
+import type { FindingsReport } from "./protocol.ts";
 
 /** A finding as listed: where it came from, and its frames in the video, if it has any there. */
 export type Listed = {
@@ -16,83 +17,63 @@ export type Listed = {
 
 const ORDER = { error: 0, note: 1 };
 
-export class FindingsPanel {
-  readonly element: HTMLElement;
-  private readonly count: HTMLElement;
-  private readonly list: HTMLElement;
-  private selected: string | undefined;
-
-  constructor(
-    private readonly select: (item: Listed) => void,
-    private readonly fps: () => number,
-  ) {
-    this.element = el("section", "findings");
-    const head = el("div", "findings-head");
-    this.count = el("span", "findings-count");
-    head.append(this.count);
-    this.list = el("ol", "findings-list");
-    this.element.append(head, this.list);
-  }
-
-  /** `checked`: whether a `reel check` has run, so an empty list means it found nothing. */
-  render(items: Listed[], checked: boolean): void {
-    const sorted = [...items].sort(
-      (a, b) =>
-        ORDER[a.finding.severity] - ORDER[b.finding.severity] ||
-        (a.at?.[0] ?? Infinity) - (b.at?.[0] ?? Infinity),
-    );
-    const errors = items.filter((item) => item.finding.severity === "error").length;
-    const notes = items.length - errors;
-    this.count.textContent =
-      items.length === 0
-        ? ""
-        : `${errors} error${errors === 1 ? "" : "s"}, ${notes} note${notes === 1 ? "" : "s"}`;
-    this.count.classList.toggle("bad", errors > 0);
-    if (sorted.length === 0) {
-      this.list.replaceChildren(
-        el("li", "findings-empty", checked ? "No findings" : "Run reel check"),
-      );
-      return;
-    }
-    this.list.replaceChildren(...sorted.map((item) => this.row(item)));
-  }
-
-  private row(item: Listed): HTMLElement {
-    const { finding } = item;
-    const row = el("li", `finding ${finding.severity}`);
-    row.tabIndex = 0;
-    row.dataset["code"] = finding.code;
-    row.classList.toggle("selected", item.key === this.selected);
-    const head = el("div", "finding-head");
-    head.append(el("span", "finding-code", finding.code));
-    if (item.at !== undefined) head.append(el("span", "finding-time", this.span(item.at)));
-    const where = [
-      finding.file === undefined
-        ? undefined
-        : `${finding.file}${finding.line === undefined ? "" : `:${finding.line}`}`,
-      finding.clip,
-    ].filter((part) => part !== undefined);
-    row.append(head, el("p", "finding-message", finding.message));
-    if (finding.fix !== undefined) row.append(el("p", "finding-fix", finding.fix));
-    row.append(el("p", "finding-where", [...where, item.source].join(" / ")));
-    const choose = () => {
-      this.selected = item.key;
-      for (const other of this.list.querySelectorAll(".selected"))
-        other.classList.remove("selected");
-      row.classList.add("selected");
-      this.select(item);
-    };
-    row.addEventListener("click", choose);
-    row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") choose();
+/**
+ * The viewer's own findings, then the check's it does not already list; each
+ * once, since a row is keyed by what it says: a page error thrown again is the same row.
+ * `clips` are the page's, if it booted: a `--scene` check counts frames from
+ * that clip's first frame.
+ */
+export function listFindings(
+  own: Finding[],
+  report: FindingsReport | null,
+  clips: readonly ClipInfo[] | undefined,
+): Listed[] {
+  const items: Listed[] = [];
+  const keys = new Set<string>();
+  for (const finding of own) {
+    const key = JSON.stringify(["viewer", finding]);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    items.push({
+      key,
+      finding,
+      source: "viewer",
+      ...(finding.frames === undefined ? {} : { at: finding.frames }),
     });
-    return row;
   }
+  // A failure the viewer shows is often also the check's; list it once.
+  const listed = new Set(items.map((item) => same(item.finding)));
+  const scene = report?.scene;
+  const offset = scene === undefined ? 0 : clips?.find((clip) => clip.name === scene)?.start;
+  for (const finding of report?.findings ?? []) {
+    const key = JSON.stringify(["check", finding]);
+    if (listed.has(same(finding)) || keys.has(key)) continue;
+    keys.add(key);
+    const at: [number, number] | undefined =
+      finding.frames === undefined || offset === undefined
+        ? undefined
+        : [finding.frames[0] + offset, finding.frames[1] + offset];
+    items.push({
+      key,
+      finding,
+      source: scene === undefined ? "reel check" : `reel check --scene ${scene}`,
+      ...(at === undefined ? {} : { at }),
+    });
+  }
+  return items;
+}
 
-  private span([first, last]: [number, number]): string {
-    const at = `${seconds(first / this.fps())}s`;
-    return first === last ? `f${first} (${at})` : `f${first}–f${last} (${at})`;
-  }
+function same(finding: Finding): string {
+  return JSON.stringify([finding.code, finding.file, finding.line, finding.message]);
+}
+
+/** Errors first, then by first frame; findings without frames last. */
+export function byPriority(items: readonly Listed[]): Listed[] {
+  return [...items].sort(
+    (a, b) =>
+      ORDER[a.finding.severity] - ORDER[b.finding.severity] ||
+      (a.at?.[0] ?? Infinity) - (b.at?.[0] ?? Infinity),
+  );
 }
 
 export function seconds(t: number): string {

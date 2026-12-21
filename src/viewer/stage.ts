@@ -39,13 +39,16 @@ export class Stage {
     /** Called when a seek rejects; the error carries `finding` for the video's failure. */
     private readonly failed: (error: unknown, frame: number) => void,
   ) {
-    this.element = el("div", "stage");
-    this.layer = el("div", "stage-layer");
-    this.frame = document.createElement("iframe");
-    this.frame.className = "stage-frame";
+    // The clip margin lets the layer's shadow show past the stage's edge.
+    this.element = el("div", "stage absolute inset-4 overflow-clip [overflow-clip-margin:16px]");
+    this.layer = el(
+      "div",
+      "stage-layer absolute top-1/2 left-1/2 origin-center shadow-[0_1px_12px_rgb(0_0_0/0.18)]",
+    );
+    this.frame = el("iframe", "stage-frame pointer-events-none block size-full border-0 bg-white");
     this.frame.title = "video";
     this.frame.tabIndex = -1;
-    this.marks = el("div", "stage-marks");
+    this.marks = el("div", "stage-marks pointer-events-none absolute inset-0 overflow-hidden");
     this.layer.append(this.frame, this.marks);
     this.element.append(this.layer);
     this.frame.addEventListener("load", () => void this.boot());
@@ -164,7 +167,7 @@ export class Stage {
 
   /** Whether the video's document takes pointer events, for comments. */
   set interactive(on: boolean) {
-    this.frame.classList.toggle("interactive", on);
+    this.frame.classList.toggle("pointer-events-none", !on);
   }
 
   /** Outlines what `targets` returns, read again after every seek, since elements move. */
@@ -182,7 +185,10 @@ export class Stage {
     });
     this.marks.replaceChildren(
       ...boxes.map((box) => {
-        const mark = el("div", "stage-mark");
+        const mark = el(
+          "div",
+          "stage-mark absolute border-solid border-primary shadow-[0_0_0_9999px_rgb(0_0_0/0.08),inset_0_0_0_1px_rgb(255_255_255/0.6)]",
+        );
         mark.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px;border-width:${2 / this.scale}px`;
         return mark;
       }),

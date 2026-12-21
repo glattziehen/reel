@@ -118,7 +118,9 @@ export function watchPlayback(
         const seen: { frame: number; heard: number | undefined }[] = [];
         const started = performance.now();
         const read = () => {
-          const frame = Number(/f(\d+)/.exec(document.querySelector(".time")!.textContent!)![1]);
+          const frame = Number(
+            /Frame (\d+)/.exec(document.querySelector(".time")!.textContent!)![1],
+          );
           seen.push({ frame, heard: window.__heard() });
           const elapsed = performance.now() - started;
           if (elapsed >= busy.from && elapsed < busy.to) {

@@ -18,7 +18,7 @@ export class DraftPicture {
 
   constructor(layer: HTMLElement) {
     this.videos = [0, 1].map(() => {
-      const video = el("video", "stage-draft");
+      const video = el("video", "stage-draft absolute inset-0 size-full object-fill");
       video.muted = true;
       video.playsInline = true;
       video.preload = "auto";
