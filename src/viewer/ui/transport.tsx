@@ -13,6 +13,7 @@ import {
   SkipForward,
 } from "lucide-react";
 import { seconds } from "../findings.ts";
+import { SPEEDS } from "../player.ts";
 import { DRAFT_SCALES } from "../protocol.ts";
 import type { ReactNode } from "react";
 import type { Session } from "../session.ts";
@@ -79,7 +80,7 @@ function PlayButton({ session }: { session: Session }) {
 }
 
 function Options({ session }: { session: Session }) {
-  const { size, rate, draftScale, exact } = useStore(session.view);
+  const { size, rate, draftScale, speed, exact } = useStore(session.view);
   const fps = size?.fps ?? 30;
   // Background drafts' size in pixels, once the page has said its own.
   const pixels = (scale: number) =>
@@ -87,7 +88,9 @@ function Options({ session }: { session: Session }) {
       ? undefined
       : `${Math.round(size.width * scale)}×${Math.round(size.height * scale)}`;
   // The settings show on their button, so they show without opening it.
-  const summary = [`${rate ?? fps} fps`, pixels(draftScale)].filter(Boolean).join(" · ");
+  const summary = [`${rate ?? fps} fps`, pixels(draftScale), speed === 1 ? undefined : `${speed}×`]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="-me-[11px] flex items-center justify-end gap-3">
       <label
@@ -126,6 +129,21 @@ function Options({ session }: { session: Session }) {
           portalProps={{ keepMounted: true }}
         >
           <div className="grid gap-3">
+            <Field label="Speed">
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  className="speed min-w-0 flex-1 cursor-pointer accent-primary"
+                  title="How fast playback runs; the sound keeps its pitch"
+                  min={SPEEDS[0]}
+                  max={SPEEDS.at(-1)}
+                  step={SPEEDS[1]! - SPEEDS[0]!}
+                  value={speed}
+                  onChange={(event) => session.setSpeed(Number(event.target.value))}
+                />
+                <output className="w-10 text-right tabular-nums">{speed}×</output>
+              </div>
+            </Field>
             <Field label="Frame rate">
               <select
                 className={`${selectClass} rate`}

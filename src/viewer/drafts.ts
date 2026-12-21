@@ -51,10 +51,11 @@ export class DraftPicture {
   }
 
   /**
-   * Shows `position` (in frames, fractional) from its chunk's draft; false
-   * when no ready draft covers it, or it has no picture for it yet.
+   * Shows `position` (in frames, fractional) from its chunk's draft, playing
+   * `speed` times as fast; false when no ready draft covers it, or it has no
+   * picture for it yet.
    */
-  show(position: number, fps: number): boolean {
+  show(position: number, fps: number, speed: number): boolean {
     const index = this.chunks.findIndex(
       (one) => one.state === "ready" && one.first <= position && position < one.end,
     );
@@ -77,12 +78,13 @@ export class DraftPicture {
       if (Math.abs(video.currentTime - at) > 0.5 / fps) video.currentTime = at;
       video.hidden = false;
       this.shown = video;
+      video.playbackRate = speed;
       // Rejected only when the browser blocks playback; drift correction then seeks.
       video.play().catch(() => {});
     } else if (!video.seeking) {
       const drift = video.currentTime - at;
       if (Math.abs(drift) > SEEK) video.currentTime = at;
-      else video.playbackRate = 1 - Math.max(-MAX_LEAN, Math.min(MAX_LEAN, drift * LEAN));
+      else video.playbackRate = speed * (1 - Math.max(-MAX_LEAN, Math.min(MAX_LEAN, drift * LEAN)));
     }
     // The next draft loads while this one plays, even one that turned ready meanwhile.
     const next = this.chunks[index + 1];

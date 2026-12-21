@@ -99,6 +99,7 @@ export class LiveMedia {
   info: MediaInfo[] = [];
   private videos: LiveVideo[] = [];
   private playing = false;
+  private speed = 1;
   private readonly sheet = new CSSStyleSheet();
 
   constructor(private readonly container: HTMLElement) {
@@ -134,6 +135,7 @@ export class LiveMedia {
         info.clip === null ? { first: 0, end: frames } : windows.get(info.clip)!,
         info,
         fps,
+        this.speed,
       );
     });
     return findings;
@@ -143,8 +145,10 @@ export class LiveMedia {
     for (const video of this.videos) video.seek(frame, this.playing);
   }
 
-  setPlaying(playing: boolean): void {
+  setPlaying(playing: boolean, speed: number): void {
     this.playing = playing;
+    this.speed = speed;
+    for (const video of this.videos) video.setSpeed(speed);
     // Seeks only reach a video while its clip shows; one hidden since plays on otherwise.
     if (!playing) for (const video of this.videos) video.stop();
   }
@@ -165,8 +169,15 @@ class LiveVideo {
     private readonly window: Window,
     private readonly trim: Trim,
     private readonly fps: number,
+    /** The preview's: the video plays this many times as fast. */
+    private speed: number,
   ) {
-    element.playbackRate = nativeRate(trim.speed);
+    element.playbackRate = nativeRate(trim.speed * speed);
+  }
+
+  setSpeed(speed: number): void {
+    this.speed = speed;
+    this.element.playbackRate = nativeRate(this.trim.speed * speed);
   }
 
   seek(frame: number, playing: boolean): void {
@@ -198,7 +209,7 @@ class LiveVideo {
       video.currentTime = s;
       // Rejected when the browser blocks playback; the picture still follows seeks.
       video.play().catch(() => {});
-    } else if (Math.abs(video.currentTime - s) > LiveVideo.DRIFT * this.trim.speed) {
+    } else if (Math.abs(video.currentTime - s) > LiveVideo.DRIFT * this.trim.speed * this.speed) {
       video.currentTime = s;
     }
   }

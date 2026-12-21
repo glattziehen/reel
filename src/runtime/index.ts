@@ -78,8 +78,8 @@ export type ReelPage = {
   media: MediaInfo[];
   /** Capture only: each `<video>` shows the frames extracted for `captures` from the next seek on. */
   useFrames(sources: FrameSources, captures: Samples[]): void;
-  /** Viewer only: whether each `<video>` plays natively between seeks. */
-  setPlaying(playing: boolean): void;
+  /** Viewer only: whether each `<video>` plays natively between seeks, `speed` times as fast as the video. */
+  setPlaying(playing: boolean, speed: number): void;
   /**
    * Viewer only: `listener` runs after each hot update, once the page's
    * settings, `clips` and `media` have been read again. The page is then
@@ -214,7 +214,7 @@ export async function boot(
       probe: probeNow,
       media: media.info,
       useFrames: () => {},
-      setPlaying: (playing) => media.setPlaying(playing),
+      setPlaying: (playing, speed) => media.setPlaying(playing, speed),
       onUpdate: (listener) => listeners.push(listener),
     };
     // Counts updates, so a read that waits on Suspense gives way to a later update.
