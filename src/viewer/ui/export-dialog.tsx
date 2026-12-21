@@ -40,6 +40,9 @@ type Phase =
   | { state: "rendering"; done: number; total: number; abort: AbortController }
   | { state: "ended"; text: string; failed: boolean };
 
+/** A field's value as a flag: empty leaves the flag at its default. */
+const typed = (value: string): string | undefined => (value === "" ? undefined : value);
+
 /** The message of the flags' first fault, or `undefined` when `reel render` takes them. */
 function faultOf(flags: RenderFlags): string | undefined {
   try {
@@ -66,15 +69,14 @@ export function ExportDialog({ session }: { session: Session }) {
     setSubmitted(undefined);
     setPhase((last) => (last.state === "ended" ? { state: "form" } : last));
   };
-  /** Sets flags; an empty value or `false` leaves the flag at its default. */
-  const set = (patch: FormFlags) => {
+  /** Sets flags; `undefined` or `false` leaves a flag at its default. */
+  const set = (patch: { [K in keyof FormFlags]?: FormFlags[K] | undefined }) => {
     setForm((last) => {
-      const next: FormFlags = { ...last, ...patch };
+      const next = { ...last, ...patch };
       for (const name of Object.keys(next) as (keyof FormFlags)[]) {
-        if (next[name] === "" || next[name] === false || next[name] === undefined)
-          delete next[name];
+        if (next[name] === undefined || next[name] === false) delete next[name];
       }
-      return next;
+      return next as FormFlags;
     });
     edited();
   };
@@ -85,8 +87,7 @@ export function ExportDialog({ session }: { session: Session }) {
   const codec = (form.codec ?? DEFAULT_CODEC) as Codec;
   const known = Object.hasOwn(CODECS, codec);
   const defaults = known ? CODECS[codec].defaults[form.draft ? "draft" : "full"] : undefined;
-  // "" is the whole video's option, so a clip named "" is not offered.
-  const scenes = [...new Set(clips.flatMap(({ clip }) => (clip.name ? [clip.name] : [])))];
+  const scenes = [...new Set(clips.flatMap(({ clip }) => clip.name ?? []))];
   const rendering = phase.state === "rendering";
   const percent =
     phase.state === "rendering" && phase.total > 0
@@ -169,7 +170,11 @@ export function ExportDialog({ session }: { session: Session }) {
                 className={`${selectClass} quality`}
                 value={form.draft ? "draft" : "full"}
                 onChange={(event) =>
-                  set({ draft: event.target.value === "draft", scale: "", capture: "" })
+                  set({
+                    draft: event.target.value === "draft",
+                    scale: undefined,
+                    capture: undefined,
+                  })
                 }
               >
                 <option value="full">Full</option>
@@ -198,7 +203,11 @@ export function ExportDialog({ session }: { session: Session }) {
                 value={codec}
                 onChange={(event) => {
                   const picked = event.target.value;
-                  set({ codec: picked === DEFAULT_CODEC ? "" : picked, preset: "", crf: "" });
+                  set({
+                    codec: picked === DEFAULT_CODEC ? undefined : picked,
+                    preset: undefined,
+                    crf: undefined,
+                  });
                 }}
               >
                 {(Object.keys(CODECS) as Codec[]).map((codec) => (
@@ -212,7 +221,7 @@ export function ExportDialog({ session }: { session: Session }) {
               <select
                 className={`${selectClass} preset`}
                 value={form.preset ?? ""}
-                onChange={(event) => set({ preset: event.target.value })}
+                onChange={(event) => set({ preset: typed(event.target.value) })}
               >
                 <option value="">Default ({defaults?.preset})</option>
                 {(known ? CODECS[codec].presets : []).map((preset) => (
@@ -230,7 +239,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 inputMode="numeric"
                 placeholder={String(defaults?.crf ?? "")}
                 value={form.crf ?? ""}
-                onChange={(event) => set({ crf: event.target.value })}
+                onChange={(event) => set({ crf: typed(event.target.value) })}
               />
             </Field>
             <Field label={LABELS.fps}>
@@ -239,7 +248,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 inputMode="numeric"
                 placeholder={size === undefined ? "video's" : String(size.fps)}
                 value={form.fps ?? ""}
-                onChange={(event) => set({ fps: event.target.value })}
+                onChange={(event) => set({ fps: typed(event.target.value) })}
               />
             </Field>
             <Field label={LABELS.scale}>
@@ -249,7 +258,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 disabled={form.draft}
                 placeholder="1"
                 value={form.scale ?? ""}
-                onChange={(event) => set({ scale: event.target.value })}
+                onChange={(event) => set({ scale: typed(event.target.value) })}
               />
             </Field>
             <Field label={LABELS.capture}>
@@ -259,7 +268,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 disabled={form.draft}
                 placeholder={form.draft ? "" : String(defaultCapture(Number(form.scale) || 1))}
                 value={form.capture ?? ""}
-                onChange={(event) => set({ capture: event.target.value })}
+                onChange={(event) => set({ capture: typed(event.target.value) })}
               />
             </Field>
             <Field label={LABELS.scene}>
@@ -269,13 +278,13 @@ export function ExportDialog({ session }: { session: Session }) {
                 value={form.scene === undefined ? "" : String(scenes.indexOf(form.scene))}
                 onChange={(event) => {
                   const index = event.target.value;
-                  set({ scene: index === "" ? "" : scenes[Number(index)]! });
+                  set({ scene: index === "" ? undefined : scenes[Number(index)]! });
                 }}
               >
                 <option value="">Whole video</option>
                 {scenes.map((scene, index) => (
                   <option key={scene} value={String(index)}>
-                    {scene}
+                    {scene === "" ? '""' : scene}
                   </option>
                 ))}
               </select>
@@ -285,7 +294,7 @@ export function ExportDialog({ session }: { session: Session }) {
                 className={`${inputClass} range`}
                 placeholder="all, or a-b"
                 value={form.range ?? ""}
-                onChange={(event) => set({ range: event.target.value })}
+                onChange={(event) => set({ range: typed(event.target.value) })}
               />
             </Field>
           </fieldset>
