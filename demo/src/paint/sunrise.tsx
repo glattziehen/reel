@@ -24,8 +24,9 @@ export function Sunrise({
   const mix = (night: string, day: string) =>
     `color-mix(in oklab, ${night} ${(1 - t) * 100}%, ${day})`;
   const y = lerp(300, 133.33, t);
+  const background = `linear-gradient(in srgb, ${mix("#27365b", "#ff995d")}, ${mix("#b58596", "#ffdc97")} 43%, ${mix("#ffad80", "#ffe5ae")} 68%, ${mix("#897a92", "#ffa65f")} 68%, ${mix("#314867", "#de6651")})`;
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+    <div style={{ position: "relative", background, width: "100%", height: "100%" }}>
       <svg
         viewBox="0 0 800 450"
         width="100%"
@@ -34,18 +35,10 @@ export function Sunrise({
         aria-hidden
       >
         <defs>
-          <linearGradient id={id} x2="0" y2="1">
-            <stop stopColor={mix("#27365b", "#ff995d")} />
-            <stop offset=".43" stopColor={mix("#b58596", "#ffdc97")} />
-            <stop offset=".68" stopColor={mix("#ffad80", "#ffe5ae")} />
-            <stop offset=".68" stopColor={mix("#897a92", "#ffa65f")} />
-            <stop offset="1" stopColor={mix("#314867", "#de6651")} />
-          </linearGradient>
           <clipPath id={`${id}-sky`}>
             <rect width="800" height="306" />
           </clipPath>
         </defs>
-        <rect width="800" height="450" fill={`url(#${id})`} />
         <g fill="#fff3bd" clipPath={`url(#${id}-sky)`}>
           <g transform={`translate(559 ${y})`}>
             <path

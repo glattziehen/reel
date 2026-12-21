@@ -1,43 +1,48 @@
 import { random } from "reel";
-
-// Keep a little space between neighbours, with more birds near the spine of the flock.
-const flock = Array.from({ length: 100 }, (_, i) => {
-  const column = i % 25;
-  const row = Math.floor(i / 25);
-  return {
-    x: 118 + column * 24 + random(i + 21) * 13,
-    y: (row - 1.5) * (12 + random(column) * 10) + random(i + 170) * 10,
-    size: 0.38 + random(i + 53) * 0.64,
-    phase: random(i + 81) * Math.PI * 2,
-  };
-});
+import { flock } from "./flock";
 
 export function Birds({ t, count, flight = 0 }: { t: number; count: number; flight?: number }) {
+  // The reviewer pauses at frame 108. The last 71 frames flow into the outro.
+  const frame = Math.round(t * 179) - 108 + flight;
   return (
     <g className="birds" fill="#202238" pointerEvents="bounding-box">
-      {flock.slice(0, count).map(({ x, y, size, phase }, i) => {
-        const trio = count === 3;
-        const left = trio
-          ? 430 - i * 51 - 185 * t
-          : x - 245 * (t - 0.6) + 360 * Math.max(0, 1 - t / 0.6) ** 2;
-        const top = trio
-          ? 89 + i * 22 + 9 * Math.sin(t * 6 + i * 3)
-          : 110 + y + 43 * Math.sin(left / 97 + t * 3) + 8 * Math.sin(t * 7 + phase);
-        const wing = (trio ? 6 : 5) + 9 * Math.cos((t + flight / 179) * (32 + size * 10) + phase);
-        // The near birds overtake the flock as it banks out of the picture.
-        const distance = flight * (1.4 + flight * 0.047) * (0.86 + size * 0.35);
-        const rise = flight * (size * 2.7 - 1.6) + Math.sin(distance / 140) * 46;
-        const zoom = 1 + flight * 0.016 * size;
-        const bank = Math.sin(distance / 130) * 15;
-        return (
-          <path
-            key={i}
-            pointerEvents="none"
-            transform={`translate(${left - distance} ${top - rise}) rotate(${bank}) scale(${trio ? 1.38 - i * 0.14 : size * zoom})`}
-            d={`M-13 ${-wing} Q-6 -4 0 1 Q6 -4 13 ${-wing} Q6 0 0 3 Q-6 0 -13 ${-wing}`}
-          />
-        );
-      })}
+      {count === 3
+        ? [0, 1, 2].map((i) => {
+            const wing =
+              6 +
+              9 *
+                Math.cos(
+                  t * (32 + (0.38 + random(i + 53) * 0.64) * 10) + random(i + 81) * Math.PI * 2,
+                );
+            return (
+              <path
+                key={i}
+                pointerEvents="none"
+                transform={`translate(${430 - i * 51 - 185 * t} ${89 + i * 22 + 9 * Math.sin(t * 6 + i * 3)}) scale(${1.38 - i * 0.14})`}
+                d={`M-13 ${-wing} Q-6 -4 0 1 Q6 -4 13 ${-wing} Q6 0 0 3 Q-6 0 -13 ${-wing}`}
+              />
+            );
+          })
+        : flock[frame].map(({ x, y, z, size, phase, vx, vy }, i) => {
+            const speed = 2.15 + 0.09 * flight;
+            const perspective = 330 / (330 - z);
+            const left = 420 + (x - 2.15 * frame - 0.045 * flight ** 2) * perspective;
+            const top = 115 + y * perspective - 0.32 * flight;
+            const bank = Math.atan2(-vy, speed - vx) * 32;
+            const scale = size * perspective * (1 + flight * 0.007);
+            const beat = frame * (0.52 - 0.16 * size) + phase;
+            const wing = 5 + 9 * Math.sin(beat) * (0.7 + 0.3 * Math.sin(phase + frame * 0.1));
+            const elbow = 2 + wing * 0.34;
+            return (
+              <path
+                key={i}
+                pointerEvents="none"
+                opacity={Math.min(1, 0.35 + 0.6 * perspective)}
+                transform={`translate(${left} ${top}) rotate(${bank}) scale(${scale})`}
+                d={`M-13 ${-wing} Q-6 ${-elbow} 0 1 Q6 ${-elbow} 13 ${-wing} Q6 ${3 - elbow} 0 3 Q-6 ${3 - elbow} -13 ${-wing}`}
+              />
+            );
+          })}
     </g>
   );
 }

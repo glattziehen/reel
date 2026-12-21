@@ -23,7 +23,7 @@ export function Strip() {
       {Array.from({ length: 9 }, (_, i) => {
         const offset = i - 4;
         const frame = 90 + offset * 22;
-        const width = lerp(194, 1164.8, join);
+        const width = offset === 0 ? lerp(194, 1164.8, join) : 194;
         const x = lerp(960 + offset * pitch + 1900 * (1 - enter), 1256.4, join);
         if (x - width / 2 >= 1920) return null;
         return (
@@ -35,7 +35,7 @@ export function Strip() {
               top: lerp(591, 539.6, join) - (width * 9) / 32,
               width,
               height: (width * 9) / 16,
-              opacity: offset === 0 ? 1 : 1 - progress(f, 114, 132),
+              opacity: offset === 0 ? 1 : 1 - progress(f, 110, 117),
               zIndex: 5 - Math.abs(offset),
             }}
           >

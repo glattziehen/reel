@@ -189,3 +189,20 @@ code {
   color: #45526a;
   font-size: 30px;
 }
+.tagline {
+  position: absolute;
+  top: 694px;
+  width: 100%;
+  text-align: center;
+  font-size: 58px;
+}
+.credit {
+  position: absolute;
+  top: 355px;
+  width: 100%;
+  text-align: center;
+  color: #545e74;
+  letter-spacing: -0.03em;
+  font-size: 44px;
+  font-weight: 500;
+}

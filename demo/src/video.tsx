@@ -51,7 +51,7 @@ function Demo({ startAt = 0 }: { startAt?: number }) {
       start: 90,
       title: (
         <>
-          Scrub, play and pause <b>on any frame.</b>
+          Collaborate with <b>your agent.</b>
         </>
       ),
     },
@@ -176,6 +176,12 @@ function Finale({ flight }: { flight?: number }) {
       >
         <Wordmark />
       </div>
+      <div className="credit" style={{ opacity: progress(f, 110, 128, ease.out) }}>
+        made with
+      </div>
+      <h2 className="tagline" style={{ opacity: progress(f, 108, 128, ease.out) }}>
+        Collaborate with <b>your agent.</b>
+      </h2>
       <svg width="1920" height="1080" style={{ position: "absolute" }}>
         <g transform="translate(674 212) scale(1.456)">
           <Birds count={100} t={1} flight={f} />
