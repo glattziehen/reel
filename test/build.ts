@@ -40,8 +40,15 @@ export default async function setup(project: TestProject): Promise<() => Promise
   }, HEARTBEAT_MS);
   heartbeat.unref();
   project.provide("tempRoot", root);
-  const builder = await createBuilder({ logLevel: "warn" });
-  await builder.buildApp();
+  // Vitest sets NODE_ENV to "test", which would bundle React's development build.
+  const mode = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await (await createBuilder({ logLevel: "warn" })).buildApp();
+  } finally {
+    if (mode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = mode;
+  }
   // The package's declarations, as `npm run build` emits them.
   await promisify(execFile)(fileURLToPath(new URL("../node_modules/.bin/tsc", import.meta.url)), [
     "-p",

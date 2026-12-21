@@ -23,11 +23,6 @@ export default defineConfig({
       },
     },
   ],
-  // The library's own JSX compiles to React's `jsx`, which every React
-  // build has, however the build is started: the test setup builds in
-  // development mode, which would emit `jsxDEV`, absent from React's
-  // production build.
-  oxc: { jsx: { runtime: "automatic", development: false } },
   environments: {
     ssr: {
       build: {
