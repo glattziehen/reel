@@ -1,78 +1,37 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium, type Browser, type Frame, type Page } from "playwright";
+import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { CHUNKS_PATH } from "../src/viewer/protocol.ts";
+import { livePreview } from "./live-preview.ts";
 import { RATE, writeWav } from "./audio.ts";
-import { fileSecond, recordSound, waitForDecoded, watchPlayback, type Scheduled } from "./sound.ts";
+import { recordSound, watchPlayback, type Scheduled } from "./sound.ts";
 import { colourVideo, nearest, solidGif } from "./media.ts";
-import { allDraftsReady, choose, startPreview, type Preview } from "./preview.ts";
+import { allDraftsReady, choose, setSpeed, startPreview, type Preview } from "./preview.ts";
 import { fixtureProject, pixel, reelIn, withWorkers } from "./reel.ts";
-
-/** Sets the preview's speed on its slider, which shows only while the settings are open. */
-async function setSpeed(page: Page, speed: number): Promise<void> {
-  await page.locator(".settings-button").click();
-  await page.locator("input.speed").fill(String(speed));
-  await page.keyboard.press("Escape");
-  await page.locator(".settings").waitFor({ state: "hidden" });
-}
 
 // One preview and one viewer for these tests: each leaves the project as it found it.
 describe("reel preview: the live viewer", () => {
-  let root: string;
-  let preview: Preview;
-  let browser: Browser;
-  let page: Page;
-  const video = (): Frame => page.frames().find((frame) => frame !== page.mainFrame())!;
-  const time = async () => (await page.locator(".time").textContent())!;
-  const showsTime = (text: string) =>
-    page.waitForFunction(
-      (part) => document.querySelector(".time")?.textContent?.includes(part) ?? false,
-      text,
-    );
-
-  /** Saves `file` with `edit` applied and resolves when the viewer shows the change, with the latency. */
-  async function save(file: string, edit: (source: string) => string): Promise<number> {
-    const path = join(root, file);
-    const source = await readFile(path, "utf8");
-    const next = edit(source);
-    expect(next).not.toBe(source);
-    const before = Date.now();
-    await writeFile(path, next);
-    await page.waitForFunction((at) => Number(document.body.dataset["updated"] ?? 0) > at, before);
-    return Number(await page.evaluate(() => document.body.dataset["updated"])) - before;
-  }
+  let viewer: Awaited<ReturnType<typeof livePreview>>;
+  beforeAll(async () => {
+    viewer = await livePreview();
+  });
+  afterAll(async () => {
+    await viewer?.close();
+  });
 
   /** Writes `file` with `edit` applied, and returns a function that restores it. */
   async function change(
     file: string,
     edit: (source: string) => string,
   ): Promise<() => Promise<void>> {
-    const path = join(root, file);
+    const path = join(viewer.root, file);
     const source = await readFile(path, "utf8");
     await writeFile(path, edit(source));
     return () => writeFile(path, source);
   }
 
-  beforeAll(async () => {
-    root = await fixtureProject("preview");
-    preview = await startPreview(root);
-    browser = await chromium.launch();
-    page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    // No background drafts: every save would start a draft render, whose
-    // browsers and encoders slow the next save's update past what these
-    // tests time. They test the live page, which drafts would cover.
-    await page.route(`**${CHUNKS_PATH}`, (route) => route.fulfill({ status: 204 }));
-    await page.goto(preview.url);
-    await showsTime("Frame 0 / 79");
-  });
-
-  afterAll(async () => {
-    await browser?.close();
-    await preview?.stop();
-  });
-
   test("the timeline has a block per named clip, a row per depth", async () => {
+    const { page } = viewer;
     const rows = await page
       .locator(".timeline-row")
       .evaluateAll((elements) =>
@@ -83,73 +42,8 @@ describe("reel preview: the live viewer", () => {
     expect(rows).toEqual([["intro  f0–f29", "problem  f20–f79"], ["label  f40–f69"]]);
   });
 
-  test("a save is on screen in under 200 ms, at the same frame, without a reload", async () => {
-    // Frame 25 lies in the fade, where both scenes show.
-    for (let i = 0; i < 25; i++) await page.keyboard.press("ArrowRight");
-    expect(await time()).toContain("Frame 25 /");
-    await video().evaluate(() => ((window as { stayed?: boolean }).stayed = true));
-    const text = (selector: string) =>
-      video().evaluate((at) => document.querySelector(at)!.textContent, selector);
-    // Each save notifies the viewer once, after React has rendered it.
-    await video().evaluate(() =>
-      window.__reel!.onUpdate(() => {
-        const counted = window as { updates?: number };
-        counted.updates = (counted.updates ?? 0) + 1;
-      }),
-    );
-    const latencies: number[] = [];
-    // Two files in turn: the watcher coalesces changes to one file within
-    // milliseconds, which a test that saves as soon as the last save showed
-    // would otherwise measure.
-    for (const word of ["soar", "climb", "jump"]) {
-      latencies.push(
-        await save("src/scenes/intro.tsx", (source) =>
-          source.replace(/Costs \w+/, `Costs ${word}`),
-        ),
-      );
-      expect(await text("h1")).toBe(`Costs ${word}`);
-      latencies.push(
-        await save("src/scenes/problem.tsx", (source) =>
-          source.replace(/Rents \w+/, `Rents ${word}`),
-        ),
-      );
-      expect(await text(".headline")).toContain(`Rents ${word}`);
-    }
-    expect(await video().evaluate(() => (window as { updates?: number }).updates)).toBe(6);
-    // A stylesheet's hot update, of an element on screen at f25.
-    const css = await save("src/styles.css", (source) =>
-      source.replace("font-size: 20px;", "font-size: 20px;\n  color: rgb(1, 2, 3);"),
-    );
-    expect(
-      await video().evaluate(() => getComputedStyle(document.querySelector(".count")!).color),
-    ).toBe("rgb(1, 2, 3)");
-    expect(await time()).toContain("Frame 25 /");
-    expect(await text(".count")).toBe("5");
-    expect(await video().evaluate(() => (window as { stayed?: boolean }).stayed)).toBe(true);
-    console.log(
-      `preview: components on screen ${latencies.map((ms) => ms.toFixed(0)).join(", ")} ms after each save; a stylesheet ${css.toFixed(0)} ms`,
-    );
-    expect(Math.min(...latencies)).toBeLessThan(200);
-    expect(css).toBeLessThan(200);
-  });
-
-  test("a change of length moves the timeline and keeps the frame", async () => {
-    const latency = await save("src/video.tsx", (source) =>
-      source.replace("frames={60}", "frames={80}"),
-    );
-    try {
-      expect(await time()).toContain("Frame 25 / 99");
-      expect(
-        await page.locator(".timeline-block", { hasText: "problem" }).getAttribute("title"),
-      ).toBe("problem  f20–f99");
-      expect(latency).toBeLessThan(1000);
-    } finally {
-      await save("src/video.tsx", (source) => source.replace("frames={80}", "frames={60}"));
-    }
-    expect(await time()).toContain("Frame 25 / 79");
-  });
-
   test("an update that suspends shows its new length once it is revealed", async () => {
+    const { showsTime } = viewer;
     // The video suspends 50 ms each time its module runs, and grows by 20 frames.
     const suspending = (source: string) =>
       source
@@ -169,6 +63,8 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("a render error and a compile error show over the stage until a save fixes them", async () => {
+    const { page, time, video } = viewer;
+    await video().evaluate(() => ((window as { stayed?: boolean }).stayed = true));
     const errorCard = page.locator(".stage-error");
     let restore = await change("src/scenes/problem.tsx", (source) =>
       source.replace(
@@ -194,6 +90,7 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("a video that fails to boot loads again on the next save", async () => {
+    const { page, showsTime } = viewer;
     const restore = await change("src/video.tsx", (source) =>
       source.replace("return (", "return ((("),
     );
@@ -211,6 +108,7 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("comments show first; a reel check fills the Findings tab; a finding seeks to its first frame and outlines its element", async () => {
+    const { root, page, showsTime, video } = viewer;
     expect(await page.locator(".side-tab.current").textContent()).toMatch(/^Comments/);
     await page.locator(".findings-tab").click();
     const finding = page.locator('.finding[data-code="out_of_canvas"]');
@@ -249,42 +147,8 @@ describe("reel preview: the live viewer", () => {
     expect(await label.locator(".finding-time").textContent()).toMatch(/^f40–f69 /);
   });
 
-  test("scrubbing draws each new frame before the next display frame", async () => {
-    // Every seek the viewer asks of the page, timed in the page.
-    await video().evaluate(() => {
-      const reel = window.__reel!;
-      const seek = reel.seek.bind(reel);
-      const times: number[] = [];
-      const asked: number[] = [];
-      Object.assign(window, { seekTimes: times, asked });
-      reel.seek = async (frame) => {
-        const started = performance.now();
-        asked.push(frame);
-        await seek(frame);
-        times.push(performance.now() - started);
-      };
-    });
-    const box = (await page.locator(".timeline").boundingBox())!;
-    await page.mouse.move(box.x + 2, box.y + 5);
-    await page.mouse.down();
-    for (let x = 2; x < box.width; x += box.width / 70) {
-      await page.mouse.move(box.x + x, box.y + 5);
-    }
-    await page.mouse.up();
-    const times = (
-      await video().evaluate(() => (window as { seekTimes?: number[] }).seekTimes!)
-    ).sort((a, b) => a - b);
-    const at = (q: number) => times[Math.min(times.length - 1, Math.floor(q * times.length))]!;
-    console.log(
-      `preview: ${times.length} scrub seeks, median ${at(0.5).toFixed(2)} ms, p95 ${at(0.95).toFixed(2)} ms, max ${times.at(-1)!.toFixed(2)} ms`,
-    );
-    expect(times.length).toBeGreaterThan(50);
-    expect(at(0.95)).toBeLessThan(16);
-    const asked = await video().evaluate(() => (window as { asked?: number[] }).asked!);
-    expect(asked.filter((frame) => !Number.isInteger(frame))).toEqual([]);
-  });
-
   test("a reload comes back to the same frame", async () => {
+    const { page, showsTime } = viewer;
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
     await showsTime("Frame 1 /");
@@ -295,6 +159,7 @@ describe("reel preview: the live viewer", () => {
 
   /** Records every seek the viewer asks of the page from now on; returns a reader. */
   async function recordSeeks(): Promise<() => Promise<number[]>> {
+    const { video } = viewer;
     await video().evaluate(() => {
       const reel = window.__reel!;
       const seek = reel.seek.bind(reel);
@@ -310,11 +175,13 @@ describe("reel preview: the live viewer", () => {
 
   /** Plays from the frame shown until playback stops on its own. */
   async function playToEnd(): Promise<void> {
+    const { page } = viewer;
     await page.locator(".play").click();
     await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
   }
 
   test("at 60 fps, playback shows the frames between", async () => {
+    const { page } = viewer;
     const settings = page.locator(".settings-button");
     expect(await settings.textContent()).toBe("30 fps · 160×90");
     await choose(page, "select.rate", "60");
@@ -335,6 +202,7 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("frame-exact at 60 fps plays the last frame's second half, then stops on the last frame", async () => {
+    const { page, showsTime } = viewer;
     await choose(page, "select.rate", "60");
     await page.keyboard.press("End");
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
@@ -349,6 +217,7 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("at 2x, the page draws only every second frame; the speed stays chosen after a reload", async () => {
+    const { page, showsTime } = viewer;
     await setSpeed(page, 2);
     expect(await page.locator(".settings-button").textContent()).toBe("30 fps · 160×90 · 2×");
     await page.keyboard.press("End");
@@ -366,6 +235,7 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("at 0.5x, frame-exact shows each whole frame twice as long", async () => {
+    const { page, showsTime } = viewer;
     await setSpeed(page, 0.5);
     expect(await page.locator(".settings-button").textContent()).toBe("30 fps · 160×90 · 0.5×");
     await page.keyboard.press("End");
@@ -383,6 +253,7 @@ describe("reel preview: the live viewer", () => {
   });
 
   test("a one-frame video at 10 fps plays six pictures at 60 and never seeks past its end; 60 stays chosen", async () => {
+    const { root, page, save } = viewer;
     await choose(page, "select.rate", "60");
     const source = await readFile(join(root, "src/video.tsx"), "utf8");
     await save("src/video.tsx", () =>
@@ -532,202 +403,6 @@ describe("reel preview: media", () => {
     await finding.waitFor();
     expect(await finding.textContent()).toContain("src/video.tsx:10");
     await page.close();
-  });
-});
-
-describe("reel preview: sound over time", () => {
-  /** A preview of fixture `name` with each of `files` a 440 Hz tone of that many seconds. */
-  async function withTones(
-    name: string,
-    files: Record<string, number>,
-    use: (page: Page, root: string) => Promise<void>,
-    route?: (page: Page) => Promise<void>,
-  ): Promise<void> {
-    const root = await fixtureProject(name);
-    await mkdir(join(root, "public"));
-    for (const [file, seconds] of Object.entries(files)) {
-      const tone = new Float32Array(Math.round(seconds * RATE)).map(
-        (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
-      );
-      await writeWav(join(root, "public", file), tone);
-    }
-    const preview = await startPreview(root);
-    const browser = await chromium.launch({
-      args: ["--autoplay-policy=no-user-gesture-required"],
-    });
-    try {
-      const page = await browser.newPage();
-      await recordSound(page);
-      await route?.(page);
-      await page.goto(preview.url, { waitUntil: "domcontentloaded" });
-      await page.waitForFunction(() =>
-        document.querySelector(".time")?.textContent?.includes("/ 119 "),
-      );
-      await use(page, root);
-    } finally {
-      await browser.close();
-      await preview.stop();
-    }
-  }
-
-  test("through slow frames every track plays whole, in place, and the picture follows it", async () => {
-    // The effect's file ends on its clip's last frame, as a voice-over take does.
-    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
-      // Decoded before playing, so both start with the transport.
-      await waitForDecoded(page, 2);
-      await page.locator(".play").click();
-      const seen = await watchPlayback(page, 4300, { from: 300, to: 3000, ms: 150 });
-      const scheduled = await page.evaluate(() => window.__scheduled);
-      const effect = scheduled.find((one) => Math.abs(one.length - 3) < 0.01)!;
-      const music = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
-      // Each started once, half a second apart on one clock, and the effect ran to its file's end.
-      expect(scheduled).toHaveLength(2);
-      expect(music.offset).toBe(0);
-      expect(effect.when - music.when).toBeCloseTo(0.5, 6);
-      expect(effect.offset).toBe(0);
-      expect(effect.stop! - effect.when).toBeCloseTo(3, 6);
-      expect(effect.cut).toBeUndefined();
-      expect(effect.ended).toBeDefined();
-      // The video ends with the music's fourth second: the transport ran on the sound's clock.
-      expect((music.cut ?? music.ended)! - music.when).toBeGreaterThan(3.9);
-      // Every picture is the frame heard, or one a slow frame has not yet replaced.
-      const apart = seen
-        .filter((one) => one.heard !== undefined && one.heard >= music.when && one.frame < 119)
-        .map((one) => one.frame / 30 - fileSecond(music, one.heard!)!);
-      expect(Math.max(...apart.map(Math.abs))).toBeLessThan(0.2);
-      expect(apart.reduce((sum, one) => sum + one, 0) / apart.length).toBeLessThan(0.1);
-    });
-  });
-
-  test("at 2x, each track plays twice as fast from a stretched copy, in place", async () => {
-    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
-      await waitForDecoded(page, 2);
-      await setSpeed(page, 2);
-      await page.locator(".play").click();
-      await page.waitForFunction(() => document.querySelector(".play")!.textContent === "Play");
-      const scheduled = await page.evaluate(() => window.__scheduled);
-      const music = scheduled.find((one) => Math.abs(one.length - 2.5) < 0.01)!;
-      const effect = scheduled.find((one) => Math.abs(one.length - 1.5) < 0.01)!;
-      expect(scheduled).toHaveLength(2);
-      expect(effect.when - music.when).toBeCloseTo(0.25, 6);
-      expect(effect.stop! - effect.when).toBeCloseTo(1.5, 6);
-      expect([music.rate, effect.rate]).toEqual([1, 1]);
-      // The video's four seconds play in two, on the sound's clock.
-      const played = (music.cut ?? music.ended)! - music.when;
-      expect(played).toBeGreaterThan(1.9);
-      expect(played).toBeLessThan(2.2);
-    });
-  });
-
-  test("a seek while playing sounds from the new position at once", async () => {
-    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page) => {
-      await waitForDecoded(page, 2);
-      await page.locator(".play").click();
-      await page.waitForTimeout(1000);
-      await page.keyboard.press("Home");
-      await watchPlayback(page, 300);
-      const scheduled = await page.evaluate(() => window.__scheduled);
-      // Both are cut and scheduled again from their starts, on the transport's new position.
-      const [before, after] = [scheduled.slice(0, 2), scheduled.slice(2)];
-      expect(before.map((one) => one.cut !== undefined)).toEqual([true, true]);
-      expect(after.map((one) => [one.offset, one.cut])).toEqual([
-        [0, undefined],
-        [0, undefined],
-      ]);
-      const music = after.find((one) => Math.abs(one.length - 5) < 0.01)!;
-      const effect = after.find((one) => Math.abs(one.length - 3) < 0.01)!;
-      expect(effect.when - music.when).toBeCloseTo(0.5, 6);
-    });
-  });
-
-  test("an effect decoded late joins the music where the transport is", async () => {
-    await withTones(
-      "preview-mix",
-      { "music.wav": 5, "effect.wav": 5 },
-      async (page) => {
-        await waitForDecoded(page, 1);
-        await page.locator(".play").click();
-        await page.waitForFunction(() => window.__scheduled.length === 2, null, {
-          timeout: 5000,
-        });
-        const [music, effect] = (await page.evaluate(() => window.__scheduled)) as [
-          Scheduled,
-          Scheduled,
-        ];
-        expect(music.cut).toBeUndefined();
-        expect(effect.offset).toBeGreaterThan(1);
-        // On the music's clock: the effect's second is the music's less its half-second start.
-        expect(effect.offset).toBeCloseTo(music.offset + (effect.when - music.when) - 0.5, 6);
-      },
-      async (page) => {
-        await page.route("**/effect.wav", async (route) => {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          await route.continue();
-        });
-      },
-    );
-  });
-
-  test("a sound file replaced while playing plays as it is now", async () => {
-    await withTones("preview-mix", { "music.wav": 5, "effect.wav": 3 }, async (page, root) => {
-      await waitForDecoded(page, 2);
-      await page.locator(".play").click();
-      await page.waitForFunction(() => window.__scheduled.length === 2);
-      await page.waitForTimeout(1000);
-      const tone = new Float32Array(Math.round(4.5 * RATE)).map(
-        (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / RATE),
-      );
-      await writeWav(join(root, "public", "music.wav"), tone);
-      await page.waitForFunction(() =>
-        window.__scheduled.some((one) => Math.abs(one.length - 4.5) < 0.01),
-      );
-      const scheduled = await page.evaluate(() => window.__scheduled);
-      const old = scheduled.find((one) => Math.abs(one.length - 5) < 0.01)!;
-      const now = scheduled.find((one) => Math.abs(one.length - 4.5) < 0.01)!;
-      // The old file stops; the new one picks up where the transport is, on the same clock.
-      const effects = scheduled.filter((one) => Math.abs(one.length - 3) < 0.01);
-      expect(effects).toHaveLength(1);
-      expect(effects[0]!.cut).toBeUndefined();
-      expect(old.cut).toBeDefined();
-      expect(now.offset).toBeCloseTo(old.offset + (now.when - old.when), 1);
-    });
-  });
-
-  test("a looped fragment restarts from its start, where the mix does, and plays at the mix's gain", async () => {
-    const root = await fixtureProject("preview-sound");
-    await mkdir(join(root, "public"));
-    const tone = new Float32Array(RATE).map(
-      (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / RATE),
-    );
-    await writeWav(join(root, "public", "tone.wav"), tone);
-    const preview = await startPreview(root);
-    const browser = await chromium.launch({
-      args: ["--autoplay-policy=no-user-gesture-required"],
-    });
-    try {
-      const page = await browser.newPage();
-      await recordSound(page);
-      await page.goto(preview.url);
-      await page.waitForFunction(() =>
-        document.querySelector(".time")?.textContent?.includes("/ 89 "),
-      );
-      await waitForDecoded(page, 1);
-      await page.locator(".play").click();
-      await page.waitForFunction(() => window.__scheduled.length === 1);
-      const [source] = (await page.evaluate(() => window.__scheduled)) as [Scheduled];
-      // From 0.05 s to the file's end, again and again; never from 0, where the file starts.
-      expect(source).toMatchObject({ offset: 0.05, loop: true, loopEnd: 1 });
-      expect(source.loopStart).toBeCloseTo(0.05, 6);
-      // Its gain falls from 1 to 0.1 over the video's 90 frames.
-      expect(source.gain).toEqual([
-        { method: "setValueAtTime", value: 1, time: source.when },
-        { method: "linearRampToValueAtTime", value: expect.closeTo(0.1, 6), time: source.when + 3 },
-      ]);
-      await page.close();
-    } finally {
-      await browser.close();
-      await preview.stop();
-    }
   });
 });
 

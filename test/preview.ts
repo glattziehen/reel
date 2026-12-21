@@ -79,3 +79,11 @@ export const allDraftsReady = (page: Page) =>
     null,
     { timeout: 60_000 },
   );
+
+/** Sets the preview's speed on its slider, which shows only while the settings are open. */
+export async function setSpeed(page: Page, speed: number): Promise<void> {
+  await page.locator(".settings-button").click();
+  await page.locator("input.speed").fill(String(speed));
+  await page.keyboard.press("Escape");
+  await page.locator(".settings").waitFor({ state: "hidden" });
+}
