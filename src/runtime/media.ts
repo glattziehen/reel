@@ -58,6 +58,8 @@ export type VolumePoint = { frame: number; gain: number };
 export type FrameSource = {
   /** URL path of the directory holding `<index>.jpg`, with a trailing slash. */
   dir: string;
+  /** Pixels of a file per pixel of the source, each way. */
+  density: 1 | 2;
   /** Each frame's time in seconds from the source's start, ascending. */
   pts: number[];
   /** When the last frame stops showing. */
@@ -558,7 +560,9 @@ class VideoSwap {
       if (!(await loading.loaded) && index >= 0) {
         throw new Error(`cannot load the extracted frame ${url}`);
       }
-      style.setProperty("content", `url("${url}")`, "important");
+      // The density keeps the element's intrinsic size that of the source.
+      const density = index < 0 ? 1 : this.source!.density;
+      style.setProperty("content", `image-set(url("${url}") ${density}x)`, "important");
     }
     // Showing no frame, the element paints nothing, its box included.
     if (index < 0) style.setProperty("visibility", "hidden", "important");

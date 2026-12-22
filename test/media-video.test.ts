@@ -298,9 +298,12 @@ export default function Video() {
     const cache = join(root, ".reel/cache/video");
     const [hash] = (await readdir(cache)).filter((name) => name !== "keys");
     const source = join(cache, hash!);
+    // A render keeps its frames at twice the source's size.
+    await reelIn(root, "render", "-o", "cold.mp4", "--workers", "1", "--json");
+    const frame = join(source, "2x/20.jpg");
     await mkdir(join(source, "tmp-999999999-dead"));
     await writeFile(join(source, "lock"), JSON.stringify({ host: hostname(), pid: 999999999 }));
-    const before = await stat(join(source, "20.jpg"));
+    const before = await stat(frame);
 
     const [first, second] = await Promise.all([
       reelIn(root, "render", "-o", "first.mp4", "--workers", "1", "--json"),
@@ -311,7 +314,7 @@ export default function Video() {
     expect(second.code, second.stdout).toBe(0);
     const entries = await readdir(source);
     expect(entries.filter((name) => name.startsWith("tmp-") || name === "lock")).toEqual([]);
-    expect((await stat(join(source, "20.jpg"))).mtimeMs).toBe(before.mtimeMs);
+    expect((await stat(frame)).mtimeMs).toBe(before.mtimeMs);
   });
 });
 

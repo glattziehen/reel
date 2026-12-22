@@ -255,7 +255,7 @@ async function heldPictures(
       const located = await locateMedia(root, media.src);
       if ("problem" in located) return;
       try {
-        pictures[media.src] = { dir: "", ...(await probeFile(located.real)) };
+        pictures[media.src] = { dir: "", density: 1, ...(await probeFile(located.real)) };
       } catch (error) {
         if (!(error instanceof SourceError)) throw error;
         pictures[media.src] = null;

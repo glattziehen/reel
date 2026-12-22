@@ -242,7 +242,8 @@ export async function startServer(
 }
 
 /**
- * Serves an extracted video frame, `<content-hash>/<index>.jpg`, from the
+ * Serves an extracted video frame, `<content-hash>/<index>.jpg` or
+ * `<content-hash>/2x/<index>.jpg`, from the
  * cache directly: capture asks for one per video per frame, and Vite's
  * middleware would add its own work to each. The entry's directory must lie
  * inside the project after symlinks, as every file the server answers with;
@@ -255,23 +256,23 @@ async function serveFrame(
   name: string,
   response: ServerResponse,
 ): Promise<void> {
-  const match = /^([0-9a-f]{32})\/(\d+\.jpg)$/.exec(name);
+  const match = /^([0-9a-f]{32}(?:\/2x)?)\/(\d+\.jpg)$/.exec(name);
   if (match === null) {
     response.writeHead(404).end();
     return;
   }
-  const [, hash, file] = match;
-  let dir = dirs.get(hash!);
+  const [, entry, file] = match;
+  let dir = dirs.get(entry!);
   if (dir === undefined) {
-    dir = realpath(join(root, VIDEO_CACHE, hash!)).then(
+    dir = realpath(join(root, VIDEO_CACHE, entry!)).then(
       (real) => (real.startsWith(root + sep) ? real : undefined),
       () => undefined,
     );
-    dirs.set(hash!, dir);
+    dirs.set(entry!, dir);
   }
   const real = await dir;
   if (real === undefined) {
-    dirs.delete(hash!);
+    dirs.delete(entry!);
     response.writeHead(404).end();
     return;
   }

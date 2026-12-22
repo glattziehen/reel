@@ -89,6 +89,53 @@ describe("reel render", () => {
     expect(a.equals(b)).toBe(false);
   });
 
+  test("footage at the video's own size keeps its finest detail through the 2× capture", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Reel } from "reel";
+import clip from "./clip.mp4";
+
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10} frames={2}>
+      <video src={clip} muted style={{ width: "100%", height: "100%" }} />
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+    const clip = join(root, "src/clip.mp4");
+    // Every pixel differs from its neighbours, as at the edges of small type.
+    const noise =
+      "color=black:s=320x180:r=10,format=yuv420p,geq=lum='60+random(1)*120':cb=128:cr=128";
+    await execFileAsync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      noise,
+      "-frames:v",
+      "2",
+      "-qp",
+      "0",
+      clip,
+    ]);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--crf", "0", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const [source, rendered] = await Promise.all([
+      rawFrame(clip),
+      rawFrame(join(root, "render.mp4")),
+    ]);
+    const lumas = 320 * 180;
+    let error = 0;
+    for (let i = 0; i < lumas; i++) error += Math.abs(source[i]! - rendered[i]!);
+    // The noise lies 30 levels from its mean; smooth enlarging left an error of 19.
+    expect(error / lumas).toBeLessThan(3);
+  });
+
   // Frames reach FFmpeg as JPEG, whose BT.601 YCbCr FFmpeg converted about a
   // level dark by default: every patch must land within a level of its BT.709
   // value (JPEG rounds saturated chroma by one), and luma must not lean dark.
