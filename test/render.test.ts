@@ -136,7 +136,7 @@ export default function Video() {
     expect(error / lumas).toBeLessThan(3);
   });
 
-  test("footage enlarged by a transform, zoom() or its box has no halo at an edge", async () => {
+  test("footage enlarged by a transform, zoom() or its box, even along one axis, has no halo at an edge", async () => {
     const root = await project({
       "src/video.tsx": `import { Clip, Montage, Reel, zoom } from "reel";
 import clip from "./clip.mp4";
@@ -148,6 +148,9 @@ export default function Video() {
         <Clip frames={1}><video src={clip} muted style={{ scale: 1.5, transform: "scale(1.5)", transformOrigin: "0 0" }} /></Clip>
         <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectViewBox: zoom([40, 20, 80, 45], 0.9) }} /></Clip>
         <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectFit: "cover" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ transform: "perspective(400px) translateZ(200px)", transformOrigin: "0 0" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ transform: "translate(-160px) scale(4, 0.5)", transformOrigin: "0 0" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 90, objectFit: "fill" }} /></Clip>
       </Montage>
     </Reel>
   );
@@ -165,7 +168,7 @@ export default function Video() {
       "-i",
       edge,
       "-frames:v",
-      "3",
+      "6",
       "-qp",
       "0",
       join(root, "src/clip.mp4"),
@@ -189,7 +192,7 @@ export default function Video() {
       ],
       { encoding: "buffer" },
     );
-    const ranges = [0, 1, 2].map((frame) => {
+    const ranges = [0, 1, 2, 3, 4, 5].map((frame) => {
       const row = stdout.subarray(frame * 320, (frame + 1) * 320);
       return [Math.min(...row), Math.max(...row)];
     });

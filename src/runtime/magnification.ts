@@ -2,8 +2,9 @@
 
 /**
  * Pixels of the video per pixel of the picture, a `width`×`height` source
- * shown by `element`: the geometric mean of across and down, through its box,
- * `object-fit`, `object-view-box` and every transform around it.
+ * shown by `element`, along the axis it is enlarged most: a halo needs only
+ * one. Rotated footage counts as larger than it is, which leaves it softer
+ * but never with a halo.
  */
 export function magnification(element: HTMLElement, width: number, height: number): number {
   const style = getComputedStyle(element);
@@ -16,16 +17,15 @@ export function magnification(element: HTMLElement, width: number, height: numbe
   const contained = Math.min(across, down);
   const fitted: Record<string, number> = {
     contain: contained,
-    cover: Math.max(across, down),
     none: 1,
     "scale-down": Math.min(1, contained),
   };
-  let shown = fitted[style.objectFit] ?? Math.sqrt(across * down);
-  shown *= element.currentCSSZoom;
-  for (let at: Element | null = element; at !== null; at = at.parentElement) {
-    shown *= transformScale(getComputedStyle(at));
-  }
-  return shown;
+  // Where the browser puts the box, after every transform, perspective and `zoom` around it.
+  const placed = element.getBoundingClientRect();
+  return (
+    (fitted[style.objectFit] ?? Math.max(across, down)) *
+    Math.max(placed.width / element.offsetWidth, placed.height / element.offsetHeight)
+  );
 }
 
 /** The size of the part of the picture a computed `object-view-box` shows. */
@@ -47,18 +47,4 @@ function viewBox(value: string, width: number, height: number): [number, number]
     width - length(1, width) - length(3, width),
     height - length(0, height) - length(2, height),
   ];
-}
-
-/** How much an element's own `transform` and `scale` enlarge it; rotating and moving do not. */
-function transformScale(style: CSSStyleDeclaration): number {
-  let area = 1;
-  if (style.transform !== "none") {
-    const { a, b, c, d } = new DOMMatrixReadOnly(style.transform);
-    area *= Math.abs(a * d - b * c);
-  }
-  if (style.scale !== "none") {
-    const [x, y = x] = style.scale.split(" ").map(Number);
-    area *= Math.abs(x! * y!);
-  }
-  return Math.sqrt(area);
 }
