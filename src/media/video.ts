@@ -38,7 +38,8 @@ export type Probe = { pts: number[]; end: number; width: number; height: number 
  * each pixel with its neighbours as 1:6:1, across and down. First luma is
  * sharpened by the inverse of that, cut to 5×5 weights, so the blur returns
  * it as it was, except where black or white leaves no room to sharpen. Then each pixel is copied into 2×2, since Chromium's smooth
- * enlarging would mix neighbours again. The 4:2:0 chroma of the enlarged
+ * enlarging would mix neighbours again. The page blends in the plain frame
+ * where it shows the picture larger. The 4:2:0 chroma of the enlarged
  * frame holds one sample per pixel of the source. Sharpening the capture
  * instead would sharpen text with it, and make it jiggle.
  */
@@ -105,17 +106,18 @@ export async function prepareVideos(
         await cacheIo(dir, () => mkdir(dir, { recursive: true }));
         const source = { file: located.real, src: located.path, dir, identity };
         const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel extracting this video" };
-        const { probe, density } = await withLock(join(dir, "lock"), lock, async () => {
+        const { probe, fits } = await withLock(join(dir, "lock"), lock, async () => {
           const probe = await probeSource(source);
           // Footage larger than the video already has a pixel for most captured ones.
           const fits = probe.width <= info.width && probe.height <= info.height;
-          const density = halved && fits ? 2 : 1;
           const ranges = neededRanges(probe, uses, info.fps);
-          await extract(source, probe, framesOf(dir, density), ranges, limit);
-          return { probe, density } as const;
+          await extract(source, probe, dir, false, ranges, limit);
+          if (halved && fits) await extract(source, probe, join(dir, "2x"), true, ranges, limit);
+          return { probe, fits };
         });
-        const url = `${FRAMES_PATH}${hash}/${density === 2 ? "2x/" : ""}`;
-        sources[src] = { dir: url, density, ...probe } satisfies FrameSource;
+        const url = `${FRAMES_PATH}${hash}/`;
+        const sharpened = halved && fits ? { sharpened: `${url}2x/` } : {};
+        sources[src] = { dir: url, ...sharpened, ...probe } satisfies FrameSource;
       } catch (error) {
         if (!(error instanceof SourceError)) throw error;
         sources[src] = null;
@@ -134,14 +136,6 @@ export async function prepareVideos(
 
 /** A source file and the cache entry for its content. */
 type Source = { file: string; src: string; dir: string; identity: string };
-
-/** One set of a source's extracted frames: `density` JPEG pixels per pixel of the source, each way. */
-type FrameSet = { dir: string; density: 1 | 2 };
-
-const framesOf = (entry: string, density: 1 | 2): FrameSet => ({
-  dir: density === 2 ? join(entry, "2x") : entry,
-  density,
-});
 
 /**
  * Indexes of source frames the clips show, as inclusive ranges, merged when
@@ -339,7 +333,7 @@ function ratio(text: string): [number, number] {
 }
 
 /**
- * Extracts every frame of `ranges` not yet in `frames`. Each run of
+ * Extracts every frame of `ranges` not yet in `dir`, `sharpened` as `FOR_HALVING` says or plain. Each run of
  * missing frames is split into chunks for separate FFmpeg processes, each
  * writing into its own temporary directory and renaming finished frames
  * into place, so the cache never holds a partial frame. Returns only once
@@ -348,7 +342,8 @@ function ratio(text: string): [number, number] {
 async function extract(
   source: Source,
   probe: Probe,
-  frames: FrameSet,
+  dir: string,
+  sharpened: boolean,
   ranges: [number, number][],
   limit: Limiter,
 ): Promise<void> {
@@ -363,9 +358,9 @@ async function extract(
         ),
       ),
   );
-  const have = await cacheIo(frames.dir, async () => {
-    await mkdir(frames.dir, { recursive: true });
-    return new Set(await readdir(frames.dir));
+  const have = await cacheIo(dir, async () => {
+    await mkdir(dir, { recursive: true });
+    return new Set(await readdir(dir));
   });
   const runs: [number, number][] = [];
   for (const [first, last] of ranges) {
@@ -388,7 +383,7 @@ async function extract(
     ]);
   });
   const settled = await Promise.allSettled(
-    chunks.map((chunk) => limit(() => extractChunk(source, probe, frames, chunk))),
+    chunks.map((chunk) => limit(() => extractChunk(source, probe, dir, sharpened, chunk))),
   );
   const failed = settled.find((result) => result.status === "rejected");
   if (failed !== undefined) throw failed.reason;
@@ -397,7 +392,8 @@ async function extract(
 async function extractChunk(
   source: Source,
   probe: Probe,
-  frames: FrameSet,
+  dir: string,
+  sharpened: boolean,
   [wanted, last]: [number, number],
 ): Promise<void> {
   // A seek cannot tell frames with one timestamp apart: start at the first of them.
@@ -437,11 +433,11 @@ async function extractChunk(
       // and it stopped with "Invalid pts". Files are named by sequence, not
       // by timestamp, so nothing reads them.
       "-vf",
-      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full${frames.density === 2 ? `:${EXACT},${FOR_HALVING}` : ""},setsar=1,setpts=N`,
+      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full${sharpened ? `:${EXACT},${FOR_HALVING}` : ""},setsar=1,setpts=N`,
       // Halving averages the copies of a pixel and with them the noise of
       // JPEG, so 3 at 2× comes back closer to the source than 2 at 1×.
       "-q:v",
-      frames.density === 2 ? "3" : "2",
+      sharpened ? "3" : "2",
       "-start_number",
       String(first),
       "-f",
@@ -463,7 +459,7 @@ async function extractChunk(
     await assertUnchanged(source);
     await Promise.all(
       [...written].map((name) =>
-        cacheIo(join(frames.dir, name), () => rename(join(temp, name), join(frames.dir, name))),
+        cacheIo(join(dir, name), () => rename(join(temp, name), join(dir, name))),
       ),
     );
   } finally {

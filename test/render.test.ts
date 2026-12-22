@@ -136,6 +136,72 @@ export default function Video() {
     expect(error / lumas).toBeLessThan(3);
   });
 
+  test("footage enlarged by a transform, zoom() or its box has no halo at an edge", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Clip, Montage, Reel, zoom } from "reel";
+import clip from "./clip.mp4";
+
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <Montage>
+        <Clip frames={1}><video src={clip} muted style={{ scale: 1.5, transform: "scale(1.5)", transformOrigin: "0 0" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectViewBox: zoom([40, 20, 80, 45], 0.9) }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectFit: "cover" }} /></Clip>
+      </Montage>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+    const edge =
+      "color=black:s=160x90:r=10,format=yuv420p,geq=lum='if(lt(X,80),70,180)':cb=128:cr=128";
+    await execFileAsync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      edge,
+      "-frames:v",
+      "3",
+      "-qp",
+      "0",
+      join(root, "src/clip.mp4"),
+    ]);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--crf", "0", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const { stdout } = await execFileAsync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        join(root, "render.mp4"),
+        "-vf",
+        "extractplanes=y,crop=320:1:0:40",
+        "-f",
+        "rawvideo",
+        "-",
+      ],
+      { encoding: "buffer" },
+    );
+    const ranges = [0, 1, 2].map((frame) => {
+      const row = stdout.subarray(frame * 320, (frame + 1) * 320);
+      return [Math.min(...row), Math.max(...row)];
+    });
+    // The edge runs from 70 to 180; sharpened at full strength, it reached 51.
+    for (const [low, high] of ranges) {
+      expect(low).toBeGreaterThan(63);
+      expect(low).toBeLessThan(72);
+      expect(high).toBeGreaterThan(178);
+      expect(high).toBeLessThan(187);
+    }
+  });
+
   test("a thin white line on black moves evenly, a quarter of a pixel a frame", async () => {
     const root = await project({
       "src/video.tsx": `import { Reel, useFrame } from "reel";

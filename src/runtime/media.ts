@@ -24,6 +24,7 @@ import {
 } from "./images.ts";
 import type { ClipInfo, PageFinding } from "./index.ts";
 import { TimelineError } from "../lib/timeline.ts";
+import { magnification } from "./magnification.ts";
 
 /** A `<video>` or `<audio>` in the tree at boot. */
 export type MediaInfo = {
@@ -58,8 +59,11 @@ export type VolumePoint = { frame: number; gain: number };
 export type FrameSource = {
   /** URL path of the directory holding `<index>.jpg`, with a trailing slash. */
   dir: string;
-  /** Pixels of a file per pixel of the source, each way. */
-  density: 1 | 2;
+  /**
+   * Directory of the same frames sharpened and at twice the size, for a
+   * render that halves its captures; see `FOR_HALVING` in `src/media/video.ts`.
+   */
+  sharpened?: string;
   /** Each frame's time in seconds from the source's start, ascending. */
   pts: number[];
   /** When the last frame stops showing. */
@@ -185,6 +189,8 @@ export class PageMedia {
     await Promise.all(this.swaps.map((swap) => swap.show(frame)));
     // Style reads after every write, so the page computes styles once.
     for (const swap of this.swaps) swap.check();
+    const weights = this.swaps.map((swap) => swap.sharpness());
+    await Promise.all(this.swaps.map((swap, i) => swap.blend(weights[i]!)));
   }
 
   private startSwaps(sources: FrameSources): VideoSwap[] {
@@ -511,6 +517,10 @@ class VideoSwap {
   private current: Loading | undefined;
   /** The following frame, loading while the current one is captured. */
   private next: Loading | undefined;
+  /** The unsharpened frame an enlarged picture blends in, kept decoded as `current` is. */
+  private plain: Loading | undefined;
+  /** The content `blend` set last; `undefined` once `show` replaced it. */
+  private blended: string | undefined;
   private readonly placeholder: string | undefined;
   /** What `check` still has to confirm once: hidden without a frame, painted with one. */
   private unchecked = { hidden: true, shown: true };
@@ -547,6 +557,7 @@ class VideoSwap {
     const index = this.indexAt(frame);
     if (index === this.shown) return;
     this.shown = index;
+    this.blended = undefined;
     const url = index < 0 ? this.placeholder : this.frameUrl(index);
     const style = this.rule.style;
     if (url === undefined) {
@@ -560,9 +571,7 @@ class VideoSwap {
       if (!(await loading.loaded) && index >= 0) {
         throw new Error(`cannot load the extracted frame ${url}`);
       }
-      // The density keeps the element's intrinsic size that of the source.
-      const density = index < 0 ? 1 : this.source!.density;
-      style.setProperty("content", `image-set(url("${url}") ${density}x)`, "important");
+      style.setProperty("content", this.image(url), "important");
     }
     // Showing no frame, the element paints nothing, its box included.
     if (index < 0) style.setProperty("visibility", "hidden", "important");
@@ -607,7 +616,44 @@ class VideoSwap {
     });
   }
 
+  /**
+   * How much of the sharpened frame the current one needs, from 0 to 1: all
+   * of it up to the source's own size. Halving the capture blurs a picture
+   * shown `m` times as large by `1 / m²` as much, so more would leave halos.
+   */
+  sharpness(): number {
+    if (this.source?.sharpened === undefined || this.shown === undefined || this.shown < 0)
+      return 1;
+    const { width, height } = this.source;
+    const shown = magnification(this.element, width, height);
+    return shown > 1.0001 ? 1 / shown ** 2 : 1;
+  }
+
+  /** Shows the sharpened frame at `weight` over the plain one. */
+  async blend(weight: number): Promise<void> {
+    if (this.source?.sharpened === undefined || this.shown === undefined || this.shown < 0) return;
+    const sharpened = this.image(this.frameUrl(this.shown));
+    let content = sharpened;
+    if (weight < 1) {
+      const url = `${this.source.dir}${this.shown}.jpg`;
+      if (this.plain?.url !== url) this.plain = load(url);
+      if (!(await this.plain.loaded)) throw new Error(`cannot load the extracted frame ${url}`);
+      content = `-webkit-cross-fade(url("${url}"), ${sharpened}, ${weight.toFixed(4)})`;
+    }
+    if (content === this.blended) return;
+    this.blended = content;
+    this.rule.style.setProperty("content", content, "important");
+  }
+
+  /** `url` as a CSS image of the source's size: a sharpened frame has two pixels for each of the source's. */
+  private image(url: string): string {
+    const sharpened = this.source?.sharpened;
+    return sharpened !== undefined && url.startsWith(sharpened)
+      ? `image-set(url("${url}") 2x)`
+      : `url("${url}")`;
+  }
+
   private frameUrl(index: number): string {
-    return `${this.source!.dir}${index}.jpg`;
+    return `${this.source!.sharpened ?? this.source!.dir}${index}.jpg`;
   }
 }
