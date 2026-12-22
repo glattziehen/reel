@@ -17,7 +17,6 @@ import { frameSpan } from "../frames/pick.ts";
 import { untilAborted } from "../abort.ts";
 import { makeTempDir, removeTempDir } from "../temp.ts";
 import { planMix, readyTracks, type MixPlan } from "./audio.ts";
-import { HALVE_JPEG } from "./halve.ts";
 import { CODECS, defaultCapture } from "./options.ts";
 
 export type RenderOptions = {
@@ -106,8 +105,6 @@ export type Encoding = {
   encoderArgs: string[];
   /** The output size, when frames are captured larger and must be scaled down to it. */
   downscale?: { width: number; height: number };
-  /** The capture is exactly twice `downscale`. */
-  halved?: boolean;
 };
 
 /**
@@ -205,7 +202,7 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       };
     };
     const captures = (info: VideoInfo) => [samples(info)];
-    const halved = !draft && capture === 2 && options.scale === 1;
+    const halved = capture === 2 && options.scale === 1;
     const pooled = { workers, draft, scale: capture, video: options.video, captures, halved };
     return await withPool(root, pooled, async (pool) => {
       const { fps } = pool.info;
@@ -233,7 +230,6 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
         fps: rate,
         frameAt: (index) => sampleAt(span, index),
         ...(draft || capture === options.scale ? {} : { downscale: { width, height } }),
-        halved,
         // A draft's output is half the video's width and height.
         encoderArgs: encoderArgs(options, draft ? (width * height) / 4 : width * height),
       };
@@ -323,18 +319,15 @@ export async function encodeChunk(
 
 /**
  * The filter that brings a capture to the output's size in RGB. A capture
- * twice the output's size, the default, is halved by `HALVE_JPEG`. Another
- * one larger than the output is scaled to the output's size first, the only
- * resampling: bilinear kept words nearest their intended positions among
- * area, bilinear, bicubic and lanczos, at 2×, 3× and 4×. A JPEG's full-range
+ * larger than the output is scaled to the output's size first, the only
+ * resampling, for which src/media/video.ts sharpens footage: bilinear kept
+ * words nearest their intended positions among area, bilinear, bicubic and lanczos, at 2×, 3× and 4×. A JPEG's full-range
  * BT.601 YCbCr goes to RGB in that step, with exact rounding: FFmpeg's
  * default conversion read greys about a level dark, and YCbCr to YCbCr keeps
  * the BT.601 matrix under a BT.709 tag. Planar RGB gives the same pixels as
  * packed in a quarter less time.
  */
-function toRgb({ format, downscale, halved }: Encoding): string {
-  if (halved && format === "jpeg")
-    return `${HALVE_JPEG},scale=flags=accurate_rnd+full_chroma_int,format=gbrp,`;
+function toRgb({ format, downscale }: Encoding): string {
   const size = downscale === undefined ? "" : `${downscale.width}:${downscale.height}:`;
   if (format === "jpeg")
     return `scale=${size}flags=bilinear+accurate_rnd+full_chroma_int,format=gbrp,`;

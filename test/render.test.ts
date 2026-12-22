@@ -136,6 +136,52 @@ export default function Video() {
     expect(error / lumas).toBeLessThan(3);
   });
 
+  test("a thin white line on black moves evenly, a quarter of a pixel a frame", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Reel, useFrame } from "reel";
+
+export default function Video() {
+  const x = 20 + useFrame() / 4;
+  return (
+    <Reel width={64} height={36} fps={10} frames={9}>
+      <style>{"body { background: #000 }"}</style>
+      <svg width="64" height="36" style={{ display: "block" }}>
+        <rect x={x} y={8} width={1.5} height={20} fill="#fff" />
+      </svg>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--crf", "0", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const { stdout } = await execFileAsync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        join(root, "render.mp4"),
+        "-vf",
+        "extractplanes=y,crop=64:1:0:18",
+        "-f",
+        "rawvideo",
+        "-",
+      ],
+      { encoding: "buffer" },
+    );
+    const centres = Array.from({ length: 9 }, (_, frame) => {
+      const row = [...stdout.subarray(frame * 64, (frame + 1) * 64)].map((value) => value - 16);
+      return row.reduce((sum, v, x) => sum + v * x, 0) / row.reduce((sum, v) => sum + v, 0);
+    });
+    const steps = centres.slice(1).map((centre, i) => centre - centres[i]!);
+    // Black and white leave a filter that overshoots no room, so it pushes the line about.
+    for (const step of steps) expect(Math.abs(step - 0.25)).toBeLessThan(0.05);
+  });
+
   // Frames reach FFmpeg as JPEG, whose BT.601 YCbCr FFmpeg converted about a
   // level dark by default: every patch must land within a level of its BT.709
   // value (JPEG rounds saturated chroma by one), and luma must not lean dark.

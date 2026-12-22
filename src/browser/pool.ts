@@ -48,7 +48,7 @@ export type PoolOptions = SessionOptions & {
    * file only they show is not read, so it cannot fail the command. Default: none.
    */
   visits?: (info: VideoInfo) => Samples[];
-  /** The captures are 2× and src/render/halve.ts halves them. Default: false. */
+  /** The captures are 2× and FFmpeg halves them, so footage is sharpened for that. Default: false. */
   halved?: boolean;
   /**
    * A project the served one lives inside and borrows from (`reel diff`'s

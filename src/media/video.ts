@@ -1,7 +1,7 @@
 // Frame extraction for <video>: FFmpeg decodes the frames each clip shows
 // into .reel/cache/video/<content-hash>/<index>.jpg, once per source file,
 // shared by every run, fps and range that needs them. Frames for a render,
-// each pixel copied into 2×2, are kept beside them in <content-hash>/2x/.
+// sharpened and at twice the size, are kept beside them in <content-hash>/2x/.
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { BigIntStats } from "node:fs";
@@ -34,13 +34,18 @@ export const FRAMES_PATH = "/__reel/video/";
 export type Probe = { pts: number[]; end: number; width: number; height: number };
 
 /**
- * Enlarges each pixel into 2×2 copies, which src/render/halve.ts undoes
- * exactly; Chromium's smooth enlarging mixes neighbours, which nothing
- * undoes. The 4:2:0 chroma of the enlarged frame holds one sample per pixel
- * of the source.
+ * Prepares a frame for a 2× capture that is halved with bilinear, which mixes
+ * each pixel with its neighbours as 1:6:1, across and down. First luma is
+ * sharpened by the inverse of that, cut to 5×5 weights, so the blur returns
+ * it as it was, except where black or white leaves no room to sharpen. Then each pixel is copied into 2×2, since Chromium's smooth
+ * enlarging would mix neighbours again. The 4:2:0 chroma of the enlarged
+ * frame holds one sample per pixel of the source. Sharpening the capture
+ * instead would sharpen text with it, and make it jiggle.
  */
-const COPY_PIXELS =
-  "format=yuvj444p,scale=2*iw:2*ih:flags=neighbor,scale=flags=area,format=yuvj420p";
+const SHARPEN = [3, -16, 90, -16, 3];
+const FOR_HALVING =
+  `format=yuvj444p,convolution=0m='${SHARPEN.flatMap((a) => SHARPEN.map((b) => a * b)).join(" ")}':0rdiv=1/4096,` +
+  "scale=2*iw:2*ih:flags=neighbor,scale=flags=area,format=yuvj420p";
 
 /** Default rounding in the change to full range cost renders 1 to 5 dB against the source. */
 const EXACT = "flags=bicubic+accurate_rnd";
@@ -67,7 +72,7 @@ export class SourceError extends Error {}
  * Returns the frame sources for the page; a missing or undecodable file
  * gets `null` and a finding. A failure of the cache itself (permissions, a
  * full disk) throws, naming the path. `halved`, for 2× captures that
- * src/render/halve.ts halves, extracts footage at twice its size.
+ * a render halves, extracts footage as `FOR_HALVING` says.
  */
 export async function prepareVideos(
   root: string,
@@ -347,8 +352,8 @@ async function extract(
   ranges: [number, number][],
   limit: Limiter,
 ): Promise<void> {
-  // A run that crashed left its temporary directory; nobody else can own it under the lock.
   const entries = await cacheIo(source.dir, () => readdir(source.dir));
+  // A run that crashed left its temporary directory; nobody else can own it under the lock.
   await Promise.all(
     entries
       .filter((name) => name.startsWith("tmp-"))
@@ -432,7 +437,7 @@ async function extractChunk(
       // and it stopped with "Invalid pts". Files are named by sequence, not
       // by timestamp, so nothing reads them.
       "-vf",
-      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full${frames.density === 2 ? `:${EXACT},${COPY_PIXELS}` : ""},setsar=1,setpts=N`,
+      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full${frames.density === 2 ? `:${EXACT},${FOR_HALVING}` : ""},setsar=1,setpts=N`,
       // Halving averages the copies of a pixel and with them the noise of
       // JPEG, so 3 at 2× comes back closer to the source than 2 at 1×.
       "-q:v",
