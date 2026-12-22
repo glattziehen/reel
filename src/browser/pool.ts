@@ -48,6 +48,8 @@ export type PoolOptions = SessionOptions & {
    * file only they show is not read, so it cannot fail the command. Default: none.
    */
   visits?: (info: VideoInfo) => Samples[];
+  /** The captures are 2× and FFmpeg halves them, so footage is sharpened for that. Default: false. */
+  halved?: boolean;
   /**
    * A project the served one lives inside and borrows from (`reel diff`'s
    * base tree): its footage cache serves extracted frames, and its files,
@@ -80,7 +82,14 @@ export async function withPool<T>(
       const spans = options.captures(first.info);
       const visits = options.visits?.(first.info) ?? [];
       // A command that captures nothing (`reel audio` reading the fps) touches no footage.
-      const videos = await prepareVideos(server.root, first.info, spans, visits, server.cacheRoot);
+      const videos = await prepareVideos(
+        server.root,
+        first.info,
+        spans,
+        visits,
+        server.cacheRoot,
+        options.halved,
+      );
       // Every capture swaps frames in, even with nothing extracted: a video
       // outside the captured frames must still hide.
       const useFrames = (session: Session) =>

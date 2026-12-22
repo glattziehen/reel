@@ -202,7 +202,8 @@ export async function renderVideo(root: string, options: RenderOptions): Promise
       };
     };
     const captures = (info: VideoInfo) => [samples(info)];
-    const pooled = { workers, draft, scale: capture, video: options.video, captures };
+    const halved = capture === 2 && options.scale === 1;
+    const pooled = { workers, draft, scale: capture, video: options.video, captures, halved };
     return await withPool(root, pooled, async (pool) => {
       const { fps } = pool.info;
       const width = Math.round(pool.info.width * options.scale);
@@ -319,8 +320,8 @@ export async function encodeChunk(
 /**
  * The filter that brings a capture to the output's size in RGB. A capture
  * larger than the output is scaled to the output's size first, the only
- * resampling: bilinear kept words nearest their intended positions among
- * area, bilinear, bicubic and lanczos, at 2×, 3× and 4×. A JPEG's full-range
+ * resampling, for which src/media/video.ts sharpens footage: bilinear kept
+ * words nearest their intended positions among area, bilinear, bicubic and lanczos, at 2×, 3× and 4×. A JPEG's full-range
  * BT.601 YCbCr goes to RGB in that step, with exact rounding: FFmpeg's
  * default conversion read greys about a level dark, and YCbCr to YCbCr keeps
  * the BT.601 matrix under a BT.709 tag. Planar RGB gives the same pixels as

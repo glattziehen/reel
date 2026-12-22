@@ -1,6 +1,7 @@
 // Frame extraction for <video>: FFmpeg decodes the frames each clip shows
 // into .reel/cache/video/<content-hash>/<index>.jpg, once per source file,
-// shared by every run, fps and range that needs them.
+// shared by every run, fps and range that needs them. Frames for a render,
+// sharpened and at twice the size, are kept beside them in <content-hash>/2x/.
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { BigIntStats } from "node:fs";
@@ -32,6 +33,24 @@ export const FRAMES_PATH = "/__reel/video/";
 /** What `index.json` records about a source: everything capture needs besides the frames. */
 export type Probe = { pts: number[]; end: number; width: number; height: number };
 
+/**
+ * Prepares a frame for a 2× capture that is halved with bilinear, which mixes
+ * each pixel with its neighbours as 1:6:1, across and down. First luma is
+ * sharpened by the inverse of that, cut to 5×5 weights, so the blur returns
+ * it as it was, except where black or white leaves no room to sharpen. Then each pixel is copied into 2×2, since Chromium's smooth
+ * enlarging would mix neighbours again. The page blends in the plain frame
+ * where it shows the picture larger. The 4:2:0 chroma of the enlarged
+ * frame holds one sample per pixel of the source. Sharpening the capture
+ * instead would sharpen text with it, and make it jiggle.
+ */
+const SHARPEN = [3, -16, 90, -16, 3];
+const FOR_HALVING =
+  `format=yuvj444p,convolution=0m='${SHARPEN.flatMap((a) => SHARPEN.map((b) => a * b)).join(" ")}':0rdiv=1/4096,` +
+  "scale=2*iw:2*ih:flags=neighbor,scale=flags=area,format=yuvj420p";
+
+/** Default rounding in the change to full range cost renders 1 to 5 dB against the source. */
+const EXACT = "flags=bicubic+accurate_rnd";
+
 /** Frames in a run of at least this many are split across FFmpeg processes. */
 const MIN_CHUNK = 48;
 
@@ -53,7 +72,8 @@ export class SourceError extends Error {}
  * no capture displays it, so a broken or half-written file cannot matter.
  * Returns the frame sources for the page; a missing or undecodable file
  * gets `null` and a finding. A failure of the cache itself (permissions, a
- * full disk) throws, naming the path.
+ * full disk) throws, naming the path. `halved`, for 2× captures that
+ * a render halves, extracts footage as `FOR_HALVING` says.
  */
 export async function prepareVideos(
   root: string,
@@ -61,6 +81,7 @@ export async function prepareVideos(
   spans: Samples[],
   visits: Samples[] = [],
   cacheRoot = root,
+  halved = false,
 ): Promise<{ sources: FrameSources; findings: Finding[] }> {
   const clips = videoClips(info, spans);
   const seeked = [...clips, ...videoClips(info, visits)];
@@ -85,12 +106,18 @@ export async function prepareVideos(
         await cacheIo(dir, () => mkdir(dir, { recursive: true }));
         const source = { file: located.real, src: located.path, dir, identity };
         const lock = { timeoutMs: LOCK_TIMEOUT_MS, holder: "another reel extracting this video" };
-        const probe = await withLock(join(dir, "lock"), lock, async () => {
+        const { probe, fits } = await withLock(join(dir, "lock"), lock, async () => {
           const probe = await probeSource(source);
-          await extract(source, probe, neededRanges(probe, uses, info.fps), limit);
-          return probe;
+          // Footage larger than the video already has a pixel for most captured ones.
+          const fits = probe.width <= info.width && probe.height <= info.height;
+          const ranges = neededRanges(probe, uses, info.fps);
+          await extract(source, probe, dir, false, ranges, limit);
+          if (halved && fits) await extract(source, probe, join(dir, "2x"), true, ranges, limit);
+          return { probe, fits };
         });
-        sources[src] = { dir: `${FRAMES_PATH}${hash}/`, ...probe } satisfies FrameSource;
+        const url = `${FRAMES_PATH}${hash}/`;
+        const sharpened = halved && fits ? { sharpened: `${url}2x/` } : {};
+        sources[src] = { dir: url, ...sharpened, ...probe } satisfies FrameSource;
       } catch (error) {
         if (!(error instanceof SourceError)) throw error;
         sources[src] = null;
@@ -306,7 +333,7 @@ function ratio(text: string): [number, number] {
 }
 
 /**
- * Extracts every frame of `ranges` not yet in the cache entry. Each run of
+ * Extracts every frame of `ranges` not yet in `dir`, `sharpened` as `FOR_HALVING` says or plain. Each run of
  * missing frames is split into chunks for separate FFmpeg processes, each
  * writing into its own temporary directory and renaming finished frames
  * into place, so the cache never holds a partial frame. Returns only once
@@ -315,6 +342,8 @@ function ratio(text: string): [number, number] {
 async function extract(
   source: Source,
   probe: Probe,
+  dir: string,
+  sharpened: boolean,
   ranges: [number, number][],
   limit: Limiter,
 ): Promise<void> {
@@ -329,7 +358,10 @@ async function extract(
         ),
       ),
   );
-  const have = new Set(entries);
+  const have = await cacheIo(dir, async () => {
+    await mkdir(dir, { recursive: true });
+    return new Set(await readdir(dir));
+  });
   const runs: [number, number][] = [];
   for (const [first, last] of ranges) {
     for (let index = first; index <= last; index++) {
@@ -351,7 +383,7 @@ async function extract(
     ]);
   });
   const settled = await Promise.allSettled(
-    chunks.map((chunk) => limit(() => extractChunk(source, probe, chunk))),
+    chunks.map((chunk) => limit(() => extractChunk(source, probe, dir, sharpened, chunk))),
   );
   const failed = settled.find((result) => result.status === "rejected");
   if (failed !== undefined) throw failed.reason;
@@ -360,6 +392,8 @@ async function extract(
 async function extractChunk(
   source: Source,
   probe: Probe,
+  dir: string,
+  sharpened: boolean,
   [wanted, last]: [number, number],
 ): Promise<void> {
   // A seek cannot tell frames with one timestamp apart: start at the first of them.
@@ -399,9 +433,11 @@ async function extractChunk(
       // and it stopped with "Invalid pts". Files are named by sequence, not
       // by timestamp, so nothing reads them.
       "-vf",
-      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full,setsar=1,setpts=N`,
+      `scale=${probe.width}:${probe.height}:out_color_matrix=bt601:out_range=full${sharpened ? `:${EXACT},${FOR_HALVING}` : ""},setsar=1,setpts=N`,
+      // Halving averages the copies of a pixel and with them the noise of
+      // JPEG, so 3 at 2× comes back closer to the source than 2 at 1×.
       "-q:v",
-      "2",
+      sharpened ? "3" : "2",
       "-start_number",
       String(first),
       "-f",
@@ -423,7 +459,7 @@ async function extractChunk(
     await assertUnchanged(source);
     await Promise.all(
       [...written].map((name) =>
-        cacheIo(join(source.dir, name), () => rename(join(temp, name), join(source.dir, name))),
+        cacheIo(join(dir, name), () => rename(join(temp, name), join(dir, name))),
       ),
     );
   } finally {

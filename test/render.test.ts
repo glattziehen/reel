@@ -89,6 +89,170 @@ describe("reel render", () => {
     expect(a.equals(b)).toBe(false);
   });
 
+  test("footage at the video's own size keeps its finest detail through the 2× capture", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Reel } from "reel";
+import clip from "./clip.mp4";
+
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10} frames={2}>
+      <video src={clip} muted style={{ width: "100%", height: "100%" }} />
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+    const clip = join(root, "src/clip.mp4");
+    // Every pixel differs from its neighbours, as at the edges of small type.
+    const noise =
+      "color=black:s=320x180:r=10,format=yuv420p,geq=lum='60+random(1)*120':cb=128:cr=128";
+    await execFileAsync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      noise,
+      "-frames:v",
+      "2",
+      "-qp",
+      "0",
+      clip,
+    ]);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--crf", "0", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const [source, rendered] = await Promise.all([
+      rawFrame(clip),
+      rawFrame(join(root, "render.mp4")),
+    ]);
+    const lumas = 320 * 180;
+    let error = 0;
+    for (let i = 0; i < lumas; i++) error += Math.abs(source[i]! - rendered[i]!);
+    // The noise lies 30 levels from its mean; smooth enlarging left an error of 19.
+    expect(error / lumas).toBeLessThan(3);
+  });
+
+  test("footage enlarged by a transform, zoom() or its box, even along one axis, has no halo at an edge", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Clip, Montage, Reel, zoom } from "reel";
+import clip from "./clip.mp4";
+
+export default function Video() {
+  return (
+    <Reel width={320} height={180} fps={10}>
+      <style>{"body { background: #808080 }"}</style>
+      <Montage>
+        <Clip frames={1}><video src={clip} muted style={{ scale: 1.5, transform: "scale(1.5)", transformOrigin: "0 0" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectViewBox: zoom([40, 20, 80, 45], 0.9) }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectFit: "cover" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ transform: "perspective(400px) translateZ(200px)", transformOrigin: "0 0" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ transform: "translate(-160px) scale(4, 0.5)", transformOrigin: "0 0" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 90, objectFit: "fill" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ transform: "translate(200px) rotate(90deg) scale(0.6, 1.77)", transformOrigin: "0 0" }} /></Clip>
+      </Montage>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+    const edge =
+      "color=black:s=160x90:r=10,format=yuv420p,geq=lum='if(lt(X,80)*lt(Y,45)+gte(X,80)*gte(Y,45),70,180)':cb=128:cr=128";
+    await execFileAsync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      edge,
+      "-frames:v",
+      "7",
+      "-qp",
+      "0",
+      join(root, "src/clip.mp4"),
+    ]);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--crf", "0", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const { stdout } = await execFileAsync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        join(root, "render.mp4"),
+        "-vf",
+        "extractplanes=y,crop=320:1:0:40",
+        "-f",
+        "rawvideo",
+        "-",
+      ],
+      { encoding: "buffer" },
+    );
+    const ranges = [0, 1, 2, 3, 4, 5, 6].map((frame) => {
+      const row = stdout.subarray(frame * 320, (frame + 1) * 320);
+      return [Math.min(...row), Math.max(...row)];
+    });
+    // The edge runs from 70 to 180; sharpened at full strength, it reached 51.
+    for (const [low, high] of ranges) {
+      expect(low).toBeGreaterThan(63);
+      expect(low).toBeLessThan(72);
+      expect(high).toBeGreaterThan(178);
+      expect(high).toBeLessThan(187);
+    }
+  });
+
+  test("a thin white line on black moves evenly, a quarter of a pixel a frame", async () => {
+    const root = await project({
+      "src/video.tsx": `import { Reel, useFrame } from "reel";
+
+export default function Video() {
+  const x = 20 + useFrame() / 4;
+  return (
+    <Reel width={64} height={36} fps={10} frames={9}>
+      <style>{"body { background: #000 }"}</style>
+      <svg width="64" height="36" style={{ display: "block" }}>
+        <rect x={x} y={8} width={1.5} height={20} fill="#fff" />
+      </svg>
+    </Reel>
+  );
+}
+`,
+    });
+    await linkModules(root);
+
+    const run = await reelIn(root, "render", ...withWorkers(["--crf", "0", "--json"]));
+
+    expect(run.code, run.stdout + run.stderr).toBe(0);
+    const { stdout } = await execFileAsync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        join(root, "render.mp4"),
+        "-vf",
+        "extractplanes=y,crop=64:1:0:18",
+        "-f",
+        "rawvideo",
+        "-",
+      ],
+      { encoding: "buffer" },
+    );
+    const centres = Array.from({ length: 9 }, (_, frame) => {
+      const row = [...stdout.subarray(frame * 64, (frame + 1) * 64)].map((value) => value - 16);
+      return row.reduce((sum, v, x) => sum + v * x, 0) / row.reduce((sum, v) => sum + v, 0);
+    });
+    const steps = centres.slice(1).map((centre, i) => centre - centres[i]!);
+    // Black and white leave a filter that overshoots no room, so it pushes the line about.
+    for (const step of steps) expect(Math.abs(step - 0.25)).toBeLessThan(0.05);
+  });
+
   // Frames reach FFmpeg as JPEG, whose BT.601 YCbCr FFmpeg converted about a
   // level dark by default: every patch must land within a level of its BT.709
   // value (JPEG rounds saturated chroma by one), and luma must not lean dark.
