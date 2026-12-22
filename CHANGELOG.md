@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.4.1](https://github.com/glattziehen/reel/compare/v0.4.0...v0.4.1) - 2026-12-22
+
+### Bug fixes
+
+- Keep footage sharp through the 2× capture ([#121](https://github.com/glattziehen/reel/pull/121))
+
 ## [0.4.0](https://github.com/glattziehen/reel/compare/v0.3.0...v0.4.0) - 2026-12-21
 
 ### Features
