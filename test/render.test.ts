@@ -144,6 +144,7 @@ import clip from "./clip.mp4";
 export default function Video() {
   return (
     <Reel width={320} height={180} fps={10}>
+      <style>{"body { background: #808080 }"}</style>
       <Montage>
         <Clip frames={1}><video src={clip} muted style={{ scale: 1.5, transform: "scale(1.5)", transformOrigin: "0 0" }} /></Clip>
         <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 180, objectViewBox: zoom([40, 20, 80, 45], 0.9) }} /></Clip>
@@ -151,6 +152,7 @@ export default function Video() {
         <Clip frames={1}><video src={clip} muted style={{ transform: "perspective(400px) translateZ(200px)", transformOrigin: "0 0" }} /></Clip>
         <Clip frames={1}><video src={clip} muted style={{ transform: "translate(-160px) scale(4, 0.5)", transformOrigin: "0 0" }} /></Clip>
         <Clip frames={1}><video src={clip} muted style={{ width: 320, height: 90, objectFit: "fill" }} /></Clip>
+        <Clip frames={1}><video src={clip} muted style={{ transform: "translate(200px) rotate(90deg) scale(0.6, 1.77)", transformOrigin: "0 0" }} /></Clip>
       </Montage>
     </Reel>
   );
@@ -159,7 +161,7 @@ export default function Video() {
     });
     await linkModules(root);
     const edge =
-      "color=black:s=160x90:r=10,format=yuv420p,geq=lum='if(lt(X,80),70,180)':cb=128:cr=128";
+      "color=black:s=160x90:r=10,format=yuv420p,geq=lum='if(lt(X,80)*lt(Y,45)+gte(X,80)*gte(Y,45),70,180)':cb=128:cr=128";
     await execFileAsync("ffmpeg", [
       "-v",
       "error",
@@ -168,7 +170,7 @@ export default function Video() {
       "-i",
       edge,
       "-frames:v",
-      "6",
+      "7",
       "-qp",
       "0",
       join(root, "src/clip.mp4"),
@@ -192,7 +194,7 @@ export default function Video() {
       ],
       { encoding: "buffer" },
     );
-    const ranges = [0, 1, 2, 3, 4, 5].map((frame) => {
+    const ranges = [0, 1, 2, 3, 4, 5, 6].map((frame) => {
       const row = stdout.subarray(frame * 320, (frame + 1) * 320);
       return [Math.min(...row), Math.max(...row)];
     });
