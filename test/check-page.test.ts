@@ -1,6 +1,7 @@
-import { writeFile } from "node:fs/promises";
+import { cp, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { packageRoot } from "../src/assets.ts";
 import type { Finding } from "../src/checks/findings.ts";
 import { initProject } from "../src/project/init.ts";
 import { check, checkFiles, expectedLines } from "./check.ts";
@@ -70,6 +71,22 @@ describe.concurrent("reel check: what the page and the compiler report", () => {
       }),
     ]);
     expect(result.sampled.length).toBeGreaterThan(0);
+  });
+
+  test("a TypeScript without its executable is one line that names the fix", async () => {
+    const root = await fixtureProject("two-clips");
+    // Copied alone, without the @typescript/ package npm installs beside it.
+    await cp(join(packageRoot, "node_modules/typescript"), join(root, "node_modules/typescript"), {
+      recursive: true,
+    });
+
+    const run = await reelIn(root, "check", ...withWorkers([]));
+
+    expect(run.code).toBe(2);
+    expect(run.stderr).toMatch(
+      /^reel: TypeScript is not fully installed: run `npm install` in .+ \(Unable to resolve @typescript\/.+\)\n$/,
+    );
+    expect(run.stderr).toContain(`in ${await realpath(root)} (`);
   });
 
   test("runtime_error over the frames whose render threw, local to --scene", async () => {
