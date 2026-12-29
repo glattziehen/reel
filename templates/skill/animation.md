@@ -56,13 +56,11 @@ Draw the full canvas in `useLayoutEffect` before capture. Reuse the renderer and
 
 ## 3D with three.js
 
-Install `three` and `@types/three`. Keep one `WebGLRenderer` per canvas in a ref.
+Install `three` and `@types/three`.
 
-- Call `setPixelRatio(2)`, then `setSize(width, height)`, for `render`'s default 2× capture. `devicePixelRatio` stays 1.
-- Pose and draw each frame in one `useLayoutEffect`.
-- Load each file once, in a promise outside the component, and read it with `use()`.
-- In `useMemo`, make one `SkeletonUtils.clone(gltf.scene)` per posed instance. Clone materials, maps and geometry you change.
-- For constant-speed actions at full weight from frame 0, `reset().play()` each, then call `mixer.setTime(frame / fps)`. `setTime` alone cannot rewind a finished action.
-- Include a camera's parents in the scene.
-- To label a rigid, non-instanced mesh, pick a visible surface point in its local coordinates. After drawing to the full canvas, `v = mesh.localToWorld(point.clone()).project(camera)` gives `x = (v.x + 1) / 2 * width` and `y = (1 - v.y) / 2 * height` for a point in front of the camera. Move the label in that effect.
-- `check` cannot judge a canvas's picture.
+- Keep one `WebGLRenderer` per canvas in a ref. Call `setPixelRatio(2)` to match `render`'s default 2× capture; `devicePixelRatio` stays 1.
+- Load each file once, in a promise outside the component, and read it with `use()`. Give each clip its own `SkeletonUtils.clone(gltf.scene)` in `useMemo`.
+- Pose from the frame and draw in the same `useLayoutEffect`.
+- For a model's own animation, call `reset().play()` on its action, then `mixer.setTime(frame / fps)`.
+- Place HTML labels in that effect too, after drawing. Project a point on the part's surface: `mesh.localToWorld(point.clone()).project(camera)`.
+- Look at the frames. `check` cannot judge what a canvas shows.
