@@ -5,7 +5,7 @@ const PAUSE_MS = 100;
 
 /**
  * Takes a screenshot with `shoot`, again if Chromium could not. On macOS with
- * WebGL on Metal, a page's first one fails now and then, at worst in 3% of
+ * WebGL on Metal, a page's first one fails now and then, at worst in 4% of
  * launches; the cause is unknown. The page keeps its state, so a later attempt
  * shows the same frame. At once it fails again, hence the pause.
  */
