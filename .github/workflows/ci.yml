@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Adds the macOS tests on a branch: `gh workflow run ci.yml --ref <branch>`.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -34,7 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # A pull request tests on Linux alone: GitHub's Macs can take many minutes to start.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
         shard: [1, 2, 3, 4]
     # The Ubuntu names are the repository's required checks.
     name: test (${{ matrix.os == 'macos-latest' && 'macOS ' || '' }}${{ matrix.shard }}/4)
