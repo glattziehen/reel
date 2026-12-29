@@ -107,6 +107,19 @@ describe("capture", () => {
     expect(await pixel(later!, 85, 25)).toEqual([0, 255, 0]);
   });
 
+  test("captures WebGL above the video's size at its full resolution", async () => {
+    const root = await fixtureProject("webgl");
+
+    const [double] = await withPool(root, { workers: 1, ...each, scale: 2 }, (pool) =>
+      pool.map([0], (session, frame, signal) => session.capture(frame, signal)),
+    );
+
+    // The buffer's one white pixel stays one pixel of the 640×360 capture.
+    expect(await pixel(double!, 0, 359)).toEqual([255, 255, 255]);
+    expect(await pixel(double!, 1, 359)).toEqual([0, 255, 0]);
+    expect(await pixel(double!, 0, 358)).toEqual([0, 255, 0]);
+  });
+
   test.each([
     ["on the GPU where there is one", {}],
     ["on the CPU", CPU_ONLY],

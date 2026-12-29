@@ -9,8 +9,12 @@ import { defineCommand } from "../command.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
 
-/** What draws WebGL. `fix` says how to get it onto a GPU that Chromium does not use. */
-type Webgl = { device: "gpu" | "cpu"; renderer: string; fix?: string };
+/**
+ * What draws WebGL: `unavailable` when Chromium creates no context, `unknown`
+ * when it does not name its renderer. `fix` says what to do about a GPU it
+ * does not use.
+ */
+type Webgl = { device: "gpu" | "cpu" | "unavailable" | "unknown"; renderer?: string; fix?: string };
 
 /** The project's `.reel/`: Vite's cache, extracted video frames, contact sheets, findings. */
 type Cache = { path: string; bytes: number };
@@ -53,7 +57,7 @@ export const doctor = defineCommand({
       webgl === undefined
         ? []
         : [
-            `${"webgl".padEnd(width)}  ${webgl.device.toUpperCase()}: ${webgl.renderer}${webgl.fix === undefined ? "" : `; ${webgl.fix}`}`,
+            `${"webgl".padEnd(width)}  ${[`${webgl.device}${webgl.renderer === undefined ? "" : `: ${webgl.renderer}`}`, webgl.fix].filter(Boolean).join("; ")}`,
           ];
     const cacheLine =
       cache === undefined
@@ -88,8 +92,8 @@ async function browser(): Promise<{ chromium: Tool; webgl?: Webgl }> {
     const instance = await launchChromium();
     try {
       const chromium = { ...tool, found: true, version: instance.version() };
-      const webgl = await webglOf(instance).catch(() => undefined);
-      return webgl === undefined ? { chromium } : { chromium, webgl };
+      const webgl = await webglOf(instance).catch((): Webgl => ({ device: "unknown" }));
+      return { chromium, webgl };
     } finally {
       await instance.close();
     }
@@ -98,33 +102,47 @@ async function browser(): Promise<{ chromium: Tool; webgl?: Webgl }> {
   }
 }
 
-/** Nothing when the browser has no WebGL at all. */
-async function webglOf(instance: Browser): Promise<Webgl | undefined> {
+async function webglOf(instance: Browser): Promise<Webgl> {
   const page = await instance.newPage();
-  const renderer = await page.evaluate(() => {
-    const gl = document.createElement("canvas").getContext("webgl");
-    const info = gl?.getExtension("WEBGL_debug_renderer_info");
-    return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : undefined;
+  const context = await page.evaluate(() => {
+    // The version three.js asks for.
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (gl === null) return undefined;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    return { renderer: info && (gl.getParameter(info.UNMASKED_RENDERER_WEBGL) as string | null) };
   });
-  if (renderer === undefined) return undefined;
-  if (!/SwiftShader|llvmpipe/.test(renderer)) return { device: "gpu", renderer };
+  if (context !== undefined && !context.renderer) return { device: "unknown" };
+  const renderer = context?.renderer ?? undefined;
+  if (renderer !== undefined && !/SwiftShader|llvmpipe/.test(renderer)) {
+    return { device: "gpu", renderer };
+  }
   const fix = await gpuFix();
-  return fix === undefined ? { device: "cpu", renderer } : { device: "cpu", renderer, fix };
+  return {
+    ...(renderer === undefined ? { device: "unavailable" } : { device: "cpu", renderer }),
+    ...(fix === undefined ? {} : { fix }),
+  };
 }
 
-/** How to make Chromium use this machine's GPU, if Linux shows one. */
+/** What to do or check so that Chromium uses this machine's GPU, if Linux shows one. */
 async function gpuFix(): Promise<string | undefined> {
   const devices = await readdir("/dev/dri").catch(() => []);
-  const gpu = devices.find((name) => name.startsWith("renderD"));
-  if (gpu === undefined) return undefined;
-  const path = join("/dev/dri", gpu);
-  const usable = await access(path, constants.R_OK | constants.W_OK).then(
-    () => true,
-    () => false,
+  const gpus = devices
+    .filter((name) => name.startsWith("renderD"))
+    .map((name) => `/dev/dri/${name}`);
+  if (gpus.length === 0) return undefined;
+  const opened = await Promise.all(
+    gpus.map((path) =>
+      access(path, constants.R_OK | constants.W_OK).then(
+        () => true,
+        () => false,
+      ),
+    ),
   );
-  return usable
-    ? "to use the GPU, install its Vulkan driver (Intel or AMD on Ubuntu: `sudo apt install mesa-vulkan-drivers`)"
-    : `to use the GPU, get access to ${path} (\`sudo usermod -aG render $USER\`, then log in again)`;
+  const closed = gpus.filter((_, i) => !opened[i]).join(", ");
+  if (!opened.includes(true)) {
+    return `this user cannot open the GPU at ${closed}: join the group that owns it, usually with \`sudo usermod -aG render $USER\`, then log in again`;
+  }
+  return `there is a GPU: check that its Vulkan driver is installed (Intel or AMD on Ubuntu: \`sudo apt install mesa-vulkan-drivers\`) and that no VK_* variable hides it${closed === "" ? "" : `, and that this user can open ${closed}`}`;
 }
 
 async function whisperModel(): Promise<Tool> {

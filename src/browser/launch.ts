@@ -28,8 +28,9 @@ const webglOnGpu =
           "--disable-gpu-rasterization",
           "--disable-gpu-compositing",
         ],
-        // Mesa's CPU driver, lavapipe, would pass for a GPU and keep Chromium
-        // from falling back to SwiftShader.
+        // Hides lavapipe, Mesa's CPU driver, which Chromium would take for a
+        // GPU. It draws WebGL too, but its version is the machine's; SwiftShader
+        // comes with Chromium, so machines without a GPU draw the same pixels.
         env: {
           ...process.env,
           VK_LOADER_DRIVERS_DISABLE: ["*lvp_icd*", process.env["VK_LOADER_DRIVERS_DISABLE"]]

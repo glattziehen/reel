@@ -90,7 +90,23 @@ describe("reel doctor", () => {
       const result = await doctor(path, { PATH: path, ...CPU_ONLY });
 
       expect(result.code).toBe(0);
-      expect(result.stdout).toMatch(/^webgl +CPU: .*SwiftShader/m);
+      expect(result.stdout).toMatch(/^webgl +cpu: .*SwiftShader/m);
+    },
+  );
+
+  test.runIf(process.platform === "linux")(
+    "when Chromium has no WebGL, says it is unavailable and still exits 0",
+    async () => {
+      const path = await pathWith(["ffmpeg"]);
+      const env = { PATH: path, VK_DRIVER_FILES: "/nonexistent" };
+
+      const [text, json] = await Promise.all([doctor(path, env), doctor(path, env, "--json")]);
+
+      expect([text.code, json.code]).toEqual([0, 0]);
+      expect(text.stdout).toMatch(/^webgl +unavailable/m);
+      const { webgl } = JSON.parse(json.stdout);
+      expect(webgl).toMatchObject({ device: "unavailable" });
+      expect(webgl).not.toHaveProperty("renderer");
     },
   );
 
