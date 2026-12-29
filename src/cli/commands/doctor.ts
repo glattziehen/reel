@@ -130,19 +130,14 @@ async function gpuFix(): Promise<string | undefined> {
     .filter((name) => name.startsWith("renderD"))
     .map((name) => `/dev/dri/${name}`);
   if (gpus.length === 0) return undefined;
-  const opened = await Promise.all(
-    gpus.map((path) =>
-      access(path, constants.R_OK | constants.W_OK).then(
-        () => true,
-        () => false,
-      ),
-    ),
-  );
-  const closed = gpus.filter((_, i) => !opened[i]).join(", ");
-  if (!opened.includes(true)) {
-    return `this user cannot open the GPU at ${closed}: join the group that owns it, usually with \`sudo usermod -aG render $USER\`, then log in again`;
+  const closed: string[] = [];
+  for (const gpu of gpus) {
+    await access(gpu, constants.R_OK | constants.W_OK).catch(() => closed.push(gpu));
   }
-  return `there is a GPU: check that its Vulkan driver is installed (Intel or AMD on Ubuntu: \`sudo apt install mesa-vulkan-drivers\`) and that no VK_* variable hides it${closed === "" ? "" : `, and that this user can open ${closed}`}`;
+  if (closed.length === gpus.length) {
+    return `this user cannot open the GPU at ${closed.join(", ")}: check its permissions; often \`sudo usermod -aG render $USER\` and a new login give access`;
+  }
+  return `there is a GPU: check that its Vulkan driver is installed (Intel or AMD on Ubuntu: \`sudo apt install mesa-vulkan-drivers\`) and that no VK_* variable hides it${closed.length === 0 ? "" : `, and that this user can open ${closed.join(", ")}`}`;
 }
 
 async function whisperModel(): Promise<Tool> {

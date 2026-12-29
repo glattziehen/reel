@@ -58,10 +58,11 @@ Draw the full canvas in `useLayoutEffect` before capture. Reuse the renderer and
 
 Install `three`, and `@types/three` for the type check. Keep one `WebGLRenderer` per canvas in a ref.
 
-- Call `setPixelRatio(2)`, then `setSize(width, height)`. By default `render` captures at 2×, while `devicePixelRatio` stays 1.
-- Pose and draw in one `useLayoutEffect` without dependencies. Set all motion from `useFrame()`, not `setAnimationLoop`, clocks or damped controls.
+- Call `setPixelRatio(2)`, then `setSize(width, height)`, to match `render`'s default 2× capture. `devicePixelRatio` stays 1.
+- Each frame, pose and draw in one `useLayoutEffect`.
 - Load each file once, in a promise outside the component, and read it with `use()`.
-- Give each component its own `SkeletonUtils.clone(gltf.scene)` from `useMemo`.
-- For a model's animation, `reset()` each action, then call `mixer.setTime(frame / fps)`. `setTime` alone cannot rewind a finished action.
-- To label a rigid part, pick a visible point in its local coordinates. After drawing, `v = part.localToWorld(point.clone()).project(camera)` gives `x = (v.x + 1) / 2 * width` and `y = (1 - v.y) / 2 * height` for a point in front of the camera. Move the label through a ref in the same effect.
-- `check` cannot judge a canvas's picture. Look at it with `frames`.
+- Give each component its own `SkeletonUtils.clone(gltf.scene)` from `useMemo`. Clone materials and geometry it changes too.
+- For actions that play from the clip's start at full weight, `reset()` each, then call `mixer.setTime(frame / fps)`. `setTime` alone cannot rewind a finished action.
+- A camera with a parent must be part of the scene.
+- To label a rigid part, pick a visible point in its local coordinates. After drawing to the whole canvas, `v = part.localToWorld(point.clone()).project(camera)` gives `x = (v.x + 1) / 2 * width` and `y = (1 - v.y) / 2 * height` for a point in front of the camera. Move the label in the same effect.
+- `check` cannot judge a canvas's picture.
