@@ -13,13 +13,36 @@ export function installChromium(): string {
 }
 
 /**
- * Launches Playwright's headless Chromium. When its build is not installed,
- * throws one line naming the command that installs it, in place of
- * Playwright's boxed advice to run a bare `npx playwright install`.
+ * Draws WebGL on the GPU where there is a usable one. Everything else stays on
+ * the CPU: GPUs rasterise text and edges differently, so the same 2D frame
+ * would differ between machines. Without a GPU, Chromium falls back to its own
+ * CPU renderer, SwiftShader. Only Linux: no other platform has been measured.
  */
-export async function launchChromium(options?: LaunchOptions): Promise<Browser> {
+const webglOnGpu: LaunchOptions =
+  process.platform === "linux"
+    ? {
+        args: [
+          "--use-angle=vulkan",
+          // On a device Chromium blocks, WebGL would fail, not fall back.
+          "--ignore-gpu-blocklist",
+          "--disable-gpu-rasterization",
+          "--disable-gpu-compositing",
+        ],
+        // Mesa's CPU driver, lavapipe, would pass for a GPU and keep Chromium
+        // from falling back to SwiftShader.
+        env: { VK_LOADER_DRIVERS_DISABLE: "*lvp_icd*", ...process.env },
+      }
+    : {};
+
+/**
+ * Launches Playwright's headless Chromium, with WebGL on the GPU if possible.
+ * When its build is not installed, throws one line naming the command that
+ * installs it, in place of Playwright's boxed advice to run a bare
+ * `npx playwright install`.
+ */
+export async function launchChromium(args: string[] = []): Promise<Browser> {
   try {
-    return await chromium.launch(options);
+    return await chromium.launch({ ...webglOnGpu, args: [...(webglOnGpu.args ?? []), ...args] });
   } catch (error) {
     const missing =
       error instanceof Error ? /Executable doesn't exist at (.+)/.exec(error.message) : null;

@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { chromium } from "playwright";
 import { describe, expect, test } from "vitest";
 import { pathWith } from "./audio.ts";
-import { project, reelWith } from "./reel.ts";
+import { CPU_ONLY, project, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 /**
@@ -74,8 +74,22 @@ describe("reel doctor", () => {
         { name: "whisper-cli", found: false, required: false },
         { name: "whisper-model", found: false, required: false },
       ],
+      webgl: { device: expect.stringMatching(/^(gpu|cpu)$/), renderer: expect.any(String) },
     });
   });
+
+  // Linux only: elsewhere reel leaves the choice of renderer to Chromium.
+  test.runIf(process.platform === "linux")(
+    "without a usable GPU driver, says WebGL draws on the CPU and still exits 0",
+    async () => {
+      const path = await pathWith(["ffmpeg"]);
+
+      const result = await doctor(path, { PATH: path, ...CPU_ONLY });
+
+      expect(result.code).toBe(0);
+      expect(result.stdout).toMatch(/^webgl +CPU: .*SwiftShader/m);
+    },
+  );
 
   test("finds whisper-cli and model.bin in the cache's whisper.cpp/", async () => {
     const path = await pathWith(["ffmpeg"]);

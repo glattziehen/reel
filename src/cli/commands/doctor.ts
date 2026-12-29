@@ -1,5 +1,6 @@
-import { lstat, readdir, stat } from "node:fs/promises";
+import { access, constants, lstat, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { Browser } from "playwright";
 import { installChromium, launchChromium } from "../../browser/launch.ts";
 import { findModel, findWhisper, MODEL_ENV, whisperHome } from "../../audio/words.ts";
 import { locateProject } from "../../project/config.ts";
@@ -7,6 +8,9 @@ import { firstLine } from "../../tools.ts";
 import { defineCommand } from "../command.ts";
 
 type Tool = { name: string; found: boolean; version?: string; required: boolean };
+
+/** What draws WebGL. `fix` says how to get it onto a GPU that Chromium does not use. */
+type Webgl = { device: "gpu" | "cpu"; renderer: string; fix?: string };
 
 /** The project's `.reel/`: Vite's cache, extracted video frames, contact sheets, findings. */
 type Cache = { path: string; bytes: number };
@@ -25,14 +29,18 @@ function install(): Record<string, string> {
 export const doctor = defineCommand({
   usage: "reel doctor [--json]",
   summary:
-    "Report the external tools reel uses and how to install missing ones, and the size of the project's cache. Exits 1 when FFmpeg or Chromium is missing.",
+    "Report the external tools reel uses and how to install missing ones, whether WebGL draws on the GPU, and the size of the project's cache. Exits 1 when FFmpeg or Chromium is missing.",
   options: {},
   maxPositionals: 0,
   async run() {
-    const [tools, cache] = await Promise.all([
-      Promise.all([ffmpeg(), browser(), whisper(), whisperModel()]),
+    const [{ chromium, webgl }, ffmpegTool, whisperTool, model, cache] = await Promise.all([
+      browser(),
+      ffmpeg(),
+      whisper(),
+      whisperModel(),
       projectCache(),
     ]);
+    const tools = [ffmpegTool, chromium, whisperTool, model];
     const hints = install();
     const width = Math.max(...tools.map((tool) => tool.name.length));
     const text = tools
@@ -41,6 +49,12 @@ export const doctor = defineCommand({
         return `${tool.name.padEnd(width)}  ${tool.found ? status : `${status}: ${hints[tool.name]}`}`;
       })
       .join("\n");
+    const webglLine =
+      webgl === undefined
+        ? []
+        : [
+            `${"webgl".padEnd(width)}  ${webgl.device.toUpperCase()}: ${webgl.renderer}${webgl.fix === undefined ? "" : `; ${webgl.fix}`}`,
+          ];
     const cacheLine =
       cache === undefined
         ? []
@@ -49,8 +63,8 @@ export const doctor = defineCommand({
             `${"cache".padEnd(width)}  ${megabytes(cache.bytes)} in ${cache.path}; delete ${join(cache.path, "cache")} to free the space, reel recreates what it needs`,
           ];
     return {
-      json: cache === undefined ? { tools } : { tools, cache },
-      text: [text, ...cacheLine].join("\n"),
+      json: { tools, webgl, cache },
+      text: [text, ...webglLine, ...cacheLine].join("\n"),
       findings: [],
       failed: tools.some((tool) => tool.required && !tool.found),
     };
@@ -67,16 +81,50 @@ async function whisper(): Promise<Tool> {
   return tool("whisper-cli", false, found?.version, /version:?\s+(\S+)/);
 }
 
-/** The build `reel` launches: Playwright's default headless Chromium. */
-async function browser(): Promise<Tool> {
+/** The build `reel` launches, Playwright's default headless Chromium, and what draws its WebGL. */
+async function browser(): Promise<{ chromium: Tool; webgl?: Webgl }> {
+  const tool = { name: "chromium", required: true };
   try {
     const instance = await launchChromium();
-    const version = instance.version();
-    await instance.close();
-    return { name: "chromium", found: true, version, required: true };
+    try {
+      const chromium = { ...tool, found: true, version: instance.version() };
+      const webgl = await webglOf(instance).catch(() => undefined);
+      return webgl === undefined ? { chromium } : { chromium, webgl };
+    } finally {
+      await instance.close();
+    }
   } catch {
-    return { name: "chromium", found: false, required: true };
+    return { chromium: { ...tool, found: false } };
   }
+}
+
+/** Nothing when the browser has no WebGL at all. */
+async function webglOf(instance: Browser): Promise<Webgl | undefined> {
+  const page = await instance.newPage();
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : undefined;
+  });
+  if (renderer === undefined) return undefined;
+  if (!renderer.includes("SwiftShader")) return { device: "gpu", renderer };
+  const fix = await gpuFix();
+  return fix === undefined ? { device: "cpu", renderer } : { device: "cpu", renderer, fix };
+}
+
+/** How to make Chromium use this machine's GPU, if Linux shows one. */
+async function gpuFix(): Promise<string | undefined> {
+  const devices = await readdir("/dev/dri").catch(() => []);
+  const gpu = devices.find((name) => name.startsWith("renderD"));
+  if (gpu === undefined) return undefined;
+  const path = join("/dev/dri", gpu);
+  const usable = await access(path, constants.R_OK | constants.W_OK).then(
+    () => true,
+    () => false,
+  );
+  return usable
+    ? "to use the GPU, install its Vulkan driver (Intel or AMD on Ubuntu: `sudo apt install mesa-vulkan-drivers`)"
+    : `to use the GPU, get access to ${path} (\`sudo usermod -aG render $USER\`, then log in again)`;
 }
 
 async function whisperModel(): Promise<Tool> {

@@ -53,3 +53,13 @@ reel seeks CSS keyframes to clip time. CSS transitions, timers and independent a
 For simulations, precompute states once per browser. Seed `random` by item and step. At fractional frames, interpolate adjacent states and clamp the final index.
 
 Draw the full canvas in `useLayoutEffect` before capture. Reuse the renderer and set pixel dimensions from `useReel()`. Suspend while textures load. A local Suspense fallback can appear in the capture.
+
+## 3D with three.js
+
+Install `three` in the project and draw into your own `<canvas>`. WebGL uses the GPU where there is one. `doctor` shows which renderer is active.
+
+- Pose the camera, objects and lights from `useFrame()` while the component renders. For a model's own animation, call `mixer.setTime(frame / fps)`. Leave out `setAnimationLoop`, clocks and damped controls.
+- Call `renderer.render(scene, camera)` in a `useLayoutEffect` that runs on every frame.
+- Create one `WebGLRenderer` per canvas and keep it in a ref. Call `setPixelRatio(window.devicePixelRatio)` before `setSize(width, height, false)`, and set the canvas's CSS size to `width` by `height`. Renders capture above the video's size by default.
+- Load models and textures once, in a promise kept outside the component, and read it with React's `use()`. The seek waits while it suspends.
+- For HTML labels, call `camera.updateMatrixWorld()` after posing. With `v = object.getWorldPosition(new THREE.Vector3()).project(camera)`, the label is at `x = (v.x + 1) / 2 * width` and `y = (1 - v.y) / 2 * height`.
