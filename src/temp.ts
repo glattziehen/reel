@@ -17,7 +17,10 @@ export async function makeTempDir(prefix: string, parent = tmpdir()): Promise<st
   if (!hooked) {
     hooked = true;
     process.once("exit", () => {
-      for (const dir of live) rmSync(dir, { recursive: true, force: true });
+      // An FFmpeg the same signal is stopping may still add a file, so the
+      // directory is not empty when it is removed: try again.
+      const retry = { maxRetries: 10, retryDelay: 20 };
+      for (const dir of live) rmSync(dir, { recursive: true, force: true, ...retry });
     });
   }
   const dir = await mkdtemp(join(parent, prefix));
