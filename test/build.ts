@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +33,8 @@ export default async function setup(project: TestProject): Promise<() => Promise
     const touched = (await stat(dir).catch(() => undefined))?.mtimeMs ?? Date.now();
     if (Date.now() - touched > STALE_MS) await rm(dir, { recursive: true, force: true });
   }
-  const root = await mkdtemp(join(tmpdir(), `${PREFIX}${process.pid}-`));
+  // By its real path, which is the one reel reports: macOS's temp directory is behind a link.
+  const root = await mkdtemp(join(await realpath(tmpdir()), `${PREFIX}${process.pid}-`));
   const heartbeat = setInterval(() => {
     const now = new Date();
     utimes(root, now, now).catch(() => {});
