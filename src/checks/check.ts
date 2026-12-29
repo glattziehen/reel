@@ -99,6 +99,8 @@ export async function checkProject(
 ): Promise<VideoCheck[]> {
   // Started beside the first sweep's browser boot.
   const checked = Promise.all([typeCheck(root), lintProject(root)]);
+  // The sweep comes first below; a failure before then must not end the process unreported.
+  checked.catch(() => {});
   const results: VideoCheck[] = [];
   for (const video of videos) {
     const outcome = await sweepProject(root, video.name, options).then(

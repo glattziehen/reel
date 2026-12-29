@@ -377,12 +377,13 @@ function missing(error: NodeJS.ErrnoException): undefined {
 
 /**
  * Runs `npm install` in `root`. npm's output goes to stderr, so `--json`
- * output on stdout stays one document. `--prefer-offline` takes package
- * metadata from npm's cache when it has it instead of asking the registry.
+ * output on stdout stays one document. Never `--prefer-offline`: with an old
+ * cached version list, npm silently skips an optional dependency it cannot
+ * find there, such as the package that holds TypeScript's executable.
  */
 export async function installDependencies(root: string): Promise<void> {
   const code = await new Promise<number | null>((done, fail) => {
-    const child = spawn("npm", ["install", "--prefer-offline", "--no-audit", "--no-fund"], {
+    const child = spawn("npm", ["install", "--no-audit", "--no-fund"], {
       cwd: root,
       stdio: ["ignore", 2, 2],
     });

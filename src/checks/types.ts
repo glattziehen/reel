@@ -17,14 +17,15 @@ const GLOBAL = /^error (TS\d+): (.*)$/;
  */
 export async function typeCheck(root: string): Promise<Finding[]> {
   if (!existsSync(join(root, "tsconfig.json"))) return [];
+  const tsc = compiler(root);
   const output = await new Promise<string>((done, fail) => {
     execFile(
       process.execPath,
-      [compiler(root), "--noEmit", "--pretty", "false", "-p", root],
+      [tsc, "--noEmit", "--pretty", "false", "-p", root],
       { cwd: root, maxBuffer: 64 * 1024 * 1024 },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         // Exit code 1 or 2 means diagnostics were printed; anything without output failed to run.
-        if (error !== null && stdout === "") fail(error);
+        if (error !== null && stdout === "") fail(incomplete(tsc, stderr) ?? error);
         else done(stdout);
       },
     );
@@ -43,6 +44,21 @@ function compiler(root: string): string {
     }
   }
   throw new Error("TypeScript is not installed: run npm install in the project");
+}
+
+/**
+ * The error for a `tsc` script that cannot find its executable, which npm
+ * installs as an optional package and so can leave out without failing.
+ */
+function incomplete(tsc: string, stderr: string): Error | undefined {
+  const reason = /^Error: ((?:Unable to resolve @typescript\/|Executable not found: ).*)$/m.exec(
+    stderr,
+  );
+  if (reason === null) return undefined;
+  const installedIn = resolve(tsc, "../../../..");
+  return new Error(
+    `TypeScript is not fully installed: run \`npm install\` in ${installedIn} (${reason[1]})`,
+  );
 }
 
 /** Each diagnostic of `tsc --pretty false` output, its indented continuation lines joined to its message. */
