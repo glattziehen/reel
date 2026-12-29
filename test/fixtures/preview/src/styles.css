@@ -32,12 +32,15 @@
   background: #0b1020;
   color: #fff;
 }
+/* The comments test asserts the boxes of .headline and .label: set here, not by the machine's font. */
 .headline {
   position: absolute;
   left: 200px;
   top: 40px;
   margin: 0;
+  width: 344px;
   font-size: 28px;
+  line-height: 32px;
   white-space: nowrap;
 }
 .count {
@@ -52,7 +55,10 @@
   left: 20px;
   top: 100px;
   margin: 0;
+  width: 79px;
   font-size: 24px;
+  line-height: 27px;
+  white-space: nowrap;
   color: #1e293b;
 }
 /* Wider than its box, so `reel check --scene label` reports text_overflow. */

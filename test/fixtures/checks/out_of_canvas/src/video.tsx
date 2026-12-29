@@ -41,7 +41,10 @@ export default function Video() {
     <Reel width={320} height={180} fps={10}>
       <Montage>
         <Clip name="bad" frames={10} style={page}>
-          <p /* expect */ style={{ ...text, left: -20 }}>Off edge</p>
+          {/* Its box cuts the first letter, so the text starts at -20 px in any font. */}
+          <p /* expect */ style={{ ...text, left: -20, textIndent: -4, overflow: "hidden" }}>
+            Off edge
+          </p>
         </Clip>
         <Clip name="clean" frames={10} style={page}>
           <p style={{ ...text, left: 60 }}>Off edge</p>

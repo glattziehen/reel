@@ -1,4 +1,4 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -307,7 +307,7 @@ describe("reel preview: review comments", () => {
         change: { op: "note", id: 2, note: "Edited in another tab" },
         name: "video",
         video: { width: 320, height: 180, fps: 30 },
-        project: await realpath(root),
+        project: root,
       }),
     });
     expect(reply.status).toBe(200);
