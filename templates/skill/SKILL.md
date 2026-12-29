@@ -27,7 +27,7 @@ After changes, start `preview` in the background and share its URL unless the us
 # Read as needed
 
 - [Clip timing, layers and transitions](timeline.md)
-- [Motion, paths, simulations and canvas](animation.md)
+- [Motion, paths, simulations, canvas and 3D](animation.md)
 - [Footage, zoom and animated images](media.md)
 - [Audio placement, beats and mixing](audio.md)
 - [Speech timing and captions](voiceover.md)

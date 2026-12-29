@@ -40,6 +40,9 @@ export async function linkModules(root: string): Promise<void> {
   }
 }
 
+/** Hides every Vulkan driver but Chromium's own CPU renderer, as on a Linux machine without a GPU. */
+export const CPU_ONLY = { VK_LOADER_DRIVERS_SELECT: "*swiftshader*" };
+
 export type Run = { code: number; stdout: string; stderr: string };
 
 /** Runs the built CLI and returns its exit code and output. */

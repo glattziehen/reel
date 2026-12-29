@@ -1,4 +1,4 @@
-Read this when timing motion, looping, following a path, simulating state or drawing on canvas.
+Read this when timing motion, looping, following a path, simulating state, or drawing on canvas or in 3D.
 
 # Motion math
 
@@ -53,3 +53,14 @@ reel seeks CSS keyframes to clip time. CSS transitions, timers and independent a
 For simulations, precompute states once per browser. Seed `random` by item and step. At fractional frames, interpolate adjacent states and clamp the final index.
 
 Draw the full canvas in `useLayoutEffect` before capture. Reuse the renderer and set pixel dimensions from `useReel()`. Suspend while textures load. A local Suspense fallback can appear in the capture.
+
+## 3D with three.js
+
+Install `three` and `@types/three`.
+
+- Keep one `WebGLRenderer` per canvas in a ref. Call `setPixelRatio(2)` to match `render`'s default 2× capture; `devicePixelRatio` stays 1.
+- Load each file once, in a promise outside the component, and read it with `use()`. Give each clip its own `SkeletonUtils.clone(gltf.scene)` in `useMemo`.
+- Pose from the frame and draw in the same `useLayoutEffect`.
+- For a model's own animation, call `reset().play()` on its action, then `mixer.setTime(frame / fps)`.
+- Place HTML labels in that effect too, after drawing. Project a point on the part's surface: `mesh.localToWorld(point.clone()).project(camera)`.
+- Look at the frames. `check` cannot judge what a canvas shows.

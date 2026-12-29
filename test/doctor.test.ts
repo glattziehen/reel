@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { chromium } from "playwright";
 import { describe, expect, test } from "vitest";
 import { pathWith } from "./audio.ts";
-import { project, reelWith } from "./reel.ts";
+import { CPU_ONLY, project, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 /**
@@ -74,8 +74,41 @@ describe("reel doctor", () => {
         { name: "whisper-cli", found: false, required: false },
         { name: "whisper-model", found: false, required: false },
       ],
+      webgl: expect.objectContaining({
+        device: expect.stringMatching(/^(gpu|cpu)$/),
+        renderer: expect.any(String),
+      }),
     });
   });
+
+  // Linux only: elsewhere reel leaves the choice of renderer to Chromium.
+  test.runIf(process.platform === "linux")(
+    "without a usable GPU driver, says WebGL draws on the CPU and still exits 0",
+    async () => {
+      const path = await pathWith(["ffmpeg"]);
+
+      const result = await doctor(path, { PATH: path, ...CPU_ONLY });
+
+      expect(result.code).toBe(0);
+      expect(result.stdout).toMatch(/^webgl +cpu: .*SwiftShader/m);
+    },
+  );
+
+  test.runIf(process.platform === "linux")(
+    "when Chromium has no WebGL, says it is unavailable and still exits 0",
+    async () => {
+      const path = await pathWith(["ffmpeg"]);
+      const env = { PATH: path, VK_DRIVER_FILES: "/nonexistent" };
+
+      const [text, json] = await Promise.all([doctor(path, env), doctor(path, env, "--json")]);
+
+      expect([text.code, json.code]).toEqual([0, 0]);
+      expect(text.stdout).toMatch(/^webgl +unavailable/m);
+      const { webgl } = JSON.parse(json.stdout);
+      expect(webgl).toMatchObject({ device: "unavailable" });
+      expect(webgl).not.toHaveProperty("renderer");
+    },
+  );
 
   test("finds whisper-cli and model.bin in the cache's whisper.cpp/", async () => {
     const path = await pathWith(["ffmpeg"]);

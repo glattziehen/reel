@@ -150,7 +150,7 @@ export async function openSession(server: Server, options: SessionOptions): Prom
     const frameControl = options.draft === true && process.platform === "linux" && clipScale === 1;
     if (frameControl) args.push(...frameControlArgs);
     if (options.draft && process.platform === "darwin") args.push(...macDraftArgs);
-    const browser = await launchChromium({ args });
+    const browser = await launchChromium(args);
     try {
       return await start(browser, server, options, clipScale, frameControl);
     } catch (error) {

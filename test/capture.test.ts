@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { withPool } from "../src/browser/pool.ts";
 import type { VideoInfo } from "../src/browser/session.ts";
 import { chunks } from "../src/render/encode.ts";
-import { fixtureProject, pixel } from "./reel.ts";
+import { CPU_ONLY, fixtureProject, pixel, reelWith } from "./reel.ts";
 
 const everyFrame = (info: VideoInfo) => [{ first: 0, end: info.frames }];
 /** One worker's options, capturing every frame of the project's one video. */
@@ -91,5 +91,52 @@ describe("capture", () => {
     expect(await pixel(first as Buffer, 100, 25)).toEqual([22, 163, 74]);
     expect(await pixel(first as Buffer, 290, 150)).toEqual([255, 255, 255]);
     expect(await pixel(later as Buffer, 290, 150)).toEqual([37, 99, 235]);
+  });
+
+  test("captures WebGL at each frame's pose", async () => {
+    const root = await fixtureProject("webgl");
+
+    const [first, later] = await withPool(root, { workers: 1, ...each }, (pool) =>
+      pool.map([0, 29], (session, frame, signal) => session.capture(frame, signal)),
+    );
+
+    // A square of red and blue rings on green, turned by 0.05 rad a frame.
+    expect(await pixel(first!, 160, 90)).toEqual([255, 0, 0]);
+    expect(await pixel(first!, 85, 25)).not.toEqual([0, 255, 0]);
+    expect(await pixel(later!, 160, 90)).toEqual([255, 0, 0]);
+    expect(await pixel(later!, 85, 25)).toEqual([0, 255, 0]);
+  });
+
+  test("captures WebGL above the video's size at its full resolution", async () => {
+    const root = await fixtureProject("webgl");
+
+    const [double] = await withPool(root, { workers: 1, ...each, scale: 2 }, (pool) =>
+      pool.map([0], (session, frame, signal) => session.capture(frame, signal)),
+    );
+
+    // The buffer's one white pixel stays one pixel of the 640×360 capture.
+    expect(await pixel(double!, 0, 359)).toEqual([255, 255, 255]);
+    expect(await pixel(double!, 1, 359)).toEqual([0, 255, 0]);
+    expect(await pixel(double!, 0, 358)).toEqual([0, 255, 0]);
+  });
+
+  test.each([
+    ["on the GPU where there is one", {}],
+    ["on the CPU", CPU_ONLY],
+  ])("every WebGL frame is the same on each seek path, drawn %s", async (_, env) => {
+    const root = await fixtureProject("webgl");
+
+    const result = await reelWith(
+      { cwd: root, env: { ...process.env, ...env } },
+      "check",
+      "--samples",
+      "30",
+      "--workers",
+      "1",
+      "--json",
+    );
+
+    expect(JSON.parse(result.stdout)).toMatchObject({ findings: [] });
+    expect(result.code).toBe(0);
   });
 });
