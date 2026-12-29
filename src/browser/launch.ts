@@ -18,7 +18,7 @@ export function installChromium(): string {
  * would differ between machines. Without a GPU, Chromium falls back to its own
  * CPU renderer, SwiftShader. Only Linux: no other platform has been measured.
  */
-const webglOnGpu: LaunchOptions =
+const webglOnGpu =
   process.platform === "linux"
     ? {
         args: [
@@ -32,7 +32,7 @@ const webglOnGpu: LaunchOptions =
         // from falling back to SwiftShader.
         env: { VK_LOADER_DRIVERS_DISABLE: "*lvp_icd*", ...process.env },
       }
-    : {};
+    : undefined;
 
 /**
  * Launches Playwright's headless Chromium, with WebGL on the GPU if possible.
@@ -41,8 +41,30 @@ const webglOnGpu: LaunchOptions =
  * `npx playwright install`.
  */
 export async function launchChromium(args: string[] = []): Promise<Browser> {
+  const browser = await launch({ ...webglOnGpu, args: [...(webglOnGpu?.args ?? []), ...args] });
+  if (webglOnGpu !== undefined) await gpuStarted(browser);
+  return browser;
+}
+
+/**
+ * Waits until Chromium's GPU process runs. A screenshot in flight when it
+ * starts fails or never comes, and a Vulkan driver takes long enough to load
+ * for that to happen: 16 of 514 launches on a busy machine, none with the wait.
+ */
+async function gpuStarted(browser: Browser): Promise<void> {
   try {
-    return await chromium.launch({ ...webglOnGpu, args: [...(webglOnGpu.args ?? []), ...args] });
+    const cdp = await browser.newBrowserCDPSession();
+    await cdp.send("SystemInfo.getInfo");
+    await cdp.detach();
+  } catch (error) {
+    await browser.close();
+    throw error;
+  }
+}
+
+async function launch(options: LaunchOptions): Promise<Browser> {
+  try {
+    return await chromium.launch(options);
   } catch (error) {
     const missing =
       error instanceof Error ? /Executable doesn't exist at (.+)/.exec(error.message) : null;
