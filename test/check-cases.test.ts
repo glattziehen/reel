@@ -13,7 +13,7 @@ export default function Video() {
         <div ${wrapper}>
           {[0, 1, 2, 3, 4].map((i) => <p key={i} style={{ ...text, left: 60, top: 60 + i * 4 }}>Meeting {i}</p>)}
         </div>
-        <h1 style={{ ...text, left: 60, top: 56 }}>Title</h1>
+        <h1 style={{ ...text, left: 60, top: 57 }}>Title</h1>
       </Clip>
     </Reel>
   );

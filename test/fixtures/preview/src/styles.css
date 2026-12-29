@@ -53,6 +53,8 @@
   top: 100px;
   margin: 0;
   font-size: 24px;
+  /* The comments test asserts its height, which "normal" takes from the machine's font. */
+  line-height: 27px;
   color: #1e293b;
 }
 /* Wider than its box, so `reel check --scene label` reports text_overflow. */

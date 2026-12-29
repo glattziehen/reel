@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readdir, realpath, writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -67,7 +67,7 @@ describe("reel preview: export", () => {
   }
 
   beforeAll(async () => {
-    root = await realpath(await fixtureProject("preview"));
+    root = await fixtureProject("preview");
     preview = await startPreview(root);
     browser = await chromium.launch();
   });

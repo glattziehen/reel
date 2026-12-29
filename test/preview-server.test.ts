@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { join } from "node:path";
@@ -36,8 +36,7 @@ describe("reel preview: the server", () => {
   let preview: Preview;
 
   beforeAll(async () => {
-    // As the server names it, symlinks resolved: a comment change must name it.
-    root = await realpath(await fixtureProject("preview"));
+    root = await fixtureProject("preview");
     preview = await startPreview(root);
   });
 
@@ -245,7 +244,7 @@ describe("reel preview: the server", () => {
   });
 
   test("a comment change stands once its JSON is written, though the Markdown cannot be", async () => {
-    const project = await realpath(await fixtureProject("preview"));
+    const project = await fixtureProject("preview");
     await mkdir(join(project, ".reel", "comments.md"), { recursive: true });
     const other = await startPreview(project);
     try {
@@ -305,7 +304,7 @@ describe("reel preview: the server", () => {
   });
 
   test("when the project's port is taken, the preview takes another and says so", async () => {
-    const root = await realpath(await fixtureProject("preview"));
+    const root = await fixtureProject("preview");
     const usual = projectPort(root);
     const holder = createNetServer();
     await new Promise<void>((done) => holder.listen(usual, "127.0.0.1", done));
