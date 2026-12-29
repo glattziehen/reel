@@ -120,23 +120,26 @@ describe("capture", () => {
     expect(await pixel(double!, 0, 358)).toEqual([0, 255, 0]);
   });
 
-  test.each([
-    ["on the GPU where there is one", {}],
-    ["on the CPU", CPU_ONLY],
-  ])("every WebGL frame is the same on each seek path, drawn %s", async (_, env) => {
-    const root = await fixtureProject("webgl");
+  const renderers: [string, NodeJS.ProcessEnv][] = [["on the GPU where there is one", {}]];
+  // The variable that hides the GPU is Vulkan's.
+  if (process.platform === "linux") renderers.push(["on the CPU", CPU_ONLY]);
+  test.each(renderers)(
+    "every WebGL frame is the same on each seek path, drawn %s",
+    async (_, env) => {
+      const root = await fixtureProject("webgl");
 
-    const result = await reelWith(
-      { cwd: root, env: { ...process.env, ...env } },
-      "check",
-      "--samples",
-      "30",
-      "--workers",
-      "1",
-      "--json",
-    );
+      const result = await reelWith(
+        { cwd: root, env: { ...process.env, ...env } },
+        "check",
+        "--samples",
+        "30",
+        "--workers",
+        "1",
+        "--json",
+      );
 
-    expect(JSON.parse(result.stdout)).toMatchObject({ findings: [] });
-    expect(result.code).toBe(0);
-  });
+      expect(JSON.parse(result.stdout)).toMatchObject({ findings: [] });
+      expect(result.code).toBe(0);
+    },
+  );
 });

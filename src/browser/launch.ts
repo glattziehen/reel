@@ -12,33 +12,34 @@ export function installChromium(): string {
   return `node ${JSON.stringify(join(playwright, "cli.js"))} install chromium`;
 }
 
+/** Text and edges stay on the CPU: GPUs draw them differently, so the same 2D frame would differ between machines. */
+const pageOnCpu = ["--disable-gpu-rasterization", "--disable-gpu-compositing"];
+
 /**
- * Draws WebGL on the GPU where there is a usable one. Everything else stays on
- * the CPU: GPUs rasterise text and edges differently, so the same 2D frame
- * would differ between machines. Without a GPU, Chromium falls back to its own
- * CPU renderer, SwiftShader. Only Linux: no other platform has been measured.
+ * Draws WebGL, and only WebGL, on the GPU where there is a usable one. Without
+ * one, Chromium falls back to its own CPU renderer, SwiftShader. Only the
+ * platforms measured.
  */
-const webglOnGpu =
-  process.platform === "linux"
-    ? {
-        args: [
-          "--use-angle=vulkan",
-          // On a device Chromium blocks, WebGL would fail, not fall back.
-          "--ignore-gpu-blocklist",
-          "--disable-gpu-rasterization",
-          "--disable-gpu-compositing",
-        ],
-        // Hides lavapipe, Mesa's CPU driver, which Chromium would take for a
-        // GPU. It draws WebGL too, but its version is the machine's; SwiftShader
-        // comes with Chromium, so every machine without a GPU has the same one.
-        env: {
-          ...process.env,
-          VK_LOADER_DRIVERS_DISABLE: ["*lvp_icd*", process.env["VK_LOADER_DRIVERS_DISABLE"]]
-            .filter(Boolean)
-            .join(","),
-        },
-      }
-    : undefined;
+const webglOnGpu: Partial<Record<NodeJS.Platform, LaunchOptions>> = {
+  darwin: { args: ["--use-angle=metal", ...pageOnCpu] },
+  linux: {
+    args: [
+      "--use-angle=vulkan",
+      // On a device Chromium blocks, WebGL would fail, not fall back.
+      "--ignore-gpu-blocklist",
+      ...pageOnCpu,
+    ],
+    // Hides lavapipe, Mesa's CPU driver, which Chromium would take for a
+    // GPU. It draws WebGL too, but its version is the machine's; SwiftShader
+    // comes with Chromium, so every machine without a GPU has the same one.
+    env: {
+      ...process.env,
+      VK_LOADER_DRIVERS_DISABLE: ["*lvp_icd*", process.env["VK_LOADER_DRIVERS_DISABLE"]]
+        .filter(Boolean)
+        .join(","),
+    },
+  },
+};
 
 /**
  * Launches Playwright's headless Chromium, with WebGL on the GPU if possible.
@@ -47,8 +48,9 @@ const webglOnGpu =
  * `npx playwright install`.
  */
 export async function launchChromium(args: string[] = []): Promise<Browser> {
-  const browser = await launch({ ...webglOnGpu, args: [...(webglOnGpu?.args ?? []), ...args] });
-  if (webglOnGpu !== undefined) await gpuStarted(browser);
+  const options = webglOnGpu[process.platform];
+  const browser = await launch({ ...options, args: [...(options?.args ?? []), ...args] });
+  if (process.platform === "linux") await gpuStarted(browser);
   return browser;
 }
 
@@ -56,6 +58,8 @@ export async function launchChromium(args: string[] = []): Promise<Browser> {
  * Waits until Chromium's GPU process runs. A screenshot in flight when it
  * starts fails or never comes, and a Vulkan driver takes long enough to load
  * for that to happen: 16 of 514 launches on a busy machine, none with the wait.
+ * Only for Linux: on macOS the wait made failed screenshots more frequent; see
+ * `retryScreenshot`.
  */
 async function gpuStarted(browser: Browser): Promise<void> {
   try {

@@ -123,8 +123,11 @@ async function webglOf(instance: Browser): Promise<Webgl> {
   };
 }
 
-/** What to do or check so that Chromium uses this machine's GPU, if Linux shows one. */
+/** What to do or check so that Chromium uses this machine's GPU; on Linux, only if it shows one. */
 async function gpuFix(): Promise<string | undefined> {
+  if (process.platform === "darwin") {
+    return "Chromium could not use this Mac's GPU: a sandbox can block it, so run reel outside one";
+  }
   const devices = await readdir("/dev/dri").catch(() => []);
   const gpus = devices
     .filter((name) => name.startsWith("renderD"))

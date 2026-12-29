@@ -7,6 +7,7 @@ import type { ClipInfo, FrameSources, MediaInfo, PageFinding } from "../runtime/
 import type { ProbedElement, Rect } from "../runtime/probe.ts";
 import { untilAborted } from "../abort.ts";
 import { blockExternalRequests, networkContextOptions, networkLaunchArgs } from "./network.ts";
+import { retryScreenshot } from "./screenshot.ts";
 import type { Server } from "./server.ts";
 
 /** What the page reports once the video is mounted; see `ReelPage`. */
@@ -340,17 +341,19 @@ async function openPage(
         // CDP directly: Playwright's page.screenshot adds work per call that a
         // fixed viewport does not need. optimizeForSpeed trades PNG size for a
         // faster zlib level; it measured fastest end to end.
-        const { data } = await drive(() =>
-          cdp.send("Page.captureScreenshot", {
-            format,
-            ...(format === "jpeg" ? { quality: JPEG_QUALITY } : {}),
-            optimizeForSpeed: true,
-            ...(clip !== undefined
-              ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
-              : scale === 1
-                ? {}
-                : { clip: { x: 0, y: 0, width: info.width, height: info.height, scale } }),
-          }),
+        const { data } = await retryScreenshot(() =>
+          drive(() =>
+            cdp.send("Page.captureScreenshot", {
+              format,
+              ...(format === "jpeg" ? { quality: JPEG_QUALITY } : {}),
+              optimizeForSpeed: true,
+              ...(clip !== undefined
+                ? { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h, scale } }
+                : scale === 1
+                  ? {}
+                  : { clip: { x: 0, y: 0, width: info.width, height: info.height, scale } }),
+            }),
+          ),
         );
         return Buffer.from(data, "base64");
       },
@@ -511,10 +514,10 @@ async function start(
       };
     },
     async screenshotHtml(html, width) {
-      sheetPage ??= await (await ownPage()).context.newPage();
-      await sheetPage.setViewportSize({ width, height: 1 });
-      await sheetPage.setContent(html);
-      return sheetPage.screenshot({ fullPage: true });
+      const page = (sheetPage ??= await (await ownPage()).context.newPage());
+      await page.setViewportSize({ width, height: 1 });
+      await page.setContent(html);
+      return retryScreenshot(() => page.screenshot({ fullPage: true }));
     },
     close,
   };
