@@ -1,4 +1,4 @@
-Read this when timing motion, looping, following a path, simulating state or drawing on canvas.
+Read this when timing motion, looping, following a path, simulating state, or drawing on canvas or in 3D.
 
 # Motion math
 

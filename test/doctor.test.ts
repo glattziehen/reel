@@ -74,7 +74,10 @@ describe("reel doctor", () => {
         { name: "whisper-cli", found: false, required: false },
         { name: "whisper-model", found: false, required: false },
       ],
-      webgl: { device: expect.stringMatching(/^(gpu|cpu)$/), renderer: expect.any(String) },
+      webgl: expect.objectContaining({
+        device: expect.stringMatching(/^(gpu|cpu)$/),
+        renderer: expect.any(String),
+      }),
     });
   });
 

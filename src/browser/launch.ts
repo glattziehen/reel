@@ -30,7 +30,12 @@ const webglOnGpu =
         ],
         // Mesa's CPU driver, lavapipe, would pass for a GPU and keep Chromium
         // from falling back to SwiftShader.
-        env: { VK_LOADER_DRIVERS_DISABLE: "*lvp_icd*", ...process.env },
+        env: {
+          ...process.env,
+          VK_LOADER_DRIVERS_DISABLE: ["*lvp_icd*", process.env["VK_LOADER_DRIVERS_DISABLE"]]
+            .filter(Boolean)
+            .join(","),
+        },
       }
     : undefined;
 

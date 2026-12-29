@@ -107,7 +107,7 @@ async function webglOf(instance: Browser): Promise<Webgl | undefined> {
     return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : undefined;
   });
   if (renderer === undefined) return undefined;
-  if (!renderer.includes("SwiftShader")) return { device: "gpu", renderer };
+  if (!/SwiftShader|llvmpipe/.test(renderer)) return { device: "gpu", renderer };
   const fix = await gpuFix();
   return fix === undefined ? { device: "cpu", renderer } : { device: "cpu", renderer, fix };
 }

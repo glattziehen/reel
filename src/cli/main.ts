@@ -42,7 +42,7 @@ function help(): string {
     comments: "Read or resolve preview comments.",
     render: "Encode an MP4 or MKV.",
     audio: "Analyse files or measure the mix.",
-    doctor: "Check installed tools and cache size.",
+    doctor: "Check installed tools, the GPU and cache size.",
     diff: "Compare frames with a git revision.",
   };
   const lines = Object.entries(titles).map(([name, title]) => "  " + name.padEnd(10) + title);
