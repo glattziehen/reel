@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import { Reel, useFrame, useReel } from "reel";
 
+// Buffer pixels per CSS pixel, for the 2× capture: `devicePixelRatio` stays 1 at any capture scale.
+const RATIO = 2;
+
 const VERTEX = `#version 300 es
 in vec2 corner;
 uniform float angle;
@@ -61,12 +64,11 @@ function Scene() {
     draw.current ??= square(canvas.current!.getContext("webgl2")!);
     draw.current(frame * 0.05);
   }, [frame]);
-  const ratio = window.devicePixelRatio;
   return (
     <canvas
       ref={canvas}
-      width={width * ratio}
-      height={height * ratio}
+      width={width * RATIO}
+      height={height * RATIO}
       style={{ width, height, display: "block" }}
     />
   );

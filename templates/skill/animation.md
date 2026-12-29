@@ -56,10 +56,12 @@ Draw the full canvas in `useLayoutEffect` before capture. Reuse the renderer and
 
 ## 3D with three.js
 
-Install `three` in the project and draw into your own `<canvas>`. WebGL uses the GPU where there is one. `doctor` shows which renderer is active.
+Install `three`, and `@types/three` for the type check. Keep one `WebGLRenderer` per canvas in a ref.
 
-- Pose the camera, objects and lights from `useFrame()` while the component renders. For a model's own animation, call `mixer.setTime(frame / fps)`. Leave out `setAnimationLoop`, clocks and damped controls.
-- Call `renderer.render(scene, camera)` in a `useLayoutEffect` that runs on every frame.
-- Create one `WebGLRenderer` per canvas and keep it in a ref. Call `setPixelRatio(window.devicePixelRatio)` before `setSize(width, height, false)`, and set the canvas's CSS size to `width` by `height`. Renders capture above the video's size by default.
-- Load models and textures once, in a promise kept outside the component, and read it with React's `use()`. The seek waits while it suspends.
-- For HTML labels, call `camera.updateMatrixWorld()` after posing. With `v = object.getWorldPosition(new THREE.Vector3()).project(camera)`, the label is at `x = (v.x + 1) / 2 * width` and `y = (1 - v.y) / 2 * height`.
+- Call `setPixelRatio(2)`, then `setSize(width, height)`. By default `render` captures at 2×, while `devicePixelRatio` stays 1.
+- Pose and draw in one `useLayoutEffect` without dependencies. Set all motion from `useFrame()`, not `setAnimationLoop`, clocks or damped controls.
+- Load each file once, in a promise outside the component, and read it with `use()`.
+- Give each component its own `SkeletonUtils.clone(gltf.scene)` from `useMemo`.
+- For a model's animation, `reset()` each action, then call `mixer.setTime(frame / fps)`. `setTime` alone cannot rewind a finished action.
+- To label a rigid part, pick a visible point in its local coordinates. After drawing, `v = part.localToWorld(point.clone()).project(camera)` gives `x = (v.x + 1) / 2 * width` and `y = (1 - v.y) / 2 * height` for a point in front of the camera. Move the label through a ref in the same effect.
+- `check` cannot judge a canvas's picture. Look at it with `frames`.
