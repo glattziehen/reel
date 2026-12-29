@@ -114,12 +114,10 @@ describe("reel doctor", () => {
   test.runIf(process.platform === "darwin")(
     "in a sandbox that blocks the Mac's GPU, says WebGL draws on the CPU and why",
     async () => {
-      const path = await pathWith(["ffmpeg"]);
-
       const { stdout } = await promisify(execFile)(
         "/usr/bin/sandbox-exec",
         ["-p", "(version 1)(allow default)(deny iokit-open)", process.execPath, cli, "doctor"],
-        { cwd: path },
+        { cwd: await tempDir("empty") },
       );
 
       expect(stdout).toMatch(/^webgl +cpu: .*SwiftShader.*; .*a sandbox can block it/m);
