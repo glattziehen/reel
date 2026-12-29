@@ -14,11 +14,12 @@ type Manifest = { name: string; version: string; optionalDependencies?: Record<s
 
 /** An npm registry on this machine, empty until `publish`. */
 async function registry() {
-  const dir = await tempDir();
   const published: Manifest[] = [];
-  const server = createServer(async (request, response) => {
+  const archives = new Map<string, Buffer>();
+  const server = createServer((request, response) => {
     const path = request.url!.slice(1);
-    if (path.endsWith(".tgz")) return response.end(await readFile(join(dir, path)));
+    const archive = archives.get(path);
+    if (archive !== undefined) return response.end(archive);
     const versions = published.filter((one) => one.name === path);
     if (versions.length === 0) return response.writeHead(404).end();
     // Stale at once, so npm's choice to ask again is what the test sees.
@@ -42,15 +43,13 @@ async function registry() {
   return {
     url,
     async publish(manifest: Manifest): Promise<void> {
-      const { name, version } = manifest;
-      await mkdir(join(dir, `${name}-${version}`, "package"), { recursive: true });
-      await writeFile(
-        join(dir, `${name}-${version}`, "package/package.json"),
-        JSON.stringify(manifest),
-      );
-      await run("tar", ["-czf", `${name}-${version}.tgz`, "-C", `${name}-${version}`, "package"], {
-        cwd: dir,
+      const dir = await tempDir();
+      await mkdir(join(dir, "package"));
+      await writeFile(join(dir, "package/package.json"), JSON.stringify(manifest));
+      const { stdout } = await run("tar", ["-czf", "-", "-C", dir, "package"], {
+        encoding: "buffer",
       });
+      archives.set(`${manifest.name}-${manifest.version}.tgz`, stdout);
       published.push(manifest);
     },
   };
