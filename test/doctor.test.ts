@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { describe, expect, test } from "vitest";
 import { pathWith } from "./audio.ts";
-import { CPU_ONLY, project, reelWith } from "./reel.ts";
+import { cli, CPU_ONLY, project, reelWith } from "./reel.ts";
 import { tempDir } from "./temp.ts";
 
 /**
@@ -81,7 +83,6 @@ describe("reel doctor", () => {
     });
   });
 
-  // Linux only: elsewhere reel leaves the choice of renderer to Chromium.
   test.runIf(process.platform === "linux")(
     "without a usable GPU driver, says WebGL draws on the CPU and still exits 0",
     async () => {
@@ -107,6 +108,19 @@ describe("reel doctor", () => {
       const { webgl } = JSON.parse(json.stdout);
       expect(webgl).toMatchObject({ device: "unavailable" });
       expect(webgl).not.toHaveProperty("renderer");
+    },
+  );
+
+  test.runIf(process.platform === "darwin")(
+    "in a sandbox that blocks the Mac's GPU, says WebGL draws on the CPU and why",
+    async () => {
+      const { stdout } = await promisify(execFile)(
+        "/usr/bin/sandbox-exec",
+        ["-p", "(version 1)(allow default)(deny iokit-open)", process.execPath, cli, "doctor"],
+        { cwd: await tempDir("empty") },
+      );
+
+      expect(stdout).toMatch(/^webgl +cpu: .*SwiftShader.*; .*a sandbox can block it/m);
     },
   );
 

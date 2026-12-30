@@ -1,11 +1,10 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 import { beforeAll, describe, expect, test } from "vitest";
-import { cli, fixtureProject, probe, reelIn, withWorkers } from "./reel.ts";
+import { startPreview } from "./preview.ts";
+import { fixtureProject, probe, reelIn, withWorkers } from "./reel.ts";
 
 // `two-videos`: src/videos/wide.tsx (320×180, 30 frames) and
 // src/videos/tall.tsx (180×320, 20 frames), both showing src/card.tsx.
@@ -145,16 +144,10 @@ describe("a project of several videos", () => {
   });
 
   test("the viewer switches between the videos, each with its own findings", async () => {
-    const child = spawn(process.execPath, [cli, "preview", "--json", "--video", "tall"], {
-      cwd: root,
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+    const preview = await startPreview(root, "--video", "tall");
     const browser = await chromium.launch();
     try {
-      const line = await new Promise<string>((done) =>
-        createInterface({ input: child.stdout! }).once("line", done),
-      );
-      const url = (JSON.parse(line) as { viewer: string }).viewer;
+      const { url } = preview;
       expect(url).toMatch(/\/__reel\/viewer\/\?video=tall$/);
       const page = await browser.newPage();
       await page.goto(url);
@@ -221,7 +214,7 @@ describe("a project of several videos", () => {
       await expect.poll(entry, { timeout: 10_000 }).toContain('import("/src/videos/extra.tsx")');
     } finally {
       await browser.close();
-      child.kill("SIGTERM");
+      await preview.stop();
     }
   });
 });
