@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
 import { launchChromium } from "../browser/launch.ts";
+import { retryScreenshot } from "../browser/screenshot.ts";
 import type { Finding } from "../checks/findings.ts";
 import { sourceFrameAt } from "../runtime/frames.ts";
 import { limiter, probeFile, SourceError, type Probe } from "../media/video.ts";
@@ -106,7 +107,7 @@ export async function footageFrames(file: string, options: FootageOptions): Prom
     for (const { sheet } of sheets) {
       await page.setViewportSize({ width: sheetWidth(sheet), height: 1 });
       await page.setContent(sheetHtml(sheet));
-      pngs.push(await page.screenshot({ fullPage: true }));
+      pngs.push(await retryScreenshot(() => page.screenshot({ fullPage: true })));
     }
   } finally {
     await browser.close();
