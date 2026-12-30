@@ -2,7 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
-## [0.4.1](https://github.com/glattziehen/reel/compare/v0.4.0...v0.4.1) - 2026-12-22
+## [0.4.2](https://github.com/glattziehen/reel/compare/v0.4.1...v0.4.2) - 2026-12-30
+
+### Features
+
+- Draw WebGL on the GPU when there is one ([#123](https://github.com/glattziehen/reel/pull/123))
+- Draw WebGL with Metal on macOS ([#127](https://github.com/glattziehen/reel/pull/127))
+
+### Bug fixes
+
+- _(init)_ Install a complete TypeScript when npm's cache is old ([#125](https://github.com/glattziehen/reel/pull/125))
+
+### Build and CI
+
+- Run the test suite on macOS too ([#126](https://github.com/glattziehen/reel/pull/126))
+- Run the macOS tests in one job ([#128](https://github.com/glattziehen/reel/pull/128))
+
+## [0.4.1](https://github.com/glattziehen/reel/compare/v0.4.0...v0.4.1) - 2026-12-29
 
 ### Bug fixes
 
