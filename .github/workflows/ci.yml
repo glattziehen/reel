@@ -32,15 +32,17 @@ jobs:
   # playback and benchmarks last, one at a time (vitest.config.ts).
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
-        # A pull request tests on Linux alone: GitHub's Macs can take many minutes to start.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
-        shard: [1, 2, 3, 4]
+        os: [ubuntu-latest]
+        shard: [1/4, 2/4, 3/4, 4/4]
+        # GitHub's Macs are scarce and can take many minutes to start, so macOS
+        # is one job, and a pull request tests on Linux alone.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"macos-latest","shard":"1/1"}]') }}
     # The Ubuntu names are the repository's required checks.
-    name: test (${{ matrix.os == 'macos-latest' && 'macOS ' || '' }}${{ matrix.shard }}/4)
+    name: test (${{ matrix.os == 'macos-latest' && 'macOS' || matrix.shard }})
     steps:
       - uses: actions/checkout@v7
       # Node and FFmpeg come from conda-forge through pixi rather than apt, whose
@@ -69,4 +71,4 @@ jobs:
       - name: Install Chromium
         if: steps.chromium.outputs.cache-hit != 'true'
         run: npx playwright install --only-shell chromium
-      - run: npm run test:all -- --shard ${{ matrix.shard }}/4
+      - run: npm run test:all -- --shard ${{ matrix.shard }}
